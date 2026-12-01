@@ -6,14 +6,338 @@ caseStudy:
         situation: "Một tập đoàn có bốn đơn vị kinh doanh bắt đầu sử dụng Microsoft Azure; hiện nhóm phát triển và nhà thầu đều có quyền quản trị rộng trên cùng một subscription, khiến một nhân viên vô tình xóa tài nguyên của dự án khác. Ban tài chính muốn theo dõi riêng chi phí từng đơn vị, nhóm bảo mật yêu cầu xác thực mạnh, thu hồi quyền ngay khi hợp đồng kết thúc và truy vết được các thay đổi quan trọng. Nhóm hạ tầng cần đánh giá cách tổ chức subscription, resource group, Microsoft Entra ID, Azure RBAC và cơ chế quản trị để cân bằng quyền tự chủ với kiểm soát tập trung."
         resolve: "Tái cấu trúc phân cấp quản trị theo Management Groups kết hợp tách thành các Subscription riêng cho từng đơn vị kinh doanh (đồng thời tách môi trường sản xuất khỏi thử nghiệm) để thiết lập ranh giới thanh toán và hạn mức độc lập; bên trong mỗi subscription chia Resource Group theo vòng đời ứng dụng và gắn Resource Locks (CanNotDelete) cho tài nguyên trọng yếu nhằm ngăn xóa nhầm. Trên Microsoft Entra ID, cấp danh tính riêng cho từng nhân viên và nhà thầu (đặt thời hạn hiệu lực tự động cho tài khoản khách/nhà thầu), bật Conditional Access bắt buộc MFA, gỡ bỏ quyền Owner hoặc Contributor rộng toàn cục để phân quyền Azure RBAC theo nguyên tắc tối thiểu ở cấp Resource Group, áp dụng Privileged Identity Management (PIM) cho quyền quản trị tạm thời kèm Azure Policy áp đặt chuẩn gắn thẻ chi phí và theo dõi mọi thay đổi qua Azure Activity Log."
         knowledge: "Azure tổ chức quản trị theo bốn tầng kế thừa chính sách: Management Group, Subscription, Resource Group và Resource, trong đó Subscription là ranh giới phân tách thanh toán và hạn mức dịch vụ còn Resource Group nhóm các tài nguyên có chung vòng đời. Kết hợp Microsoft Entra ID (xác thực danh tính tập trung, MFA, vòng đời tài khoản khách) với Azure RBAC ở phạm vi hẹp, Resource Locks và Azure Policy bảo đảm quyền tự chủ cho từng đơn vị kinh doanh mà không đánh đổi an toàn vận hành hay khả năng kiểm toán chi phí."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Mô hình hiện tại mắc **4 lỗi kiến trúc quản trị Azure** khiến một thao tác nhầm cũng đủ gây thiệt hại diện rộng:
+          - **Dùng chung 1 Subscription cho 4 đơn vị kinh doanh:** Mọi dịch vụ chia sẻ chung hạn mức (*quota*), ranh giới thanh toán và bề mặt phân quyền — tài chính không tách được hóa đơn trực tiếp theo đơn vị.
+          - **Cấp quyền `Owner`/`Contributor` ở phạm vi rộng:** Bất kỳ dev hoặc nhà thầu nào cũng có quyền xóa tài nguyên của dự án khác (`Microsoft.Resources/subscriptions/resourceGroups/delete` hoặc xóa từng resource).
+          - **Phản ví dụ cấu hình sai phổ biến:**
+            ```bash
+            # PHẢN VÍ DỤ (KHÔNG LÀM): Gán Contributor cho cả nhóm nhà thầu ở cấp toàn Subscription và không có Lock/Policy
+            az role assignment create \
+              --assignee "<CONTRACTOR_GROUP_OBJECT_ID>" \
+              --role "Contributor" \
+              --scope "/subscriptions/<SHARED_SUBSCRIPTION_ID>"
+            ```
+          - **Thiếu kiểm soát vòng đời danh tính & xác thực:** Nhà thầu không tách tài khoản Guest/hết hạn tự động, không có Conditional Access bắt buộc MFA, không dùng PIM cho quyền cao và thiếu Diagnostic Settings xuất `Activity Log` lưu dài hạn (mặc định Activity Log chỉ giữ 90 ngày).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### (a) Bicep mẫu: Tạo Resource Group, khóa `CanNotDelete`, gán Azure RBAC tối thiểu & Azure Policy bắt buộc tag
+          ```bicep
+          // governance-bu.bicep — Triển khai ở phạm vi Subscription của từng Business Unit (targetScope = 'subscription')
+          targetScope = 'subscription'
+
+          param location string = 'southeastasia'
+          param businessUnit string = 'bu-retail'
+          param env string = 'prod'
+          param devGroupPrincipalId string // Object ID của Entra ID Group cho nhóm dev (tuyệt đối không gán từng user lẻ)
+          param logAnalyticsWorkspaceId string
+
+          // 1. Resource Group tách riêng theo vòng đời ứng dụng & bắt buộc gắn tag chi phí
+          resource appRg 'Microsoft.Resources/resourceGroups@2024-03-01' = {
+            name: 'rg-${businessUnit}-orders-${env}'
+            location: location
+            tags: {
+              BusinessUnit: businessUnit
+              Environment: env
+              CostCenter: 'CC-4100'
+              Owner: 'platform-${businessUnit}@example.com'
+            }
+          }
+
+          // 2. Azure Policy built-in: Chặn tạo tài nguyên nếu thiếu tag 'CostCenter'
+          // Built-in Policy ID: Require a tag on resources (871b6d14-10aa-41d4-bd78-076a26e6aa30)
+          resource requireCostCenterTag 'Microsoft.Authorization/policyAssignments@2024-04-01' = {
+            name: 'require-costcenter-tag'
+            properties: {
+              displayName: 'Require CostCenter tag on all resources'
+              policyDefinitionId: '/providers/Microsoft.Authorization/policyDefinitions/871b6d14-10aa-41d4-bd78-076a26e6aa30'
+              parameters: {
+                tagName: { value: 'CostCenter' }
+              }
+              enforcementMode: 'Default'
+            }
+          }
+
+          // 3. Gán RBAC phạm vi hẹp cho Resource Group (Reader thường trực; quyền Contributor nâng qua PIM khi cần)
+          resource devReaderOnRg 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+            name: guid(appRg.id, devGroupPrincipalId, 'acdd72a7-3385-48ef-bd42-f606fba81ae7')
+            scope: appRg
+            properties: {
+              principalId: devGroupPrincipalId
+              principalType: 'Group'
+              roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'acdd72a7-3385-48ef-bd42-f606fba81ae7') // Reader
+            }
+          }
+
+          // 4. Đẩy toàn bộ Azure Activity Log (tạo/sửa/xóa/RBAC) về Log Analytics tập trung để audit lâu dài
+          resource activityLogDiag 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = {
+            name: 'audit-activity-to-law'
+            properties: {
+              workspaceId: logAnalyticsWorkspaceId
+              logs: [
+                { category: 'Administrative', enabled: true }
+                { category: 'Security', enabled: true }
+                { category: 'Policy', enabled: true }
+              ]
+            }
+          }
+          ```
+
+          #### (b) Azure CLI & JSON: Gắn Resource Lock `CanNotDelete`, thiết lập Entra ID Guest expiry + Conditional Access MFA
+          ```bash
+          # 1. Tổ chức Management Groups: Root -> Platform / Workloads -> [BU1..BU4]
+          az account management-group create --name "mg-workloads" --display-name "Workloads"
+          az account management-group subscription add --name "mg-workloads" --subscription "<BU1_PROD_SUB_ID>"
+
+          # 2. Gắn Resource Lock CanNotDelete ở cấp Resource Group trọng yếu (ngăn cả Owner xóa nhầm khi chưa gỡ lock)
+          az lock create \
+            --name "lock-prevent-accidental-delete" \
+            --lock-type CanNotDelete \
+            --resource-group "rg-bu-retail-orders-prod"
+
+          # 3. Gỡ quyền Contributor/Owner rộng ở cấp Subscription và chỉ cấp quyền hẹp cho nhóm nhà thầu
+          az role assignment delete \
+            --assignee "<CONTRACTOR_GROUP_OBJECT_ID>" \
+            --role "Contributor" \
+            --scope "/subscriptions/<SHARED_SUBSCRIPTION_ID>"
+
+          # 4. Vô hiệu hóa ngay quyền đăng nhập + thu hồi mọi refresh token khi hợp đồng nhà thầu kết thúc
+          az ad user update --id "<CONTRACTOR_UPN>" --account-enabled false
+          az rest --method POST \
+            --uri "https://graph.microsoft.com/v1.0/users/<CONTRACTOR_OBJECT_ID>/revokeSignInSessions"
+          ```
+
+          ```json
+          // Mẫu chính sách Conditional Access (Microsoft Graph JSON) bắt buộc MFA cho mọi nhân viên & nhà thầu
+          {
+            "displayName": "CA01-Require-MFA-All-Azure-Admins-And-Contractors",
+            "state": "enabled",
+            "conditions": {
+              "users": {
+                "includeUsers": ["All"],
+                "excludeUsers": ["<BREAK_GLASS_ADMIN_OBJECT_ID>"]
+              },
+              "applications": {
+                "includeApplications": ["797f4846-ba00-4fd7-ba43-dac1f8f63013"]
+              }
+            },
+            "grantControls": {
+              "operator": "OR",
+              "builtInControls": ["mfa"]
+            }
+          }
+          ```
+          *(Ghi chú: `797f4846-ba00-4fd7-ba43-dac1f8f63013` là App ID chuẩn của Windows Azure Service Management API; luôn loại trừ 1–2 tài khoản Break-Glass khẩn cấp).*
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh kiểm tra tĩnh & đối chiếu cấu hình (không boot môi trường thật):**
+            ```bash
+            # Kiểm tra cú pháp Bicep trước khi deploy
+            az bicep build --file governance-bu.bicep
+
+            # Kiểm tra trước các thay đổi (What-If) để chắc chắn không ghi đè hoặc xóa nhầm tài nguyên
+            az deployment sub what-if \
+              --location southeastasia \
+              --template-file governance-bu.bicep \
+              --parameters devGroupPrincipalId="<DEV_GROUP_ID>" logAnalyticsWorkspaceId="<LAW_RESOURCE_ID>"
+
+            # Kiểm tra danh sách phân quyền hiện hành và xác nhận không còn Contributor rộng cấp Subscription
+            az role assignment list --scope "/subscriptions/<BU1_PROD_SUB_ID>" --output table
+            az lock list --resource-group "rg-bu-retail-orders-prod" --output table
+            ```
+          - **Bài thực hành mở rộng (Edge Cases):**
+            1. **Thử nghiệm Resource Lock `CanNotDelete`:** Cố tình chạy `az group delete --name rg-bu-retail-orders-prod` dưới quyền `Owner` -> quan sát Azure ARM từ chối với lỗi `ScopeLocked` (vì muốn xóa buộc phải có quyền `Microsoft.Authorization/locks/delete` gỡ lock trước).
+            2. **Kiểm tra PIM & Access Reviews:** Thiết lập Entra ID **Privileged Identity Management (PIM)** để dev chỉ nhận quyền `Contributor` tối đa 4 giờ kèm lý do ticket, và bật **Entra ID Access Reviews** hàng tháng tự động thu hồi nhà thầu nếu quản lý không xác nhận gia hạn.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một doanh nghiệp sản xuất giữ hệ thống ERP và cơ sở dữ liệu tại nhà máy nhưng muốn đưa cổng đặt hàng của đại lý lên Azure; cổng phải tra cứu tồn kho gần thời gian thực, trong khi cơ sở dữ liệu nội bộ không được mở trực tiếp ra Internet. Hai nhà máy kết nối qua đường truyền có chất lượng khác nhau, công ty dự kiến dùng Azure Virtual Network và cân nhắc VPN Gateway hoặc ExpressRoute để kết nối hệ thống cũ. Đội kiến trúc phải phân tích phân đoạn subnet, định tuyến, Network Security Group, đường truy cập riêng tới dịch vụ dữ liệu và tác động của độ trễ, khả năng dự phòng cũng như chi phí kết nối."
         resolve: "Thiết kế Azure Virtual Network phân đoạn rõ các subnet (gồm GatewaySubnet, subnet ứng dụng cổng đặt hàng và subnet dữ liệu riêng tư) kèm Network Security Group (NSG) siết chặt luồng vào-ra theo cổng và dải địa chỉ tối thiểu, đồng thời dùng Private Endpoint (Private Link) cho các dịch vụ dữ liệu PaaS trên Azure để lưu lượng nội bộ không đi qua Internet công cộng. Để nối hai nhà máy có chất lượng đường truyền khác nhau, triển khai Site-to-Site VPN Gateway ở chế độ Active-Active dự phòng BGP qua hai đường truyền (hoặc ưu tiên ExpressRoute cho nhà máy chính cần độ trễ ổn định kèm VPN dự phòng nếu ngân sách cho phép, và giữ VPN dự phòng cho nhà máy còn lại); kết hợp User-Defined Routes (UDR) kiểm soát định tuyến và đồng bộ bất đồng bộ sự kiện tồn kho lên bản sao đọc hoặc bộ nhớ đệm trên Azure để đại lý tra cứu gần thời gian thực mà không bị nghẽn khi đường truyền nhà máy biến động."
         knowledge: "Azure Virtual Network cô lập không gian mạng riêng trên đám mây, dùng Subnet kết hợp NSG để lọc lưu lượng tầng L3/L4, UDR để điều hướng tuyến qua thiết bị hoặc cổng kết nối lai, và Private Endpoint để cấp địa chỉ IP riêng cho dịch vụ PaaS Azure. Giữa hai lựa chọn kết nối lai, VPN Gateway chạy qua Internet công cộng có chi phí thấp và triển khai nhanh nhưng chịu biến động độ trễ nhà mạng, còn ExpressRoute thiết lập kênh riêng không qua Internet với băng thông ổn định và SLA cao hơn nhưng chi phí lớn và thời gian cung cấp dài hơn."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi đưa cổng đại lý lên Azure mà nối trực tiếp về ERP tại hai nhà máy, các thiết kế sai thường gặp gồm:
+          - **Đặt chung ứng dụng web, gateway và dịch vụ dữ liệu vào một Subnet phẳng hoặc mở IP public cho DB:** Khi tầng web bị khai thác, kẻ tấn công có thể dò thẳng sang cổng dữ liệu hoặc đi ngược vào mạng nhà máy.
+          - **Bỏ qua chồng lấn IP (`CIDR overlap`) và sai quy tắc `GatewaySubnet`:** Ví dụ đặt VNet `10.0.0.0/16` trùng với mạng LAN nhà máy, hoặc gắn NSG trực tiếp lên `GatewaySubnet` / dùng `GatewaySubnet` quá nhỏ (`/29`), làm VPN/ExpressRoute không hoạt động hoặc mất ổn định.
+          - **Gọi đồng bộ trực tiếp (synchronous RPC/SQL) từ mọi request đặt hàng về ERP qua đường truyền VPN không ổn định:** Khi đường truyền nhà máy chập chờn hoặc độ trễ tăng từ 20ms lên 400ms, toàn bộ cổng đại lý trên Azure bị treo theo!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### (a) Bicep mẫu: Phân đoạn VNet, `GatewaySubnet`, NSG chặt chẽ, UDR và Private Endpoint cho dịch vụ dữ liệu PaaS
+          ```bicep
+          // hybrid-network.bicep — Triển khai mạng ảo lai cô lập cho cổng đặt hàng đại lý
+          param location string = 'southeastasia'
+
+          // 1. Virtual Network không trùng dải IP của 2 nhà máy (Nhà máy 1: 10.10.0.0/16, Nhà máy 2: 10.20.0.0/16)
+          resource vnet 'Microsoft.Network/virtualNetworks@2024-01-01' = {
+            name: 'vnet-dealer-portal-prod'
+            location: location
+            properties: {
+              addressSpace: { addressPrefixes: ['10.50.0.0/16'] }
+            }
+          }
+
+          // 2. NSG cho Subnet Ứng dụng (chỉ nhận HTTPS từ Front Door/Gateway, cấm truy cập thẳng vào DB công cộng)
+          resource appNsg 'Microsoft.Network/networkSecurityGroups@2024-01-01' = {
+            name: 'nsg-snet-app'
+            location: location
+            properties: {
+              securityRules: [
+                {
+                  name: 'Allow-HTTPS-Inbound'
+                  properties: {
+                    priority: 100
+                    direction: 'Inbound'
+                    access: 'Allow'
+                    protocol: 'Tcp'
+                    sourceAddressPrefix: 'AzureFrontDoor.Backend'
+                    sourcePortRange: '*'
+                    destinationAddressPrefix: '10.50.1.0/24'
+                    destinationPortRange: '443'
+                  }
+                }
+                {
+                  name: 'Allow-App-To-PrivateData'
+                  properties: {
+                    priority: 110
+                    direction: 'Outbound'
+                    access: 'Allow'
+                    protocol: 'Tcp'
+                    sourceAddressPrefix: '10.50.1.0/24'
+                    sourcePortRange: '*'
+                    destinationAddressPrefixes: ['10.50.2.0/24', '10.10.0.0/16', '10.20.0.0/16']
+                    destinationPortRanges: ['1433', '6380', '443']
+                  }
+                }
+              ]
+            }
+          }
+
+          // 3. NSG cho Subnet Private Endpoint / Dữ liệu (chỉ nhận lưu lượng từ Subnet App & mạng nhà máy)
+          resource dataNsg 'Microsoft.Network/networkSecurityGroups@2024-01-01' = {
+            name: 'nsg-snet-data'
+            location: location
+            properties: {
+              securityRules: [
+                {
+                  name: 'Allow-App-And-Plants-To-Data'
+                  properties: {
+                    priority: 100
+                    direction: 'Inbound'
+                    access: 'Allow'
+                    protocol: 'Tcp'
+                    sourceAddressPrefixes: ['10.50.1.0/24', '10.10.0.0/16', '10.20.0.0/16']
+                    sourcePortRange: '*'
+                    destinationAddressPrefix: '10.50.2.0/24'
+                    destinationPortRanges: ['1433', '6380']
+                  }
+                }
+                {
+                  name: 'Deny-All-Other-Inbound'
+                  properties: {
+                    priority: 4096
+                    direction: 'Inbound'
+                    access: 'Deny'
+                    protocol: '*'
+                    sourceAddressPrefix: '*'
+                    sourcePortRange: '*'
+                    destinationAddressPrefix: '*'
+                    destinationPortRange: '*'
+                  }
+                }
+              ]
+            }
+          }
+
+          // 4. Route Table (UDR): Đảm bảo lưu lượng ra ngoài đi qua Firewall/NVA (nếu cần kiểm soát egress)
+          resource appRouteTable 'Microsoft.Network/routeTables@2024-01-01' = {
+            name: 'rt-snet-app'
+            location: location
+            properties: {
+              routes: [
+                {
+                  name: 'Route-To-Plant1-Via-VNetGateway'
+                  properties: {
+                    addressPrefix: '10.10.0.0/16'
+                    nextHopType: 'VirtualNetworkGateway'
+                  }
+                }
+              ]
+            }
+          }
+
+          // 5. Các Subnet phân đoạn chuẩn (GatewaySubnet bắt buộc tên chính xác & /27 trở lên, KHÔNG gắn NSG/UDR rộng)
+          resource gatewaySubnet 'Microsoft.Network/virtualNetworks/subnets@2024-01-01' = {
+            parent: vnet
+            name: 'GatewaySubnet'
+            properties: { addressPrefix: '10.50.0.0/27' }
+          }
+
+          resource appSubnet 'Microsoft.Network/virtualNetworks/subnets@2024-01-01' = {
+            parent: vnet
+            name: 'snet-app-portal'
+            dependsOn: [gatewaySubnet]
+            properties: {
+              addressPrefix: '10.50.1.0/24'
+              networkSecurityGroup: { id: appNsg.id }
+              routeTable: { id: appRouteTable.id }
+            }
+          }
+
+          resource dataSubnet 'Microsoft.Network/virtualNetworks/subnets@2024-01-01' = {
+            parent: vnet
+            name: 'snet-private-endpoints'
+            dependsOn: [appSubnet]
+            properties: {
+              addressPrefix: '10.50.2.0/24'
+              networkSecurityGroup: { id: dataNsg.id }
+              privateEndpointNetworkPolicies: 'Enabled' // Bật áp dụng NSG cho Private Endpoint
+            }
+          }
+          ```
+
+          #### (b) Azure CLI: Triển khai VPN Gateway Active-Active dự phòng BGP + Private DNS Zone cho Private Endpoint
+          ```bash
+          # 1. Tạo 2 Public IP Standard (Zone-Redundant) cho VPN Gateway Active-Active BGP
+          az network public-ip create -g rg-network-prod -n pip-vpngw-1 --sku Standard --zone 1 2 3
+          az network public-ip create -g rg-network-prod -n pip-vpngw-2 --sku Standard --zone 1 2 3
+
+          # 2. Tạo VPN Gateway VpnGw2AZ hỗ trợ BGP failover tự động giữa hai nhà máy & ExpressRoute coexistence
+          az network vnet-gateway create -g rg-network-prod -n vpngw-hybrid-prod \
+            --vnet vnet-dealer-portal-prod --public-ip-addresses pip-vpngw-1 pip-vpngw-2 \
+            --gateway-type Vpn --vpn-type RouteBased --sku VpnGw2AZ --asn 65515 --no-wait
+
+          # 3. Tạo Private DNS Zone để cổng đặt hàng phân giải Azure SQL / Redis sang IP riêng (10.50.2.x)
+          az network private-dns zone create -g rg-network-prod -n "privatelink.database.windows.net"
+          az network private-dns link vnet create -g rg-network-prod \
+            --zone-name "privatelink.database.windows.net" --name "link-dealer-vnet" \
+            --virtual-network vnet-dealer-portal-prod --registration-enabled false
+          ```
+
+          *(Kiến trúc dữ liệu đi kèm: Nhà máy đẩy sự kiện thay đổi tồn kho qua Service Bus / CDC bất đồng bộ lên Azure Cache for Redis / Azure SQL đọc qua Private Endpoint `10.50.2.x`, giúp đại lý tra cứu < 50ms mà không phụ thuộc đường truyền VPN tức thời; đồng thời chọn ExpressRoute + VPN failover cho nhà máy chính có băng thông/SLA cao và Site-to-Site VPN Active-Active cho nhà máy phụ để tối ưu chi phí).*
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh kiểm tra tĩnh & chẩn đoán đường truyền:**
+            ```bash
+            # Kiểm tra hợp lệ template Bicep
+            az bicep build --file hybrid-network.bicep
+
+            # Kiểm tra bảng định tuyến thực tế (Effective Routes) & luật NSG hiệu lực (Effective Security Rules) trên NIC
+            az network nic show-effective-route-table -g rg-network-prod -n <NIC_NAME> -o table
+            az network nic list-effective-nsg -g rg-network-prod -n <NIC_NAME> -o table
+
+            # Kiểm tra phân giải DNS của Private Endpoint (phải trả về IP riêng 10.50.2.x, KHÔNG trả Public IP)
+            nslookup <SQL_SERVER_NAME>.database.windows.net
+            ```
+          - **Bài thực hành mở rộng (Edge Cases):**
+            1. **Kiểm tra BGP Failover giữa 2 tunnel:** Mô phỏng ngắt 1 đường truyền ISP tại nhà máy chính -> quan sát `az network vnet-gateway list-bgp-peer-status` xem lưu lượng tự chuyển sang tunnel thứ 2 hoặc VPN dự phòng của ExpressRoute mà không cần sửa route thủ công.
+            2. **Kiểm tra `privateEndpointNetworkPolicies`:** Thử tắt `privateEndpointNetworkPolicies` sang `Disabled` vs `Enabled` trên `snet-private-endpoints` để thấy sự khác biệt khi muốn dùng NSG chặn/cho phép từng IP cụ thể gọi vào Private Endpoint.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -23,28 +347,591 @@ caseStudy:
         situation: "Một công ty logistics đang chuyển ứng dụng quản lý vận đơn viết bằng .NET Framework từ máy chủ Windows tại chỗ sang Azure; ứng dụng web phải chạy liên tục nhưng một tác vụ nền còn phụ thuộc Windows Service, thư mục tệp dùng chung và phần mềm bên thứ ba không thể sửa mã nguồn. Công ty chỉ có hai nhân viên vận hành, được phép dừng hệ thống tối đa một giờ khi chuyển đổi và mong muốn phát hành phiên bản hàng tuần về sau. Nhóm dự án cần đánh giá khả năng dùng Azure Virtual Machines, Azure App Service hoặc nền tảng container cho từng thành phần, cùng các đánh đổi về quyền kiểm soát, tương thích, vận hành và chi phí."
         resolve: "Áp dụng mô hình kết hợp phù hợp với từng thành phần: đưa ứng dụng web .NET Framework lên Azure App Service (nền tảng Windows) để giảm gánh nặng vá lỗi và quản trị hệ điều hành cho đội vận hành hai người, đồng thời tận dụng Deployment Slots cho việc phát hành phiên bản mới hằng tuần không gián đoạn; giữ riêng tác vụ nền Windows Service cùng phần mềm bên thứ ba không sửa mã nguồn trên Azure Virtual Machines chạy Windows và gắn Azure Files (SMB) thay thế cho thư mục tệp dùng chung. Nếu trong đợt cắt chuyển một giờ đầu tiên ứng dụng web vẫn dính chặt phụ thuộc cục bộ với phần mềm thứ ba, có thể chuyển nguyên trạng sang Azure VM trước để bảo đảm tương thích 100%, rồi tách dần tầng web sang App Service hoặc Windows Container khi đã ổn định nhằm tối ưu chi phí và chu kỳ phát hành."
         knowledge: "Azure Virtual Machines (IaaS) cung cấp toàn quyền kiểm soát hệ điều hành Windows để chạy tương thích tuyệt đối với Windows Service và phần mềm đóng gói cũ nhưng đòi hỏi tự quản trị vá lỗi, dự phòng và mở rộng. Ngược lại, Azure App Service (PaaS) ẩn phần hạ tầng nền, hỗ trợ tự mở rộng và Deployment Slots cho phát hành hằng tuần không gián đoạn với chi phí nhân sự vận hành thấp, trong khi nền tảng container Windows đòi hỏi đóng gói ảnh và phù hợp sau khi đã tách được phụ thuộc trạng thái máy chủ."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Nếu cố ép toàn bộ hệ thống vào một lựa chọn duy nhất sẽ dẫn tới thất bại:
+          - **Ép toàn bộ lên Azure App Service (PaaS):** Ứng dụng web `.NET Framework` chạy tốt, nhưng **Windows Service** và **phần mềm bên thứ ba cài COM/Registry/driver** bị sandbox của App Service chặn -> không thể khởi chạy!
+          - **Đưa toàn bộ lên Azure VMs (IaaS) lâu dài:** Tương thích 100% lúc cắt chuyển 1 giờ, nhưng đội vận hành chỉ có **2 người** phải tự vá Windows Patch Tuesday, tự cấu hình IIS, tự quản lý Load Balancer và phát hành web hằng tuần dễ gây downtime khi copy đè DLL trên IIS!
+          - **Ép sang Windows Container (AKS) ngay lập tức:** Tốn thời gian đóng gói ảnh Windows nặng (nhiều GB), xử lý gMSA cho SMB và học vận hành Kubernetes — vượt quá năng lực đội 2 người trong thời hạn cutover 1 giờ.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### (a) Bicep mẫu: Kiến trúc lai PaaS + IaaS (App Service Windows kèm Staging Slot + Azure VM cho Windows Service + Azure Files SMB qua Private Endpoint)
+          ```bicep
+          // logistics-hybrid-compute.bicep
+          param location string = 'southeastasia'
+          param vnetId string
+          param appSubnetId string
+          param vmSubnetId string
+          param vmAdminUser string = 'opsadmin'
+          @secure()
+          param vmAdminPassword string // Truyền từ Key Vault / tham số an toàn khi deploy
+
+          // 1. App Service Plan Windows (PaaS) cho Web .NET Framework — hỗ trợ Deployment Slots
+          resource asp 'Microsoft.Web/serverfarms@2023-12-01' = {
+            name: 'asp-logistics-win-prod'
+            location: location
+            kind: 'windows'
+            sku: { name: 'P1v3', tier: 'PremiumV3', capacity: 2 } // 2 instances chạy HA liên tục
+          }
+
+          resource webApp 'Microsoft.Web/sites@2023-12-01' = {
+            name: 'app-logistics-portal-prod'
+            location: location
+            properties: {
+              serverFarmId: asp.id
+              virtualNetworkSubnetId: appSubnetId // VNet Integration để nối tới VM/Azure Files nội bộ
+              httpsOnly: true
+              siteConfig: {
+                netFrameworkVersion: 'v4.8'
+                alwaysOn: true
+                healthCheckPath: '/healthz'
+              }
+            }
+          }
+
+          // 2. Staging Slot cho phát hành hằng tuần không gián đoạn (Zero-downtime Swap)
+          resource stagingSlot 'Microsoft.Web/sites/slots@2023-12-01' = {
+            parent: webApp
+            name: 'staging'
+            location: location
+            properties: {
+              serverFarmId: asp.id
+              virtualNetworkSubnetId: appSubnetId
+              siteConfig: {
+                netFrameworkVersion: 'v4.8'
+                alwaysOn: true
+              }
+            }
+          }
+
+          // 3. Storage Account + Azure File Share (SMB) thay thế thư mục tệp dùng chung tại chỗ
+          resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
+            name: 'stlogisticsfilesprod'
+            location: location
+            sku: { name: 'Standard_ZRS' } // Zone-redundant chịu lỗi trung tâm dữ liệu
+            kind: 'StorageV2'
+            properties: {
+              minimumTlsVersion: 'TLS1_2'
+              supportsHttpsTrafficOnly: true
+            }
+          }
+
+          resource fileService 'Microsoft.Storage/storageAccounts/fileServices@2023-05-01' = {
+            parent: storage
+            name: 'default'
+          }
+
+          resource waybillShare 'Microsoft.Storage/storageAccounts/fileServices/shares@2023-05-01' = {
+            parent: fileService
+            name: 'waybill-shared'
+            properties: {
+              shareQuota: 1024 // 1 TB
+              enabledProtocols: 'SMB'
+            }
+          }
+
+          // 4. Azure VM (IaaS) giữ Windows Service + phần mềm thứ ba không sửa mã nguồn
+          resource workerNic 'Microsoft.Network/networkInterfaces@2024-01-01' = {
+            name: 'nic-logistics-winservice'
+            location: location
+            properties: {
+              ipConfigurations: [
+                {
+                  name: 'ipconfig1'
+                  properties: { subnet: { id: vmSubnetId }, privateIPAllocationMethod: 'Dynamic' }
+                }
+              ]
+            }
+          }
+
+          resource workerVm 'Microsoft.Compute/virtualMachines@2024-03-01' = {
+            name: 'vm-logistics-bgworker'
+            location: location
+            properties: {
+              hardwareProfile: { vmSize: 'Standard_D4s_v5' }
+              osProfile: {
+                computerName: 'vm-bgworker'
+                adminUsername: vmAdminUser
+                adminPassword: vmAdminPassword
+                windowsConfiguration: {
+                  patchSettings: { patchMode: 'AutomaticByPlatform' } // Tự động vá Windows giảm tải cho 2 nhân viên
+                }
+              }
+              storageProfile: {
+                imageReference: {
+                  publisher: 'MicrosoftWindowsServer'
+                  offer: 'WindowsServer'
+                  sku: '2022-datacenter-azure-edition'
+                  version: 'latest'
+                }
+                osDisk: { createOption: 'FromImage', managedDisk: { storageAccountType: 'Premium_LRS' } }
+              }
+              networkProfile: { networkInterfaces: [{ id: workerNic.id }] }
+            }
+          }
+          ```
+
+          #### (b) PowerShell & Azure CLI: Mount Azure Files SMB trên VM & Swap Slot phát hành hàng tuần không downtime
+          ```powershell
+          # Trên Azure VM chạy Windows Service: Gắn ổ đĩa SMB bền vững (hoặc dùng Entra Kerberos / Private Endpoint)
+          $acctKey = "<STORAGE_KEY_FROM_KEYVAULT>"
+          cmdkey /add:"stlogisticsfilesprod.file.core.windows.net" /user:"localhost\stlogisticsfilesprod" /pass:"$acctKey"
+          New-PSDrive -Name "Z" -PSProvider FileSystem -Root "\\stlogisticsfilesprod.file.core.windows.net\waybill-shared" -Persist
+          ```
+          ```bash
+          # Quy trình phát hành hàng tuần trên App Service (Zero-Downtime Slot Swap):
+          # 1. Deploy bản mới lên staging slot (không ảnh hưởng traffic production)
+          az webapp deploy -g rg-logistics-prod -n app-logistics-portal-prod --slot staging --src-path ./waybill-web.zip --type zip
+          # 2. Warmup & kiểm tra staging URL (http://app-logistics-portal-prod-staging.azurewebsites.net/healthz)
+          # 3. Swap sang production (tự hoán đổi IP/VIP sau khi warm-up thành công)
+          az webapp deployment slot swap -g rg-logistics-prod -n app-logistics-portal-prod --slot staging --target-slot production
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh & chuẩn bị cắt chuyển trong cửa sổ 1 giờ:**
+            ```bash
+            # Validate template Bicep
+            az bicep build --file logistics-hybrid-compute.bicep
+
+            # Kiểm tra trước ngày cắt chuyển: dùng AzCopy đồng bộ dữ liệu tệp dùng chung lần đầu (pre-seed)
+            # để lúc cutover 1 giờ chỉ cần sync phần chênh lệch (delta)!
+            azcopy sync "D:\WaybillShared" "https://stlogisticsfilesprod.file.core.windows.net/waybill-shared?<SAS_TOKEN>" --recursive
+            ```
+          - **Bài thực hành mở rộng (Edge Cases):**
+            1. **Rollback tức thì sau phát hành hàng tuần:** Nếu phát hiện lỗi ngay sau khi swap slot, chạy lại đúng lệnh `az webapp deployment slot swap --slot staging --target-slot production` để đưa bản cũ quay lại production trong vài giây.
+            2. **Phương án dự phòng trong 1 giờ cutover:** Nếu phút cuối phát hiện app web vẫn gọi COM/Registry cục bộ tới phần mềm bên thứ ba, dùng **Azure Migrate** đưa nguyên VM lên Azure trước để kịp SLA 1 giờ, rồi tách tầng web sang App Service ở sprint tiếp theo.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một nền tảng bán vé sự kiện chạy trên Azure App Service nhận khoảng 120 yêu cầu mỗi giây vào ngày thường nhưng có thể tăng lên 15.000 yêu cầu mỗi giây trong mười phút mở bán; sau đợt cao điểm, phần lớn tài nguyên lại nhàn rỗi. Khách hàng yêu cầu giao dịch giữ chỗ không bị trùng, trang mua vé phản hồi trong hai giây ở điều kiện bình thường và một máy ứng dụng lỗi không làm gián đoạn toàn bộ dịch vụ. Nhóm kỹ thuật phải đánh giá chiến lược tự mở rộng, phân phối lưu lượng, lưu trạng thái phiên, điểm nghẽn cơ sở dữ liệu và giới hạn ngân sách khi tải biến động đột ngột."
         resolve: "Thiết kế ứng dụng trên Azure App Service hoàn toàn phi trạng thái (stateless) bằng cách chuyển trạng thái phiên ra Azure Cache for Redis, bật nhiều instance tối thiểu qua bộ cân bằng tải tích hợp và đặt Azure Front Door (kèm CDN hoặc phòng chờ ảo) ở phía trước để hấp thụ tải tĩnh và điều tiết đợt tăng lên 15.000 yêu cầu mỗi giây. Vì tự động mở rộng phản ứng theo CPU thường không kịp trong vài phút mở bán, cấu hình mở rộng định sẵn theo lịch (scheduled pre-warming) tăng số lượng instance ngay trước giờ mở bán rồi thu hẹp về mức nền sau mười phút để tối ưu ngân sách; đồng thời thực hiện giữ chỗ vé nguyên tử trên Redis và đưa bước ghi đơn hàng qua hàng đợi (Service Bus/Queue) để tránh nghẽn kết nối và khóa bảng tại cơ sở dữ liệu."
         knowledge: "Tự động mở rộng theo ngưỡng chỉ số (metric-based autoscale) luôn có độ trễ thu thập dữ liệu và khởi tạo thực thể mới nên khó đáp ứng mức tăng gấp hàng trăm lần trong vài phút ngắn ngủi. Để vừa giữ độ ổn định khi một thực thể lỗi vừa tối ưu chi phí cho tải đột biến ngắn, kiến trúc PaaS phải tách trạng thái phiên ra cache phân tán, làm nóng công suất trước theo lịch và bảo vệ cơ sở dữ liệu khỏi bão ghi đồng thời."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Thiết kế App Service mặc định sẽ sụp đổ trong 10 phút mở bán 15.000 req/s vì 4 điểm nghẽn:
+          - **Phản ứng Autoscale theo CPU quá chậm:** Metric CPU thường lấy trung bình 1–5 phút rồi mới kích hoạt scale-out (tạo và warmup thêm instance mất tiếp 3–5 phút) — lúc scale xong thì 10 phút mở bán đã kết thúc với toàn lỗi `503`!
+          - **Lưu Session In-Memory (Sticky ARR Affinity):** Khi một instance lỗi hoặc bị scale-in, người dùng mất phiên mua vé; đồng thời 1 node bị nghẽn không san tải đều được.
+          - **Ghi trực tiếp 15.000 yêu cầu giữ chỗ/giây vào SQL Database:** Tạo bão `UPDATE` lock hàng/bảng và cạn connection pool DB, kéo response vượt xa ngưỡng 2 giây.
+          - **Giữ cấu hình đỉnh 30 instance chạy 24/7:** Đốt ngân sách gấp 10–15 lần trong khi 99% thời gian tải chỉ là 120 req/s.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### (a) Bicep mẫu: App Service Stateless + Scheduled Pre-Warming Autoscale + Redis + Service Bus + Front Door WAF/Cache
+          ```bicep
+          // ticketing-burst-scale.bicep
+          param location string = 'southeastasia'
+
+          // 1. App Service Plan chạy nền 2 instances (chịu lỗi 1 node, < 2s ở 120 req/s)
+          resource asp 'Microsoft.Web/serverfarms@2023-12-01' = {
+            name: 'asp-ticketing-prod'
+            location: location
+            kind: 'linux'
+            sku: { name: 'P2v3', tier: 'PremiumV3', capacity: 2 }
+            properties: { reserved: true }
+          }
+
+          // 2. Scheduled Pre-Warming Autoscale: Chủ động tăng lên 20 instances trước giờ mở bán (vd 08:50 -> 09:20 UTC)
+          resource autoscale 'Microsoft.Insights/autoscalesettings@2022-10-01' = {
+            name: 'autoscale-ticketing-event'
+            location: location
+            properties: {
+              enabled: true
+              targetResourceUri: asp.id
+              profiles: [
+                {
+                  name: 'Normal-Baseline-120RPS'
+                  capacity: { minimum: '2', maximum: '6', default: '2' }
+                  rules: [
+                    {
+                      metricTrigger: {
+                        metricName: 'CpuPercentage'
+                        metricResourceUri: asp.id
+                        timeGrain: 'PT1M'
+                        statistic: 'Average'
+                        timeWindow: 'PT5M'
+                        timeAggregation: 'Average'
+                        operator: 'GreaterThan'
+                        threshold: 70
+                      }
+                      scaleAction: { direction: 'Increase', type: 'ChangeCount', value: '2', cooldown: 'PT3M' }
+                    }
+                  ]
+                }
+                {
+                  name: 'FlashSale-PreWarm-15kRPS'
+                  capacity: { minimum: '20', maximum: '30', default: '20' }
+                  schedule: {
+                    timezone: 'SE Asia Standard Time'
+                    days: ['Saturday']
+                    start: '2026-12-05T08:50:00' // Làm nóng trước giờ G 10 phút!
+                    end: '2026-12-05T09:25:00'   // Tự hạ về baseline sau cao điểm để tiết kiệm ngân sách
+                  }
+                  rules: []
+                }
+              ]
+            }
+          }
+
+          // 3. Tắt ARR Affinity (Stateless) & bật Health Check để tự loại node lỗi
+          resource webApp 'Microsoft.Web/sites@2023-12-01' = {
+            name: 'app-ticketing-api'
+            location: location
+            properties: {
+              serverFarmId: asp.id
+              clientAffinityEnabled: false // BẮT BUỘC tắt sticky ARR để phân phối đều & chịu lỗi node!
+              httpsOnly: true
+              siteConfig: {
+                healthCheckPath: '/health/ready'
+                alwaysOn: true
+              }
+            }
+          }
+
+          // 4. Azure Cache for Redis (Premium P1 hỗ trợ clustering/persistence giữ session + atomic seat lock)
+          resource redis 'Microsoft.Cache/redis@2024-03-01' = {
+            name: 'redis-ticketing-prod'
+            location: location
+            properties: {
+              sku: { name: 'Premium', family: 'P', capacity: 1 }
+              enableNonSslPort: false
+              minimumTlsVersion: '1.2'
+            }
+          }
+
+          // 5. Azure Service Bus Queue làm đệm ghi đơn hàng (Queue-Based Load Leveling) bảo vệ DB
+          resource sbNamespace 'Microsoft.ServiceBus/namespaces@2022-10-01-preview' = {
+            name: 'sb-ticketing-orders'
+            location: location
+            sku: { name: 'Standard', tier: 'Standard' }
+          }
+
+          resource orderQueue 'Microsoft.ServiceBus/namespaces/queues@2022-10-01-preview' = {
+            parent: sbNamespace
+            name: 'seat-reservations'
+            properties: {
+              requiresDuplicateDetection: true // Chống ghi đơn hàng trùng ở tầng message broker
+              duplicateDetectionHistoryTimeWindow: 'PT10M'
+            }
+          }
+          ```
+
+          #### (b) Atomic Seat Hold trên Redis (Lua Script) chống giữ trùng ghế khi 15.000 req/s cùng bấm
+          ```lua
+          -- reserve_seat.lua: Chạy nguyên tử đơn luồng trong Redis (không bao giờ giữ trùng vé!)
+          -- KEYS[1] = "seat:" .. seatId, ARGV[1] = userId, ARGV[2] = ttlSeconds (vd 600s)
+          local currentOwner = redis.call("GET", KEYS[1])
+          if currentOwner == false then
+              redis.call("SET", KEYS[1], ARGV[1], "EX", tonumber(ARGV[2]))
+              return 1 -- Giữ chỗ thành công -> đẩy message xác nhận vào Service Bus Queue
+          elseif currentOwner == ARGV[1] then
+              return 1 -- Idempotent: chính user đó retry
+          else
+              return 0 -- Vé đã có người giữ -> trả 409 Conflict ngay trong < 2ms, KHÔNG chạm tới DB!
+          end
+          ```
+          *(Kết hợp đặt **Azure Front Door** phía trước bật CDN cache cho trang thông tin sự kiện tĩnh/HTML và WAF rate-limiting/phòng chờ ảo, giúp phần lớn trong 15.000 req/s không chạm vào App Service).*
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra cấu hình & mô phỏng tải đột biến:**
+            ```bash
+            # Kiểm tra template Bicep & xác nhận clientAffinityEnabled = false trên App Service
+            az bicep build --file ticketing-burst-scale.bicep
+            az webapp show -g rg-ticketing-prod -n app-ticketing-api --query "{clientAffinity:clientAffinityEnabled, healthCheck:siteConfig.healthCheckPath}"
+
+            # Kiểm tra lịch autoscale đã nạp đúng múi giờ và khung giờ mở bán
+            az monitor autoscale show -g rg-ticketing-prod -n autoscale-ticketing-event --query "profiles[].{name:name,min:capacity.minimum,max:capacity.maximum,schedule:schedule}"
+            ```
+          - **Bài thực hành mở rộng (Edge Cases):**
+            1. **Kiểm tra trùng giữ chỗ:** Dùng script tải đồng thời bắn 500 request `POST /reserve` vào cùng một `seatId` với các `userId` khác nhau -> xác nhận Redis Lua chỉ trả về đúng 1 mã `200/202` và 499 mã `409 Conflict`, đồng thời DB chỉ nhận đúng 1 bản ghi qua Service Bus.
+            2. **Mô phỏng rớt 1 instance giữa phiên:** Trong bài test tải 120 req/s, dừng/restart một instance trong App Service Plan -> xác nhận client không mất giỏ vé (do session nằm trên Redis) và Front Door/Load Balancer tự điều hướng sang instance còn lại qua `/health/ready`.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Một bệnh viện lưu 35 TB ảnh chẩn đoán và tài liệu điều trị trên Azure Blob Storage, trong đó hồ sơ mới cần mở trong vài giây còn hồ sơ trên ba năm chỉ được yêu cầu vài lần mỗi tháng và có thể chờ lâu hơn để lấy lại. Bệnh viện cần giữ dữ liệu ít nhất mười năm, ngăn việc sửa hoặc xóa trái phép, phân quyền theo vai trò và ghi lại hoạt động truy cập; chi phí lưu trữ đang tăng nhanh. Nhóm quản trị phải phân tích các tầng lưu trữ, chính sách vòng đời, mã hóa, quyền truy cập, phiên bản và phương án bảo vệ dữ liệu khi xóa nhầm hoặc tài khoản bị xâm nhập."
         resolve: "Cấu hình chính sách quản lý vòng đời (Lifecycle Management) trên Azure Blob Storage: giữ hồ sơ mới ở tầng Hot để mở trong vài giây, chuyển dần sang tầng Cool sau vài tháng ít mở và tự động chuyển hồ sơ trên ba năm sang tầng Archive để giảm mạnh chi phí lưu trữ 35 TB (chấp nhận thời gian khôi phục rehydrate vài giờ cho các yêu cầu hiếm hoi). Bật chính sách lưu trữ bất biến dựa trên thời gian (Immutable Storage / WORM time-based retention 10 năm) để chặn mọi thao tác sửa hoặc xóa kể cả từ tài khoản quản trị, kết hợp Blob Versioning và Soft Delete cho blob/container nhằm chống xóa nhầm; tắt Shared Key công khai để phân quyền chặt qua Microsoft Entra ID với Azure RBAC, bật mã hóa bằng khóa tự quản trên Azure Key Vault (CMK) và lưu toàn bộ nhật ký truy cập vào Log Analytics Workspace."
         knowledge: "Azure Blob Storage cung cấp các tầng truy cập Hot, Cool/Cold và Archive với sự đánh đổi giữa giá lưu trữ dung lượng thấp và chi phí cùng độ trễ truy xuất. Khi lưu trữ hồ sơ y tế dài hạn 10 năm, kết hợp phân tầng vòng đời tự động với các lớp bảo vệ gồm Soft Delete, Versioning và chính sách bất biến WORM vừa tối ưu hóa đơn hàng tháng vừa bảo vệ dữ liệu trước lỗi thao tác và nguy cơ xâm nhập tài khoản quản trị."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Giữ toàn bộ **35 TB** ở tầng `Hot` mặc định và dùng xác thực Shared Key truyền thống khiến bệnh viện gặp 3 vấn đề nghiêm trọng:
+          - **Chi phí phình to vô ích:** Phần lớn ảnh chụp > 3 năm hầu như không mở nhưng vẫn phải trả giá tầng `Hot` (đắt gấp ~10–18 lần tầng `Archive`).
+          - **Rủi ro ransomware / admin bị chiếm quyền xóa sạch dữ liệu:** Nếu dùng Shared Key (`AccountKey`) hoặc chỉ bật mỗi Soft Delete mà **không có WORM Immutable Policy đã lock**, kẻ tấn công chiếm được quyền Storage Contributor/Owner vẫn có thể **tắt Soft Delete và xóa vĩnh viễn** toàn bộ hồ sơ!
+          - **Sai lầm khi chuyển sang `Archive` quá sớm (< 180 ngày):** Tầng `Archive` có thời gian lưu tối thiểu **180 ngày** (xóa/chuyển sớm trước 180 ngày bị phạt phí early-deletion), và dữ liệu `Archive` **không đọc trực tiếp được** mà phải `Rehydrate` mất vài giờ.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### (a) Bicep mẫu: Storage Account bảo mật cao (tắt Shared Key & Public Blob, CMK Key Vault, Versioning, Soft Delete 30 ngày, WORM Immutability, Log Analytics)
+          ```bicep
+          // hospital-imaging-blob.bicep
+          param location string = 'southeastasia'
+          param keyVaultUri string
+          param cmkKeyName string
+          param uamiId string // User-Assigned Managed Identity có quyền Crypto User trên Key Vault
+          param logAnalyticsWorkspaceId string
+
+          resource medicalStorage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
+            name: 'sthospitalpacs35tb'
+            location: location
+            sku: { name: 'Standard_ZRS' }
+            kind: 'StorageV2'
+            identity: {
+              type: 'UserAssigned'
+              userAssignedIdentities: { '${uamiId}': {} }
+            }
+            properties: {
+              allowBlobPublicAccess: false          // Cấm truy cập ẩn danh công khai
+              allowSharedKeyAccess: false           // BẮT BUỘC phân quyền qua Microsoft Entra ID RBAC (cấm Shared Key/SAS key tài khoản)
+              minimumTlsVersion: 'TLS1_2'
+              supportsHttpsTrafficOnly: true
+              immutableStorageWithVersioning: {
+                enabled: true                       // Hỗ trợ WORM bất biến ở cấp phiên bản (version-level immutability)
+              }
+              encryption: {
+                keySource: 'Microsoft.Keyvault'     // Customer-Managed Keys (CMK)
+                identity: { userAssignedIdentity: uamiId }
+                keyvaultproperties: {
+                  keyvaulturi: keyVaultUri
+                  keyname: cmkKeyName
+                }
+              }
+            }
+          }
+
+          resource blobService 'Microsoft.Storage/storageAccounts/blobServices@2023-05-01' = {
+            parent: medicalStorage
+            name: 'default'
+            properties: {
+              isVersioningEnabled: true             // Giữ mọi phiên bản lịch sử, chống ghi đè
+              deleteRetentionPolicy: { enabled: true, days: 30 }          // Blob Soft Delete 30 ngày
+              containerDeleteRetentionPolicy: { enabled: true, days: 30 } // Container Soft Delete 30 ngày
+            }
+          }
+
+          resource dicomContainer 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01' = {
+            parent: blobService
+            name: 'medical-records'
+            properties: {
+              publicAccess: 'None'
+              immutableStorageWithVersioning: { enabled: true }
+            }
+          }
+
+          // Chính sách WORM Time-Based Retention 10 năm (3650 ngày) cho container
+          resource wormPolicy 'Microsoft.Storage/storageAccounts/blobServices/containers/immutabilityPolicies@2023-05-01' = {
+            parent: dicomContainer
+            name: 'default'
+            properties: {
+              immutabilityPeriodSinceCreationInDays: 3650
+              allowProtectedAppendWrites: false // Hồ sơ đã lưu cấm sửa/ghi đè
+            }
+          }
+
+          // Kiểm toán toàn bộ lượt đọc/ghi/xóa Blob về Log Analytics Workspace
+          resource blobAudit 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = {
+            parent: blobService
+            name: 'audit-medical-blob-access'
+            properties: {
+              workspaceId: logAnalyticsWorkspaceId
+              logs: [
+                { category: 'StorageRead', enabled: true }
+                { category: 'StorageWrite', enabled: true }
+                { category: 'StorageDelete', enabled: true }
+              ]
+            }
+          }
+          ```
+
+          #### (b) JSON Lifecycle Management Policy + Azure CLI Lock WORM & RBAC Entra ID
+          ```json
+          // lifecycle-policy.json — Tự động phân tầng Hot -> Cool (90 ngày) -> Archive (1095 ngày = 3 năm)
+          {
+            "rules": [
+              {
+                "enabled": true,
+                "name": "medical-records-10yr-tiering",
+                "type": "Lifecycle",
+                "definition": {
+                  "filters": {
+                    "blobTypes": ["blockBlob"],
+                    "prefixMatch": ["medical-records/"]
+                  },
+                  "actions": {
+                    "baseBlob": {
+                      "tierToCool": { "daysAfterModificationGreaterThan": 90 },
+                      "tierToArchive": { "daysAfterModificationGreaterThan": 1095 }
+                    },
+                    "version": {
+                      "tierToArchive": { "daysAfterCreationGreaterThan": 30 },
+                      "delete": { "daysAfterCreationGreaterThan": 3650 }
+                    }
+                  }
+                }
+              }
+            ]
+          }
+          ```
+          ```bash
+          # 1. Áp dụng chính sách Lifecycle Management
+          az storage account management-policy create -g rg-hospital-data -n sthospitalpacs35tb --policy @lifecycle-policy.json
+
+          # 2. LOCK chính sách bất biến WORM 10 năm (LƯU Ý: Sau khi lock, ngay cả Global Admin/Owner cũng KHÔNG thể giảm thời hạn hoặc xóa!)
+          az storage container immutability-policy lock \
+            --account-name sthospitalpacs35tb --container-name medical-records \
+            --resource-group rg-hospital-data --if-match "<ETAG_OF_POLICY>"
+
+          # 3. Cấp quyền đọc tối thiểu qua Entra ID RBAC cho bác sĩ xem ảnh (Storage Blob Data Reader)
+          az role assignment create \
+            --assignee "<DOCTORS_ENTRA_GROUP_ID>" \
+            --role "Storage Blob Data Reader" \
+            --scope "/subscriptions/<SUB_ID>/resourceGroups/rg-hospital-data/providers/Microsoft.Storage/storageAccounts/sthospitalpacs35tb/blobServices/default/containers/medical-records"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng cấu hình bảo mật & thử nghiệm khôi phục từ Archive:**
+            ```bash
+            # Kiểm tra Bicep & xác nhận Shared Key đã bị tắt
+            az bicep build --file hospital-imaging-blob.bicep
+            az storage account show -g rg-hospital-data -n sthospitalpacs35tb --query "{sharedKey:allowSharedKeyAccess, publicAccess:allowBlobPublicAccess}"
+
+            # Quy trình rehydrate khi bác sĩ cần mở lại hồ sơ > 3 năm đang ở tầng Archive (Standard ~ vài giờ, High priority < 1 giờ)
+            az storage blob set-tier --account-name sthospitalpacs35tb -c medical-records -n "2022/patient-901.dcm" \
+              --tier Cool --rehydrate-priority High --auth-mode login
+            ```
+          - **Bài thực hành mở rộng (Edge Cases):**
+            1. **Kiểm tra khả năng chống xóa khi tài khoản admin bị xâm nhập:** Sau khi lock `immutability-policy`, thử dùng chính tài khoản `Owner` chạy `az storage blob delete --auth-mode login` trên blob đang giữ -> xác nhận Azure trả lỗi `409 BlobImmutableDueToPolicy`.
+            2. **Phân biệt Rehydrate tại chỗ vs Copy sang Hot:** Khuyến nghị khi mở lại ảnh cũ từ `Archive`, dùng `az storage blob copy start` sang một bản sao ở tầng `Cool`/`Hot` (để giữ nguyên bản gốc ở `Archive`, tránh vừa mất phí early-deletion nếu đổi ý vừa vẫn giữ lịch sử WORM nguyên vẹn).
         readmeRelated:
           anchorList: []
       - index: 3
         situation: "Một hệ thống đặt phòng khách sạn sử dụng SQL Server với cơ sở dữ liệu 1,5 TB và dự kiến chuyển lên Azure SQL Database; giờ cao điểm hệ thống xử lý hàng nghìn lượt đặt phòng mỗi phút, còn truy vấn báo cáo cuối ngày thường làm chậm các giao dịch đang diễn ra. Doanh nghiệp yêu cầu không bán trùng phòng, mất tối đa năm phút dữ liệu khi sự cố xảy ra và tiếp tục nhận đặt phòng nếu một vùng sẵn sàng gặp lỗi, trong khi ngân sách chưa cho phép duy trì nhiều bản sao đắt tiền. Đội dữ liệu cần đánh giá mức tương thích khi chuyển đổi, năng lực đọc ghi, sao lưu, tính sẵn sàng cao và phương án khôi phục phù hợp."
         resolve: "Dùng Azure Database Migration Service và công cụ đánh giá tương thích để rà soát trước các tính năng không hỗ trợ trực tiếp trên Azure SQL Database (như truy vấn xuyên DB hoặc SQL Agent, chuyển sang Elastic Jobs hoặc Azure Functions). Lựa chọn cấu hình có hỗ trợ tính sẵn sàng đa vùng sẵn sàng (Zone Redundant) để tiếp tục nhận đặt phòng khi một vùng sẵn sàng lỗi mà không cần dựng thủ công nhiều máy chủ SQL đắt tiền; nếu ngân sách cho phép tầng Business Critical thì tận dụng ngay bản sao đọc tích hợp (Read Scale-Out với tham số ApplicationIntent=ReadOnly) cho báo cáo cuối ngày, hoặc dùng General Purpose/Hyperscale kết hợp đồng bộ dữ liệu báo cáo định kỳ ra kho tách biệt để tránh làm chậm giao dịch đặt phòng. Sử dụng giao dịch mức cô lập chặt cùng ràng buộc duy nhất chống bán trùng phòng, và cấu hình sao lưu tự động đa vùng sẵn sàng (PITR với nhật ký giao dịch mỗi 5-10 phút) bảo đảm RPO tối đa năm phút."
         knowledge: "Azure SQL Database quản lý sẵn sao lưu liên tục theo điểm thời gian (Point-In-Time Restore) và hỗ trợ triển khai Zone-Redundant để tự động chuyển đổi dự phòng giữa các vùng sẵn sàng khi xảy ra lỗi hạ tầng. Tuy nhiên, để giữ hiệu năng ghi hàng nghìn giao dịch đặt phòng mỗi phút trong ngân sách tối ưu, cần tách luồng đọc báo cáo nặng ra khỏi tài nguyên xử lý giao dịch chính (OLTP) và kiểm tra trước các khác biệt tương thích so với SQL Server IaaS."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Chuyển thẳng SQL Server 1,5 TB sang Azure SQL Database theo kiểu "lift-and-shift mù" sẽ vấp phải **4 rủi ro lớn**:
+          - **Bỏ qua kiểm tra tương thích PaaS:** Azure SQL Database (Single DB) **không** hỗ trợ `SQL Server Agent`, `Linked Server` / truy vấn 3 phần xuyên DB (`OtherDB.dbo.Table`), hay `CLR unsafe` — nếu không rà trước, quy trình cuối ngày sẽ gãy ngay sau khi cắt chuyển!
+          - **Chạy báo cáo OLAP nặng trực tiếp trên Primary OLTP:** Truy vấn quét bảng lớn cuối ngày gây khóa chia sẻ/chiếm CPU & I/O buffer pool, làm hàng nghìn lượt đặt phòng bị timeout.
+          - **Chọn sai SKU / thiếu Zone-Redundant:** Chọn gói Single-Zone rẻ hơn khiến hệ thống sập hoàn toàn khi một Availability Zone gặp sự cố điện/mạng, hoặc trả tiền cho nhiều bản sao Read-Replica đắt đỏ không cần thiết nếu chưa tận dụng Read Scale-Out hoặc tách kho báo cáo.
+          - **Thiếu ràng buộc khóa phòng nguyên tử:** Chỉ kiểm tra `SELECT COUNT(*)` ở app rồi mới `INSERT` khi hàng nghìn lượt đặt/phút cùng chạy sẽ dẫn đến **bán trùng phòng (double booking)**!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### (a) Bicep mẫu: Azure SQL Database 1,5 TB hỗ trợ Zone-Redundant HA + Read Scale-Out / PITR RPO 5 phút + Geo-Redundant Backup
+          ```bicep
+          // hotel-azuresql-ha.bicep
+          param location string = 'southeastasia'
+          param entraAdminLogin string = 'sql-admins'
+          param entraAdminObjectId string
+
+          resource sqlServer 'Microsoft.Sql/servers@2023-08-01-preview' = {
+            name: 'sql-hotel-booking-prod'
+            location: location
+            properties: {
+              minimalTlsVersion: '1.2'
+              publicNetworkAccess: 'Disabled' // Chỉ truy cập qua Private Endpoint từ VNet ứng dụng
+              administrators: {
+                administratorType: 'ActiveDirectory'
+                azureADOnlyAuthentication: true // Xác thực qua Microsoft Entra ID / Managed Identity
+                login: entraAdminLogin
+                sid: entraAdminObjectId
+                tenantId: subscription().tenantId
+              }
+            }
+          }
+
+          // Phương án 1 (Hiệu năng OLTP cao + Read Scale-Out tích hợp miễn phí trong cùng tier): Business Critical vCore (BC_Gen5_8)
+          // Lưu ý: Nếu ngân sách chặt hơn, dùng Hyperscale (HS_Gen5_8) với 1 Named Replica rẻ hơn nhiều so với BC full!
+          resource bookingDb 'Microsoft.Sql/servers/databases@2023-08-01-preview' = {
+            parent: sqlServer
+            name: 'HotelBookingDB'
+            location: location
+            sku: {
+              name: 'BC_Gen5'
+              tier: 'BusinessCritical'
+              capacity: 8
+            }
+            properties: {
+              maxSizeBytes: 2199023255552 // 2 TB (dư địa tăng trưởng từ 1.5 TB)
+              zoneRedundant: true         // Tự động failover giữa các Availability Zones khi 1 AZ sập!
+              readScale: 'Enabled'        // Tận dụng ngay 1 bản sao đọc miễn phí đi kèm Business Critical cho báo cáo!
+              requestedBackupStorageRedundancy: 'Zone' // Hoặc 'Geo' nếu muốn backup PITR chịu lỗi cả vùng
+            }
+          }
+
+          // Cấu hình PITR retention 14 ngày (Transaction log backup tự động mỗi 5-10 phút -> đạt RPO <= 5 phút)
+          resource shortTermBackup 'Microsoft.Sql/servers/databases/backupShortTermRetentionPolicies@2023-08-01-preview' = {
+            parent: bookingDb
+            name: 'default'
+            properties: {
+              retentionDays: 14
+              diffBackupIntervalInHours: 12
+            }
+          }
+          ```
+
+          #### (b) T-SQL chống bán trùng phòng nguyên tử & Chuỗi kết nối tách luồng đọc báo cáo
+          ```sql
+          -- 1. Ràng buộc tầng dữ liệu chống bán trùng phòng tuyệt đối (ngay cả khi app chạy đa node)
+          CREATE TABLE dbo.RoomReservations (
+              ReservationId BIGINT IDENTITY(1,1) PRIMARY KEY,
+              RoomId        INT NOT NULL,
+              StayDate      DATE NOT NULL,
+              GuestId       BIGINT NOT NULL,
+              Status        TINYINT NOT NULL, -- 1=Confirmed, 0=Cancelled
+              CreatedAtUtc  DATETIME2(3) NOT NULL DEFAULT SYSUTCDATETIME()
+          );
+          GO
+          -- Filtered Unique Index: Chỉ cho phép tối đa 1 booking hiệu lực cho mỗi (RoomId, StayDate)!
+          CREATE UNIQUE INDEX UX_RoomReservations_ActiveRoomDate
+              ON dbo.RoomReservations (RoomId, StayDate)
+              WHERE Status = 1;
+          GO
+
+          -- 2. Stored Procedure đặt phòng an toàn với mức cô lập & xử lý lỗi trùng (2601/2627)
+          CREATE OR ALTER PROCEDURE dbo.sp_ReserveRoom
+              @RoomId INT, @CheckIn DATE, @CheckOut DATE, @GuestId BIGINT
+          AS
+          BEGIN
+              SET NOCOUNT ON;
+              SET XACT_ABORT ON;
+              BEGIN TRAN;
+                  -- Chèn từng đêm ở từ CheckIn đến < CheckOut; nếu trùng bất kỳ đêm nào UX_RoomReservations sẽ chặn và rollback toàn bộ!
+                  INSERT INTO dbo.RoomReservations (RoomId, StayDate, GuestId, Status)
+                  SELECT @RoomId, DATEADD(DAY, value, @CheckIn), @GuestId, 1
+                  FROM GENERATE_SERIES(0, DATEDIFF(DAY, @CheckIn, @CheckOut) - 1);
+              COMMIT TRAN;
+          END;
+          ```
+          ```text
+          Chuỗi kết nối tách biệt tải OLTP và Báo cáo (không tốn tiền dựng thêm server riêng khi dùng Business Critical / Read Replica):
+            - Giao dịch đặt phòng (OLTP Primary):
+              Server=tcp:sql-hotel-booking-prod.database.windows.net,1433;Database=HotelBookingDB;ApplicationIntent=ReadWrite;...
+            - Báo cáo cuối ngày (Tự động định tuyến vào bản sao đọc Read-Only):
+              Server=tcp:sql-hotel-booking-prod.database.windows.net,1433;Database=HotelBookingDB;ApplicationIntent=ReadOnly;...
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Quy trình đánh giá tương thích trước migration & kiểm chứng RPO/HA:**
+            ```bash
+            # 1. Kiểm tra Bicep và xác nhận Zone Redundant + Read Scale-Out đã bật
+            az bicep build --file hotel-azuresql-ha.bicep
+            az sql db show -g rg-hotel-data -s sql-hotel-booking-prod -n HotelBookingDB \
+              --query "{tier:sku.tier, zoneRedundant:zoneRedundant, readScale:readScale}"
+
+            # 2. Kiểm tra tương thích bằng Azure Data Studio (Azure SQL Migration extension) hoặc SqlPackage
+            # Chuyển các SQL Agent job cũ sang Azure Elastic Jobs hoặc Azure Functions Timer Trigger!
+            ```
+          - **Bài thực hành mở rộng (Edge Cases):**
+            1. **Kiểm chứng định tuyến `ReadOnly`:** Kết nối bằng `ApplicationIntent=ReadOnly` rồi chạy `SELECT DATABASEPROPERTYEX(DB_NAME(), 'Updateability');` -> phải trả về **`READ_ONLY`**, xác nhận truy vấn báo cáo không hề chạm vào Primary OLTP.
+            2. **Thử nghiệm Point-In-Time Restore (PITR):** Mô phỏng xóa nhầm bảng lúc `T0` rồi chạy `az sql db restore --dest-name HotelBookingDB_Recovered --time "<T0 - 2 phút>"` sang một DB mới để xác nhận khả năng khôi phục mất dữ liệu <= 5 phút mà không đè lên DB đang chạy.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -54,14 +941,338 @@ caseStudy:
         situation: "Một công ty SaaS triển khai 28 vi dịch vụ bằng container trên Azure Kubernetes Service (AKS), phát hành cập nhật mỗi ngày và dùng Azure Container Registry để lưu ảnh triển khai; lần nâng cấp gần đây làm nhiều API ngừng hoạt động vì cấu hình môi trường sai và một dịch vụ dùng hết tài nguyên nút. Một số bí mật truy cập cơ sở dữ liệu đang nằm trong biến môi trường của quy trình triển khai, trong khi khách hàng doanh nghiệp yêu cầu cô lập dịch vụ và ghi nhật ký truy cập. Nhóm nền tảng phải đánh giá phân quyền triển khai, quản lý bí mật, giới hạn tài nguyên, kết nối giữa các dịch vụ, chiến lược cập nhật và khả năng giám sát cụm."
         resolve: "Thiết lập phân tách tài nguyên theo namespace trên AKS kèm ResourceQuota, LimitRange và bắt buộc khai báo requests/limits CPU và RAM cho toàn bộ 28 vi dịch vụ để ngăn một dịch vụ chiếm cạn tài nguyên nút. Với quy trình phát hành hằng ngày, áp dụng kiểm tra cấu hình tự động trước triển khai (GitOps/Helm schema validation), readinessProbe và cập nhật cuốn chiếu có kiểm soát (hoặc canary với PodDisruptionBudget) để chặn sự cố sai cấu hình diện rộng. Gỡ bỏ hoàn toàn bí mật khỏi biến môi trường CI/CD bằng cách lưu trong Azure Key Vault và nạp vào pod qua Secrets Store CSI Driver kết hợp Microsoft Entra Workload Identity; phân quyền triển khai cụm qua Entra ID RBAC, kéo ảnh riêng tư từ Azure Container Registry bằng Managed Identity, áp dụng NetworkPolicy cô lập lưu lượng giữa các dịch vụ và đẩy nhật ký kiểm toán AKS cùng log container về Azure Monitor / Log Analytics."
         knowledge: "Vận hành an toàn nhiều vi dịch vụ trên AKS đòi hỏi ba lớp kiểm soát đồng bộ: giới hạn tài nguyên (requests/limits, ResourceQuota) để tránh hiệu ứng hàng xóm ồn ào, chính sách mạng (NetworkPolicy) để vi phân đoạn kết nối nội bộ, và quản lý danh tính không dùng khóa tĩnh (Workload Identity gắn Azure Key Vault) để bảo vệ bí mật. Tích hợp kiểm thử cấu hình tự động và kiểm tra sức khỏe chặt chẽ giúp việc phát hành mỗi ngày không làm gián đoạn chuỗi API phụ thuộc."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Cụm AKS đang mắc 4 lỗi vận hành chuẩn (*anti-patterns*) khiến một lần deploy nhỏ dễ gây sập diện rộng:
+          - **Thiếu `requests`/`limits` & `ResourceQuota` ("Noisy Neighbor"):** Một service bị rò rỉ bộ nhớ hoặc spike CPU có thể chiếm 100% RAM/CPU của node, kích hoạt `OOMKiller` giết chết cả các pod API khỏe mạnh nằm chung node.
+          - **Lưu mật khẩu DB trong biến môi trường CI/CD / Deployment YAML:** Bất kỳ ai có quyền xem pipeline hoặc chạy `kubectl describe pod` đều đọc được plain-text secret; đồng thời khi xoay mật khẩu phải deploy lại toàn bộ.
+          - **Phản ví dụ Deployment thiếu kiểm soát:**
+            ```yaml
+            # PHẢN VÍ DỤ (KHÔNG LÀM): Không limits, không readinessProbe, nhét secret thẳng vào env!
+            env:
+              - name: DB_PASSWORD
+                value: "<EXAMPLE_HARDCODED_SECRET>"
+            ```
+          - **Thiếu `readinessProbe`, `PodDisruptionBudget` & `NetworkPolicy`:** Rollout cấu hình sai vẫn nhận traffic (gây 502 hàng loạt), và mọi pod đều tự do gọi chéo nhau nếu 1 pod bị xâm nhập.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### (a) Kubernetes YAML hoàn chỉnh: Cô lập Namespace (`ResourceQuota`, `LimitRange`, `NetworkPolicy`) + Workload Identity & Key Vault CSI Driver + `Deployment` chuẩn
+          ```yaml
+          # aks-enterprise-baseline.yaml
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: tenant-orders
+          ---
+          apiVersion: v1
+          kind: ResourceQuota
+          metadata:
+            name: rq-tenant-orders
+            namespace: tenant-orders
+          spec:
+            hard:
+              requests.cpu: "8"
+              requests.memory: 16Gi
+              limits.cpu: "16"
+              limits.memory: 32Gi
+              pods: "40"
+          ---
+          apiVersion: v1
+          kind: LimitRange
+          metadata:
+            name: lr-default-containers
+            namespace: tenant-orders
+          spec:
+            limits:
+              - type: Container
+                defaultRequest: { cpu: "100m", memory: "256Mi" }
+                default: { cpu: "500m", memory: "512Mi" }
+          ---
+          # Default-deny ingress + chỉ cho phép Ingress Gateway & service nội bộ được phép gọi vào port 8080
+          apiVersion: networking.k8s.io/v1
+          kind: NetworkPolicy
+          metadata:
+            name: np-orders-api-isolation
+            namespace: tenant-orders
+          spec:
+            podSelector:
+              matchLabels: { app: orders-api }
+            policyTypes: [Ingress, Egress]
+            ingress:
+              - from:
+                  - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: ingress-system } }
+                  - podSelector: { matchLabels: { role: checkout-caller } }
+                ports: [{ protocol: TCP, port: 8080 }]
+            egress:
+              - to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } } }]
+                ports: [{ protocol: UDP, port: 53 }] # Cho phép DNS
+              - ports: [{ protocol: TCP, port: 1433 }, { protocol: TCP, port: 443 }]
+          ---
+          # Nạp bí mật từ Azure Key Vault qua Secrets Store CSI Driver + Entra Workload Identity (0 static secret!)
+          apiVersion: secrets-store.csi.x-k8s.io/v1
+          kind: SecretProviderClass
+          metadata:
+            name: spc-orders-kv
+            namespace: tenant-orders
+          spec:
+            provider: azure
+            parameters:
+              usePodIdentity: "false"
+              clientID: "<WORKLOAD_UAMI_CLIENT_ID>"
+              keyvaultName: "kv-saas-prod"
+              tenantId: "<ENTRA_TENANT_ID>"
+              objects: |
+                array:
+                  - |
+                    objectName: orders-db-connstr
+                    objectType: secret
+          ---
+          apiVersion: v1
+          kind: ServiceAccount
+          metadata:
+            name: sa-orders-api
+            namespace: tenant-orders
+            annotations:
+              azure.workload.identity/client-id: "<WORKLOAD_UAMI_CLIENT_ID>"
+          ---
+          apiVersion: policy/v1
+          kind: PodDisruptionBudget
+          metadata:
+            name: pdb-orders-api
+            namespace: tenant-orders
+          spec:
+            minAvailable: 2
+            selector: { matchLabels: { app: orders-api } }
+          ---
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: orders-api
+            namespace: tenant-orders
+          spec:
+            replicas: 3
+            strategy:
+              type: RollingUpdate
+              rollingUpdate: { maxUnavailable: 0, maxSurge: 1 } # Chặn sập toàn bộ API khi cấu hình mới lỗi!
+            selector:
+              matchLabels: { app: orders-api }
+            template:
+              metadata:
+                labels:
+                  app: orders-api
+                  azure.workload.identity/use: "true"
+              spec:
+                serviceAccountName: sa-orders-api
+                containers:
+                  - name: orders-api
+                    image: mycompanyacr.azurecr.io/orders-api:2026.11.30
+                    ports: [{ containerPort: 8080 }]
+                    resources:
+                      requests: { cpu: "200m", memory: "512Mi" }
+                      limits: { cpu: "1000m", memory: "1Gi" }
+                    readinessProbe:
+                      httpGet: { path: /health/ready, port: 8080 } # Kiểm tra kết nối DB/config trước khi nhận traffic!
+                      initialDelaySeconds: 10
+                      periodSeconds: 5
+                      failureThreshold: 3
+                    livenessProbe:
+                      httpGet: { path: /health/live, port: 8080 }
+                      initialDelaySeconds: 20
+                      periodSeconds: 10
+                    volumeMounts:
+                      - name: kv-secrets
+                        mountPath: "/mnt/secrets-store"
+                        readOnly: true
+                volumes:
+                  - name: kv-secrets
+                    csi:
+                      driver: secrets-store.csi.k8s.io
+                      readOnly: true
+                      volumeAttributes: { secretProviderClass: "spc-orders-kv" }
+          ```
+
+          #### (b) Azure CLI & GitHub Actions Validation: Bật Entra ID RBAC, Workload Identity, Container Insights & kiểm tra trước khi deploy
+          ```bash
+          # 1. Cấu hình AKS: Entra ID RBAC, Azure RBAC for K8s, Workload Identity, Key Vault CSI, Network Policy (Cilium/Azure) & Monitoring
+          az aks update -g rg-saas-aks -n aks-saas-prod \
+            --enable-oidc-issuer --enable-workload-identity \
+            --enable-addons azure-keyvault-secrets-provider,monitoring
+
+          # 2. Gắn ACR Pull bằng Managed Identity của kubelet (không dùng admin user/password ACR)
+          az aks update -g rg-saas-aks -n aks-saas-prod --attach-acr mycompanyacr
+
+          # 3. Diagnostic Settings đẩy kube-audit-admin & kube-apiserver về Log Analytics cho yêu cầu audit khách hàng doanh nghiệp
+          az monitor diagnostic-settings create --name "aks-controlplane-audit" \
+            --resource "<AKS_RESOURCE_ID>" --workspace "<LOG_ANALYTICS_WORKSPACE_ID>" \
+            --logs '[{"category":"kube-audit-admin","enabled":true},{"category":"guard","enabled":true}]'
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng tĩnh trong CI/CD trước khi chạm cụm thật:**
+            ```bash
+            # 1. Validate Helm chart / Schema YAML bằng helm lint & kubeconform (chặn sai cấu hình môi trường trước khi deploy!)
+            helm lint ./charts/orders-api -f ./charts/orders-api/values-prod.yaml
+            kubectl apply --dry-run=client -f aks-enterprise-baseline.yaml
+
+            # 2. Kiểm tra chính sách bắt buộc requests/limits & không cho dùng biến môi trường chứa secret
+            # (Khuyến nghị bật Azure Policy for AKS với built-in initiative "Kubernetes cluster pod security restricted standards")
+            ```
+          - **Bài thực hành mở rộng (Edge Cases):**
+            1. **Mô phỏng cấu hình môi trường sai khi rollout:** Cố tình trỏ sai secret name hoặc config DB sai trong bản mới -> quan sát `readinessProbe` trả lỗi, `maxUnavailable: 0` giữ nguyên 3 pod cũ hoạt động bình thường và `kubectl rollout status --timeout=120s` tự động phát hiện thất bại để CI/CD chạy `kubectl rollout undo deployment/orders-api`.
+            2. **Kiểm tra NetworkPolicy cô lập dịch vụ:** Từ một pod ở namespace khác, thử `curl http://orders-api.tenant-orders.svc.cluster.local:8080/health/live` -> xác nhận bị chặn timeout theo đúng `np-orders-api-isolation`.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một công ty bảo hiểm nhận khoảng 2.000 hồ sơ PDF mỗi ngày qua Azure Blob Storage, nhưng cuối tháng lượng hồ sơ có thể tăng gấp 40 lần trong vài giờ; mỗi tệp cần kiểm tra định dạng, trích xuất thông tin và gửi trạng thái về hệ thống nghiệp vụ. Ứng dụng hiện chạy trên một máy ảo suốt ngày, thường tồn đọng công việc và đôi khi xử lý trùng hồ sơ sau khi một bước thất bại. Nhóm phát triển đang cân nhắc Azure Functions, Event Grid và dịch vụ hàng đợi để xây dựng luồng xử lý theo sự kiện, nhưng phải đánh giá giới hạn đồng thời, thời gian xử lý, thử lại, xử lý trùng và chi phí khi lưu lượng không đều."
         resolve: "Xây dựng đường ống bất đồng bộ theo sự kiện: khi tệp PDF mới được tải lên Azure Blob Storage, Azure Event Grid phát sự kiện vào Azure Service Bus hoặc Storage Queue thay vì gọi xử lý trực tiếp, giúp lưu đệm an toàn khi lượng hồ sơ cuối tháng tăng gấp 40 lần. Dùng Azure Functions kích hoạt từ hàng đợi để tự động mở rộng song song theo số thông điệp chờ (tiết kiệm chi phí khi chỉ có 2.000 tệp/ngày lúc bình thường), nhưng đặt giới hạn số lượng thực thể đồng thời tối đa (functionAppScaleLimit / maxConcurrentCalls) để không làm quá tải hệ thống nghiệp vụ nhận trạng thái. Thiết kế hàm xử lý bất biến (idempotency dựa trên mã hồ sơ hoặc ETag tệp lưu vết đã hoàn thành) nhằm loại bỏ xử lý trùng khi thử lại, cấu hình Dead-Letter Queue (DLQ) cho tệp lỗi định dạng vĩnh viễn, và chọn gói Elastic Premium hoặc chuyển bước trích xuất nặng sang Azure Container Apps Jobs nếu thời gian xử lý một PDF lớn có nguy cơ vượt trần timeout của gói Consumption."
         knowledge: "Kết hợp Blob Storage, Event Grid và hàng đợi (Service Bus/Queue) giúp tách rời tốc độ sinh tệp khỏi tốc độ xử lý của Azure Functions, vừa loại bỏ chi phí máy ảo chạy 24/7 vừa ngăn mất dữ liệu khi tải tăng đột biến 40 lần. Do cơ chế phân phối sự kiện và hàng đợi hoạt động theo mô hình ít nhất một lần (at-least-once) và gói Consumption có giới hạn thời gian chạy tối đa (mặc định 5-10 phút), hệ thống cần thiết kế bất biến (idempotent), có DLQ và kiểm soát ngưỡng đồng thời."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Mô hình 1 VM chạy liên tục và các cách ghép sự kiện ngây thơ gặp **4 lỗi chí mạng** khi tải nhảy gấp 40 lần (`2.000 -> 80.000` hồ sơ/vài giờ):
+          - **Kích hoạt Azure Function trực tiếp bằng `BlobTrigger` (kiểu poll) hoặc Event Grid gọi HTTP thẳng không qua Queue:** Polling blob chậm, còn đẩy Event Grid thẳng vào HTTP endpoint lúc cuối tháng có thể dội hàng nghìn request đồng thời làm **sập hệ thống nghiệp vụ lõi** hoặc rớt mất sự kiện nếu retry hết hạn.
+          - **Thiếu Idempotency:** Vì Event Grid và Service Bus phân phối theo cơ chế **at-least-once**, khi bước cập nhật trạng thái timeout hoặc crash giữa chừng, message được giao lại -> sinh **hồ sơ trùng**.
+          - **Không giới hạn đồng thời & không tách DLQ:** Không đặt `maxConcurrentCalls`/`functionAppScaleLimit` khiến Function scale vô tội vạ đánh sập API nghiệp vụ phía sau; file PDF hỏng làm hàm retry vô tận gây nghẽn hàng đợi (*poison message*).
+          - **Dùng gói Consumption cho PDF quá lớn (> 10 phút/file):** Vượt trần timeout 5–10 phút sẽ bị kill ngang.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### (a) Bicep mẫu: Blob Storage -> Event Grid Subscription -> Service Bus Queue (kèm DLQ & Duplicate Detection) -> Azure Functions Flex Consumption / Elastic Premium
+          ```bicep
+          // insurance-pdf-eda.bicep
+          param location string = 'southeastasia'
+
+          resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
+            name: 'stinsuranceclaimsprod'
+            location: location
+            sku: { name: 'Standard_ZRS' }
+            kind: 'StorageV2'
+            properties: { minimumTlsVersion: 'TLS1_2', supportsHttpsTrafficOnly: true }
+          }
+
+          // 1. Service Bus Queue đóng vai trò bộ đệm đàn hồi & chống trùng lặp ở tầng broker
+          resource sbNamespace 'Microsoft.ServiceBus/namespaces@2022-10-01-preview' = {
+            name: 'sb-insurance-claims'
+            location: location
+            sku: { name: 'Standard', tier: 'Standard' }
+          }
+
+          resource pdfQueue 'Microsoft.ServiceBus/namespaces/queues@2022-10-01-preview' = {
+            parent: sbNamespace
+            name: 'pdf-ingest-queue'
+            properties: {
+              lockDuration: 'PT5M'                      // Lock 5 phút cho mỗi lần xử lý PDF
+              maxDeliveryCount: 5                       // Thử lại tối đa 5 lần -> lỗi vĩnh viễn tự đẩy sang Dead-Letter Queue (DLQ)
+              deadLetteringOnMessageExpiration: true
+              requiresDuplicateDetection: true
+              duplicateDetectionHistoryTimeWindow: 'PT1H'
+            }
+          }
+
+          // 2. Event Grid System Topic trên Blob Storage chỉ lắng nghe sự kiện tạo Blob `.pdf` trong container `claims/`
+          resource blobTopic 'Microsoft.EventGrid/systemTopics@2023-12-15-preview' = {
+            name: 'eg-topic-claims-blob'
+            location: location
+            properties: {
+              source: storage.id
+              topicType: 'Microsoft.Storage.StorageAccounts'
+            }
+          }
+
+          resource egToServiceBus 'Microsoft.EventGrid/systemTopics/eventSubscriptions@2023-12-15-preview' = {
+            parent: blobTopic
+            name: 'sub-pdf-created-to-sb'
+            properties: {
+              destination: {
+                endpointType: 'ServiceBusQueue'
+                properties: { resourceId: pdfQueue.id }
+              }
+              filter: {
+                includedEventTypes: ['Microsoft.Storage.BlobCreated']
+                subjectBeginsWith: '/blobServices/default/containers/claims/blobs/'
+                subjectEndsWith: '.pdf'
+              }
+              retryPolicy: { maxDeliveryAttempts: 10, eventTimeToLiveInMinutes: 1440 }
+            }
+          }
+
+          // 3. App Service Plan Elastic Premium (EP1) hỗ trợ VNet, timeout > 10 phút & warm instance tối thiểu 1 (chống cold start)
+          resource epPlan 'Microsoft.Web/serverfarms@2023-12-01' = {
+            name: 'asp-func-pdf-ep1'
+            location: location
+            kind: 'elastic'
+            sku: { name: 'EP1', tier: 'ElasticPremium' }
+            properties: { maximumElasticWorkerCount: 10 } // Trần scale cứng bảo vệ downstream nghiệp vụ!
+          }
+          ```
+
+          #### (b) Cấu hình `host.json` (Azure Functions) & Code xử lý Idempotent theo `ETag` + Phân loại lỗi DLQ
+          ```json
+          // host.json — Giới hạn đồng thời mỗi instance & bật gia hạn lock tự động khi trích xuất PDF lâu
+          {
+            "version": "2.0",
+            "functionTimeout": "00:30:00",
+            "extensions": {
+              "serviceBus": {
+                "prefetchCount": 10,
+                "autoCompleteMessages": false,
+                "maxConcurrentCalls": 8,
+                "maxAutoLockRenewalDuration": "00:25:00"
+              }
+            }
+          }
+          ```
+          ```csharp
+          // ProcessClaimPdfFunction.cs (.NET Isolated Worker) — Bất biến theo blobUrl + ETag & đẩy thẳng lỗi định dạng sang DLQ
+          [Function("ProcessClaimPdf")]
+          public async Task Run(
+              [ServiceBusTrigger("pdf-ingest-queue", Connection = "ServiceBusConn")] ServiceBusReceivedMessage message,
+              ServiceBusMessageActions messageActions)
+          {
+              var ev = JsonSerializer.Deserialize<BlobCreatedEvent>(message.Body);
+              string idempotencyKey = $"{ev.Url}:{ev.ETag}";
+
+              // 1. Kiểm tra Idempotency (trong Redis/DB với Unique Constraint trên idempotencyKey)
+              if (await _idempotencyStore.AlreadyProcessedAsync(idempotencyKey)) {
+                  await messageActions.CompleteMessageAsync(message);
+                  return;
+              }
+
+              try {
+                  var pdfBytes = await _blobReader.DownloadAsync(ev.Url);
+                  if (!IsValidPdfMagicBytes(pdfBytes)) {
+                      // Lỗi dữ liệu hỏng vĩnh viễn -> đẩy NGAY vào Dead-Letter Queue, KHÔNG retry lãng phí!
+                      await messageActions.DeadLetterMessageAsync(message, "InvalidPdfFormat", "Missing %PDF- header");
+                      return;
+                  }
+                  var extracted = await _extractor.ExtractAsync(pdfBytes);
+                  await _coreApi.UpdateClaimStatusIdempotentAsync(idempotencyKey, extracted);
+                  await _idempotencyStore.MarkCompletedAsync(idempotencyKey);
+                  await messageActions.CompleteMessageAsync(message);
+              } catch (TransientHttpException) {
+                  // Lỗi tạm thời từ API nghiệp vụ -> Abandon để Service Bus retry (tối đa maxDeliveryCount = 5)
+                  await messageActions.AbandonMessageAsync(message);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh kiểm chứng tĩnh & giám sát hàng đợi / DLQ:**
+            ```bash
+            # 1. Validate template Bicep
+            az bicep build --file insurance-pdf-eda.bicep
+
+            # 2. Kiểm tra số lượng message đang chờ và message rơi vào Dead-Letter Queue (DLQ) cuối tháng
+            az servicebus queue show -g rg-insurance-eda --namespace-name sb-insurance-claims -n pdf-ingest-queue \
+              --query "{active:countDetails.activeMessageCount, deadLetter:countDetails.deadLetterMessageCount}"
+            ```
+          - **Bài thực hành mở rộng (Edge Cases):**
+            1. **Kiểm tra xử lý trùng (At-Least-Once Idempotency):** Gửi cùng một sự kiện `BlobCreated` (cùng `Url` và `ETag`) vào `pdf-ingest-queue` 3 lần liên tiếp -> xác nhận API nghiệp vụ chỉ ghi trạng thái **đúng 1 lần**, các lần sau bỏ qua sạch và gọi `CompleteMessageAsync`.
+            2. **Mô phỏng đợt tăng 80.000 PDF với hệ thống nghiệp vụ chậm:** Đặt `maximumElasticWorkerCount = 10` * `maxConcurrentCalls = 8` -> tổng mức đồng thời tối đa luôn bị chặn ở **80 luồng** dù trong queue đang dồn 80.000 message, bảo đảm không đánh sập hệ thống nghiệp vụ lõi và chi phí chỉ tính cho vài giờ cao điểm rồi tự hạ về 1 worker (hoặc dùng **Azure Container Apps Jobs** KEDA scaler nếu một PDF mất > 30 phút OCR).
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -71,13 +1282,285 @@ caseStudy:
         situation: "Một nền tảng học trực tuyến có 60 máy ảo Azure, ba ứng dụng web và nhiều tài nguyên thử nghiệm; hóa đơn hai tháng gần đây tăng 55% nhưng các nhóm không biết phần tăng đến từ dịch vụ nào, còn sự cố chậm API thường chỉ được phát hiện sau khi học viên phản ánh. Ban vận hành muốn đo thời gian phản hồi, lỗi ứng dụng, tải tài nguyên và phân tích nhật ký tập trung, đồng thời có cảnh báo sớm khi chi phí vượt kế hoạch. Nhóm cần đánh giá Azure Monitor, Application Insights, Log Analytics, gắn thẻ tài nguyên, Azure Cost Management và cách đặt ngưỡng phù hợp để tránh cả thiếu cảnh báo lẫn cảnh báo nhiễu."
         resolve: "Áp đặt Azure Policy bắt buộc gắn thẻ tài nguyên (tags như service, environment, owner, cost-center) trên toàn bộ 60 máy ảo, ứng dụng web và tài nguyên thử nghiệm, sau đó dùng Azure Cost Management + Billing để phân tách nguồn tăng 55% chi phí theo nhóm dịch vụ và cấu hình Budgets cảnh báo sớm theo cả mức chi thực tế lẫn chi phí dự báo (forecast), kèm lịch tự động tắt máy thử nghiệm ngoài giờ. Về giám sát vận hành, gắn Application Insights vào ba ứng dụng web để đo thời gian phản hồi API, tỷ lệ lỗi và truy vết phụ thuộc; triển khai Azure Monitor Agent trên 60 máy ảo để gom chỉ số tài nguyên và nhật ký tập trung về Log Analytics Workspace. Thiết lập quy tắc cảnh báo dựa trên triệu chứng ảnh hưởng người dùng (độ trễ P95, tỷ lệ lỗi HTTP 5xx, mức bão hòa kéo dài) với cửa sổ đánh giá đủ dài và Action Groups phân tầng mức độ nghiêm trọng để tránh cả bỏ sót sự cố lẫn bão cảnh báo nhiễu."
         knowledge: "Trên Azure, khả năng quan sát toàn diện kết hợp giữa Azure Monitor (thu thập chỉ số và cảnh báo nền tảng), Application Insights (giám sát hiệu năng ứng dụng APM và truy vết phân tán) và Log Analytics Workspace (phân tích nhật ký tập trung qua truy vấn KQL). Song song đó, quản trị chi phí hiệu quả (FinOps) dựa trên gắn thẻ nhất quán kết hợp Azure Cost Management và cảnh báo dự báo, trong khi nguyên tắc đặt ngưỡng dựa trên chỉ số tác động người dùng cùng cửa sổ trượt ổn định giúp loại bỏ cảnh báo nhiễu (alert fatigue)."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Nền tảng học trực tuyến đang thiếu cả hai trụ cột **Observability** và **FinOps**, dẫn đến "mù" cả hiệu năng lẫn hóa đơn:
+          - **Không chuẩn hóa Tagging & Budget Forecast:** Tài nguyên thử nghiệm bị bỏ quên chạy 24/7 (VM GPU/D-series hoặc disk mồ côi) và không tách được chi phí theo `Environment`/`Service` — đến cuối tháng nhận hóa đơn tăng 55% mới biết.
+          - **Chỉ đặt cảnh báo ở mức thô hoặc không giám sát tầng APM (chỉ số HTTP):**
+            ```kusto
+            // PHẢN VÍ DỤ CẢNH BÁO NHIỄU: Đặt alert `CPU > 80% trong 1 phút` trên 60 VM
+            // -> Gây hàng trăm tin nhắn giả khi VM chạy batch/GC ngắn, nhưng lại BỎ SÓT lỗi API chậm 8 giây do DB lock (CPU chỉ 15%)!
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### (a) Bicep mẫu: Log Analytics Workspace + Application Insights + Budget (Actual & Forecast) + Lịch Auto-Shutdown cho VM thử nghiệm + Alert P95 API chống nhiễu
+          ```bicep
+          // elearning-observability-finops.bicep
+          param location string = 'southeastasia'
+          param opsEmail string = 'oncall-lms@example.com'
+          param financeEmail string = 'finops-lms@example.com'
+
+          // 1. Log Analytics Workspace tập trung (cho 60 VM dùng Azure Monitor Agent + 3 Web Apps)
+          resource law 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {
+            name: 'law-elearning-prod'
+            location: location
+            properties: {
+              sku: { name: 'PerGB2018' }
+              retentionInDays: 90
+            }
+          }
+
+          // 2. Application Insights (Workspace-based) cho 3 ứng dụng web đo APM P95, SQL/HTTP dependencies & exceptions
+          resource appInsights 'Microsoft.Insights/components@2020-02-02' = {
+            name: 'appi-elearning-web'
+            location: location
+            kind: 'web'
+            properties: {
+              Application_Type: 'web'
+              WorkspaceResourceId: law.id
+              SamplingPercentage: 100
+            }
+          }
+
+          // 3. Action Group phân tầng cảnh báo
+          resource opsActionGroup 'Microsoft.Insights/actionGroups@2023-01-01' = {
+            name: 'ag-lms-ops-sev1'
+            location: 'global'
+            properties: {
+              groupShortName: 'LmsOpsSev1'
+              enabled: true
+              emailReceivers: [{ name: 'OpsOncall', emailAddress: opsEmail, useCommonAlertSchema: true }]
+            }
+          }
+
+          // 4. Cảnh báo dựa trên triệu chứng (KQL Scheduled Query): P95 latency API > 1500ms trong 3/4 cửa sổ 5 phút (chống nhiễu!)
+          resource apiLatencyAlert 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' = {
+            name: 'alert-api-p95-latency-high'
+            location: location
+            properties: {
+              severity: 1
+              enabled: true
+              evaluationFrequency: 'PT5M'
+              windowSize: 'PT15M'
+              scopes: [law.id]
+              criteria: {
+                allOf: [
+                  {
+                    query: '''
+                      AppRequests
+                      | where TimeGenerated > ago(15m)
+                      | summarize P95DurationMs = percentile(DurationMs, 95), Total = count() by AppRoleName
+                      | where Total > 50 and P95DurationMs > 1500
+                    '''
+                    timeAggregation: 'Count'
+                    operator: 'GreaterThanOrEqual'
+                    threshold: 1
+                    failingPeriods: { numberOfEvaluationPeriods: 3, minFailingPeriodsToAlert: 2 } // Chống spike nhất thời!
+                  }
+                ]
+              }
+              actions: { actionGroups: [opsActionGroup.id] }
+            }
+          }
+
+          // 5. Azure Budget: Cảnh báo sớm theo cả Actual (80%, 100%) và Forecasted (110%) so với kế hoạch $12,000/tháng
+          resource monthlyBudget 'Microsoft.Consumption/budgets@2023-11-01' = {
+            name: 'budget-elearning-monthly'
+            properties: {
+              category: 'Cost'
+              amount: 12000
+              timeGrain: 'Monthly'
+              timePeriod: { startDate: '2026-12-01T00:00:00Z' }
+              notifications: {
+                Actual_80_Percent: {
+                  enabled: true
+                  operator: 'GreaterThan'
+                  threshold: 80
+                  thresholdType: 'Actual'
+                  contactEmails: [financeEmail, opsEmail]
+                }
+                Forecasted_110_Percent: {
+                  enabled: true
+                  operator: 'GreaterThan'
+                  threshold: 110
+                  thresholdType: 'Forecasted' // Bắt sớm xu hướng tăng 55% ngay từ tuần đầu tháng!
+                  contactEmails: [financeEmail, opsEmail]
+                }
+              }
+            }
+          }
+          ```
+
+          #### (b) KQL truy vết nguyên nhân chậm API & Azure CLI bật Auto-Shutdown cho VM thử nghiệm + Data Collection Rule (AMA)
+          ```kusto
+          // 1. KQL tìm API chậm nhất và xác định lỗi đến từ App code hay SQL/External Dependency
+          AppRequests
+          | where TimeGenerated > ago(2h)
+          | summarize Requests = count(), AvgMs = avg(DurationMs), P95Ms = percentile(DurationMs, 95), Failed = countif(Success == false) by Name
+          | order by P95Ms desc;
+
+          // 2. KQL đối chiếu OperationId của request chậm để tìm đúng câu SQL/HTTP dependency gây nghẽn
+          AppDependencies
+          | where TimeGenerated > ago(2h) and DurationMs > 500
+          | summarize SlowCalls = count(), P95DepMs = percentile(DurationMs, 95) by DependencyType, Target, Data
+          | order by P95DepMs desc
+          ```
+          ```bash
+          # Tự động tắt toàn bộ VM gắn tag Environment=devtest lúc 20:00 (giờ VN) để cắt ngay chi phí ngoài giờ
+          az vm auto-shutdown -g rg-elearning-devtest -n vm-test-01 --time 2000 --email "finops-lms@example.com"
+
+          # Cài đặt Azure Monitor Agent (AMA) & liên kết Data Collection Rule (DCR) cho 60 VM
+          az vm extension set --resource-group rg-elearning-prod --vm-name vm-lms-01 \
+            --name AzureMonitorLinuxAgent --publisher Microsoft.Azure.Monitor
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh & rà soát chi phí bất thường theo Tag:**
+            ```bash
+            # Validate template Bicep
+            az bicep build --file elearning-observability-finops.bicep
+
+            # Kiểm tra danh sách tài nguyên đang chạy ở môi trường dev/test hoặc unattached disks (hay làm tăng hóa đơn ngầm)
+            az disk list --query "[?diskState=='Unattached'].{Name:name, RG:resourceGroup, SizeGB:diskSizeGb, SKU:sku.name}" -o table
+            az resource list --tag Environment=devtest --query "[].{Name:name, Type:type, RG:resourceGroup}" -o table
+            ```
+          - **Bài thực hành mở rộng (Edge Cases):**
+            1. **Kiểm chứng chống bão cảnh báo (Alert Fatigue):** Tinh chỉnh điều kiện `Total > 50` và `minFailingPeriodsToAlert: 2` trên `alert-api-p95-latency-high` để khi 2 giờ sáng chỉ có 3 request bot bị chậm không bắn cuộc gọi Sev-1 đánh thức kỹ sư on-call.
+            2. **Tìm phần tăng 55% trong Cost Management:** Dùng `Cost Analysis` nhóm theo `Tag: Environment` và `Meter Subcategory` (thường phát hiện chi phí tăng vọt từ Public IP/NAT Gateway egress, Log Analytics ingestion dư debug log, hoặc VM test quên tắt) và dùng **Ingestion Transformation / Daily Cap** trên Log Analytics để kiểm soát chi phí log.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một công ty cung cấp phần mềm quản lý hồ sơ khách hàng đặt ứng dụng trên Azure Virtual Machines, dữ liệu giao dịch trên Azure SQL và tệp trên Blob Storage tại một vùng triển khai; sự cố mất điện tại trung tâm dữ liệu trước đây khiến dịch vụ gián đoạn bốn giờ và một đợt xóa nhầm đã làm mất nhiều tài liệu. Hợp đồng mới yêu cầu khôi phục hoạt động trong 60 phút, mất tối đa 15 phút dữ liệu quan trọng và bảo đảm hồ sơ chỉ được lưu tại các địa điểm được khách hàng cho phép; ngân sách dự phòng tăng không quá 35%. Đội kiến trúc phải đánh giá dự phòng theo vùng sẵn sàng hoặc vùng địa lý, sao lưu, khôi phục từng loại dữ liệu, chuyển hướng truy cập và diễn tập phục hồi định kỳ."
         resolve: "Đối chiếu yêu cầu vị trí lưu trữ dữ liệu được khách hàng phê duyệt với ngân sách tăng tối đa 35%: ưu tiên triển khai kiến trúc đa vùng sẵn sàng (Multi-AZ / Zone-Redundant) ngay trong vùng hợp lệ cho Azure Virtual Machines (sau Azure Load Balancer), Azure SQL và Blob Storage (ZRS) để triệt tiêu rủi ro mất điện trung tâm dữ liệu với RTO vài phút và chi phí tăng thấp. Nếu hợp đồng bắt buộc dự phòng mất toàn bộ vùng và có vùng thứ hai nằm trong địa bàn khách hàng cho phép, dùng phương án Pilot Light tiết kiệm: bật Active Geo-Replication (RPO vài giây, dưới ngưỡng 15 phút) cho Azure SQL, dùng GRS/GZRS đúng cặp vùng hợp lệ cho Blob Storage kèm Soft Delete, Versioning và chính sách bất biến để khôi phục tài liệu xóa nhầm, cấu hình Azure Site Recovery cho máy ảo trọng yếu, và đặt Azure Traffic Manager hoặc Azure Front Door tự động chuyển hướng truy cập trong vòng dưới 60 phút; đồng thời định kỳ diễn tập chuyển đổi vùng và kiểm thử khôi phục từng loại dữ liệu."
         knowledge: "Availability Zones bảo vệ hệ thống trước sự cố mất điện hoặc hư hỏng cấp trung tâm dữ liệu trong cùng vùng triển khai với độ trễ thấp và chi phí hợp lý, trong khi dự phòng đa vùng địa lý (Multi-Region / Geo-Redundant) bảo vệ trước thảm họa cấp toàn vùng nhưng tăng chi phí hạ tầng và đòi hỏi kiểm tra chặt quy định lưu trú dữ liệu của cặp vùng (Paired Regions). Đặc biệt, nhân bản dự phòng thời gian thực không ngăn được lỗi xóa nhầm dữ liệu vì thao tác xóa cũng bị sao chép theo, nên phải kết hợp Soft Delete, Versioning và sao lưu theo điểm thời gian (PITR) cùng diễn tập định kỳ để bảo chứng thực tế mốc RTO 60 phút và RPO 15 phút."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Thiết kế cũ gặp hai lỗ hổng chí mạng và một hiểu lầm phổ biến về dự phòng:
+          - **Single-AZ (1 trung tâm dữ liệu duy nhất):** Khi trung tâm dữ liệu mất điện cục bộ, toàn bộ VM + SQL + Blob nằm chung 1 datacenter sập luôn 4 tiếng (vượt xa RTO 60 phút).
+          - **Hiểu lầm "Geo-Replication (GRS / Geo-SQL) chống được xóa nhầm":** Phản ví dụ nguy hiểm nhất! Khi nhân viên xóa nhầm một tài liệu trên Blob hoặc `DELETE` nhầm bảng trên Primary SQL, lệnh xóa đó được **nhân bản đồng bộ/gần như tức thì sang vùng DR thứ hai** — nếu không có **Versioning / Soft Delete / PITR**, cả hai vùng đều mất sạch dữ liệu!
+          - **Không kiểm tra Data Residency khi bật `GRS` mặc định:** Bật `GRS` tự động đẩy bản sao sang **Azure Paired Region** (ví dụ `southeastasia` cặp với `eastasia` — nếu hợp đồng khách hàng cấm lưu dữ liệu ra ngoài Singapore/khu vực phê duyệt, bật `GRS` mặc định sẽ vi phạm hợp đồng pháp lý!).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### (a) Bicep mẫu: Kiến trúc đa vùng sẵn sàng (Multi-AZ / ZRS) chi phí tối ưu + Pilot Light Failover Group + Traffic Manager + Azure Policy khóa Data Residency
+          ```bicep
+          // crm-dr-resilient.bicep
+          param primaryLocation string = 'southeastasia'
+          param drLocation string = 'eastasia' // CHỈ dùng nếu nằm trong danh sách địa bàn khách hàng phê duyệt!
+          param allowedLocations array = ['southeastasia'] // Hoặc ['southeastasia', 'eastasia'] theo hợp đồng
+
+          // 1. Azure Policy khóa chặt địa điểm lưu trữ (Data Residency Compliance)
+          // Built-in Policy ID: Allowed locations (e56962a6-4747-49cd-b67b-bf8b01975c4c)
+          resource locationPolicy 'Microsoft.Authorization/policyAssignments@2024-04-01' = {
+            name: 'enforce-customer-allowed-locations'
+            properties: {
+              policyDefinitionId: '/providers/Microsoft.Authorization/policyDefinitions/e56962a6-4747-49cd-b67b-bf8b01975c4c'
+              parameters: { listOfAllowedLocations: { value: allowedLocations } }
+            }
+          }
+
+          // 2. Blob Storage: Dùng Standard_ZRS (hoặc GZRS nếu drLocation được duyệt) + Versioning + Soft Delete 30 ngày chống xóa nhầm
+          resource crmBlob 'Microsoft.Storage/storageAccounts@2023-05-01' = {
+            name: 'stcrmdocsresilient'
+            location: primaryLocation
+            sku: { name: 'Standard_ZRS' } // Chịu lỗi mất điện 1 Datacenter/AZ với chi phí tăng thấp (< 25%)
+            kind: 'StorageV2'
+            properties: { allowBlobPublicAccess: false, minimumTlsVersion: 'TLS1_2' }
+          }
+
+          resource crmBlobSvc 'Microsoft.Storage/storageAccounts/blobServices@2023-05-01' = {
+            parent: crmBlob
+            name: 'default'
+            properties: {
+              isVersioningEnabled: true
+              deleteRetentionPolicy: { enabled: true, days: 30 }
+              containerDeleteRetentionPolicy: { enabled: true, days: 30 }
+            }
+          }
+
+          // 3. Azure SQL Zone-Redundant (chịu lỗi mất điện AZ trong vùng với RPO=0, RTO < 2 phút)
+          //    Nếu cần DR xuyên vùng hợp lệ: gắn thêm Failover Group sang drLocation (RPO ~ 5 giây < 15 phút)!
+          resource sqlPrimary 'Microsoft.Sql/servers@2023-08-01-preview' = {
+            name: 'sql-crm-primary-prod'
+            location: primaryLocation
+            properties: { minimalTlsVersion: '1.2' }
+          }
+
+          resource crmDb 'Microsoft.Sql/servers/databases@2023-08-01-preview' = {
+            parent: sqlPrimary
+            name: 'CrmCoreDB'
+            location: primaryLocation
+            sku: { name: 'GP_Gen5', tier: 'GeneralPurpose', capacity: 4 }
+            properties: {
+              zoneRedundant: true // Tự động failover sang AZ khỏe trong cùng Region nếu 1 datacenter mất điện!
+              requestedBackupStorageRedundancy: 'Zone'
+            }
+          }
+
+          // 4. Azure Traffic Manager định tuyến chuyển hướng nhanh (DNS TTL 30s) cho kịch bản Multi-Region Pilot Light
+          resource trafficManager 'Microsoft.Network/trafficmanagerprofiles@2022-04-01' = {
+            name: 'tm-crm-failover'
+            location: 'global'
+            properties: {
+              trafficRoutingMethod: 'Priority'
+              dnsConfig: { relativeName: 'crm-portal-ha', ttl: 30 } // DNS chuyển hướng trong 30 giây khi vùng chính down
+              monitorConfig: {
+                protocol: 'HTTPS'
+                port: 443
+                path: '/health/ready'
+                intervalInSeconds: 10
+                toleratedNumberOfFailures: 3
+              }
+              endpoints: [
+                {
+                  name: 'ep-primary-region'
+                  type: 'Microsoft.Network/trafficManagerProfiles/externalEndpoints'
+                  properties: { target: 'crm-primary.example.com', priority: 1, endpointStatus: 'Enabled' }
+                }
+                {
+                  name: 'ep-dr-pilotlight'
+                  type: 'Microsoft.Network/trafficManagerProfiles/externalEndpoints'
+                  properties: { target: 'crm-dr.example.com', priority: 2, endpointStatus: 'Enabled' }
+                }
+              ]
+            }
+          }
+          ```
+
+          #### (b) Runbook Diễn tập & Lệnh Phục hồi theo từng loại dữ liệu (đạt RTO <= 60m, RPO <= 15m)
+          ```bash
+          # 1. Khôi phục tài liệu Blob Storage bị xóa nhầm (RPO ~ tức thì, KHÔNG cần failover cả hệ thống!)
+          az storage blob undelete --account-name stcrmdocsresilient -c customer-docs -n "contracts/c-1024.pdf" --auth-mode login
+
+          # 2. Khôi phục Azure SQL bị xóa nhầm dữ liệu về mốc T0 - 5 phút qua Point-In-Time Restore (RPO <= 5 phút)
+          az sql db restore -g rg-crm-prod -s sql-crm-primary-prod -n CrmCoreDB \
+            --dest-name CrmCoreDB_Restored --time "2026-11-30T06:00:00Z"
+
+          # 3. Diễn tập chuyển đổi vùng (Multi-Region Pilot Light với Azure SQL Failover Group + Azure Site Recovery cho VM):
+          # - Bước T+00m: Kích hoạt Test Failover cho VM trên Azure Site Recovery vào mạng cô lập (không gián đoạn Prod)
+          # - Bước T+05m: Kích hoạt Failover Group (nếu sự cố thật cấp toàn Region):
+          az sql failover-group set-primary -g rg-crm-dr -n fog-crm-sql --server sql-crm-dr-prod
+          # - Bước T+10m: Scale out VM DR từ Pilot Light (1 VM nhỏ) lên cấu hình đầy đủ; Traffic Manager tự trỏ DNS sau 30s!
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lịch diễn tập định kỳ & bảng kiểm chứng SLA/Chi phí:**
+            ```bash
+            # Kiểm tra Bicep và xác nhận Allowed Locations Policy không cho phép tạo tài nguyên ngoài vùng được duyệt
+            az bicep build --file crm-dr-resilient.bicep
+            az policy assignment list --query "[?name=='enforce-customer-allowed-locations']"
+
+            # Kiểm tra đồng bộ Failover Group (xác nhận replicationState = CATCH_UP / SEEDED)
+            az sql failover-group show -g rg-crm-prod -n fog-crm-sql --server sql-crm-primary-prod \
+              --query "{role:replicationRole, state:replicationState, partner:partnerServers[0].replicationRole}"
+            ```
+          - **Bài thực hành mở rộng (Edge Cases):**
+            1. **Phân tích bài toán ngân sách <= +35%:** Nếu hợp đồng chỉ cho phép lưu tại 1 quốc gia/vùng duy nhất (vd chỉ Singapore `southeastasia`), triển khai **Multi-AZ (VM trên 3 Availability Zones sau Standard Load Balancer + Azure SQL `zoneRedundant: true` + Blob `ZRS` + Azure Backup Vault)** vừa tuân thủ 100% Data Residency, vừa đạt RTO < 5 phút cho sự cố mất điện trung tâm dữ liệu trong mức tăng chi phí chỉ khoảng **15–25%** (vì không phải nhân đôi toàn bộ cụm máy chủ ở vùng thứ hai 24/7).
+            2. **Kiểm tra lỗ hổng "DNS Caching" trong diễn tập DR:** Dù đặt TTL Traffic Manager = `30s`, một số resolver của nhà mạng/client cũ vẫn cache lâu hơn; do đó định kỳ 6 tháng diễn tập DR phải đo **thời gian thực tế từ lúc kích hoạt failover cho tới lúc giao dịch đầu tiên ghi thành công trên hệ thống DR** để chứng minh chắc chắn tổng thời gian nhỏ hơn 60 phút.
         readmeRelated:
           anchorList: []

@@ -5,19 +5,90 @@ interviewQuestion:
       - index: 0
         question: "Khi rà soát một repository, bạn sẽ phân biệt các rủi ro do API key, access token, mật khẩu và khóa riêng bị lộ như thế nào dựa trên mục đích sử dụng và phạm vi quyền của từng loại?"
         knowledge: "Đặc tính rủi ro theo loại thông tin nhạy cảm (Credential Taxonomy): phân biệt API key (thường gắn định danh dịch vụ/hạn mức và khó thu hồi từng phần nếu thiếu scope), access token (OAuth/JWT/PAT với thời hạn sống, khả năng thu hồi tức thì và phạm vi permission/scopes), mật khẩu (nguy cơ tái sử dụng đa hệ thống) và khóa riêng (SSH/TLS/GPG/signing private key cho phép mạo danh danh tính hoặc giải mã dữ liệu lịch sử)."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Khi rà soát repository, tôi phân biệt bốn loại credential dựa trên **phạm vi đặc quyền (scope), khả năng thu hồi/thời hạn sống (TTL) và tác động lây lan**: trong đó **khóa riêng (private key)** và **mật khẩu/token đặc quyền dài hạn** thường gây rủi ro cao nhất vì dễ vượt rào nhiều hệ thống hoặc cho phép mạo danh hoàn toàn.
+
+          #### 2. Bảng phân biệt rủi ro theo loại Credential
+
+          | Loại Secret | Mục đích & Phạm vi điển hình | Thời hạn & Khả năng thu hồi | Rủi ro đặc thù khi bị lộ |
+          | --- | --- | --- | --- |
+          | **API Key** (ví dụ Maps, Payment, AI API) | Định danh ứng dụng/tài khoản, tính cước hoặc gọi API nghiệp vụ | Thường sống dài hạn; nhiều hệ thống thiếu cơ chế giới hạn scope mịn | Lạm dụng hạn mức/chi phí lớn, đọc/ghi dữ liệu khách hàng nếu key có quyền admin |
+          | **Access Token** (PAT, OAuth, JWT, Service Token) | Đại diện phiên làm việc hoặc danh tính tự động với tập quyền (`scopes`) cụ thể | Ngắn hạn (JWT) hoặc có ngày hết hạn (PAT); thu hồi nhanh qua API/IdP | Chiếm quyền tương đương đúng danh tính/repo/cloud role gắn với token đó |
+          | **Mật khẩu (Password / DB Secret)** | Xác thực user, database (`POSTGRES_PASSWORD`), tài khoản dịch vụ | Sống đến khi đổi; không có khái niệm scope chi tiết như OAuth | Nguy cơ **Credential Stuffing** (người dùng/dev tái sử dụng mật khẩu ở hệ thống khác) |
+          | **Khóa riêng (Private Key)** (SSH, TLS, GPG/Artifact Signing) | Ký số xác thực danh tính, thiết lập kênh mã hóa, truy cập hạ tầng | Không tự hết hạn trừ khi revoke chứng chỉ; thay thế phức tạp hơn | Kẻ tấn công **mạo danh server/tác giả phần mềm** hoặc **giải mã lưu lượng đã ghi lại** |
+
+          #### 3. Ví dụ minh họa (Phân loại nhanh từ cấu hình bị lộ)
+          ```text
+          - `AWS_SECRET_ACCESS_KEY` / header khóa riêng PEM (`BEGIN <TYPE> PRIVATE KEY`) -> Mức Critical (quyền hạ tầng/mạo danh, thu hồi & audit log ngay).
+          - `GH_PAT` chỉ có scope `read:packages` hết hạn sau 7 ngày    -> Mức Medium/High (thu hồi ngay, kiểm tra log tải package).
+          - `STRIPE_PUBLISHABLE_KEY` (`pk_live_...`)                   -> Public client key theo thiết kế (không phải secret, khác với `sk_live_...`).
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Đừng đánh đồng mọi key có chữ "KEY" đều là bí mật nguy hiểm:** Ví dụ Firebase `apiKey` phía client hay Stripe `pk_live_...` được thiết kế để nhúng ở frontend, nhưng vẫn cần phân biệt rạch ròi với `sk_live_...` hoặc Service Account JSON để tránh làm nhiễu quy trình ứng cứu.
+          - **Bẫy phỏng vấn (Access Token không trạng thái như JWT):** Khác với OAuth token tra cứu ở server hay PAT có nút Revoke ngay lập tức, **JWT stateless** không có cơ chế hủy trực tiếp trước khi hết `exp` trừ khi hệ thống duy trì thêm blacklist/revocation list hoặc xoay khóa ký JWT.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Bạn sẽ kết hợp nhận diện theo định dạng, mẫu biểu thức chính quy, entropy và kiểm chứng theo nhà cung cấp như thế nào để phát hiện secret mà vẫn hạn chế cảnh báo sai và tránh tiết lộ giá trị cần kiểm tra?"
         knowledge: "Các kỹ thuật cốt lõi của bộ máy Secret Scanning (như Gitleaks, TruffleHog): kết hợp mẫu cấu trúc đặc trưng có prefix/checksum (vendor-specific regex) với phân tích ngữ cảnh biến/tệp tin để giảm nhiễu so với Shannon entropy đơn thuần; cùng nguyên lý validity check (gọi API nhà cung cấp xác minh secret còn hiệu lực hay không) kèm biện pháp an toàn tránh gửi secret nội bộ ra bên ngoài hoặc ghi plaintext vào log báo cáo."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi kết hợp theo phễu lọc nhiều tầng: ưu tiên **Regex đặc trưng nhà cung cấp (có prefix/checksum)** trước, dùng **Entropy kết hợp từ khóa ngữ cảnh** cho secret nội bộ không chuẩn hóa, và chỉ chạy **kiểm chứng hiệu lực (validity check)** cho nhóm secret công khai có kiểm soát chặt để vừa giảm triệt để cảnh báo sai (false positive) vừa không làm lộ giá trị thật ra ngoài hoặc vào log.
+
+          #### 2. Cơ chế phối hợp 4 kỹ thuật phát hiện
+
+          | Kỹ thuật | Vai trò trong phễu lọc | Điểm mạnh | Hạn chế & Cách khắc phục |
+          | --- | --- | --- | --- |
+          | **Structured Regex (Prefix + Checksum)** | Lớp chính cho SaaS/Cloud (`ghp_`, `AKIA`, `xoxb-`) | Độ chính xác rất cao, ít báo sai (GitHub token còn có CRC32 checksum 6 ký tự cuối) | Không bắt được mật khẩu hoặc token nội bộ không có prefix |
+          | **Shannon Entropy** | Đo độ ngẫu nhiên ký tự của chuỗi | Bắt được khóa tự sinh, password/HMAC secret không theo mẫu cố định | Dễ báo sai với UUID, Base64 asset, CSS hash, SRI integrity |
+          | **Phân tích ngữ cảnh (Context/Keyword)** | Bổ trợ cùng Entropy & Regex chung (`secret`, `token`, tên file `.env`) | Lọc bỏ phần lớn chuỗi ngẫu nhiên vô hại không nằm cạnh biến nhạy cảm | Cần tinh chỉnh stop-word (`example`, `dummy`, `changeme`) |
+          | **Validity Check (Provider Verification)** | Xác nhận secret tìm được có đang hoạt động (active) không | Phân biệt ngay token chết/giả với **token sống cần ứng cứu khẩn** | **Rủi ro gửi dữ liệu nội bộ ra mạng ngoài** hoặc kích hoạt audit/lock tài khoản |
+
+          #### 3. Ví dụ minh họa (Rule Gitleaks kết hợp regex + entropy + từ khóa ngữ cảnh + che log)
+          ```toml
+          [[rules]]
+          id = "internal-hmac-secret"
+          description = "Internal HMAC signing secret"
+          regex = '''(?i)(hmac_secret|signing_key)\s*[:=]\s*["']([A-Za-z0-9+/=]{32,64})["']'''
+          entropy = 3.5 # Chỉ bắt chuỗi có độ ngẫu nhiên >= 3.5 đi kèm đúng tên biến nhạy cảm
+          secretGroup = 2
+          ```
+          Khi xuất báo cáo CLI/CI, luôn bật cờ che giá trị (như `--redact` trong Gitleaks) để chỉ lưu tên file, số dòng, rule ID và giá trị đã băm/che dấu sao (`***`), không in plaintext secret vào log CI.
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Nguy hiểm khi bật `--verify` (Validity Check) bừa bãi:** Với các token nội bộ hoặc endpoint không thuộc nhà cung cấp lớn, việc công cụ tự động gửi chuỗi nghi ngờ ra API công cộng hoặc thử đăng nhập hàng loạt có thể **rò rỉ bí mật nội bộ qua mạng** hoặc **khóa tài khoản/gây alert giả trên hệ thống đích**. Chỉ bật verify với tập detector nhà cung cấp chuẩn (AWS/GCP/GitHub) thông qua endpoint đọc-chỉ an toàn (`sts:GetCallerIdentity`).
+          - **Bẫy phỏng vấn:** Đừng bao giờ dùng Shannon Entropy chạy độc lập không kèm ngữ cảnh biến/độ dài cho toàn repo — tỷ lệ false positive từ chuỗi hash build, test fixture hay binary text sẽ làm đội ngũ kỹ thuật tắt công cụ vì quá ồn (alert fatigue).
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Một secret đã bị xóa khỏi phiên bản mã nguồn hiện tại nhưng từng được commit, bạn sẽ xác định phạm vi quét lịch sử Git qua các nhánh, tag và commit như thế nào để đánh giá khả năng nó vẫn bị truy cập?"
         knowledge: "Mô hình lưu trữ đối tượng bất biến của Git (commit, tree, blob, refs): lý do lệnh xóa ở commit mới không loại bỏ blob chứa secret khỏi lịch sử Git; phạm vi cần quét toàn diện gồm mọi nhánh đang mở, nhánh cũ/feature, Git tags, ghi chú PR/commit và các commit lơ lửng (dangling commits/reflog/cache server) còn truy xuất được bằng SHA."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Trong Git, một commit xóa file hay ghi đè dòng code **không hề xóa đối tượng `blob` cũ**, mà chỉ tạo snapshot mới; do đó để đánh giá đầy đủ khả năng secret còn bị truy cập, tôi phải quét toàn bộ **DAG lịch sử trên mọi nhánh (`--all`), mọi tag, ref ẩn của Pull Request (`refs/pull/*`), và cả các commit lơ lửng (dangling commits) chưa bị garbage-collect trên máy chủ Git**.
+
+          #### 2. Bề mặt lưu trữ cần quét trong Git Object Database
+          - **Mọi nhánh và Tag (`refs/heads/*`, `refs/tags/*`, `refs/remotes/*`):** Quét mỗi `HEAD` hay nhánh `main` sẽ bỏ sót secret từng nằm trên nhánh feature cũ, nhánh release cũ hoặc được gắn tag phiên bản.
+          - **Refs ẩn trên Git hosting (`refs/pull/*/head`, `refs/merge-requests/*/head`):** Ngay cả khi nhánh feature đã xóa và PR bị đóng (hoặc bị squash-merge), GitHub/GitLab vẫn có thể giữ ref trỏ tới commit gốc của PR đó!
+          - **Commit lơ lửng (Unreachable / Dangling commits) & Shallow clone:**
+            - Nếu ai đó chạy `git commit --amend` hoặc `git push --force`, commit cũ không biến mất ngay trên server — bất kỳ ai biết mã SHA-1/SHA-256 đều có thể `git fetch origin <sha>` cho tới khi server chạy `git gc` hết hạn lưu giữ.
+            - Ngoài ra, CI runner mặc định thường dùng **shallow clone** (`--depth=1` hoặc `--depth=20`), dẫn đến việc quét lịch sử bị thiếu nếu không dùng bản clone đầy đủ (`--mirror` hoặc `fetch-depth: 0`).
+
+          #### 3. Ví dụ minh họa (Quét toàn lịch sử bằng clone mirror + kiểm tra blob/commit chưa dọn)
+          ```bash
+          # 1. Clone dạng mirror để lấy ĐẦY ĐỦ refs (branches, tags, PR refs nếu server expose)
+          git clone --mirror https://git.example.com/org/repo.git repo-mirror.git
+          # 2. Quét toàn bộ lịch sử Git với Gitleaks hoặc TruffleHog trên clone đầy đủ
+          gitleaks git --redact --source=./repo-mirror.git -v
+          # 3. Kiểm tra thêm các đối tượng lơ lửng cục bộ nếu điều tra trên máy trạm/server
+          git fsck --unreachable --no-reflogs
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Squash Merge không tự động bảo vệ bạn:** Lập trình viên hay nghĩ *"Tôi đã xóa secret ở commit thứ 2 rồi Squash & Merge nên trên `main` chỉ còn 1 commit sạch"*. Thực tế trên nhánh feature (nếu quên xóa) và đặc biệt là **PR ref lưu trên GitHub/GitLab (`refs/pull/<id>/head`)**, commit chứa secret đầu tiên vẫn có thể truy cập được trừ khi liên hệ nền tảng xóa cache/PR ref và **xoay khóa ngay**.
+          - **Bẫy phỏng vấn (Shallow Clone trong CI):** Đặt bước quét lịch sử Git trong GitHub Actions/GitLab CI mà quên thiết lập `fetch-depth: 0` (GitHub) hoặc `GIT_DEPTH: 0` (GitLab) sẽ làm công cụ chỉ quét đúng commit cuối cùng (`HEAD`), bỏ sót toàn bộ secret nằm ở các commit trước đó trong cùng PR.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -26,19 +97,98 @@ interviewQuestion:
       - index: 0
         question: "Bạn sẽ tích hợp secret scanning tại máy phát triển, pull request và pipeline CI/CD như thế nào để ngăn secret mới bị đưa vào repository nhưng vẫn phát hiện được các giá trị đã tồn tại từ trước?"
         knowledge: "Kiến trúc phòng vệ đa tầng (Defense-in-Depth) cho Secret Scanning: chặn sớm trước khi rời máy lập trình viên qua pre-commit hook; kiểm soát tại cổng đẩy mã/PR bằng push protection và quét diff commit mới để giữ tốc độ phản hồi nhanh; kết hợp quét toàn bộ lịch sử (full-history/scheduled scan) định kỳ để phát hiện secret tồn đọng hoặc rule nhận diện mới."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi triển khai kiến trúc **phòng vệ đa tầng (Defense-in-Depth)** gồm 3 lớp bổ trợ nhau: **chặn sớm tại máy dev (`pre-commit` + Push Protection)** để ngăn secret rời khỏi local, **quét theo diff commit trên Pull Request** để giữ tốc độ CI nhanh, và **chạy Full-History Scan định kỳ (scheduled) hoặc dùng baseline** để dọn dần các secret tồn đọng từ trước và bắt kịp rule mới.
+
+          #### 2. Bảng phối hợp các tầng kiểm soát Secret Scanning
+
+          | Tầng kiểm soát | Phạm vi quét | Mục tiêu & Tốc độ | Vai trò với Legacy Secret (tồn đọng cũ) |
+          | --- | --- | --- | --- |
+          | **1. Máy phát triển (`pre-commit`)** | Chỉ các dòng staged (`git diff --cached`) | Ngăn chặn trước khi commit (< 1–2 giây) | Không chạm lịch sử cũ; giúp dev sửa ngay khi vừa gõ nhầm |
+          | **2. Cổng đẩy mã & PR (`Push Protection` + CI PR Diff)** | Các commit mới trong lần `git push` hoặc phạm vi `base..head` của PR | Phản hồi nhanh trên PR, làm **cổng chặn bắt buộc** không cho merge nếu có secret mới | Không làm fail oan PR mới vì những lỗi lịch sử ở file khác (tránh tắc nghẽn) |
+          | **3. Scheduled Full-History Scan** | Toàn bộ lịch sử Git, tất cả nhánh/tag (`fetch-depth: 0`) | Chạy ban đêm/hàng tuần hoặc khi cập nhật rule nhận diện mới | **Phát hiện triệt để secret tồn đọng** hoặc secret mới nhận diện nhờ bộ signature mới |
+
+          - **Xử lý giai đoạn chuyển tiếp với Baseline:** Nếu một repository lâu năm đã có sẵn vài chục secret cũ chưa xoay kịp, hãy chạy scan tạo file `.gitleaksignore` / baseline sau khi đã **trích xuất ticket xoay khóa** cho chúng; nhờ đó PR mới bị chặn ngay lập tức nếu lộ secret mới, không khiến đội dev bất mãn rồi bỏ qua hook.
+
+          #### 3. Ví dụ minh họa (Chặn trên máy dev với `pre-commit` + Quét PR range trong CI)
+          ```yaml
+          # .pre-commit-config.yaml trên máy lập trình viên
+          repos:
+            - repo: https://github.com/gitleaks/gitleaks
+              rev: v8.24.0
+              hooks:
+                - id: gitleaks # Tự động chạy gitleaks protect --staged trước khi commit
+          ```
+          Trong CI của Pull Request, chỉ quét dải commit của PR (`--log-opts="$BASE_SHA..$HEAD_SHA"`), còn job `nightly-full-secret-scan` chạy full lịch sử vào 02:00 sáng mỗi ngày và đẩy cảnh báo về kênh bảo mật.
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **`pre-commit` chỉ là lớp hỗ trợ (advisory), không phải chốt chặn bảo mật:** Lập trình viên hoàn toàn có thể vượt qua bằng `git commit --no-verify` hoặc không cài hook. Vì vậy **Server-side Push Protection** (từ chối nhận `git push` ở GitHub/GitLab) và **CI PR Check bắt buộc** mới là chốt chặn thực thi được.
+          - **Bẫy phỏng vấn:** Nếu bật Full-History Scan chặn trực tiếp mọi Pull Request mà repo đang có hàng chục secret lịch sử chưa xử lý xong, mọi PR của cả nhóm đều sẽ đỏ và tê liệt phát hành → giải pháp đúng là **tách luồng chặn (PR diff/push protection) khỏi luồng quét tồn đọng (scheduled full scan + triage backlog)**.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Nếu công cụ báo một chuỗi có entropy cao trong dữ liệu kiểm thử là secret, bạn sẽ điều tra cảnh báo đó dựa trên những bằng chứng nào và thiết kế ngoại lệ ra sao để không bỏ qua những rò rỉ thật về sau?"
         knowledge: "Quy trình phân loại và xử lý False Positive trong Secret Scanning: kiểm tra ngữ cảnh tệp/biến, tính hợp lệ cấu trúc (checksum, format) và xác minh thực tế liệu chuỗi có kết nối được tới dịch vụ thật hay không; nguyên lý viết ngoại lệ hẹp và an toàn (allowlist theo mã băm SHA/fingerprint của dòng cụ thể hoặc đường dẫn fixture kiểm thử tách biệt, tránh bỏ qua toàn bộ thư mục/rule rộng) kèm phê duyệt và giải trình."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi không vội tin nhãn "dữ liệu kiểm thử" để bỏ qua cảnh báo, mà điều tra theo 3 bằng chứng: **ngữ cảnh mã nguồn/lịch sử tạo chuỗi, cấu trúc/checksum hợp lệ và xác minh không gắn tài khoản thật**. Nếu chắc chắn là false positive, tôi tạo **ngoại lệ ở mức hẹp nhất có thể (theo fingerprint dòng hoặc regex/file fixture riêng)** kèm lý do và người duyệt, tuyệt đối không tắt cả rule hoặc miễn trừ nguyên thư mục `test/`.
+
+          #### 2. Quy trình điều tra và thiết kế Allowlist an toàn
+          - **Bước 1 — Điều tra bằng chứng trước khi đóng False Positive:**
+            1. *Kiểm tra nguồn gốc chuỗi:* Chuỗi được sinh ngẫu nhiên trong unit test (`uuid4()`, chuỗi lặp `aaaa...`, chuỗi mẫu tài liệu chính thức của vendor như `AKIA***EXAMPLE`) hay được **copy nguyên từ môi trường dev/staging thật**? (Rất nhiều lập trình viên lấy luôn key thật ném vào integration test!).
+            2. *Kiểm tra cấu trúc & checksum:* Ví dụ chuỗi giống GitHub PAT có khớp CRC32 checksum không, hay JWT payload giải mã ra thông tin thật của công ty?
+            3. *Xác minh không có hiệu lực / không có truy cập thật:* Dùng kênh kiểm tra an toàn nội bộ hoặc hỏi chủ sở hữu dịch vụ xem chuỗi có tồn tại trong hệ thống IAM/audit log không.
+          - **Bước 2 — Thiết kế ngoại lệ hẹp (Principle of Least Exemption):**
+
+          | Cách viết ngoại lệ | Mức độ an toàn | Đánh giá |
+          | --- | --- | --- |
+          | Loại trừ toàn bộ `tests/.*` hoặc tắt cả rule | **Rất nguy hiểm (Tránh)** | Kẻ gian hoặc dev vô tình nhét key production thật vào thư mục `tests/` sẽ lọt qua hoàn toàn |
+          | Loại trừ theo đường dẫn fixture cụ thể + regex mẫu giả lập | **Khá tốt** | Vẫn quét được key thật nếu bị paste vào file test khác |
+          | **Fingerprint cụ thể (`.gitleaksignore`: `commit:file:rule:line`)** | **Tối ưu nhất** | Chỉ miễn trừ **duy nhất 1 phát hiện đã xác minh** tại dòng/commit đó; mọi thêm mới sau này vẫn bị bắt |
+
+          #### 3. Ví dụ minh họa (Ngoại lệ chính xác theo fingerprint trong `.gitleaksignore` vs allowlist hẹp)
+          ```text
+          # .gitleaksignore — chỉ miễn trừ ĐÚNG phát hiện đã kiểm chứng tại commit & dòng cụ thể
+          a1b2c3d4e5f6...:tests/fixtures/mock_tokens.json:generic-api-key:14
+          ```
+          Nếu cần dùng quy tắc trong `.gitleaks.toml`, chỉ cho phép mẫu chuỗi giả lập rõ ràng (ví dụ `regexes = ['''MOCK_TOKEN_[A-Z0-9]{16}''']`) thay vì mở `paths = ['''^tests/''']` và yêu cầu Security/CODEOWNERS review mọi PR chỉnh sửa file cấu hình ngoại lệ.
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Cái bẫy kinh điển của thư mục `tests/`:** Thực tế thống kê sự cố DevSecOps cho thấy rất nhiều vụ lộ API key thật xuất phát từ `tests/integration_test.py` hoặc `postman_collection.json` vì lập trình viên copy token staging/prod để chạy test nhanh rồi đẩy lên repo đã miễn trừ `tests/`.
+          - **Bẫy phỏng vấn:** Khi đóng cảnh báo bằng *Inline suppression* (ví dụ `# gitleaks:allow`) trên mã nguồn, cần kiểm soát qua review CODEOWNERS — nếu không, bất kỳ lập trình viên nào cũng có thể tự gõ comment `# gitleaks:allow` ở cuối dòng để bypass cổng kiểm tra CI.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Khi pipeline vô tình ghi token vào log, build artifact hoặc cache, bạn sẽ tìm các bản sao có thể tiếp cận được và xác định phạm vi ảnh hưởng như thế nào ngoài việc kiểm tra mã nguồn?"
         knowledge: "Bề mặt rò rỉ secret ngoài Git repository trong hệ sinh thái CI/CD: rà soát log job build/deploy, workflow/build artifacts (JAR, container image layers, báo cáo debug/env dump), CI cache và bản sao lưu từ hệ thống tổng hợp log (SIEM/log aggregator); đánh giá ai có quyền đọc từng kho lưu trữ đó để xác định phạm vi tiếp xúc thực tế và xóa sạch hoặc cô lập các bản sao."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Secret rò rỉ trong CI/CD thường nhân bản ra **nhiều hệ thống lưu trữ ngoài Git** (job log, build artifact/container layer, CI cache và kho log tập trung/SIEM). Tôi truy vết toàn bộ các điểm sao chép này theo luồng chạy pipeline, **xác định danh sách đối tượng có quyền đọc từng điểm**, thu hồi/xoay secret ngay lập tức và thực hiện xóa sạch từng bản sao còn tồn tại.
+
+          #### 2. Bản đồ rò rỉ ngoài Git & Cách đánh giá phạm vi tiếp xúc
+
+          | Bề mặt lưu trữ ngoài Git | Nơi secret thường ẩn náu | Ai có thể tiếp cận được? | Hành động rà soát & dọn dẹp |
+          | --- | --- | --- | --- |
+          | **Job Logs (stdout/stderr)** | Lệnh `set -x`, `env`, tham số CLI, lỗi curl/HTTP verbose | Mọi user xem được repo (với public repo là **toàn Internet**), các webhook/bot đọc log | Thu hồi secret trước; xóa log job qua API nền tảng (`Delete workflow run logs` / `Erase job`) |
+          | **Build Artifacts & Container Layers** | File `.env` bị đóng gói vào JAR/ZIP, `ARG`/`ENV` hoặc layer trung gian trong Docker image | Developer tải artifact, người pull image từ Registry, hệ thống deploy | Quét image/archive (Trivy/Gitleaks), xóa version artifact/image lỗi ở Registry (nhớ cả tầng layer cache) |
+          | **CI Cache** | Thư mục `~/.npmrc`, `~/.docker/config.json`, `.netrc` bị đưa vào đường dẫn `cache` | Các nhánh khác cùng chia sẻ cache scope (kể cả nhánh MR không tin cậy nếu không tách cache) | Xóa (purge) toàn bộ cache key của project/repo và tách credential ra khỏi thư mục được cache |
+          | **SIEM / Log Aggregator / Chat** | Log CI bắn về Datadog/Splunk/ELK hoặc thông báo lỗi đẩy ra Slack/Email | Đội vận hành, security analyst, hệ thống backup log dài hạn | Truy vấn chỉ mục theo prefix/job ID, yêu cầu xóa/redact bản ghi log ở SIEM và thu hồi khóa |
+
+          #### 3. Ví dụ minh họa (Dò vết layer Docker image & xóa log CI chứa secret)
+          ```bash
+          # Kiểm tra container image xem secret có nằm sót trong filesystem hoặc history ENV/ARG
+          docker history --no-trunc my-registry/app:bad-tag
+          trivy image --scanners secret my-registry/app:bad-tag
+          ```
+          ```bash
+          # Xóa toàn bộ job log & artifact trên GitHub Actions run bị lộ bằng gh CLI
+          gh api -X DELETE /repos/org/repo/actions/runs/123456789/logs
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Dockerfile `RUN rm .env` ở layer sau KHÔNG xóa secret khỏi Image:** Nếu ở layer 3 bạn `COPY .env .` rồi đến layer 4 mới `RUN rm .env`, file `.env` vẫn nằm nguyên trong tarball của layer 3 ai pull image về cũng giải nén đọc được! Phải dùng **BuildKit `--secret`** (`RUN --mount=type=secret,id=npmrc ...`) hoặc multi-stage build sạch ngay từ đầu.
+          - **Bẫy phỏng vấn:** Nhiều người xóa log trên GitHub/GitLab UI là tưởng xong, nhưng quên rằng hệ thống CI có thể đã forward log sang **Splunk/CloudWatch/Datadog** hoặc **Runner disk cục bộ (`shell` executor)** vẫn giữ file `.npmrc`/build workspace — luôn thu hồi & xoay khóa coi như đã lộ hoàn toàn trước khi dọn các bản sao.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -47,25 +197,129 @@ interviewQuestion:
       - index: 0
         question: "Bạn sẽ ưu tiên xử lý các phát hiện secret scanning như thế nào khi các cảnh báo khác nhau về quyền truy cập, thời gian bị lộ, mức độ công khai và bằng chứng sử dụng trái phép?"
         knowledge: "Mô hình phân tầng mức độ khẩn cấp (Severity & Triage Matrix) cho secret bị lộ: ưu tiên cao nhất cho secret còn hiệu lực (verified active), lộ trên repository/artifact công khai, có đặc quyền production/admin hoặc có dấu hiệu truy cập bất thường trong audit log; phân biệt rõ với secret đã hết hạn, chỉ thuộc môi trường sandbox cô lập hoặc giá trị giả lập."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi phân tầng xử lý (Triage) dựa trên 4 trục: **Hiệu lực thực tế (`active` vs `revoked/expired`) → Mức độ công khai (Public vs Private repo) → Phạm vi đặc quyền (Production/Admin vs Sandbox) → Bằng chứng truy cập trái phép trong Audit Log**. Nhóm **còn hiệu lực + đặc quyền cao / lộ công khai / có dấu hiệu lạm dụng** luôn ở mức **P0/Critical** xử lý ngay trong vài phút.
+
+          #### 2. Ma trận phân loại ưu tiên (Severity & Triage Matrix)
+
+          | Mức độ | Điều kiện điển hình | SLA xử lý | Hành động trọng tâm |
+          | --- | --- | --- | --- |
+          | **P0 — Critical** | Secret **active**, lộ trên **public repo/image**, có quyền **production/admin/billing**, hoặc đã thấy log truy cập từ IP lạ | **Ngay lập tức (< 15–30 phút)** | Thu hồi/xoay khóa ngay, kích hoạt quy trình ứng cứu sự cố (IR), rà soát toàn bộ audit log trong khoảng thời gian lộ |
+          | **P1 — High** | Secret **active** trên **private repo** nội bộ hoặc quyền `staging/read-write` đáng kể, chưa thấy dấu hiệu khai thác | **Trong ngày (< 4–24 giờ)** | Xoay khóa có kế hoạch không gián đoạn, kiểm tra bản sao ở log/artifact/fork nội bộ |
+          | **P2 — Medium** | Secret trên **sandbox/dev cô lập**, quyền tối thiểu (`read-only`), hoặc phát hiện tồn đọng lâu chưa rõ chủ sở hữu | **Trong sprint (vài ngày)** | Xác minh scope thực tế, xoay khóa chuẩn hóa qua Secrets Manager |
+          | **P3 / Close** | Secret **đã hết hạn/thu hồi (verified revoked)** hoặc xác minh là **giá trị giả lập (mock/test)** | **Ghi nhận & Đóng** | Lưu audit trail xem xét lịch sử (trước khi hết hạn có bị dùng trái phép không?) rồi đóng hoặc allowlist hẹp |
+
+          #### 3. Ví dụ minh họa (Thứ tự ưu tiên khi nhận 3 cảnh báo cùng lúc)
+          ```text
+          Cảnh báo A: AWS Prod Key (`AKIA...`) active trong commit 2 ngày trước trên Private Repo, chưa thấy IP lạ -> Xử lý P1/P0 xoay ngay.
+          Cảnh báo B: GitHub PAT (`ghp_...`) active quyền `repo` mới push 5 phút trước lên Public Repo -> P0 KHẨN CẤP (bot quét trong < 60 giây).
+          Cảnh báo C: Token staging đã bị xóa từ 2023 và xác nhận 401 Unauthorized khi verify -> P3 (kiểm tra nhanh audit log cũ nếu còn rồi đóng).
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Secret đã hết hạn hoặc thu hồi chưa chắc đã "vô hại tuyệt đối" nếu từng sống dài:** Nếu một khóa API hoặc signing key từng tồn tại hợp lệ suốt 6 tháng trên repo rồi mới hết hạn hôm qua, kẻ tấn công có thể đã dùng nó **trước thời điểm hết hạn** để tạo backdoor, tạo user mới hoặc xuất dữ liệu! Luôn kiểm tra log trong giai đoạn hiệu lực trước khi đóng hoàn toàn.
+          - **Bẫy phỏng vấn (Thời gian bị lộ với Public Repo):** Trên GitHub/GitLab công khai, các bot thu thập (scraper) hoạt động theo thời gian thực — một token bị lộ trên public repo thường bị thu hoạch trong vòng **vài giây đến vài phút**, nên yếu tố "chỉ mới push 3 phút rồi xóa" **không làm giảm mức độ khẩn cấp** xuống dưới P0.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Nếu một access token bị commit lên repository công khai rồi được xóa bằng commit mới, bạn sẽ tổ chức thu hồi, xoay khóa và xử lý lịch sử Git theo thứ tự nào để kiểm soát rủi ro còn sót lại?"
         knowledge: "Nguyên tắc vàng xử lý sự cố lộ secret trên kho công khai: coi giá trị đã bị sao chép ngay lập tức khi push lên public; ưu tiên thu hồi (revoke) và xoay vòng (rotate) token cũ trước tiên để cắt đứt rủi ro khai thác tức thì, sau đó mới rà soát audit log lạm dụng và cân nhắc viết lại lịch sử Git (git filter-repo/BFG, cảnh báo rủi ro fork/clone đã đồng bộ) cùng dọn dẹp cache/PR."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi luôn thực hiện đúng thứ tự sống còn: **(1) Thu hồi (Revoke) và cấp token mới ngay lập tức** để cắt đứt khả năng khai thác trước, **(2) Điều tra Audit Log** xem token cũ đã bị dùng trong khoảng thời gian lộ chưa, rồi mới đến **(3) Viết lại lịch sử Git (`git filter-repo`) + force push + nhờ nền tảng xóa cache/PR refs**. Tuyệt đối không mất thời gian viết lại lịch sử Git trước khi revoke khóa!
+
+          #### 2. Trình tự 4 bước chuẩn xác & lý do không được đảo thứ tự
+          1. **Bước 1 — Revoke & Rotate trước tiên (Containment):** Ngay khi push lên public repo, phải coi như bot và search engine đã lưu bản sao token đó. Thu hồi token bị lộ trên trang quản trị nhà cung cấp (AWS/GitHub/Stripe...), tạo token thay thế với scope tối thiểu và nạp vào Secrets Manager/CI secrets.
+          2. **Bước 2 — Audit Log & Đánh giá thiệt hại:** Truy vấn log của nhà cung cấp từ mốc thời gian commit đầu tiên cho đến thời điểm revoke thành công để kiểm tra các API call lạ, tài nguyên mới tạo hoặc dữ liệu bị tải xuống.
+          3. **Bước 3 — Làm sạch lịch sử Git (History Scrubbing):** Vì commit xóa thông thường vẫn để nguyên blob cũ trong lịch sử, dùng **`git filter-repo`** (nhanh, an toàn hơn `git filter-branch` cũ) để xóa file/thay thế chuỗi secret khỏi toàn bộ commit, tag rồi `git push --force --all` và `--tags`.
+          4. **Bước 4 — Dọn bề mặt phụ & Thông báo cộng tác viên:** Liên hệ GitHub/GitLab Support xóa PR refs ẩn (`refs/pull/*`) và server-side cache, đồng thời yêu cầu mọi thành viên xóa clone cũ hoặc rebase lại theo nhánh đã làm sạch để tránh push ngược lịch sử bẩn lên lại.
+
+          #### 3. Ví dụ minh họa (Xóa chuỗi token khỏi toàn lịch sử bằng `git filter-repo`)
+          ```bash
+          # BƯỚC 1 ĐÃ XONG: Token cũ đã bị Revoke trên hệ thống nguồn!
+          # BƯỚC 3: Tạo file replacements.txt chứa giá trị lộ (hoặc regex) -> ***REMOVED***
+          git filter-repo --replace-text replacements.txt --force
+          git push origin --force --all
+          git push origin --force --tags
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Viết lại lịch sử Git KHÔNG thu hồi được secret đã lộ ra ngoài:** Một khi đã công khai, bất kỳ người dùng hoặc bot nào đã `git clone`, `fork` hoặc đọc qua GitHub Archive/mirror đều đã giữ bản copy cục bộ — chỉ có **Revoke & Rotate** mới làm secret cũ vô tác dụng; scrubbing lịch sử chỉ giúp giữ sạch repo và ngừng kích hoạt cảnh báo về sau.
+          - **Bẫy phỏng vấn (`git filter-branch` vs `git filter-repo`):** Không nên gợi ý `git filter-branch` trong phỏng vấn hiện đại vì chính tài liệu Git chính thức cảnh báo công cụ này chậm và dễ sót refs/sai lệch; chuẩn hiện nay là **`git filter-repo`** (hoặc **BFG Repo-Cleaner**).
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Một credential đang được nhiều dịch vụ production sử dụng bị phát hiện rò rỉ, bạn sẽ phối hợp thay thế credential và kiểm tra hệ thống như thế nào để giảm nguy cơ gián đoạn và tránh tiếp tục dùng giá trị cũ?"
         knowledge: "Kỹ thuật xoay khóa không gián đoạn (Zero-Downtime Credential Rotation) trong hệ thống phân tán: áp dụng cơ chế dual-key/overlap window (phát hành credential mới song song, cập nhật dần toàn bộ dịch vụ tiêu thụ qua Secrets Manager và cấu hình reload); giám sát telemetry/audit log xác nhận không còn kết nối nào dùng khóa cũ trước khi thu hồi dứt điểm khóa bị lộ."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Nếu thu hồi ngay một credential đang dùng chung cho nhiều dịch vụ production khi chưa cập nhật client sẽ gây **sập hệ thống diện rộng**; do đó tôi dùng quy trình **Zero-Downtime Dual-Key Rotation**: tạo **credential mới chạy song song** trong một cửa sổ chuyển tiếp (*overlap window* ngắn nhất có thể), đẩy bản mới tới mọi dịch vụ qua Secrets Manager/config reload, **xác minh trên Audit Log không còn lượt dùng khóa cũ** rồi mới thu hồi dứt điểm khóa bị lộ.
+
+          #### 2. Quy trình 4 pha xoay khóa không gián đoạn (Dual-Key / Overlap Window)
+
+          | Pha thực hiện | Hành động phối hợp | Kiểm tra an toàn |
+          | --- | --- | --- |
+          | **1. Khoanh vùng & Chuẩn bị** | Liệt kê đủ mọi dịch vụ tiêu thụ (API, worker ngầm, cronjob, CI/CD) và kiểm tra xem có dấu hiệu bị khai thác trái phép ngay lúc đó không | Nếu **đang bị tấn công tích cực**, chấp nhận ưu tiên ngắt dịch vụ/chặn IP hoặc rút ngắn overlap window xuống tối thiểu |
+          | **2. Phát hành khóa thứ 2 (Dual-Key)** | Tạo DB user phụ (`app_v2`), IAM Access Key thứ 2, hoặc ký đồng thời 2 secret HMAC/JWT verify được cả cũ lẫn mới | Giữ nguyên khóa cũ đang chạy để zero downtime trong lúc triển khai |
+          | **3. Rollout & Reload đồng bộ** | Cập nhật giá trị mới vào Secrets Manager (Vault / AWS / GCP), kích hoạt rolling restart hoặc hot-reload trên từng dịch vụ | Theo dõi health check và tỷ lệ lỗi `401/403` của từng dịch vụ sau khi nhận khóa mới |
+          | **4. Xác minh & Thu hồi khóa cũ** | Kiểm tra **CloudTrail / DB connection logs / Auth logs** đảm bảo `count(auth using old_key) == 0` | Tạm **Disable (Vô hiệu hóa mềm)** vài giờ để kiểm thử thực tế trước khi **Delete/Revoke vĩnh viễn** |
+
+          #### 3. Ví dụ minh họa (Xoay cặp khóa IAM / API Key song song qua giai đoạn Disable trước Delete)
+          ```text
+          T0: Service A, B, C đang dùng Key_1 (bị lộ).
+          T1: Tạo Key_2 song song -> cập nhật Secrets Manager trỏ sang Key_2 -> rollout Service A, B, C.
+          T2: Quan sát Audit Log thấy mọi request từ A, B, C đã mang ID Key_2 (Key_1 = 0 req/15 phút).
+          T3: Đặt trạng thái Key_1 = INACTIVE/DISABLED -> theo dõi lỗi 401 -> sau 30 phút Delete Key_1 vĩnh viễn.
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Lộ lỗ hổng kiến trúc "Shared Credential":** Việc một khóa bị dùng chung cho hàng loạt microservice là bài học để sau sự cố phải **tách credential riêng cho từng dịch vụ** (kèm cơ chế **dynamic secrets** hoặc OIDC tự xoay vòng ngắn hạn) để lần sau phạm vi nổ (blast radius) chỉ thu hẹp về 1 dịch vụ.
+          - **Bẫy phỏng vấn (Cronjob / Batch chạy thưa):** Dễ bỏ sót nhất khi kiểm tra log không còn dùng khóa cũ là các **batch job chạy cuối ngày/cuối tuần** hoặc worker ít tải vẫn cache secret cũ trong bộ nhớ — cần rà soát cả danh sách service/cron định kỳ và kiểm chứng biến môi trường runtime thực tế chứ không chỉ nhìn log vài phút đầu.
         readmeRelated:
           anchorList: []
       - index: 3
         question: "Nếu khóa riêng dùng để ký artifact phát hành bị lộ, bạn sẽ đánh giá tính tin cậy của các bản phát hành đã ký và xác định những hành động khắc phục nào đối với khóa, hệ thống xác minh chữ ký và người dùng?"
         knowledge: "Hệ quả đặc thù khi lộ khóa ký phần mềm (Code/Artifact Signing Key Compromise): khóa bị lộ không chỉ ảnh hưởng tương lai mà còn khiến kẻ tấn công ký giả mạo phần mềm trông hợp lệ; cần thu hồi chứng chỉ/khóa (CRL/OCSP/trust root update), kiểm toán toàn bộ artifact đã phát hành đối chiếu với build provenance/transparency log từ thời điểm nghi lộ, phát hành khóa ký mới và thông báo cập nhật trust store tới người dùng."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Khác với mật khẩu thông thường, **khóa ký artifact bị lộ làm sụp đổ chuỗi tin cậy cho cả các bản phát hành trong quá khứ lẫn tương lai** vì kẻ tấn công có thể ký bản độc hại giống hệt nhà phát hành thật. Tôi phải lập tức **thu hồi chứng chỉ/khóa ký cũ**, **kiểm toán đối chiếu toàn bộ artifact từ mốc thời gian nghi lộ với build provenance/transparency log**, **tạo khóa mới trong HSM/KMS (hoặc chuyển sang keyless OIDC)** và **cập nhật trust store kèm khuyến cáo cho người dùng**.
+
+          #### 2. Bốn nhóm hành động khắc phục đặc thù cho Software Signing Key
+          - **1. Thu hồi khóa & Cập nhật cơ chế xác minh (Revocation):**
+            - Đưa chứng chỉ tương ứng vào **CRL / OCSP** (với X.509/Authenticode) hoặc thu hồi public key khỏi kho tin cậy (PGP keyserver, Sigstore trust root, cluster admission policy như Kyverno/Cosign `ClusterImagePolicy`).
+            - Đánh dấu ngày giờ thu hồi rõ ràng: mọi chữ ký tạo **sau mốc thu hồi** (hoặc không có **RFC 3161 Timestamp** / **Rekor Transparency Log** hợp lệ trước mốc lộ) đều bị hệ thống xác minh từ chối.
+          - **2. Đánh giá tính tin cậy các bản phát hành đã có (Blast Radius Audit):**
+            - Không thể chỉ nhìn chữ ký hợp lệ để tin một artifact! Phải lấy danh sách artifact đang lưu trên Registry/CDN, đối chiếu **SHA-256 digest** của chúng với **SLSA provenance / build logs trong CI tin cậy** và **transparency log (như Rekor)** để xác nhận từng artifact thực sự được build từ mã nguồn hợp pháp.
+          - **3. Cấp khóa mới an toàn hơn:** Sinh cặp khóa mới bên trong **HSM / Cloud KMS** (khóa riêng không bao giờ rời khỏi phần cứng) hoặc áp dụng **keyless signing (Sigstore Cosign + OIDC + Fulcio/Rekor)** để không còn khóa riêng dài hạn để bị đánh cắp.
+          - **4. Truyền thông & Hành động phía người dùng:** Công bố bản tin bảo mật (Security Advisory), phát hành bản cập nhật chứa **public key / trust anchor mới**, và hướng dẫn khách hàng kiểm tra lại checksum/digest của các bản đã tải về trong khoảng thời gian rủi ro.
+
+          #### 3. Ví dụ minh họa (Xác minh đối chiếu bản phát hành & chặn khóa cũ trong Admission Policy)
+          ```yaml
+          # Ví dụ Kyverno policy: thu hồi ngay public key cũ bị lộ và buộc dùng key mới từ KMS/Keyless
+          apiVersion: kyverno.io/v1
+          kind: ClusterPolicy
+          metadata:
+            name: verify-image-new-signing-key
+          spec:
+            validationFailureAction: Enforce
+            rules:
+              - name: check-cosign-kms-signature
+                verifyImages:
+                  - imageReferences: ["registry.example.com/prod/*"]
+                    attestors:
+                      - entries:
+                          - keys:
+                              publicKeys: |-
+                                -----BEGIN PUBLIC KEY-----
+                                # Chỉ chấp nhận Public Key MỚI (khóa cũ đã xóa khỏi policy)
+                                MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE...
+                                -----END PUBLIC KEY-----
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Vai trò sống còn của Trusted Timestamping & Transparency Log:** Nếu hệ thống trước đó có đính kèm **RFC 3161 Timestamp** (hoặc ghi log vào Rekor) khi ký, các bản phát hành cũ *trước thời điểm khóa bị lộ* vẫn có thể được chứng minh là ký trước sự cố (nếu khớp digest CI build); ngược lại nếu không có dấu thời gian tin cậy, mọi bản ký bởi khóa đó đều trở nên đáng ngờ và nên **ký lại toàn bộ bản đang hỗ trợ bằng khóa mới**.
+          - **Bẫy phỏng vấn:** Nhiều người trả lời giống hệt lộ API key ("tạo khóa mới rồi bỏ khóa cũ là xong") mà quên mất bước **xóa public key/CA cũ khỏi Trust Store phía client vàAdmission Controller trên cluster** — nếu client không cập nhật bỏ public key cũ, kẻ tấn công vẫn tiếp tục ký phần mềm giả mạo lừa được các client cũ!
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -74,12 +328,61 @@ interviewQuestion:
       - index: 0
         question: "Bạn sẽ thiết kế cách cấp thông tin xác thực cho các job CI/CD như thế nào để giảm việc lưu secret dài hạn trong repository, giới hạn quyền của runner và kiểm soát khả năng secret xuất hiện trong log?"
         knowledge: "Nguyên lý xác thực không dùng bí mật tĩnh (Secretless CI/CD Authentication): thay thế khóa dài hạn bằng liên kết OIDC cấp token ngắn hạn theo ngữ cảnh nhánh/environment; giới hạn phạm vi secrets theo từng environment và tách biệt runner theo mức độ tin cậy; áp dụng cơ chế che giấu tự động trên luồng stdout/stderr (secret masking), tắt debug trace khi xử lý biến nhạy cảm và không truyền secret qua đối số dòng lệnh."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi loại bỏ tối đa bí mật tĩnh dài hạn bằng mô hình **Secretless CI/CD qua OIDC Federation** (cấp token ngắn hạn theo từng job), chia nhỏ quyền theo **Environment scope + Protected Branch**, tách biệt **Runner theo mức độ tin cậy**, và kiểm soát chặt rò rỉ log bằng **Secret Masking kết hợp truyền secret qua file/stdin/env thay vì đối số dòng lệnh hay `set -x`**.
+
+          #### 2. Kiến trúc cấp phát & bảo vệ Credential trong CI/CD
+
+          | Trụ cột thiết kế | Giải pháp triển khai cụ thể | Rủi ro được triệt tiêu |
+          | --- | --- | --- |
+          | **1. Xác thực không secret tĩnh (OIDC)** | Job CI xin **OIDC JWT** ngắn hạn (`claims`: `repo`, `branch`, `environment`) đổi lấy credential tạm từ AWS STS / GCP WIF / HashiCorp Vault | Không còn AWS key/SA JSON dài hạn lưu trong CI secrets hay repo |
+          | **2. Phạm vi tối thiểu & Cô lập Runner** | Khóa secret gắn theo **Protected Environment** (`production` cần reviewer duyệt); job nhạy cảm chỉ chạy trên **Dedicated/Protected Runner** tách khỏi runner chạy PR | Giảm bán kính nổ: nhánh feature hoặc PR ngoài không đọc được secret production |
+          | **3. Chống lộ vào Log & Process** | Bật `Masking` (GitHub tự mask secret, GitLab bật `Masked`), cấm `set -x` quanh đoạn đọc secret, truyền qua stdin/file tạm (`0600`) hoặc Vault agent thay vì `-p <password>` trên CLI | Tránh lộ mật khẩu qua job log, thông báo lỗi curl/HTTP verbose, hoặc lệnh `ps aux` trên runner |
+
+          #### 3. Ví dụ minh họa (GitHub Actions dùng OIDC nhận quyền tạm thời, không lưu secret tĩnh)
+          ```yaml
+          permissions:
+            id-token: write # Cho phép job xin OIDC JWT tạm thời
+            contents: read
+          steps:
+            - uses: aws-actions/configure-aws-credentials@v4
+              with:
+                role-to-assume: arn:aws:iam::123456789012:role/ci-prod-deployer
+                aws-region: ap-southeast-1 # Role IAM kiểm tra điều kiện sub = repo:org/app:environment:production
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Secret bị biến đổi định dạng có thể vượt qua bộ lọc Masking:** Nếu CI chỉ mask chuỗi gốc `abc123...` nhưng script lại in bản Base64, URL-encoded hoặc tách từng ký tự xuống log, bộ lọc masking mặc định của nền tảng **sẽ không che được**! Do đó tuyệt đối không debug in biến nhạy cảm dù đã bật mask.
+          - **Bẫy phỏng vấn (Truyền secret qua tham số dòng lệnh CLI):** Chạy `mysql -p$DB_PASS` hoặc `curl -H "Authorization: Bearer $TOKEN"` trong chế độ trace/verbose hay trên runner chia sẻ sẽ làm secret hiện ra trong **lệnh `ps aux`**, file history hoặc error trace; hãy dùng biến môi trường chuẩn (`MYSQL_PWD` / file cấu hình tạm `chmod 600` xóa ngay sau dùng).
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Bạn sẽ xây dựng quy trình quản lý cảnh báo secret scanning như thế nào để xác định người chịu trách nhiệm, ghi nhận bằng chứng xử lý, giới hạn thời hạn ngoại lệ và theo dõi liệu secret có bị đưa trở lại mã nguồn?"
         knowledge: "Mô hình quản trị vòng đời cảnh báo (Alert Governance & Metrics) cho Secret Scanning: gắn quyền sở hữu cảnh báo theo CODEOWNERS/nhóm dịch vụ kèm SLA khắc phục; chuẩn hóa trạng thái đóng cảnh báo yêu cầu bằng chứng thu hồi/xoay khóa; áp dụng ngoại lệ có ngày hết hạn tự động nhắc rà soát; và theo dõi chỉ số MTTR, tỷ lệ tái rò rỉ (regression) để cải tiến đào tạo và rule chặn."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi thiết kế vòng đời quản lý cảnh báo tập trung gồm 4 nguyên tắc vận hành: **định danh chủ sở hữu tự động theo Repository/CODEOWNERS**, **chỉ cho phép đóng cảnh báo thật khi có bằng chứng đã thu hồi/xoay khóa**, **mọi ngoại lệ (Exception) đều phải có ngày hết hạn (TTL) và người phê duyệt**, và **theo dõi các chỉ số MTTR cùng tỷ lệ tái rò rỉ (regression)** để chặn triệt để qua Push Protection.
+
+          #### 2. Khung quản trị vòng đời cảnh báo (Alert Governance Framework)
+
+          | Giai đoạn vòng đời | Cơ chế vận hành chuẩn hóa | Tránh lỗ hổng quản trị nào |
+          | --- | --- | --- |
+          | **1. Gán chủ sở hữu & SLA** | Định tuyến cảnh báo tự động về team sở hữu repo (`CODEOWNERS`/Service Catalog) + AppSec; gán SLA theo mức độ (`P0`: 30p, `P1`: 24h) | Tránh cảnh báo bị bỏ rơi ("cha chung không ai khóc") không có người nhận xử lý |
+          | **2. Đóng cảnh báo có bằng chứng** | Đóng trạng thái *Revoked/Resolved* bắt buộc gắn link ticket/audit ID xác nhận **đã thu hồi khóa cũ & hoàn tất xoay khóa mới** | Ngăn dev tự bấm đóng cảnh báo kiểu "đã xóa dòng code" trong khi token vẫn còn sống |
+          | **3. Quản lý ngoại lệ có thời hạn** | Ngoại lệ (như legacy secret đang chờ di trú) lưu kèm **người duyệt bảo mật + `expires_at` (ví dụ 30 ngày)** tự mở nhắc lại nếu quá hạn | Tránh "ngoại lệ tạm thời" biến thành lỗ hổng tồn tại vĩnh viễn |
+          | **4. Chống tái rò rỉ & Đo lường** | Bật **Push Protection** cho mọi repo; theo dõi định kỳ: **MTTR xoay khóa**, số lượng cảnh báo bị chặn trước push, và **tỷ lệ tái rò rỉ** cùng một mẫu secret | Đo hiệu quả thực tế của công cụ và xác định đội nhóm cần đào tạo lại hoặc cấp thêm công cụ Secrets Manager |
+
+          #### 3. Ví dụ minh họa (Trạng thái chuẩn & Chính sách kiểm soát đóng/mở ngoại lệ trong quy trình)
+          ```text
+          Trạng thái cảnh báo: Open -> Triaged (P0..P3) -> Resolved
+            - Đóng dạng "False Positive" : Yêu cầu giải trình ngữ cảnh + Security review khi thêm fingerprint vào .gitleaksignore.
+            - Đóng dạng "Revoked"        : Yêu cầu bằng chứng thu hồi (Ticket ID / Audit timestamp) + xác nhận validity = inactive.
+            - Tạm hoãn "Risk Accepted"   : Có TTL tối đa 14–30 ngày + kế hoạch xoay khóa cụ thể.
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Hiện tượng tự đóng cảnh báo sai quy trình (Developer Self-Dismissal):** Nếu cấu hình GitHub/GitLab cho phép chính tác giả PR tự bấm *Dismiss alert as "False positive"* hoặc *"Won't fix"* mà không cần Security/Manager duyệt (như tính năng *Delegated alert dismissal*), rất dễ xảy ra tình trạng dev tự đóng vội để kịp deadline release.
+          - **Bẫy phỏng vấn (Secret bị đưa trở lại từ một nhánh cũ chưa rebase):** Một nguyên nhân gây tái rò rỉ rất phổ biến là sau khi team đã dọn nhánh `main`, một lập trình viên khác mở PR từ nhánh feature cũ tạo từ tuần trước và **merge ngược lại secret cũ vào `main`** — vì vậy **Push Protection + PR Diff Scanning bắt buộc** luôn phải duy trì thường trực ở mọi nhánh.
         readmeRelated:
           anchorList: []

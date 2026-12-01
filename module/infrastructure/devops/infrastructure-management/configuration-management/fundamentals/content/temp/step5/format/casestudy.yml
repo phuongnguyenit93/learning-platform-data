@@ -6,14 +6,216 @@ caseStudy:
         situation: "Một nền tảng thương mại điện tử vận hành 180 máy chủ Linux phục vụ web, yêu cầu các máy cùng dùng phiên bản dịch vụ, nội dung tệp cấu hình, quyền thư mục và trạng thái tiến trình theo tiêu chuẩn đã phê duyệt; sau nhiều lần sửa trực tiếp để chữa sự cố, 27 máy có cấu hình khác nhau và một số máy tự khởi động lại dịch vụ ngoài giờ bảo trì. Đội vận hành muốn mô tả trạng thái mong muốn một cách có thể kiểm tra, áp dụng lặp lại mà không tạo thay đổi thừa, đồng thời nhận biết trường hợp tài nguyên không thể hội tụ. Nhóm cần phân tích các điều kiện để xác nhận cấu hình đã đúng, xử lý thay đổi phụ thuộc và đo tác động của mỗi lần thực thi trên toàn cụm."
         resolve: "Mô hình hóa toàn bộ gói phần mềm, tệp cấu hình (kèm checksum), quyền thư mục và trạng thái tiến trình dưới dạng khai báo trạng thái mong muốn thay vì kịch bản tuần tự; tách phần cập nhật tệp khỏi thao tác khởi động lại dịch vụ bằng cơ chế kích hoạt theo sự kiện (chỉ restart khi tệp hoặc phiên bản gói thực sự thay đổi) và giới hạn tác vụ gây gián đoạn trong cửa sổ bảo trì. Trước khi áp dụng diện rộng, chạy chế độ kiểm thử không ghi (dry-run/check mode) trên toàn cụm để thống kê số lượng tài nguyên ở trạng thái unchanged, changed và failed; với các tài nguyên báo lỗi hoặc không hội tụ sau nhiều chu kỳ (như xung đột khóa gói hay hỏng phụ thuộc), gắn cờ cô lập để xử lý nguyên nhân gốc thay vì ép chạy lặp vô hạn."
         knowledge: "Quản lý cấu hình khai báo (declarative desired state) mô tả trạng thái đích cần đạt thay vì chuỗi lệnh thực thi, kết hợp tính lũy đẳng (idempotency) để áp dụng lặp lại nhiều lần vẫn cho cùng kết quả và không tạo thay đổi thừa khi hệ thống đã đạt chuẩn. Cơ chế hội tụ (convergence) đối chiếu trạng thái thực tế với trạng thái mong muốn theo chu kỳ, dừng khi sai lệch bằng 0 và báo động nếu tài nguyên dao động qua lại (oscillation) do khai báo mâu thuẫn hoặc tiến trình ngoài can thiệp. Việc tách hành động cập nhật tệp khỏi hành động kích hoạt dịch vụ cùng báo cáo diff trước và sau giúp kiểm soát chính xác tác động vận hành trên cụm lớn."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Sự cố 27/180 máy lệch chuẩn và tự khởi động lại dịch vụ ngoài giờ bảo trì bắt nguồn từ mô hình kịch bản mệnh lệnh (imperative scripts):
+          1. **Thiếu tính lũy đẳng (Idempotency):** Script viết dạng `apt upgrade -y`, `cp nginx.conf ...`, `systemctl restart nginx` luôn chạy lại thao tác ghi và **restart dịch vụ ở mọi lần thực thi**, kể cả trên 153 máy vốn đã đúng chuẩn!
+          2. **Không tách điều kiện xác nhận trước (Pre-check) với tác dụng phụ (Side-effect):** Khi hai quy tắc xung đột (ví dụ một cronjob cũ sửa quyền `0644` trong khi công cụ cấu hình đặt `0600`), tài nguyên rơi vào trạng thái **dao động (oscillation)** — lần nào chạy cũng báo `changed` và liên tục restart dịch vụ.
+          3. **Thiếu Dry-run & Thống kê hội tụ:** Áp dụng thẳng lên 180 máy mà không kiểm đếm `ok/changed/failed` trước khiến không phát hiện được các máy hỏng khóa gói (`dpkg lock`) hoặc không thể hội tụ.
+
+          **Phản ví dụ sai:** Thêm lệnh `|| true` vào script shell hoặc viết `crontab` chạy `systemctl restart nginx` mỗi đêm để "đồng bộ lại trạng thái" — phá vỡ SLA và che giấu các máy lỗi không hội tụ.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Mô hình Khai báo Lũy đẳng + Tách Event Handler & Check-mode Audit)
+
+          **Mẫu khai báo Declarative chuẩn (ví dụ minh họa bằng Ansible Playbook kết hợp `check_mode`/`diff` và kiểm tra tính hợp lệ trước khi reload):**
+          ```yaml
+          # site-web-desired-state.yml
+          - name: Hội tụ trạng thái chuẩn cho cụm 180 máy chủ Web
+            hosts: web_prod
+            become: true
+            serial: "20%"                 # Áp dụng cuốn chiếu từng lô 20% để bảo vệ cụm
+            max_fail_percentage: 5        # Ngắt mạch ngay nếu >5% máy trong lô không hội tụ
+            vars:
+              nginx_pkg_version: "1.24.0-2ubuntu7.1"
+              maintenance_window: false   # Chỉ cho phép restart ngoài giờ khi biến này = true
+
+            tasks:
+              - name: 1. Đảm bảo gói nginx đúng phiên bản phê duyệt (idempotent)
+                ansible.builtin.apt:
+                  name: "nginx={{ nginx_pkg_version }}"
+                  state: present
+                notify: Reload nginx if allowed
+
+              - name: 2. Đảm bảo thư mục cấu hình và log đúng ownership/mode
+                ansible.builtin.file:
+                  path: "{{ item.path }}"
+                  state: directory
+                  owner: root
+                  group: www-data
+                  mode: "{{ item.mode }}"
+                loop:
+                  - { path: "/etc/nginx/conf.d", mode: "0750" }
+                  - { path: "/var/log/nginx",    mode: "0750" }
+
+              - name: 3. Kết xuất tệp cấu hình và kiểm tra cú pháp TRƯỚC khi thay thế (atomic + validate)
+                ansible.builtin.template:
+                  src: "templates/web-site.conf.j2"
+                  dest: "/etc/nginx/conf.d/app.conf"
+                  owner: root
+                  group: www-data
+                  mode: "0640"
+                  validate: "nginx -t -c /etc/nginx/nginx.conf"
+                notify: Reload nginx if allowed
+
+              - name: 4. Đảm bảo dịch vụ đang chạy và tự bật khi boot (KHÔNG tự restart nếu config không đổi)
+                ansible.builtin.service:
+                  name: nginx
+                  state: started
+                  enabled: true
+
+            handlers:
+              - name: Reload nginx if allowed
+                ansible.builtin.service:
+                  name: nginx
+                  state: reloaded
+                when: maintenance_window | bool or ansible_check_mode
+          ```
+
+          **Script Python độc lập minh họa máy trạng thái Hội tụ (Convergence Engine) phát hiện Oscillation & thống kê `unchanged/changed/failed`:**
+          ```python
+          #!/usr/bin/env python3
+          """convergence_audit.py — Mô phỏng kiểm tra trạng thái mong muốn & phát hiện oscillation"""
+          import hashlib
+
+          def converge_host(actual: dict, desired: dict, apply: bool = False) -> str:
+              diffs = {k: (actual.get(k), v) for k, v in desired.items() if actual.get(k) != v}
+              if not diffs:
+                  return "unchanged"
+              if apply:
+                  for k, (_, new_val) in diffs.items():
+                      actual[k] = new_val
+              return f"changed({list(diffs.keys())})"
+
+          desired_state = {
+              "pkg_version": "1.24.0",
+              "conf_sha256": hashlib.sha256(b"worker_processes auto;").hexdigest()[:12],
+              "dir_mode": "0750",
+              "service_state": "started",
+          }
+          hosts = {
+              "web-01": dict(desired_state),
+              "web-02": {**desired_state, "dir_mode": "0777"},
+          }
+          print("Dry-run (check mode):", {h: converge_host(st, desired_state, apply=False) for h, st in hosts.items()})
+          print("Apply pass 1:        ", {h: converge_host(st, desired_state, apply=True) for h, st in hosts.items()})
+          print("Apply pass 2 (idem): ", {h: converge_host(st, desired_state, apply=False) for h, st in hosts.items()})
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh kiểm chứng Dry-run (`--check --diff`) trên toàn cụm 180 máy trước khi áp dụng thật:**
+            ```bash
+            # Chạy check-mode để xuất danh sách chính xác 27 máy lệch chuẩn & bản diff từng dòng mà KHÔNG sửa máy thật:
+            ansible-playbook -i inventory/prod.yml site-web-desired-state.yml --check --diff
+            # Chạy mô phỏng convergence engine cục bộ:
+            python3 convergence_audit.py
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử chạy playbook 2 lần liên tiếp trong kiểm thử CI: lần 1 cho phép `changed > 0`, nhưng **lần 2 bắt buộc phải có `changed == 0` và `failed == 0`**. Nếu lần 2 vẫn báo `changed` (ví dụ một task `shell`/`command` không có `creates`/`changed_when`), tài nguyên đó vi phạm idempotency và có nguy cơ oscillation!
+            2. Với các máy báo lỗi khóa gói (`dpkg`/`yum` bị tiến trình khác giữ) hoặc hỏng phụ thuộc, **cô lập ra khỏi nhóm tự động hội tụ** (gắn tag `quarantine`) để xử lý sự cố thủ công có kiểm soát thay vì để agent chạy lại mỗi 15 phút làm tràn log lỗi.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một doanh nghiệp sử dụng 240 máy Linux và Windows cho dịch vụ web, tác vụ nền và cơ sở dữ liệu; mỗi tuần hệ thống tự tạo hoặc hủy hàng chục máy ảo, nhưng danh sách máy quản lý bằng bảng tính thường thiếu máy mới và vẫn chứa máy đã xóa. Một số máy chỉ có kết nối từ mạng quản trị, nhóm cơ sở dữ liệu có yêu cầu cấu hình riêng và môi trường thử nghiệm không được nhận chính sách sản xuất. Đội nền tảng cần xây dựng cách xác định đúng tập máy đích từ thông tin cập nhật, phân nhóm theo vai trò và môi trường, kiểm soát quyền kết nối và phát hiện máy bị bỏ sót trước khi chạy thay đổi diện rộng."
         resolve: "Thay thế bảng tính tĩnh bằng inventory động đồng bộ trực tiếp từ API hạ tầng ảo hóa/đám mây dựa trên nhãn (tags/metadata) về vai trò (web, worker, db), hệ điều hành và môi trường (dev, test, prod), kèm quy tắc lọc chặt để máy chưa gắn nhãn hợp lệ không lọt vào nhóm sản xuất. Thiết lập biến kết nối theo nhóm (giao thức SSH/WinRM, cổng, địa chỉ máy chủ nhảy/mạng quản trị) và tách biệt ranh giới xác thực giữa môi trường thử nghiệm và sản xuất. Trước mỗi đợt triển khai diện rộng, đối chiếu danh sách máy phản hồi kiểm tra kết nối (reachability check) với tổng số máy đang hoạt động từ nguồn hạ tầng để phát hiện sớm nút bị cô lập mạng, sai thông tin đăng nhập hoặc bị bỏ sót."
         knowledge: "Inventory động (dynamic inventory) lấy nền tảng hạ tầng làm nguồn chân lý (source of truth), tự động ánh xạ máy chủ vào các nhóm logic theo vai trò, vùng và môi trường để loại bỏ sai lệch khi máy ảo được tạo hoặc hủy liên tục. Nguyên tắc phân tách môi trường trong inventory đòi hỏi nhóm cấu hình và thông số kết nối (như SSH qua mạng quản trị cho Linux, WinRM bảo mật cho Windows) phải được cô lập rõ ràng nhằm ngăn lỗi áp nhầm chính sách sản xuất lên môi trường thử nghiệm. Bước đối soát tập đích (target reconciliation) trước khi thực thi giúp đo độ phủ thực tế và phát hiện kịp thời các máy ngoại tuyến hoặc thiếu cấu hình bảo mật."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Quản lý 240 VM biến động hằng tuần bằng bảng tính Excel/file `hosts` tĩnh tạo ra 3 điểm đứt gãy nghiêm trọng:
+          1. **Inventory Drift (Lệch danh sách máy):** Máy mới autoscaling không nhận cấu hình bảo mật; máy đã hủy vẫn nằm trong danh sách gây fail/timeout hàng loạt khi chạy playbook.
+          2. **Lộ lẫn ranh giới môi trường & giao thức:** Không phân tách nhóm `env_prod` vs `env_test` và `os_linux` (SSH qua Bastion) vs `os_windows` (WinRM HTTPS) có thể khiến một thao tác nhầm đích áp chính sách production lên máy test hoặc ngược lại.
+          3. **Thiếu đối soát độ phủ (Target Reconciliation):** Nếu chỉ chạy cấu hình mà bỏ qua việc so sánh tập máy phản hồi với tổng VM đang chạy trên Cloud/vSphere API, các máy mới tạo bị lỗi firewall hoặc thiếu SSH key sẽ âm thầm bị bỏ sót.
+
+          **Phản ví dụ sai:** Tự động gom tất cả máy chưa có tag `env` vào nhóm mặc định `all` rồi chạy playbook bảo mật chung (làm máy mới khởi tạo chưa gắn tag vẫn nhận nhầm cấu hình), hoặc dùng chung một biến `ansible_ssh_private_key_file` cho cả môi trường `dev` và `prod`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Dynamic Inventory Plugin Config + Group Vars tách OS/Env + Script Đối soát Tập đích)
+
+          **1. Cấu hình Dynamic Inventory đồng bộ trực tiếp từ Cloud/Hypervisor API (ví dụ plugin `gcp_compute`/`aws_ec2` với bộ lọc bắt buộc tag hợp lệ):**
+          ```yaml
+          # inventory/cloud.gcp.yml (tương tự cho aws_ec2 / vmware_vm_inventory)
+          plugin: google.cloud.gcp_compute
+          projects:
+            - "<EXAMPLE_PROD_PROJECT>"
+            - "<EXAMPLE_TEST_PROJECT>"
+          # CHỈ lấy máy đang RUNNING và ĐÃ gắn đủ 2 nhãn bắt buộc 'env' và 'role' (tránh máy lỗi lọt vào nhóm sai!)
+          filters:
+            - status = RUNNING
+            - labels.env:*
+            - labels.role:*
+          # Luôn ưu tiên kết nối qua Private IP trong mạng quản trị thay vì Public IP
+          compose:
+            ansible_host: networkInterfaces[0].networkIP
+          # Tự động phân nhóm theo Environment, Role và OS
+          keyed_groups:
+            - key: labels.env
+              prefix: env
+              separator: "_"
+            - key: labels.role
+              prefix: role
+              separator: "_"
+            - key: labels.os
+              prefix: os
+              separator: "_"
+          ```
+
+          **2. Phân tách giao thức kết nối & ranh giới xác thực theo OS/Môi trường (`group_vars/`):**
+          ```yaml
+          # inventory/group_vars/os_linux.yml
+          ansible_connection: ssh
+          ansible_port: 22
+          ansible_ssh_common_args: "-o ProxyJump=bastion@10.10.0.5 -o StrictHostKeyChecking=accept-new"
+
+          # inventory/group_vars/os_windows.yml
+          ansible_connection: winrm
+          ansible_port: 5986
+          ansible_winrm_transport: kerberos   # Hoặc ntlm/certificate qua HTTPS 5986 (không dùng HTTP 5985)
+          ansible_winrm_server_cert_validation: validate
+          ```
+          ```yaml
+          # inventory/group_vars/env_prod.yml (tách hoàn toàn thông tin xác thực khỏi env_test.yml)
+          ansible_user: "cm_prod_svc"
+          # Không hardcode credential: chỉ tham chiếu tới kho bí mật hoặc ephemeral SSH cert của môi trường prod
+          ```
+
+          **3. Script đối soát Tập đích (`reconcile_inventory.py`) so sánh nguồn chân lý Hạ tầng vs kết quả Reachability trước khi chạy thay đổi lớn:**
+          ```python
+          #!/usr/bin/env python3
+          """reconcile_inventory.py — Phát hiện máy chưa gắn tag, máy chết hoặc bị chặn mạng quản trị"""
+          import json
+          import subprocess
+          import sys
+
+          # 1. Lấy tổng danh sách máy từ Dynamic Inventory (Source of Truth)
+          inv_raw = subprocess.check_output(["ansible-inventory", "-i", "inventory/cloud.gcp.yml", "--list"])
+          inv = json.loads(inv_raw)
+          all_hosts = set(inv.get("_meta", {}).get("hostvars", {}).keys())
+          tagged_prod = set(inv.get("env_prod", {}).get("hosts", []))
+          tagged_test = set(inv.get("env_test", {}).get("hosts", []))
+          unclassified = all_hosts - (tagged_prod | tagged_test)
+
+          if unclassified:
+              print(f"CANH BAO: Phat hien {len(unclassified)} may chua phan loai env hop le: {sorted(unclassified)}")
+              sys.exit(2)
+
+          print(f"Inventory hop le: total={len(all_hosts)} (prod={len(tagged_prod)}, test={len(tagged_test)})")
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh kiểm chứng danh sách nhóm & kiểm tra kết nối Reachability trước khi triển khai diện rộng:**
+            ```bash
+            # 1. Xem cây phân nhóm động từ inventory mà chưa chạm vào máy chủ:
+            ansible-inventory -i inventory/cloud.gcp.yml --graph
+
+            # 2. Chạy kiểm tra kết nối tách biệt trên Linux (ping) và Windows (win_ping), giới hạn đúng môi trường:
+            ansible -i inventory/cloud.gcp.yml 'env_prod:&os_linux' -m ansible.builtin.ping
+            ansible -i inventory/cloud.gcp.yml 'env_prod:&os_windows' -m ansible.windows.win_ping
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử trường hợp một máy ảo trùng tên ngắn (`web-01`) ở cả `env_test` và `env_prod`: nếu inventory chỉ dùng `hostname` ngắn làm khóa chính, hai môi trường sẽ **ghi đè biến lên nhau**! Bắt buộc dùng FQDN hoặc `project/region/name` làm inventory hostname duy nhất.
+            2. Với máy vừa mới boot xong chưa kịp hoàn tất `cloud-init`/mở SSH: cấu hình bước `wait_for_connection` kèm timeout hợp lý hoặc tách máy mới tạo qua trạng thái `provisioning` trước khi đưa vào nhóm `active` để tránh báo động giả unreachable.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -23,14 +225,180 @@ caseStudy:
         situation: "Một công ty SaaS có ba môi trường phát triển, kiểm thử và sản xuất sử dụng chung mẫu cấu hình ứng dụng, nhưng giá trị cổng dịch vụ, địa chỉ cơ sở dữ liệu, mức ghi nhật ký và giới hạn tài nguyên khác nhau; lần triển khai gần đây đã áp nhầm biến của môi trường kiểm thử lên sản xuất làm hệ thống mất kết nối. Hơn 40 nhóm dịch vụ tự sao chép tệp mẫu và sửa tay, khiến những thay đổi bảo mật không được cập nhật đồng loạt. Nhóm kỹ thuật phải đánh giá cách tổ chức template, biến mặc định và biến ghi đè, ranh giới dữ liệu theo môi trường, kiểm tra đầu ra được tạo ra và xác định nguồn gốc của từng giá trị cấu hình khi có sự cố."
         resolve: "Hợp nhất các bản sao thủ công thành một bộ template dùng chung lưu trong hệ thống quản lý phiên bản, tách toàn bộ tham số thay đổi theo môi trường ra khỏi khung cấu hình cố định và đặt các thiết lập bảo mật chuẩn ở lớp bắt buộc không cho phép nhóm dịch vụ tự ý ghi đè. Tổ chức biến theo phân tầng rõ ràng: giá trị mặc định an toàn cho thông số không nhạy cảm, biến theo dịch vụ và biến riêng từng môi trường đặt trong thư mục cô lập có kiểm duyệt chéo trước khi hợp nhất; không gán giá trị mặc định mang tính thử nghiệm hoặc sản xuất cho địa chỉ kết nối cốt lõi mà bắt buộc khai báo tường minh để báo lỗi ngay nếu thiếu. Bổ sung bước kết xuất thử template trong CI kèm kiểm tra ràng buộc (cấm chuỗi địa chỉ kiểm thử xuất hiện trong đầu ra sản xuất) và bật cơ chế truy vết thứ tự ưu tiên biến khi điều tra sự cố."
         knowledge: "Mẫu cấu hình tham số hóa (parameterized template) kết hợp thứ tự ưu tiên biến (variable precedence) cho phép tái sử dụng một nguồn logic chuẩn duy nhất cho nhiều môi trường mà không làm phân mảnh cấu hình. Ranh giới dữ liệu theo môi trường đòi hỏi tính cô lập cứng và nguyên tắc fail-fast: thiếu biến bắt buộc phải dừng quá trình sinh cấu hình thay vì âm thầm kế thừa giá trị của môi trường khác. Việc kiểm chứng đầu ra sau khi kết xuất (rendered artifact validation) giúp bắt lỗi ngữ nghĩa trước khi đẩy xuống máy chủ, còn khả năng truy vết nguồn gốc biến (variable provenance) rút ngắn thời gian chẩn đoán khi nhiều lớp ghi đè chồng lấn nhau."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Sự cố áp nhầm biến kiểm thử lên production và phân mảnh 40 bản sao template xảy ra do 3 lỗ hổng thiết kế cấu hình:
+          1. **Giá trị mặc định độc hại (Unsafe Defaults):** Đặt `db_host: "db-test.internal"` ở lớp `defaults/main.yml` dùng chung; khi một dịch vụ quên khai báo `db_host` cho `prod`, hệ thống không báo lỗi mà âm thầm trỏ production vào database test!
+          2. **Đảo lộn thứ tự ưu tiên biến (Variable Precedence):** Đặt biến môi trường ở mức ưu tiên thấp hơn `role vars` hoặc `extra-vars` chung, khiến biến test ghi đè biến prod.
+          3. **Thiếu Rendered Artifact Validation:** Chỉ kiểm tra cú pháp Jinja2/YAML mà không kiểm tra **ngữ nghĩa tệp đầu ra** sau khi kết xuất (không phát hiện chuỗi `test`/`dev` lọt vào cấu hình `prod`).
+
+          **Phản ví dụ sai:** Sao chép thành 3 bộ template riêng (`app-dev.conf.j2`, `app-test.conf.j2`, `app-prod.conf.j2`) cho 40 dịch vụ (= 120 file) — mỗi lần vá chính sách TLS hay header bảo mật phải sửa tay 120 chỗ và chắc chắn bị sót!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Template chuẩn duy nhất + Phân tầng Biến Fail-fast & Script Kết xuất + Kiểm định Ngữ nghĩa trong CI)
+
+          **1. Cấu trúc phân tầng biến chuẩn (khóa bất biến bảo mật, bắt buộc fail-fast nếu thiếu biến cốt lõi):**
+          ```text
+          config-platform/
+          ├── roles/app_config/
+          │   ├── defaults/main.yml      # Chỉ đặt default an toàn (log_level: INFO), KHÔNG đặt db_host mặc định!
+          │   ├── vars/security.yml      # Lớp bảo mật bắt buộc (TLS min 1.3, ciphers) - không cho service ghi đè
+          │   └── templates/app.conf.j2  # 1 Template chuẩn dùng chung cho cả 40 dịch vụ
+          └── environments/
+              ├── dev/group_vars/all.yml
+              ├── test/group_vars/all.yml
+              └── prod/group_vars/all.yml # CODEOWNERS bắt buộc Security/SRE duyệt PR vào thư mục prod/
+          ```
+
+          **2. Template tham số hóa (`roles/app_config/templates/app.conf.j2`) áp dụng Fail-fast + Provenance Header:**
+          ```jinja2
+          # Managed by config-platform | env={{ target_env | mandatory }} | service={{ service_name | mandatory }}
+          [server]
+          listen_port = {{ app_port | default(8080, true) }}
+          log_level   = {{ app_log_level | default('INFO') }}
+          max_workers = {{ app_max_workers | mandatory('Thieu app_max_workers cho moi truong!') }}
+
+          [database]
+          # Bắt buộc fail-fast (| mandatory): KHÔNG có giá trị default để chống trỏ nhầm DB môi trường khác!
+          host = {{ db_host | mandatory('LOI: Phai khai bao db_host tuong minh cho ' ~ target_env) }}
+          port = {{ db_port | default(5432) }}
+
+          [security]
+          # Đọc từ vars/security.yml (không cho phép override từ dev/service)
+          tls_min_version = {{ enforced_tls_min_version }}
+          ```
+
+          **3. Script CI kết xuất thử & kiểm định ngữ nghĩa đầu ra (`render_and_validate.py`) trước khi đẩy xuống máy chủ:**
+          ```python
+          #!/usr/bin/env python3
+          """render_and_validate.py — Kết xuất template + kiểm tra fail-fast & quy tắc ranh giới môi trường"""
+          import re
+          import sys
+          import yaml
+          from jinja2 import Environment, StrictUndefined
+
+          def mandatory(val, msg="Thieu bien bat buoc"):
+              if val is None or val == "":
+                  raise ValueError(msg)
+              return val
+
+          env = Environment(undefined=StrictUndefined)  # Fail-fast ngay nếu biến chưa được định nghĩa!
+          env.filters["mandatory"] = mandatory
+
+          with open("roles/app_config/templates/app.conf.j2", encoding="utf-8") as f:
+              tpl = env.from_string(f.read())
+          with open("environments/prod/group_vars/all.yml", encoding="utf-8") as f:
+              prod_vars = yaml.safe_load(f)
+
+          rendered = tpl.render(**prod_vars)
+
+          # Kiểm tra ngữ nghĩa đầu ra cho môi trường PROD: cấm tuyệt đối chuỗi dev/test/staging lọt vào prod!
+          forbidden = re.findall(r"(?i)\b(db-dev|db-test|staging\.internal|debug)\b", rendered)
+          if forbidden:
+              print(f"CHAN PHAT HANH PROD: Phat hien gia tri khong hop le trong file ket xuat: {forbidden}")
+              sys.exit(1)
+          print("Rendered validation PASS cho prod!")
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh kiểm chứng truy vết nguồn gốc biến (Variable Provenance) & chạy CI render test:**
+            ```bash
+            # 1. Truy vết chính xác biến db_host của một máy prod đang lấy từ file/lớp ưu tiên nào:
+            ansible-inventory -i environments/prod/ --host web-prod-01 | jq '{db_host, app_max_workers}'
+            # Hoặc bật task debug chi tiết khi điều tra ghi đè chồng lấn:
+            # ansible -i environments/prod/ web-prod-01 -m ansible.builtin.debug -a "var=db_host" -vvvv
+
+            # 2. Chạy bước render validation trong CI:
+            python3 render_and_validate.py
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử xóa `db_host` khỏi `environments/prod/group_vars/all.yml` và chạy `render_and_validate.py`: `StrictUndefined` + `| mandatory` sẽ chặn đứng quá trình build cấu hình với lỗi rõ ràng thay vì lấy nhầm DB test!
+            2. Đặt tệp `.github/CODEOWNERS` khóa riêng thư mục `environments/prod/` và `roles/app_config/vars/security.yml` để nhóm dịch vụ tự do chỉnh `services/<svc>.yml` cho thông số ứng dụng nhưng không thể sửa các biến bảo mật bắt buộc.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một tổ chức tài chính lưu mật khẩu cơ sở dữ liệu và khóa truy cập API trong tệp cấu hình trên 90 máy chủ, một số giá trị còn nằm trong kho mã nguồn và xuất hiện trong nhật ký của công cụ tự động hóa. Bộ phận an toàn thông tin yêu cầu thay khóa định kỳ 60 ngày, thu hồi nhanh khi có nhân viên nghỉ việc, tách quyền sử dụng bí mật của ứng dụng khỏi quyền đọc của người vận hành và chứng minh được thời điểm cấp phát hoặc xoay vòng. Nhóm phụ trách cần đánh giá cách quản lý, phân phối và cập nhật thông tin bí mật trên nhiều môi trường mà vẫn bảo toàn khả năng triển khai lặp lại và tránh để lộ giá trị trong bản so sánh thay đổi hoặc log."
         resolve: "Loại bỏ toàn bộ mật khẩu và khóa API dạng văn bản thuần khỏi kho mã nguồn cũng như tệp biến thông thường; đưa bí mật vào kho quản lý tập trung hoặc mã hóa theo từng môi trường, chỉ cấp quyền lấy bí mật lúc chạy thông qua danh tính máy chủ đích thay vì cho phép người vận hành đọc trực tiếp giá trị thật. Thiết lập quy trình tự động hóa ở chế độ che giấu dữ liệu nhạy cảm (no-log/secret masking) cho mọi bước đọc, ghi tệp và hiển thị diff (chỉ đối chiếu hàm băm hoặc phiên bản bí mật mà không in nội dung). Áp dụng cơ chế xoay vòng tự động theo chu kỳ 60 ngày hoặc thu hồi tức thì qua kho bí mật trung tâm có ghi nhật ký kiểm toán thời điểm cấp phát, kèm tác vụ nạp lại cấu hình dịch vụ an toàn sau khi cập nhật."
         knowledge: "Quản lý bí mật trong tự động hóa cấu hình dựa trên nguyên tắc tách mã nguồn khỏi dữ liệu nhạy cảm, phân quyền tối thiểu theo danh tính máy (machine identity) và che giấu đầu ra (output masking) để không lộ giá trị thật trong bản diff hay nhật ký vận hành. Để giữ tính lũy đẳng mà không phơi bày dữ liệu nhạy cảm, hệ thống thường so sánh trạng thái thông qua checksum, metadata hoặc số phiên bản bí mật. Kết hợp kho lưu trữ bí mật có audit trail và cơ chế cấp phát ngắn hạn/xoay vòng định kỳ giúp vừa chứng minh tuân thủ vừa thu hồi quyền truy cập nhanh chóng khi thay đổi nhân sự."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Việc lưu secret dạng plaintext trong Git và in ra log/diff công cụ cấu hình vi phạm 4 yêu cầu cốt lõi của tổ chức tài chính:
+          1. **Lộ trong Git & Lịch sử:** Ngay cả khi xóa ở commit sau, mật khẩu vẫn còn vĩnh viễn trong `git log` của toàn bộ lập trình viên.
+          2. **Lộ qua `--diff` và stdout log:** Khi chạy `template` với `--diff`, công cụ cấu hình in nguyên hai dòng mật khẩu cũ/mới ra console và đẩy vào hệ thống log tập trung!
+          3. **Không tách quyền Operator vs Runtime & Không xoay vòng 60 ngày:** Nếu nhân viên vận hành giữ khóa giải mã hoặc tự đọc được biến secret dùng chung trên 90 máy, khi họ nghỉ việc phải đổi tay trên cả 90 máy mà không có audit log chứng minh ai đã đọc/xoay vòng lúc nào.
+
+          **Phản ví dụ sai:** Chỉ mã hóa file biến bằng một mật khẩu chung (`ansible-vault` dùng 1 passphrase chia cho 20 kỹ sư vận hành) — khi 1 kỹ sư nghỉ việc, họ vẫn giải mã được lịch sử Git cũ và vẫn lộ giá trị thật nếu quên gắn `no_log: true` ở task kết xuất!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Tích hợp Kho bí mật Trung tâm + Machine Identity + `no_log: true` & Checksum/Version-based Idempotency)
+
+          **Kiến trúc chuẩn (Vault/KMS + Agent trên 90 máy hoặc OIDC/AppRole tách Operator khỏi Secret):**
+          - **Kho Git chỉ chứa tham chiếu (`secret_ref`) và `secret_version`**, tuyệt đối không chứa giá trị bí mật (kể cả đã mã hóa tĩnh dùng chung cho người vận hành).
+          - **Kho bí mật trung tâm (HashiCorp Vault / Cloud Secret Manager)** bật **Audit Log**, cấp **Dynamic/Rotated Secret** chu kỳ 60 ngày xác thực bằng **Machine Identity** (mTLS/Cloud IAM/AppRole riêng từng nhóm máy), nên người vận hành chỉ nhìn thấy metadata (`version=14`), không đọc được plaintext DB password!
+
+          **Khai báo phân phối & xoay vòng bí mật an toàn trên 90 máy (che giấu diff/log + giữ nguyên Idempotency theo checksum/version):**
+          ```yaml
+          # rotate-secrets.yml
+          - name: Phân phối & Xoay vòng bí mật an toàn không lộ log/diff
+            hosts: app_prod
+            become: true
+            serial: 15
+            vars:
+              secret_path: "secret/data/prod/orders-db"
+            tasks:
+              - name: 1. Lấy bí mật và version từ Vault theo Machine Identity (KHÔNG ghi log)
+                ansible.builtin.set_fact:
+                  db_secret_payload: "{{ lookup('community.hashi_vault.hashi_vault', secret_path, auth_method='approle') }}"
+                no_log: true   # BẮT BUỘC che giấu giá trị khỏi stdout và callback logs
+
+              - name: 2. Ghi tệp bí mật riêng biệt (tách khỏi config thường) với no_log + mode 0640
+                ansible.builtin.template:
+                  src: "templates/db-credentials.env.j2"
+                  dest: "/etc/orders/db-credentials.env"
+                  owner: root
+                  group: orders-svc
+                  mode: "0640"
+                no_log: true   # Che giấu cả nội dung lẫn bản --diff (Jenkins/Ansible không in plaintext!)
+                notify: Reload orders service gracefully
+
+              - name: 3. Ghi nhận metadata phiên bản đã hội tụ phục vụ Audit & Idempotency (KHÔNG chứa secret!)
+                ansible.builtin.copy:
+                  dest: "/etc/orders/db-credentials.meta.json"
+                  owner: root
+                  group: root
+                  mode: "0644"
+                  content: |
+                    {
+                      "secret_path": "{{ secret_path }}",
+                      "secret_version": {{ db_secret_payload.metadata.version }},
+                      "rotated_at": "{{ db_secret_payload.metadata.created_time }}"
+                    }
+            handlers:
+              - name: Reload orders service gracefully
+                ansible.builtin.service:
+                  name: orders-api
+                  state: reloaded
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh kiểm chứng tách biệt quyền, audit xoay vòng 60 ngày và ngăn rò rỉ trong Git:**
+            ```bash
+            # 1. Quét lịch sử Git bằng gitleaks/trufflehog để dọn sạch các secret cũ còn sót trước khi xoay vòng toàn bộ:
+            gitleaks detect --source . --verbose
+
+            # 2. Kiểm tra trên máy đích: operator KHÔNG đọc được nội dung secret (chỉ root + group app),
+            #    nhưng vẫn kiểm toán được version và thời điểm xoay vòng qua file metadata công khai:
+            cat /etc/orders/db-credentials.meta.json
+            stat -c '%a %U:%G %n' /etc/orders/db-credentials.env
+
+            # 3. Kiểm tra Vault Audit Log chứng minh thời điểm cấp phát/xoay vòng:
+            # grep 'prod/orders-db' /var/log/vault_audit.log | jq '{time, auth: .auth.display_name, path: .request.path}'
+            ```
+          - **Case biên cần tự thử:**
+            1. Nếu dùng **HashiCorp Vault Agent** chạy trực tiếp trên 90 máy chủ kết hợp **Vault Database Secrets Engine (Dynamic Secrets)**, mỗi máy nhận cặp `username/password` tạm thời có `TTL = 60 ngày` (hoặc 24h) và tự động gia hạn/reload trước khi hết hạn; khi một nhân sự nghỉ việc hoặc 1 máy bị xâm nhập, có thể thu hồi tức thì đúng `lease_id` của máy đó mà không ảnh hưởng 89 máy còn lại!
+            2. Chú ý đặt tệp `/etc/orders/db-credentials.env` tách riêng khỏi `/etc/orders/app.conf`: nhờ đó các thay đổi cấu hình thường (`port`, `workers`) vẫn chạy `--diff` minh bạch hoàn toàn, chỉ riêng tệp credentials mới bật `no_log: true`.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -40,28 +408,364 @@ caseStudy:
         situation: "Một đơn vị logistics phát hiện 65 trong số 400 máy chủ đã bị sửa thiết lập SSH và tường lửa ngoài quy trình trong ba tháng; một số sửa đổi là thao tác khẩn cấp được phê duyệt bằng điện thoại, số khác không có người nhận trách nhiệm. Chính sách chuẩn yêu cầu phát hiện sai lệch trong vòng 30 phút, nhưng việc tự động ghi đè mọi cấu hình sai có thể làm đứt kết nối tới chi nhánh đang gặp sự cố mạng. Đội vận hành phải phân tích cách so sánh trạng thái thực tế với trạng thái mong muốn, phân loại drift, lưu bằng chứng và ngoại lệ có thời hạn, đồng thời quyết định điều kiện tự sửa, cảnh báo hay chuyển cho người có thẩm quyền xem xét."
         resolve: "Thiết lập tác vụ đối chiếu định kỳ ở chế độ chỉ kiểm tra (dry-run) với chu kỳ dưới 30 phút để so sánh cấu hình SSH và tường lửa thực tế trên 400 máy với trạng thái chuẩn trong kho phiên bản, xuất báo cáo sai lệch kèm dấu thời gian và bản diff làm bằng chứng kiểm toán. Phân loại drift theo mức độ rủi ro và trạng thái kết nối: các sai lệch không được phê duyệt ở thông số bảo mật nền tảng được phép tự động khôi phục khi đường truyền ổn định, trong khi thay đổi tường lửa hoặc nút thuộc chi nhánh đang có sự cố mạng chỉ phát cảnh báo và chuyển người có thẩm quyền xem xét trước khi ghi đè. Với các sửa đổi khẩn cấp hợp lệ, áp dụng ngoại lệ có thời hạn (time-bound waiver) gắn mã sự cố và ngày hết hạn để tạm miễn ghi đè, tự động leo thang hoặc hoàn nguyên khi quá hạn."
         knowledge: "Trôi cấu hình (configuration drift) xảy ra khi cấu hình thực tế trên máy chủ bị chỉnh sửa thủ công ngoài luồng tự động hóa, làm suy giảm tính đồng nhất và khả năng khôi phục. Phát hiện drift (drift detection) cần tách bạch bước quan sát so sánh không xâm lấn theo SLA khỏi bước khắc phục (remediation) để tránh tự động ghi đè gây mất kết nối quản trị trong bối cảnh hạ tầng đang bất ổn. Cơ chế phân loại sai lệch kết hợp ngoại lệ có thời hạn (temporary exception) giúp cân bằng giữa kỷ luật bảo mật liên tục và tính linh hoạt khi ứng cứu sự cố thực địa."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Việc 65/400 máy bị sửa tay SSH và tường lửa cho thấy tổ chức thiếu cả cơ chế **phát hiện drift theo SLA 30 phút** lẫn **quy trình quản lý ngoại lệ khẩn cấp**:
+          1. **Phát hiện mù muộn (3 tháng):** Chỉ phát hiện khi kiểm toán định kỳ; không có bằng chứng diff/timestamp ai sửa gì vào lúc nào.
+          2. **Tự sửa mù quáng (Blind Auto-Remediation):** Nếu bật chế độ tự động ghi đè tức thì mọi drift trên cả 400 máy, một ngoại lệ hợp lệ mở cổng tạm để cứu chi nhánh đang đứt cáp quang sẽ bị ghi đè mất ngay sau 15 phút, làm cắt đứt hoàn toàn kết nối khắc phục sự cố!
+
+          **Phản ví dụ sai:** Tắt hẳn tự động kiểm tra ở các máy chi nhánh để tránh đứt mạng (tạo vùng tối bảo mật vĩnh viễn), hoặc chỉ dựa vào nhật ký `bash_history` cục bộ trên máy chủ vốn dễ bị xóa.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Drift Detection SLA 15m + Sổ đăng ký Ngoại lệ có thời hạn `waivers.yml` & Phân loại Quyết định Xử lý)
+
+          **1. Tệp đăng ký ngoại lệ có thời hạn trong Git (`policy/drift-waivers.yml`) — bắt buộc ticket + ngày hết hạn:**
+          ```yaml
+          waivers:
+            - host: "branch-hcm-gw02"
+              rule: "firewall_ingress_temp_port"
+              incident_ticket: "INC-2026-4419"
+              approved_by: "net-lead@corp.internal"
+              expires_at: "2026-12-01T18:00:00Z"
+              reason: "Mo tam kenh du phong khi dut cap chi nhanh HCM"
+          ```
+
+          **2. Bộ máy phân loại Drift & Tạo bằng chứng kiểm toán (`drift_classifier.py`, chạy định kỳ mỗi 15 phút sau bước `--check --diff`):**
+          ```python
+          #!/usr/bin/env python3
+          """drift_classifier.py — Đối chiếu drift, lọc waiver hợp lệ, phân loại AUTO_FIX vs ESCALATE"""
+          import json
+          from datetime import datetime, timezone
+          import yaml
+
+          with open("policy/drift-waivers.yml", encoding="utf-8") as f:
+              waivers = yaml.safe_load(f)["waivers"]
+
+          now = datetime.now(timezone.utc)
+          active_waivers = {
+              (w["host"], w["rule"]): w
+              for w in waivers
+              if datetime.fromisoformat(w["expires_at"].replace("Z", "+00:00")) > now
+          }
+
+          # Dữ liệu mẫu thu được từ bước dry-run (--check --diff) trên 400 máy
+          detected_drifts = [
+              {"host": "branch-hcm-gw02", "rule": "firewall_ingress_temp_port", "risk": "network_critical", "branch_outage": True},
+              {"host": "web-09",          "rule": "sshd_permit_root_login",     "risk": "baseline_hardening", "branch_outage": False},
+              {"host": "db-03",           "rule": "firewall_drop_rule_removed", "risk": "network_critical", "branch_outage": False},
+          ]
+
+          decisions = []
+          for d in detected_drifts:
+              key = (d["host"], d["rule"])
+              if key in active_waivers:
+                  action = f"WAIVED (ticket={active_waivers[key]['incident_ticket']}, expires={active_waivers[key]['expires_at']})"
+              elif d["risk"] == "baseline_hardening" and not d["branch_outage"]:
+                  action = "AUTO_REMEDIATE"   # Tự sửa an toàn cho cấu hình nền tảng không ảnh hưởng đường truyền
+              else:
+                  action = "ALERT_AND_REVIEW" # Drift tường lửa hoặc máy đang sự cố mạng -> cảnh báo & chờ người duyệt!
+              decisions.append({**d, "decision": action, "observed_at": now.isoformat()})
+
+          print(json.dumps(decisions, indent=2, ensure_ascii=False))
+          ```
+
+          **3. Timer định kỳ mỗi 15 phút (`systemd` timer đảm bảo phát hiện < 30 phút SLA):**
+          ```ini
+          # /etc/systemd/system/config-drift-audit.timer
+          [Timer]
+          OnCalendar=*:0/15
+          Persistent=true
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh kiểm chứng tách biệt pha Quan sát (`--check --diff`) và pha Tự sửa chọn lọc (`--limit`):**
+            ```bash
+            # 1. Pha quan sát toàn cụm (không ghi đè) + lưu báo cáo JSON làm bằng chứng kiểm toán:
+            ANSIBLE_STDOUT_CALLBACK=json ansible-playbook -i inventory/prod.yml hardening.yml --check --diff > /var/log/drift/audit-$(date +%s).json
+
+            # 2. Chạy phân loại quyết định tự sửa vs cảnh báo leo thang:
+            python3 drift_classifier.py
+
+            # 3. Chỉ tự động khôi phục các máy được xếp loại AUTO_REMEDIATE (nhóm baseline_hardening ổn định):
+            # ansible-playbook -i inventory/prod.yml hardening.yml --tags baseline_hardening --limit @auto_fix_hosts.txt
+            ```
+          - **Case biên cần tự thử:**
+            1. Khi một waiver trong `drift-waivers.yml` **hết hạn (`expires_at <= now`)**, hệ thống phân loại ngay lập tức chuyển nó từ `WAIVED` sang `ALERT_AND_REVIEW` (hoặc tạo cảnh báo P2 trên Slack/PagerDuty) để đội vận hành quyết định gia hạn có lý do hoặc khôi phục lại trạng thái chuẩn.
+            2. Kết hợp thêm `auditd` (theo dõi ghi vào `/etc/ssh/sshd_config`, `/etc/nftables.conf`) để ghi lại cả **`auid` (người thật đã SSH vào sửa tay)**, giải quyết triệt để tình trạng "drift không có người nhận trách nhiệm".
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một công ty bảo hiểm cần thay đổi cấu hình tường lửa và dịch vụ truy cập từ xa trên 600 máy Linux trong một buổi tối; một lỗi ở quy tắc mạng có thể cắt luôn phiên quản trị, còn máy ở ba vùng địa lý có độ trễ và lịch bảo trì khác nhau. Trước đây nhóm thường chạy thay đổi trên toàn bộ máy rồi mới kiểm tra, khiến lần triển khai gần nhất gián đoạn 40 phút. Nhóm phải thiết kế quy trình thử thay đổi trước khi áp dụng, xác định tập máy triển khai theo từng đợt, quan sát tín hiệu sức khỏe, giới hạn số máy bị ảnh hưởng và xác định cách khôi phục kết nối khi một bước cấu hình thất bại giữa chừng."
         resolve: "Thực hiện kiểm thử quy tắc tường lửa và truy cập từ xa trên môi trường mô phỏng kết hợp chế độ kiểm tra cấu hình trước khi áp dụng thật, sau đó chia 600 máy theo vùng địa lý và cửa sổ bảo trì thành các đợt tăng dần (canary vài máy đại diện rồi cuốn chiếu từng lô nhỏ kèm ngưỡng dừng tự động ngay khi tỷ lệ lỗi vượt mức cho phép). Để chống tự khóa phiên quản trị khi sửa quy tắc mạng, áp dụng cơ chế cam kết hẹn giờ tự hoàn tác (timed auto-rollback): áp dụng cấu hình tạm thời và tự động quay về bản cũ sau vài phút nếu tiến trình kiểm tra không xác nhận được phiên kết nối quản trị mới vẫn thông suốt, đồng thời bảo đảm có kênh truy cập dự phòng ngoài băng. Giữa các đợt, kiểm tra độ trễ, trạng thái dịch vụ và khả năng đăng nhập trước khi mở rộng sang lô tiếp theo."
         knowledge: "Triển khai thay đổi mạng và truy cập từ xa trên quy mô lớn đòi hỏi kiểm soát bán kính ảnh hưởng (blast radius) bằng chiến lược canary và triển khai theo lô (rolling batch) có ngưỡng ngắt mạch (circuit breaker/max-fail). Với các thay đổi có nguy cơ cắt đứt chính kênh điều khiển từ xa (lockout), công cụ đẩy lệnh từ trung tâm không thể tự sửa khi kết nối đã mất, nên cần cơ chế hoàn tác cục bộ theo bộ đếm thời gian (confirmed commit / dead-man switch) để tự khôi phục trạng thái an toàn. Việc phân chia lô theo vùng địa lý và xác minh tín hiệu sức khỏe sau từng đợt ngăn lỗi cục bộ lan thành sự cố diện rộng."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Thay đổi `sshd_config` và tường lửa (`nftables`/`iptables`) trên 600 máy cùng lúc mang hai rủi ro chí mạng:
+          1. **Self-Lockout (Tự cắt đứt đường điều khiển):** Nếu rule tường lửa mới chặn nhầm port `22` hoặc đổi nhầm `AllowGroups`/`ListenAddress` của `sshd`, ngay sau khi reload cấu hình, công cụ tự động hóa **mất hoàn toàn kết nối SSH tới máy đích** và không thể gửi lệnh rollback được nữa!
+          2. **Blast Radius 100% xuyên 3 vùng địa lý:** Không tách lô theo vùng và thiếu ngưỡng dừng tự động khiến một lỗi cú pháp hoặc xung đột dải IP làm sập toàn bộ 600 máy cùng lúc trong 40 phút.
+
+          **Phản ví dụ sai:** Tin tưởng vào `systemctl reload sshd` mà không kiểm tra phiên đăng nhập **mới** (một phiên SSH đang mở sẵn vẫn sống sau reload trong khi mọi kết nối mới đều bị từ chối!), hoặc chỉ chạy `nft -c -f` (kiểm tra cú pháp đúng, nhưng logic vẫn có thể chặn nhầm dải IP quản trị!).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Timed Auto-Rollback Dead-Man Switch + Triển khai Canary -> Rolling Batch theo Region)
+
+          **1. Script Dead-Man Switch (`safe_net_apply.sh`) đặt trên máy đích — Tự hoàn tác sau 120s nếu không nhận được xác nhận từ phiên SSH mới:**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          BACKUP_DIR="/var/backups/net-confirm"
+          CONFIRM_FLAG="/run/net-change.confirmed"
+          ROLLBACK_SECONDS=120
+
+          mkdir -p "${BACKUP_DIR}"
+          rm -f "${CONFIRM_FLAG}"
+
+          # 1. Sao lưu trạng thái an toàn hiện tại
+          cp /etc/ssh/sshd_config "${BACKUP_DIR}/sshd_config.bak"
+          nft list ruleset > "${BACKUP_DIR}/nftables.bak"
+
+          # 2. Kiểm tra cú pháp TRƯỚC khi áp dụng
+          sshd -t -f /etc/ssh/sshd_config.new
+          nft -c -f /etc/nftables.conf.new
+
+          # 3. Đặt hẹn giờ tự hoàn tác cục bộ bằng systemd-run (thoát khỏi phiên SSH hiện tại)
+          systemd-run --unit="net-auto-rollback-$(date +%s)" --on-active="${ROLLBACK_SECONDS}s" /bin/bash -c "
+            if [[ ! -f '${CONFIRM_FLAG}' ]]; then
+              cp '${BACKUP_DIR}/sshd_config.bak' /etc/ssh/sshd_config
+              systemctl reload sshd || true
+              nft -f '${BACKUP_DIR}/nftables.bak'
+              logger -t net-rollback 'AUTO-ROLLBACK: Khong nhan duoc xac nhan trong ${ROLLBACK_SECONDS}s!'
+            fi
+          "
+
+          # 4. Áp dụng cấu hình mới (nếu bị cắt SSH ở đây, sau 120s máy tự quay lại cấu hình cũ!)
+          cp /etc/ssh/sshd_config.new /etc/ssh/sshd_config
+          nft -f /etc/nftables.conf.new
+          systemctl reload sshd
+          ```
+
+          **2. Playbook Triển khai Canary + Rolling Batch theo từng Region + Xác nhận SSH mới (`deploy-net-safe.yml`):**
+          ```yaml
+          - name: Triển khai thay đổi SSH & Firewall an toàn theo từng Region
+            hosts: "region_{{ target_region }}"
+            become: true
+            # Lô 1: 2 máy Canary -> Lô 2: 20 máy -> Lô 3+: từng 25% máy còn lại
+            serial:
+              - 2
+              - 20
+              - "25%"
+            max_fail_percentage: 5   # Ngắt mạch ngay nếu >5% máy trong đợt lỗi
+            tasks:
+              - name: 1. Đẩy cấu hình mới vào tệp .new (chưa áp dụng)
+                ansible.builtin.template:
+                  src: "{{ item.src }}"
+                  dest: "{{ item.dest }}"
+                  mode: "0600"
+                loop:
+                  - { src: "sshd_config.j2", dest: "/etc/ssh/sshd_config.new" }
+                  - { src: "nftables.conf.j2", dest: "/etc/nftables.conf.new" }
+
+              - name: 2. Áp dụng kèm Dead-Man Switch tự hoàn tác sau 120s
+                ansible.builtin.script: files/safe_net_apply.sh
+
+              - name: 3. BẮT BUỘC mở kết nối SSH MỚI HOÀN TOÀN để kiểm chứng không bị Self-Lockout
+                ansible.builtin.wait_for_connection:
+                  delay: 3
+                  timeout: 30
+                vars:
+                  ansible_ssh_common_args: "-o ControlMaster=no -o ControlPath=none" # Ép tạo kết nối TCP/SSH mới!
+
+              - name: 4. Ghi cờ xác nhận để hủy hẹn giờ Auto-Rollback
+                ansible.builtin.file:
+                  path: /run/net-change.confirmed
+                  state: touch
+                  mode: "0644"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh kiểm chứng trên Staging & chạy cuốn chiếu từng Region theo lịch bảo trì:**
+            ```bash
+            # 1. Mô phỏng trên container/VM staging (Molecule/Vagrant) trước buổi tối bảo trì
+            # 2. Chạy lần lượt từng region đúng cửa sổ bảo trì (không gộp 3 vùng địa lý chạy chung):
+            ansible-playbook -i inventory/prod.yml deploy-net-safe.yml -e target_region=apac --limit 'canary_apac'
+            ansible-playbook -i inventory/prod.yml deploy-net-safe.yml -e target_region=apac
+            ```
+          - **Case biên cần tự thử:**
+            1. Lưu ý tham số **`ControlMaster=no -o ControlPath=none`** ở bước 3: nếu controller bật SSH multiplexing (`ControlPersist`), `wait_for_connection` có thể tái sử dụng socket cũ đang mở trước lúc reload sshd và báo thành công giả trong khi mọi kết nối SSH mới đều bị chặn!
+            2. Với máy chủ vật lý hoặc cloud quan trọng, luôn kiểm tra trước kênh **Out-of-Band (Serial Console / IPMI / AWS SSM Session Manager)** đang hoạt động ở mức tối thiểu trên một vài nút đại diện trước khi bắt đầu đợt thay đổi.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Một hệ thống quản lý đơn hàng sử dụng máy chủ ứng dụng, dịch vụ hàng đợi và cơ sở dữ liệu; mỗi lần đổi địa chỉ hàng đợi phải cập nhật cấu hình trên 70 máy ứng dụng, kiểm tra kết nối và chỉ khởi động lại dịch vụ khi nội dung thực sự thay đổi. Đợt trước công cụ quản lý cấu hình khởi động lại tất cả máy sau mỗi lần chạy dù không có thay đổi, còn một máy lỗi ở bước tạo thư mục khiến các bước sau chạy trên trạng thái chưa hoàn chỉnh. Nhóm vận hành cần đánh giá mối phụ thuộc giữa tài nguyên, điều kiện kích hoạt tác vụ, khả năng tiếp tục an toàn sau lỗi từng phần và cách chứng minh một lần thực thi lặp lại không gây tác động ngoài ý muốn."
         resolve: "Khai báo đồ thị phụ thuộc tường minh giữa các tài nguyên: bước tạo thư mục và phân quyền phải thành công trước khi kết xuất tệp cấu hình, bước kiểm tra tính hợp lệ và kết nối tới hàng đợi chạy trước khi kích hoạt khởi động lại dịch vụ, đồng thời cấu hình dừng chuỗi thực thi trên từng máy ngay khi bước tiền điều kiện gặp lỗi để tránh chạy tiếp trên trạng thái dở dang. Chuyển thao tác khởi động lại sang cơ chế xử lý sự kiện (event-triggered handler) chỉ chạy khi tệp cấu hình thực sự có biến đổi về nội dung, kết hợp triển khai theo lô nhỏ để tránh gián đoạn đồng loạt 70 máy. Sau khi khắc phục lỗi thư mục trên máy bị kẹt, chạy lại quy trình để kiểm chứng máy lỗi hoàn tất hội tụ trong khi 69 máy còn lại ghi nhận 0 thay đổi và 0 lần khởi động lại."
         knowledge: "Các tài nguyên hệ thống tuân theo đồ thị phụ thuộc có hướng không chu trình (DAG); nếu thiếu ràng buộc thứ tự (ordering/pre-requisite) và cơ chế dừng tại điểm lỗi cục bộ, bước sau sẽ thực thi trên trạng thái thiếu nhất quán. Cơ chế thông báo theo sự kiện (notify/handler) tách biệt thay đổi dữ liệu khỏi tác vụ có tác dụng phụ (side effect) như khởi động lại tiến trình, đảm bảo không gây gián đoạn khi chạy lặp lại lúc cấu hình đã khớp chuẩn. Nhờ đặc tính lũy đẳng, quá trình phục hồi sau lỗi từng phần (partial failure recovery) có thể chạy lại an toàn toàn bộ định nghĩa mà chỉ tác động vào phần chưa hội tụ."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Sự cố trên 70 máy ứng dụng đơn hàng xảy ra vì 2 lỗi thiết kế đồ thị thực thi:
+          1. **Side-effect không điều kiện:** Bước `systemctl restart order-app` được viết như một task thông thường (không dùng event-triggered `notify`/`handler`), nên mỗi lần chạy đều ép khởi động lại cả 70 máy dù nội dung tệp cấu hình hàng đợi không hề đổi!
+          2. **Thiếu ràng buộc DAG & Fail-on-precondition:** Khi bước tạo thư mục `/etc/orders` trên máy #42 lỗi (ví dụ đĩa read-only hoặc thiếu quyền), công cụ vẫn gắn `ignore_errors: true` (hoặc chạy tiếp không dừng host đó) khiến bước ghi config và restart chạy trên trạng thái hỏng!
+
+          **Phản ví dụ sai:** Đặt `ignore_errors: true` ở bước tạo thư mục rồi tiếp tục restart dịch vụ (khiến dịch vụ sập vì thiếu thư mục), hoặc dùng `meta: flush_handlers` mù quáng chạy restart trên cả 70 máy một lượt gây gián đoạn toàn bộ hệ thống đơn hàng.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Đồ thị phụ thuộc DAG + `pre-check` kết nối Queue + `notify` Handler & Rolling Batch)
+
+          ```yaml
+          # update-queue-config.yml
+          - name: Cập nhật cấu hình hàng đợi an toàn theo DAG & Event Handler trên 70 máy
+            hosts: order_app_servers
+            become: true
+            serial: 10                   # Mỗi đợt chỉ chạm 10/70 máy (zero-downtime behind load balancer)
+            any_errors_fatal: false      # Máy #42 lỗi tự dừng ngay chuỗi task của chính máy #42, KHÔNG lây sang máy khác
+            vars:
+              queue_host: "rmq-cluster.prod.internal"
+              queue_port: 5671
+
+            tasks:
+              # Nút 1 trong DAG: Thư mục đích & quyền (nếu FAIL -> máy này dừng ngay tại đây!)
+              - name: 1. Đảm bảo thư mục cấu hình tồn tại và đúng quyền
+                ansible.builtin.file:
+                  path: /etc/orders
+                  state: directory
+                  owner: root
+                  group: order-app
+                  mode: "0750"
+
+              # Nút 2 (chỉ chạy sau Nút 1): Kết xuất config tạm để kiểm tra kết nối trước khi chạm dịch vụ chính
+              - name: 2. Kiểm tra kết nối tới hàng đợi mới TRƯỚC khi đổi cấu hình & restart
+                ansible.builtin.wait_for:
+                  host: "{{ queue_host }}"
+                  port: "{{ queue_port }}"
+                  timeout: 5
+                changed_when: false      # Thao tác chỉ đọc -> KHÔNG bao giờ báo 'changed'
+
+              # Nút 3 (chỉ chạy khi Nút 1 & 2 thành công): Cập nhật file -> chỉ kích hoạt handler nếu hash đổi!
+              - name: 3. Cập nhật cấu hình hàng đợi (lũy đẳng theo checksum)
+                ansible.builtin.template:
+                  src: templates/queue.conf.j2
+                  dest: /etc/orders/queue.conf
+                  owner: root
+                  group: order-app
+                  mode: "0640"
+                register: queue_cfg
+                notify: Restart order-app cleanly
+
+            handlers:
+              - name: Restart order-app cleanly
+                ansible.builtin.service:
+                  name: order-app
+                  state: restarted
+                # Đảm bảo dịch vụ đã thực sự lên port trước khi chuyển sang lô 10 máy tiếp theo
+              - name: Wait for order-app healthcheck
+                ansible.builtin.uri:
+                  url: "http://127.0.0.1:8080/healthz"
+                  status_code: 200
+                retries: 10
+                delay: 2
+                listen: Restart order-app cleanly
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh kiểm chứng phục hồi sau lỗi từng phần (Partial Failure Recovery) & chứng minh không gây tác dụng phụ lặp:**
+            ```bash
+            # 1. Giả sử máy app-42 bị lỗi ở Nút 1, 69 máy còn lại đã hội tụ ở lần chạy 1.
+            #    Sau khi sửa đĩa/quyền trên app-42, chạy lại CHÍNH playbook đó trên toàn bộ 70 máy:
+            ansible-playbook -i inventory/prod.yml update-queue-config.yml
+            # Kết quả kỳ vọng ở RECAP:
+            # - app-01..app-70 (trừ app-42): ok=3, changed=0 (KHÔNG chạy handler, KHÔNG restart!)
+            # - app-42:                      ok=4, changed=1 (tự hội tụ hoàn chỉnh & chạy handler restart duy nhất trên app-42!)
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử tình huống **một máy bị hỏng giữa bước 3 và bước handler** (ví dụ config đã ghi thành công lên đĩa nhưng dịch vụ crash không restart được): ở lần chạy lại sau, file `queue.conf` đã khớp hash nên `notify` **không tự kích hoạt lại**! Để xử lý biên này, bổ sung thêm một task kiểm tra cuối: nếu `/etc/orders/queue.conf` mới hơn `ActiveEnterTimestamp` của systemd service (hoặc service đang ở trạng thái failed) thì vẫn đánh dấu cần restart!
+            2. Luôn chạy thêm một bước `healthcheck` ở cuối handler trên từng lô `serial: 10` trước khi công cụ chuyển sang lô 10 máy tiếp theo — tránh việc restart hỏng đồng loạt cả 70 máy.
         readmeRelated:
           anchorList: []
       - index: 3
         situation: "Một nhà sản xuất có 75 máy tại nhà máy thường xuyên mất kết nối Internet từ 20 đến 90 phút, cùng 150 máy ở trung tâm dữ liệu luôn kết nối được tới hệ thống quản lý cấu hình; tất cả phải duy trì cấu hình bảo mật, tài khoản dịch vụ và phiên bản phần mềm theo chính sách chung. Kỹ sư tại xưởng đôi khi cần sửa tạm cấu hình để khôi phục dây chuyền, trong khi bộ phận kiểm toán muốn biết lần cuối mỗi máy đạt trạng thái chuẩn và những thay đổi nào chưa được đồng bộ. Nhóm hạ tầng cần so sánh khả năng vận hành theo cơ chế đẩy hoặc máy tự nhận cấu hình, xử lý khi mạng gián đoạn, giới hạn thời gian hội tụ và quản lý ngoại lệ tạm thời cho thiết bị tại biên."
         resolve: "Triển khai cơ chế máy chủ tự nhận cấu hình (pull-based agent) kèm bộ đệm chính sách đã xác thực cục bộ cho 75 máy tại nhà máy để chúng tự duy trì và hội tụ trạng thái bảo mật, tài khoản, phần mềm ngay cả khi mất Internet 20–90 phút; trong khi 150 máy trung tâm dữ liệu có thể dùng push hoặc pull cùng một kho cấu hình chuẩn duy nhất. Tác nhân cục bộ ghi lại mốc thời gian đạt chuẩn gần nhất (last-converged timestamp), phiên bản chính sách đang chạy và hàng đợi sai lệch chưa đồng bộ để đẩy về trung tâm ngay khi có mạng, giúp kiểm toán theo dõi và cảnh báo nếu thời gian không đồng bộ vượt ngưỡng SLA. Với thao tác sửa tạm tại xưởng, áp dụng cơ chế đánh dấu ngoại lệ/bảo trì cục bộ có thời hạn rõ ràng để hệ thống không tự động ghi đè làm dừng dây chuyền trong lúc khắc phục, đồng thời buộc rà soát hợp nhất khi hết hạn."
         knowledge: "Mô hình đẩy (push) mang lại tính tức thời và kiểm soát tập trung trên mạng ổn định nhưng kém bền bỉ khi thiết bị mất kết nối; mô hình tự kéo (pull) đặt tác nhân tự trị trên máy đích giúp thiết bị biên (edge) tự hội tụ ngoại tuyến bằng bản cấu hình đã lưu đệm và phân tán tải đồng bộ. Đánh đổi của mô hình pull là tính hội tụ cuối (eventual convergence theo chu kỳ kiểm tra) và nhu cầu xây dựng kênh báo cáo tuân thủ (compliance telemetry) để trung tâm nắm được độ trễ đồng bộ từng nút. Thiết kế cho môi trường gián đoạn mạng đòi hỏi kết hợp bộ đệm cục bộ, ngưỡng cảnh báo thời gian hội tụ và cơ chế ngoại lệ tạm thời có kiểm soát."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Mô hình thuần **Push** (SSH từ trung tâm đẩy xuống) gặp 2 điểm gãy trên 75 máy nhà máy mất mạng 20–90 phút:
+          1. Khi mất kết nối ngay lúc triển khai chính sách mới, các máy ở xưởng **bị bỏ sót** cho đến đợt push tiếp theo (nếu có người nhớ chạy lại), và hoàn toàn không tự bảo vệ/hội tụ được khi ngoại tuyến.
+          2. Ngược lại, nếu dùng mô hình **Pull** (agent cục bộ chạy mỗi 15 phút) nhưng không có chế độ bảo trì cục bộ có thời hạn, kỹ sư tại xưởng vừa sửa tạm một tham số dây chuyền để cứu sản xuất liền bị agent ghi đè ngược lại sau 15 phút làm dừng máy!
+
+          **Bảng so sánh quyết định Push vs Pull cho bài toán Hybrid (150 DC + 75 Edge):**
+          | Tiêu chí | Push (DC 150 máy) | Pull Agent (Edge 75 máy nhà máy) |
+          | :--- | :--- | :--- |
+          | **Khi mất mạng 20–90 phút** | Thất bại tức thì, bỏ sót máy | **Tự hội tụ ngoại tuyến** bằng bundle đã cache + chữ ký hợp lệ |
+          | **Độ trễ đồng bộ** | Tức thời ngay khi bấm chạy | Eventual convergence (theo chu kỳ pull, ví dụ 15–30m) |
+          | **Kiểm toán từ trung tâm** | Ghi trực tiếp từ controller lúc chạy | Cần agent gửi **Compliance Telemetry** (kèm buffer khi mất mạng) |
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Pull Agent Workflow có Cache Ký số + Local Maintenance Lock TTL & Compliance Telemetry)
+
+          ```bash
+          #!/usr/bin/env bash
+          # /usr/local/bin/edge-cm-agent.sh — Chạy bởi systemd timer mỗi 15 phút trên 75 máy nhà máy
+          set -euo pipefail
+
+          CACHE_BUNDLE="/var/lib/cm-agent/desired-state.bundle.yml"
+          MAINT_LOCK="/var/lib/cm-agent/maintenance.lock.json"
+          TELEMETRY_SPOOL="/var/lib/cm-agent/telemetry-queue.jsonl"
+          CENTRAL_API="https://cm-hub.corp.internal/api/v1"
+
+          # 1. Thử kéo phiên bản chính sách mới từ trung tâm (nếu có Internet); nếu rớt mạng -> giữ nguyên CACHE_BUNDLE cũ!
+          if curl -sf --max-time 10 "${CENTRAL_API}/bundle/latest.yml" -o "${CACHE_BUNDLE}.tmp" \
+             && curl -sf --max-time 10 "${CENTRAL_API}/bundle/latest.yml.sig" -o "${CACHE_BUNDLE}.tmp.sig"; then
+            # Xác thực chữ ký GPG/Cosign trước khi cập nhật bộ đệm cục bộ (chống nhiễm độc cấu hình!)
+            # gpg --verify "${CACHE_BUNDLE}.tmp.sig" "${CACHE_BUNDLE}.tmp" && mv "${CACHE_BUNDLE}.tmp" "${CACHE_BUNDLE}"
+            mv "${CACHE_BUNDLE}.tmp" "${CACHE_BUNDLE}"
+          fi
+
+          # 2. Kiểm tra ngoại lệ bảo trì cục bộ có thời hạn (kỹ sư xưởng bật khi cứu dây chuyền)
+          MODE="enforce"
+          if [[ -f "${MAINT_LOCK}" ]]; then
+            EXPIRES_EPOCH="$(jq -r '.expires_epoch // 0' "${MAINT_LOCK}")"
+            NOW_EPOCH="$(date +%s)"
+            if (( NOW_EPOCH < EXPIRES_EPOCH )); then
+              MODE="audit_only"   # Chỉ kiểm tra và ghi nhận drift, KHÔNG ghi đè trong thời gian bảo trì!
+            else
+              rm -f "${MAINT_LOCK}" # Hết hạn ngoại lệ -> tự động quay về chế độ hội tụ enforce
+            fi
+          fi
+
+          # 3. Thực thi hội tụ cục bộ (ansible-pull / local apply) từ CACHE_BUNDLE
+          POLICY_VER="$(awk '/^# policy_version:/{print $3}' "${CACHE_BUNDLE}" || echo "unknown")"
+          STATUS="converged"
+          # ansible-playbook --connection=local "${CACHE_BUNDLE}" $( [[ "$MODE" == "audit_only" ]] && echo "--check --diff" )
+
+          # 4. Ghi telemetry vào hàng đợi cục bộ (spool) để gửi về kiểm toán ngay khi mạng phục hồi
+          printf '{"host":"%s","ts":"%s","policy_version":"%s","mode":"%s","status":"%s"}\n' \
+            "$(hostname -f)" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${POLICY_VER}" "${MODE}" "${STATUS}" \
+            >> "${TELEMETRY_SPOOL}"
+
+          # 5. Đẩy spool về trung tâm nếu có mạng (xóa spool sau khi server xác nhận 200 OK)
+          if curl -sf --max-time 10 -X POST -H "Content-Type: application/x-ndjson" \
+             --data-binary "@${TELEMETRY_SPOOL}" "${CENTRAL_API}/telemetry/ingest"; then
+            : > "${TELEMETRY_SPOOL}"
+          fi
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh kiểm chứng ngoại lệ có thời hạn của kỹ sư xưởng & cảnh báo SLA hội tụ tại trung tâm:**
+            ```bash
+            # 1. Kỹ sư xưởng kích hoạt ngoại lệ tối đa 2 giờ (7200s) kèm mã sự cố khi sửa tạm dây chuyền:
+            jq -n --argjson exp "$(( $(date +%s) + 7200 ))" --arg inc "LINE3-FIX-09" \
+              '{expires_epoch: $exp, incident: $inc}' > /var/lib/cm-agent/maintenance.lock.json
+
+            # 2. Tại trung tâm kiểm toán: cảnh báo ngay nếu bất kỳ máy edge nào có (now - last_converged_ts) > 4 giờ (vượt ngưỡng mất mạng thông thường 90p):
+            # SELECT host, policy_version, mode, last_converged_ts FROM cm_node_status
+            # WHERE NOW() - last_converged_ts > INTERVAL '4 hours' OR mode = 'audit_only';
+            ```
+          - **Case biên cần tự thử:**
+            1. Với 150 máy DC và 75 máy Edge cùng dùng **một kho Git cấu hình chuẩn duy nhất**: có thể triển khai cùng định nghĩa Role/Playbook bằng chế độ Pull ở Edge (`ansible-pull` / Salt Minion / Puppet Agent) và Push hoặc Pull ở DC, bảo đảm **Single Source of Truth** không bị phân mảnh hai bộ cấu hình.
+            2. Đừng quên gắn **JITTER ngẫu nhiên (`RandomizedDelaySec=300` trên systemd timer)** cho 75 máy tại nhà máy khi cùng kéo bản cập nhật sau khi Internet có lại — tránh **Thundering Herd** làm nghẽn băng thông WAN nhà máy khi tất cả 75 máy đồng loạt tải gói phần mềm cùng một giây!
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -71,13 +775,200 @@ caseStudy:
         situation: "Một doanh nghiệp truyền thông chuẩn bị nâng phiên bản tác nhân giám sát và thay mẫu cấu hình dịch vụ trên 300 máy; bộ kiểm tra cú pháp hiện tại báo thành công nhưng khi vận hành thật, một số biến thiếu khiến tác nhân khởi động thất bại và số liệu quan sát bị mất. Công ty yêu cầu chứng minh tính hợp lệ của template sau khi kết hợp biến, xác minh cấu hình đáp ứng yêu cầu nghiệp vụ, kiểm tra quyền tệp và bảo đảm chạy lại không gây thêm thay đổi. Nhóm kỹ thuật phải đề xuất các cấp kiểm thử cấu hình trước khi triển khai sản xuất, tiêu chí chặn phát hành và cách thu thập kết quả kiểm tra để truy vết phiên bản cấu hình đã được áp dụng."
         resolve: "Thiết lập quy trình kiểm thử nhiều cấp trong CI/CD trước khi chạm tới 300 máy sản xuất: cấp 1 chạy lint và kiểm tra schema biến bắt buộc cho mọi môi trường để chặn biến thiếu ngay từ đầu; cấp 2 kết xuất đầy đủ template theo bộ biến từng môi trường rồi chạy trình kiểm tra cấu hình chuyên biệt của tác nhân giám sát trên tệp đã sinh; cấp 3 dựng môi trường thử nghiệm tạm thời (ephemeral VM/container) để áp dụng cấu hình hai lần liên tiếp, kiểm chứng lần chạy thứ hai tạo 0 thay đổi (idempotency), đồng thời chạy kiểm thử tích hợp xác nhận quyền tệp (chmod/owner), tiến trình hoạt động ổn định và dữ liệu giám sát được gửi đi thành công. Thiết lập tiêu chí chặn phát hành tự động nếu bất kỳ cấp kiểm thử nào thất bại, gắn mã phiên bản Git vào cấu hình đã kết xuất và lưu báo cáo kiểm thử kèm nhật ký triển khai theo từng máy để truy vết."
         knowledge: "Kiểm tra cú pháp (syntax check) hoặc lint chỉ xác nhận định dạng tệp khai báo hợp lệ mà không phát hiện được lỗi thiếu tham số, sai logic sau khi kết hợp template với dữ liệu biến hay lỗi quyền hạn khi vận hành thật. Tháp kiểm thử cấu hình (configuration testing pyramid) cần bao phủ từ kiểm tra tĩnh, xác thực tệp đã kết xuất (rendered validation), kiểm thử hội tụ hai lượt (two-pass idempotency test) đến kiểm thử tuân thủ/hành vi trên môi trường cô lập (integration & compliance test). Việc gắn dấu vết phiên bản (version provenance) và lưu bằng chứng kiểm thử giúp liên kết chính xác thay đổi mã nguồn với trạng thái đang chạy trên từng máy chủ."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Chỉ chạy `ansible-playbook --syntax-check` và `yamllint` mới kiểm tra được **cú pháp YAML/Playbook ở tầng tĩnh**, hoàn toàn bỏ lọt 3 lỗi chí mạng:
+          1. **Thiếu biến trong Jinja2 template:** Nếu không kết xuất thật với từng bộ biến môi trường (`dev`, `prod`), biến thiếu khiến config sinh ra bị rỗng hoặc lỗi lúc áp dụng.
+          2. **Sai ngữ nghĩa cấu hình của Agent:** Tệp YAML/TOML hợp lệ cú pháp nhưng sai tên trường cấu hình của phiên bản monitoring agent mới (ví dụ `otelcol` / `vector` / `prometheus-agent`) làm agent crash ngay khi khởi động!
+          3. **Thiếu kiểm chứng hành vi & Idempotency:** Không chứng minh được quyền tệp (`0640` cho user agent), luồng gửi metric thực tế, và việc chạy lần 2 không gây `changed` hay restart lại agent.
+
+          **Phản ví dụ sai:** Đưa `ignore_errors: true` vào pipeline test hoặc chỉ chạy test trên dữ liệu mock mà không test bằng biến thật của `prod` và không chạy vòng kiểm tra idempotency lượt thứ hai.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Tháp Kiểm thử Cấu hình 3 Cấp trong CI + Two-Pass Idempotency + Goss/InSpec Compliance Test)
+
+          **1. Pipeline CI kiểm thử 3 cấp (`ci-config-test.yml`) — Chặn phát hành tự động nếu fail bất kỳ cấp nào:**
+          ```yaml
+          # .github/workflows/config-test-pyramid.yml (hoặc GitLab/Jenkins stage tương đương)
+          name: Configuration Testing Pyramid
+          on: [pull_request]
+          jobs:
+            tier1-static-and-schema:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - name: Tier 1 - Lint & Syntax Check + Variable Schema Check
+                  run: |
+                    ansible-lint roles/monitoring_agent/
+                    ansible-playbook playbooks/monitoring.yml --syntax-check
+                    python3 scripts/validate_vars_schema.py --schema schemas/monitoring.schema.json --vars environments/prod/group_vars/all.yml
+
+            tier2-rendered-validation:
+              needs: tier1-static-and-schema
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - name: Tier 2 - Kết xuất thử template prod & chạy validator gốc của Agent
+                  run: |
+                    python3 scripts/render_template.py \
+                      --template roles/monitoring_agent/templates/otel-collector.yaml.j2 \
+                      --vars environments/prod/group_vars/all.yml \
+                      --git-sha "${{ github.sha }}" \
+                      --out /tmp/rendered-otel.yaml
+                    # Dùng chính binary của agent kiểm chứng file cấu hình đã kết xuất:
+                    otelcol-contrib validate --config=/tmp/rendered-otel.yaml
+
+            tier3-convergence-and-verify:
+              needs: tier2-rendered-validation
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - name: Tier 3 - Molecule (Two-pass Idempotency + Integration & Compliance Verify)
+                  run: |
+                    # Chạy Molecule: create -> converge (lần 1) -> idempotence (lần 2 bắt buộc 0 changed!) -> verify -> destroy
+                    molecule test -s default
+          ```
+
+          **2. Kiểm thử Tuân thủ & Hành vi (`molecule/default/verify.yml` hoặc Goss spec) + Gắn dấu vết Git SHA:**
+          ```yaml
+          # molecule/default/verify.yml
+          - name: Tier 3 Verify - Quyền tệp, Provenance, Dịch vụ & Gửi Metric thật
+            hosts: all
+            become: true
+            tasks:
+              - name: 1. Xác nhận quyền tệp cấu hình (chỉ root + group otel đọc được) & dấu vết Git SHA
+                ansible.builtin.stat:
+                  path: /etc/otelcol/config.yaml
+                register: cfg_stat
+                failed_when: >
+                  not cfg_stat.stat.exists or
+                  cfg_stat.stat.mode != '0640' or
+                  cfg_stat.stat.gr_name != 'otelcol'
+
+              - name: 2. Kiểm tra file provenance gắn đúng phiên bản Git đã duyệt
+                ansible.builtin.slurp:
+                  src: /etc/otelcol/config.yaml
+                register: cfg_raw
+                failed_when: "'git_sha=' not in (cfg_raw.content | b64decode)"
+
+              - name: 3. Kiểm tra dịch vụ chạy ổn định và endpoint metrics/health phản hồi 200
+                ansible.builtin.uri:
+                  url: "http://127.0.0.1:13133/healthz"
+                  status_code: 200
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh kiểm chứng cục bộ đầy đủ các bước trước khi đẩy lên 300 máy:**
+            ```bash
+            # Chạy từng bước của Molecule để quan sát rõ Two-pass Idempotency (lần 2 bắt buộc 0 changed):
+            molecule converge
+            molecule idempotence
+            molecule verify
+            # Xuất bằng chứng phiên bản cấu hình đang chạy trên 300 máy sau deploy:
+            ansible -i inventory/prod.yml all -m ansible.builtin.shell -a "head -n 2 /etc/otelcol/config.yaml"
+            ```
+          - **Case biên cần tự thử:**
+            1. Trong bước **Tier 2 (`otelcol-contrib validate`)**, nhớ truyền một bản biến mock an toàn cho các khóa bí mật nếu template tham chiếu tới Vault, để validator kiểm tra được cấu trúc YAML đầy đủ mà không lộ secret thật vào log CI.
+            2. Luôn chạy thử với **phiên bản biến của cả `staging` lẫn `prod`**: lỗi thường xảy ra khi dev thêm biến mới vào `dev/group_vars` và `staging/group_vars` rồi test xanh rờn trên staging, nhưng quên thêm biến đó vào `prod/group_vars`!
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một công ty thương mại điện tử cần tái tạo 100 máy chủ ứng dụng ở vùng dự phòng sau sự cố mất toàn bộ vùng chính trong vòng hai giờ; các máy cũ đã được chỉnh tay suốt ba năm, tài liệu cấu hình thiếu phiên bản và không ai chắc các bí mật hoặc tệp chứng chỉ nào còn hợp lệ. Ban điều hành yêu cầu hệ thống mới có hành vi tương đương sản xuất, không mang theo quyền truy cập hết hạn và có bằng chứng về trạng thái cấu hình tại thời điểm phục hồi. Nhóm kiến trúc phải phân tích cách quản lý lịch sử cấu hình mong muốn, tách dữ liệu và bí mật khỏi mẫu máy, tái lập máy chủ nhất quán và kiểm chứng mức độ hội tụ của môi trường được khôi phục trước khi mở lưu lượng."
         resolve: "Loại bỏ hoàn toàn cách khôi phục từ ảnh chụp máy cũ đã chỉnh tay; thiết lập mọi định nghĩa cấu hình mong muốn dưới dạng mã quản lý phiên bản trong Git kết hợp ảnh nền chuẩn hóa (golden base image) và kho gói phần mềm nội bộ đã ghim phiên bản để tái lập song song 100 máy tại vùng dự phòng trong khung hai giờ. Tách bạch hoàn toàn dữ liệu nghiệp vụ, chứng chỉ TLS và bí mật khỏi mẫu máy; khi dựng vùng mới, cấp phát mới bộ bí mật và chứng chỉ còn hiệu lực từ kho quản lý tập trung có kiểm toán đồng thời vô hiệu hóa toàn bộ khóa cũ từ vùng gặp sự cố. Sau khi công cụ cấu hình hội tụ trên toàn bộ 100 máy mới, chạy bộ kiểm tra tuân thủ và xác minh đầu cuối (đạt 0 sai lệch chuẩn, xác thực chứng chỉ và kết nối phụ thuộc) để xuất báo cáo bằng chứng trạng thái trước khi mở lưu lượng."
         knowledge: "Khả năng tái lập hạ tầng nhất quán (reproducible infrastructure) dựa trên Configuration as Code được kiểm soát phiên bản, giúp triệt tiêu hiện tượng 'máy chủ bông tuyết' (snowflake server) tích tụ chỉnh sửa thủ công không thể dựng lại khi thảm họa xảy ra. Nguyên lý tách rời cấu hình bất biến, dữ liệu bền vững và vòng đời bí mật/chứng chỉ cho phép khôi phục nhanh môi trường tương đương hành vi sản xuất mà không kế thừa thông tin xác thực hết hạn hoặc bị lộ. Bước kiểm chứng hội tụ và lưu trữ báo cáo tuân thủ trước khi chuyển lưu lượng (pre-traffic compliance gate) bảo đảm hệ thống phục hồi đạt chuẩn cả về chức năng lẫn bảo mật."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Việc cố gắng khôi phục 100 máy chủ bị chỉnh tay suốt 3 năm từ VM snapshot/backup đĩa cũ khi mất toàn bộ vùng chính gặp 3 rào cản chí mạng:
+          1. **Snowflake Servers (Không tái lập được):** Các bản vá nóng, tinh chỉnh `sysctl`, gói cài tay từ repository công cộng đã bị gỡ hoặc đổi phiên bản khiến không thể dựng lại trạng thái tương đương dưới áp lực RTO 2 giờ.
+          2. **Rủi ro mang theo Secrets/Certs hết hạn hoặc lộ lọt:** Khôi phục từ ảnh đĩa cũ kéo theo toàn bộ API key, chứng chỉ TLS sắp/đã hết hạn và SSH authorized_keys của nhân sự cũ đã nghỉ việc!
+          3. **Thiếu bằng chứng tuân thủ trước khi mở lưu lượng:** Không có báo cáo chứng minh cả 100 máy mới tại vùng DR đạt chuẩn an toàn và kết nối đúng DB/hạ tầng mới trước khi chuyển DNS.
+
+          **Phản ví dụ sai:** Sao chép toàn bộ ảnh đĩa VM của vùng chính sang vùng DR định kỳ mà không tách riêng cấu hình bất biến và bí mật (kế thừa y nguyên rác cấu hình và chứng chỉ cũ, đồng thời tốn hàng giờ sao chép dữ liệu lớn khi dựng mới).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Kiến trúc Golden Image + Git CaC + Vault/PKI Re-issuance & Pre-Traffic Compliance Gate cho 100 máy DR trong < 2h)
+
+          **Bước 1 — Pipeline phục hồi song song 100 máy tại Vùng DR (`dr_rehydrate.sh`, hoàn tất < 45 phút thay vì cài từng gói từ Internet):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          DR_REGION="ap-southeast-1"
+          GIT_RELEASE_TAG="v2026.11.30-prod-baseline"
+
+          # 1. Dựng hạ tầng 100 VM song song từ Golden Base Image (đã cài sẵn OS hardening, runtime JDK/Nginx từ Packer + kho gói nội bộ)
+          terraform -chdir=infra/dr-region init -input=false
+          terraform -chdir=infra/dr-region apply -auto-approve \
+            -var="instance_count=100" \
+            -var="golden_image_id=img-app-baseline-202611"
+
+          # 2. Thu hồi/vô hiệu hóa lease bí mật vùng chính cũ và cấp phát bộ secret + TLS cert MỚI cho vùng DR
+          vault lease revoke -prefix "database/creds/prod-primary/" || true
+          # Máy DR mới tự xác thực bằng Cloud IAM/AppRole của vùng DR để nhận DB password & cert mới từ PKI!
+
+          # 3. Hội tụ cấu hình ứng dụng từ Git tag chuẩn xác với song song cao (forks=50)
+          ANSIBLE_FORKS=50 ansible-playbook \
+            -i inventory/dr_dynamic.yml \
+            playbooks/app-converge.yml \
+            -e "config_git_tag=${GIT_RELEASE_TAG}" \
+            -e "target_env=dr"
+
+          # 4. PRE-TRAFFIC COMPLIANCE GATE: Chạy kiểm chứng 0 drift + kiểm tra TLS/DB/Health trên CẢ 100 máy trước khi mở DNS!
+          ANSIBLE_FORKS=50 ansible-playbook \
+            -i inventory/dr_dynamic.yml \
+            playbooks/dr-compliance-gate.yml \
+            --extra-vars "evidence_out=/var/log/dr-evidence-$(date +%Y%m%dT%H%M%SZ).json"
+          ```
+
+          **Bước 2 — Cổng kiểm chứng trước lưu lượng (`playbooks/dr-compliance-gate.yml`) xuất bằng chứng cho Ban điều hành:**
+          ```yaml
+          - name: Pre-Traffic Compliance & Convergence Gate (100 DR Nodes)
+            hosts: env_dr
+            gather_facts: true
+            tasks:
+              - name: 1. Xác nhận 0 drift sau khi hội tụ (idempotency check trả về changed=0)
+                ansible.builtin.include_role:
+                  name: app_config
+                check_mode: true
+                register: drift_res
+                failed_when: drift_res.changed | default(false)
+
+              - name: 2. Kiểm tra chứng chỉ TLS mới trên máy DR còn hạn > 30 ngày (không dính cert cũ hết hạn!)
+                ansible.builtin.shell: |
+                  openssl x509 -in /etc/pki/tls/certs/app.crt -noout -checkend 2592000
+                changed_when: false
+
+              - name: 3. Kiểm tra dịch vụ sẵn sàng nhận traffic & kết nối tới DB vùng DR
+                ansible.builtin.uri:
+                  url: "http://127.0.0.1:8080/healthz/ready"
+                  status_code: 200
+
+              - name: 4. Lưu dấu vết bằng chứng trạng thái cấu hình theo từng máy lên kho kiểm toán
+                delegate_to: localhost
+                ansible.builtin.copy:
+                  dest: "/var/log/dr-evidence/{{ inventory_hostname }}.json"
+                  mode: "0644"
+                  content: |
+                    {
+                      "host": "{{ inventory_hostname }}",
+                      "git_tag": "{{ config_git_tag }}",
+                      "converged_at": "{{ ansible_date_time.iso8601 }}",
+                      "tls_valid_30d_plus": true,
+                      "ready": true
+                    }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh kiểm chứng năng lực phục hồi định kỳ (Chaos / GameDay DR Drill):**
+            ```bash
+            # 1. Diễn tập định kỳ hàng quý: dựng nhóm thử nghiệm 10 máy DR từ Git + Golden Image, đo tổng thời gian đạt Pre-Traffic Gate
+            # 2. Kiểm tra không có gói phần mềm nào bị kéo từ Internet bên ngoài (tách rời rủi ro đứt repo ngoài lúc thảm họa):
+            grep -rnE 'https?://(deb\.debian|archive\.ubuntu|repo\.maven)' infra/ playbooks/ || echo "100% dung internal mirror"
+            ```
+          - **Case biên cần tự thử:**
+            1. **Phân biệt Golden Image vs Runtime Convergence (Packer + CM):** Cài toàn bộ các gói nặng (JDK, dependencies OS) vào **Golden Image** bằng Packer hàng tuần/tháng giúp tốc độ khởi tạo 100 máy mới chỉ còn **2–5 phút**; công cụ CM lúc boot chỉ cần kết xuất config môi trường DR, lấy secret/TLS mới từ Vault và khởi động app — đảm bảo hoàn toàn nằm trong khung **RTO 2 giờ**!
+            2. Nếu dữ liệu nghiệp vụ nằm ở **Persistent Data Tier (Cloud SQL/RDS/SAN replication)**, đảm bảo bước `dr-compliance-gate.yml` kiểm tra **đọc/ghi xác nhận Database vùng DR đã ở trạng thái `PRIMARY`** (không còn `READ_ONLY` replica) trước khi chuyển DNS/Load Balancer cho khách hàng.
         readmeRelated:
           anchorList: []

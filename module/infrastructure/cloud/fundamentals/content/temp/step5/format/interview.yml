@@ -5,25 +5,98 @@ interviewQuestion:
       - index: 0
         question: "Khi khảo sát một ứng dụng đang chạy tại trung tâm dữ liệu riêng để chuyển lên cloud, bạn sẽ chuyển các yêu cầu về số người dùng, độ trễ, thời gian gián đoạn cho phép và ngân sách thành tiêu chí chọn tài nguyên như thế nào?"
         knowledge: "Cần nắm cách ánh xạ yêu cầu phi chức năng sang thông số kỹ thuật đám mây: số người dùng đồng thời và đặc tính tải (ổn định hay đột biến) quy đổi sang kích thước compute và cơ chế tự co giãn; mục tiêu độ trễ quyết định vùng triển khai, mạng và lớp đệm; thời gian gián đoạn cho phép (SLA/RTO) quyết định mức dự phòng đa vùng; và ngân sách (OpEx) định hướng mô hình dịch vụ cũng như gói thanh toán."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:** Khi khảo sát hệ thống tại chỗ để đưa lên đám mây, cần chuyển đổi 4 yêu cầu phi chức năng (lưu lượng, độ trễ, SLA/gián đoạn và ngân sách) thành bộ tiêu chí kỹ thuật tương ứng về **kiểu compute & auto-scaling**, **Region/CDN/Cache**, **kiến trúc Multi-AZ/DR**, và **mô hình dịch vụ + gói thanh toán**.
+
+          **Bảng ánh xạ yêu cầu nghiệp vụ sang thông số đám mây:**
+
+          | Yêu cầu khảo sát | Thông số quy đổi trên Cloud | Quyết định kỹ thuật cụ thể |
+          | :--- | :--- | :--- |
+          | **Số người dùng & tải đột biến** | CCU, RPS đỉnh/trung bình | Compute stateless + Auto Scaling + Queue làm phẳng đỉnh |
+          | **Độ trễ mục tiêu** | RTT mạng, P95/P99 latency | Chọn Region gần người dùng + CDN + In-memory Cache (Redis) |
+          | **Thời gian gián đoạn cho phép** | SLA (%), RTO & RPO | 1 AZ (dev) vs Multi-AZ (99,95%) vs Multi-Region DR |
+          | **Ngân sách (OpEx)** | Chi phí/tháng & biến thiên | On-Demand / Savings Plans (tải nền) + Spot/Serverless (đột biến) |
+
+          **Ví dụ quy đổi nhanh một hệ thống thực tế:**
+          ```text
+          - Yêu cầu: 10.000 CCU ban ngày, ban đêm 200 CCU; độ trễ < 200ms ở VN; SLA 99,95%; tối ưu chi phí.
+          - Thiết kế: Managed PaaS/Container Multi-AZ tại Singapore/VN + Auto Scaling (min 2 -> max 16) + CDN/Redis + RDS Multi-AZ.
+          ```
+
+          **Lưu ý & Bẫy phỏng vấn:**
+          - Sai lầm hay gặp là chỉ lấy **lưu lượng trung bình** để chọn VM cố định (gây sập khi cao điểm) hoặc lấy **đỉnh cao nhất** thuê cứng 24/7 (đốt ngân sách). Ngoài ra phải tính cả **chi phí truyền dữ liệu ra Internet (data egress)** và bản quyền phần mềm (SQL Server/Oracle) khi quy đổi tổng chi phí.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Bạn sẽ giải thích sự khác nhau giữa IaaS, PaaS và SaaS về mức độ kiểm soát, công việc vận hành và tình huống sử dụng phù hợp cho từng mô hình ra sao?"
         knowledge: "Cần nắm tháp trừu tượng hóa đám mây từ IaaS (thuê hạ tầng máy ảo/mạng/lưu trữ, tự quản lý OS và runtime), PaaS (nhà cung cấp quản lý OS, vá lỗi và runtime, người dùng tập trung vào mã nguồn và dữ liệu) đến SaaS (dùng phần mềm hoàn chỉnh qua mạng). Từ đó đối chiếu sự đánh đổi giữa quyền tùy biến sâu với gánh nặng vận hành để chọn theo bài toán thực tế."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:** IaaS, PaaS và SaaS đại diện cho ba nấc trừu tượng hóa tăng dần: đi lên phía SaaS bạn **giảm mạnh công sức vận hành và vá lỗi hạ tầng**, nhưng đổi lại **quyền kiểm soát và tùy biến sâu hệ điều hành/runtime giảm theo**.
+
+          **Bảng so sánh IaaS vs PaaS vs SaaS:**
+
+          | Mô hình | Bạn quản lý gì? | Nhà cung cấp quản lý gì? | Tình huống phù hợp |
+          | :--- | :--- | :--- | :--- |
+          | **IaaS** (EC2, Compute Engine) | OS, runtime, middleware, code, dữ liệu | Phần cứng vật lý, mạng lõi, hypervisor | Lift-and-shift legacy app, cần tùy biến kernel/OS đặc thù |
+          | **PaaS** (App Runner, Cloud Run, Managed DB) | Mã nguồn, cấu hình app, dữ liệu | Phần cứng, OS, vá lỗi bảo mật, runtime, scaling nền | Microservice mới, API web muốn ra sản phẩm nhanh |
+          | **SaaS** (Microsoft 365, Salesforce, Gmail) | Dữ liệu người dùng, phân quyền nội bộ | Toàn bộ hạ tầng, phần mềm và vận hành | Công cụ văn phòng, CRM, email, chat không cần tự code |
+
+          **Ví dụ chọn mô hình cho một công ty khởi nghiệp:**
+          - Email nội bộ & CRM bán hàng → dùng **SaaS** (không tự dựng mail server).
+          - API backend Java/Node.js tự phát triển → dùng **PaaS / Managed Container**.
+          - Phần mềm kế toán cũ chỉ chạy trên Windows Server bản đặc biệt → đặt trên **IaaS (VM)**.
+
+          **Lưu ý & Bẫy phỏng vấn:**
+          - Một hiểu lầm phổ biến là "dùng PaaS luôn đắt hơn IaaS": nhìn đơn giá giờ chạy có vẻ cao hơn một VM trần, nhưng khi cộng thêm chi phí nhân sự SRE tự vá OS, dựng backup, cấu hình HA và xử lý sự cố 24/7 trên IaaS, **Tổng chi phí sở hữu (TCO)** của PaaS thường thấp hơn nhiều cho đội ngũ vừa và nhỏ.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Một doanh nghiệp muốn giữ dữ liệu nhạy cảm tại hạ tầng riêng nhưng mở rộng năng lực xử lý lên đám mây khi cao điểm; bạn sẽ cân nhắc public cloud, private cloud và hybrid cloud theo các yếu tố nào?"
         knowledge: "Cần hiểu đặc điểm mô hình triển khai đám mây: public cloud (tài nguyên dùng chung nhiều khách hàng, co giãn nhanh, chi phí theo mức dùng), private cloud (hạ tầng riêng cô lập cao, chi phí cố định lớn, mở rộng chậm) và hybrid cloud (kết hợp cả hai qua kết nối bảo mật). Cần cân nhắc chi phí truyền dữ liệu, độ trễ liên kết, tính đồng nhất quản trị và ranh giới tuân thủ dữ liệu."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:** Bài toán "giữ dữ liệu nhạy cảm tại chỗ nhưng mở rộng xử lý cao điểm lên đám mây" (*cloud bursting*) chính là kịch bản điển hình của **Hybrid Cloud**, đòi hỏi đánh giá kỹ **độ trễ kết nối lai, chi phí truyền dữ liệu hai chiều, ranh giới tuân thủ dữ liệu và độ phức tạp vận hành**.
+
+          **So sánh 3 mô hình triển khai & Các yếu tố cân nhắc cho Hybrid Cloud:**
+
+          | Mô hình | Cô lập & Kiểm soát | Khả năng co giãn | Cấu trúc chi phí |
+          | :--- | :--- | :--- | :--- |
+          | **Public Cloud** | Hạ tầng chia sẻ (cô lập logic) | Rất nhanh, gần như không giới hạn | OpEx linh hoạt theo mức dùng |
+          | **Private Cloud** | Hạ tầng vật lý riêng, cô lập cao | Chậm, giới hạn bởi phần cứng đã mua | CapEx đầu tư ban đầu lớn |
+          | **Hybrid Cloud** | Dữ liệu nhạy cảm ở Private; xử lý tràn ở Public | Tận dụng co giãn của Public khi cao điểm | Tốn thêm chi phí kết nối mạng & đồng bộ |
+
+          **4 yếu tố kỹ thuật bắt buộc phải kiểm tra khi làm Hybrid:**
+          1. **Độ trễ mạng (WAN Latency):** nếu tầng compute trên Public Cloud phải đọc ghi liên tục vào DB đặt ở On-Prem cho từng request, độ trễ 20–50ms qua VPN/Direct Connect sẽ bóp nghẹt hiệu năng → nên đẩy bản sao dữ liệu đã ẩn danh/lọc hoặc cache sang Public Cloud.
+          2. **Data Egress Cost:** tải dữ liệu lớn từ Public Cloud ngược về On-Prem phát sinh cước truyền dữ liệu ra ngoài.
+          3. **Ranh giới tuân thủ:** dữ liệu nhạy cảm đi qua compute Public Cloud không được ghi log hoặc lưu tạm trái phép trên đĩa đám mây.
+          4. **Quản trị đồng nhất:** đồng bộ IAM, giám sát và IaC giữa hai môi trường.
+
+          **Ví dụ kiến trúc Hybrid Cloud hợp lý:**
+          - Giữ Core DB hồ sơ khách hàng tại Private Cloud; đặt web/API đọc cache và hàng đợi xử lý lô không chứa PII nhạy cảm lên Public Cloud qua kết nối mã hóa riêng (Direct Connect / IPSec VPN).
+
+          **Lưu ý & Bẫy phỏng vấn:**
+          - Bẫy phỏng vấn hay gặp: *Cloud bursting* nghe rất đẹp trên lý thuyết nhưng chỉ hiệu quả khi **compute tách rời được khỏi dữ liệu gốc** (stateless batch, render, AI inference); nếu ứng dụng phụ thuộc DB tại chỗ nhạy độ trễ `< 2ms`, việc chạy app ở Public Cloud nối về DB On-Prem sẽ làm chậm toàn hệ thống.
         readmeRelated:
           anchorList: []
       - index: 3
         question: "Khi chọn region và availability zone cho ứng dụng phục vụ chủ yếu người dùng Việt Nam, bạn sẽ đánh giá độ trễ, nơi lưu trú dữ liệu, dịch vụ sẵn có và khả năng chịu sự cố như thế nào?"
         knowledge: "Cần phân biệt Region (cụm trung tâm dữ liệu độc lập theo địa lý, ảnh hưởng trực tiếp tới độ trễ mạng, giá dịch vụ, danh mục dịch vụ hỗ trợ và quy định lưu trú dữ liệu/tuân thủ pháp lý) với Availability Zone (các cụm vật lý tách biệt nguồn điện, làm mát và mạng trong cùng một Region để cô lập sự cố cục bộ và triển khai kiến trúc sẵn sàng cao)."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:** **Region** là khu vực địa lý quyết định độ trễ, tuân thủ pháp lý và danh mục dịch vụ, còn **Availability Zone (AZ)** là các cụm trung tâm dữ liệu tách biệt trong cùng một Region để chống sự cố hạ tầng cục bộ; với người dùng Việt Nam cần cân bằng giữa **quy định lưu trú dữ liệu (Data Residency)**, **RTT mạng (~15–40ms)** và **độ đầy đủ dịch vụ**.
+
+          **4 tiêu chí đánh giá khi chọn Region & AZ cho người dùng Việt Nam:**
+          1. **Nơi lưu trú dữ liệu (Data Residency):** nếu dữ liệu thuộc diện bắt buộc lưu trong lãnh thổ Việt Nam (như tài chính, y tế, viễn thông theo Nghị định 53/2022/NĐ-CP), bắt buộc chọn Region/Local Zone đặt vật lý tại Việt Nam cho dữ liệu chính, backup và log; nếu không bị ràng buộc, **Singapore (`ap-southeast-1`)** thường được chọn nhờ độ trễ thấp (~30–45ms từ VN) và kết nối cáp quang tốt.
+          2. **Độ trễ mạng (Latency):** dùng CDN (Edge PoP đặt ngay tại Hà Nội/TP.HCM) để giảm TTFB cho tài nguyên tĩnh/API cacheable dù Origin đặt ở Singapore.
+          3. **Dịch vụ sẵn có & Giá:** Region mới hoặc nhỏ đôi khi chưa có sẵn các dịch vụ chuyên sâu (GPU mới nhất, Serverless DB) và đơn giá có thể cao hơn Region lớn.
+          4. **Khả năng chịu sự cố (AZ vs Region):** triển khai trải đều trên **tối thiểu 2–3 AZ** trong Region để sống sót khi một trung tâm dữ liệu mất điện/đứt mạng; nếu cần chịu thảm họa cấp quốc gia/Region mới bổ sung sao lưu sang Region thứ hai.
+
+          **Ví dụ lựa chọn kết hợp cho ứng dụng tại Việt Nam:**
+          ```text
+          - Ứng dụng TMĐT thông thường: Multi-AZ tại Singapore + Edge CDN PoP tại Hà Nội/TP.HCM (tối ưu chi phí, đủ dịch vụ, RTT thấp).
+          - Ứng dụng bệnh án/ví nội địa yêu cầu lưu trữ trong nước: Hạ tầng chính đặt tại Region Việt Nam (Multi-AZ).
+          ```
+
+          **Lưu ý & Bẫy phỏng vấn:**
+          - Lưu ý hai hiểu nhầm phổ biến: (1) **Multi-AZ không bảo vệ được trước sự cố toàn Region**; (2) Tên `az-a` ở tài khoản Cloud A **không nhất thiết cùng trung tâm dữ liệu vật lý** với `az-a` ở tài khoản Cloud B (các hãng cloud ánh xạ ngẫu nhiên tên AZ theo tài khoản để cân bằng tải, chỉ `Zone ID` mới là định danh vật lý chung).
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -32,19 +105,72 @@ interviewQuestion:
       - index: 0
         question: "Một cửa hàng trực tuyến có máy chủ web hoạt động liên tục và tác vụ xử lý ảnh chỉ chạy khi có tệp mới; bạn sẽ so sánh máy ảo, container và serverless theo thời gian chạy, khả năng quản trị, mở rộng và chi phí ra sao?"
         knowledge: "Cần hiểu sự khác biệt giữa ba lớp compute: máy ảo (cô lập mức hệ điều hành riêng, phù hợp tải nền ổn định nhưng khởi tạo chậm và tự vá OS), container (chia sẻ nhân OS, đóng gói đồng nhất, khởi động nhanh và mật độ cao) và serverless/FaaS (hướng sự kiện, tính phí theo thời gian chạy, tự co giãn về 0 nhưng có cold start và giới hạn thời gian thực thi)."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:** Với cửa hàng trực tuyến này, **máy chủ web chạy liên tục** phù hợp nhất với **Container** (hoặc **VM + Reserved/Savings Plan** nếu ứng dụng cũ khó container hóa), còn **tác vụ xử lý ảnh kích hoạt theo tệp mới** là bài toán lý tưởng cho **Serverless (FaaS)** nhờ khả năng co giãn về 0 và chỉ trả tiền theo mỗi lần xử lý.
+
+          **Bảng so sánh 3 mô hình Compute:**
+
+          | Tiêu chí | Máy ảo (VM / IaaS) | Container (ECS / Kubernetes) | Serverless / FaaS (Lambda) |
+          | :--- | :--- | :--- | :--- |
+          | **Mức cô lập & Khởi tạo** | Cô lập nhân OS riêng; boot chậm (phút) | Chia sẻ kernel; boot nhanh (giây) | Sandbox cực gọn; **cold start** (ms–giây) |
+          | **Quản trị vận hành** | Tự vá OS, runtime, bảo mật | Quản lý image & orchestrator (hoặc Fargate) | Hầu như bằng 0 (chỉ quản lý code hàm) |
+          | **Khả năng mở rộng** | Scale theo cụm VM (chậm hơn) | Scale nhanh theo Pod/Task | Tự scale tức thì theo sự kiện, về **0** khi rỗi |
+          | **Mô hình chi phí** | Trả theo giờ chạy VM (tốt cho tải 24/7) | Tốt cho mật độ cao & đa dịch vụ | Trả theo số lần gọi × ms chạy (rẻ cho tải gián đoạn) |
+
+          **Ví dụ phân bổ kiến trúc kết hợp cho cửa hàng:**
+          ```text
+          - Web/API 24/7: chạy trên Container (hoặc VM) với gói cam kết dài hạn để tối ưu đơn giá chạy liên tục.
+          - Xử lý resize/watermark ảnh: Upload S3 -> Event trigger AWS Lambda / Cloud Functions -> 0$ lúc không có ảnh mới.
+          ```
+
+          **Lưu ý & Bẫy phỏng vấn:**
+          - **Bẫy chi phí của Serverless:** Serverless không phải lúc nào cũng rẻ hơn! Nếu một dịch vụ chạy tải cao ổn định **24/7 với hàng nghìn request/giây**, chi phí tính theo từng ms của FaaS có thể **đắt hơn nhiều** so với Container/VM chạy Savings Plans, đồng thời FaaS bị giới hạn thời gian chạy tối đa (ví dụ 15 phút trên AWS Lambda) và RAM/CPU trần.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Với ảnh sản phẩm, ổ đĩa của máy ảo và thư mục tài liệu dùng chung, bạn sẽ lựa chọn object storage, block storage và file storage dựa trên cách truy cập, khả năng chia sẻ và hiệu năng như thế nào?"
         knowledge: "Cần phân biệt ba loại lưu trữ đám mây: block storage (gắn trực tiếp vào một máy ảo ở mức khối, độ trễ thấp, IOPS cao cho OS và cơ sở dữ liệu), file storage (chia sẻ qua giao thức mạng NFS/SMB cho nhiều máy cùng đọc ghi đồng thời theo cây thư mục) và object storage (truy cập qua HTTP/REST API theo khóa và siêu dữ liệu, mở rộng gần như vô hạn và bền vững cao cho tệp tĩnh)."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:** Chọn **Block Storage** cho ổ đĩa hệ điều hành/DB của máy ảo (cần IOPS cao, độ trễ thấp), **File Storage** cho thư mục tài liệu dùng chung giữa nhiều máy chủ (cần hệ thống tệp POSIX/NFS/SMB), và **Object Storage** cho ảnh sản phẩm (tệp tĩnh, truy cập HTTP, mở rộng không giới hạn và chi phí thấp).
+
+          **Bảng so sánh 3 loại lưu trữ đám mây:**
+
+          | Tiêu chí | Block Storage (EBS) | File Storage (EFS / Azure Files) | Object Storage (S3 / GCS / Blob) |
+          | :--- | :--- | :--- | :--- |
+          | **Cách truy cập** | Khối dữ liệu thô gắn trực tiếp vào VM | Giao thức mạng **NFS / SMB** (cây thư mục) | **HTTP / REST API** theo bucket + key + metadata |
+          | **Chia sẻ đồng thời** | Thường gắn **1 VM** tại một thời điểm (trong cùng 1 AZ) | **Hàng trăm/nghìn máy** mount đọc ghi cùng lúc | Truy cập đồng thời không giới hạn qua mạng/CDN |
+          | **Hiệu năng / IOPS** | Rất cao, độ trễ sub-millisecond | Trung bình (phụ thuộc mạng nội bộ) | Thông lượng cao, độ trễ cao hơn (vài chục ms) |
+          | **Trường hợp tương ứng** | **Ổ đĩa máy ảo, CSDL quan hệ** | **Thư mục tài liệu/CMS dùng chung** | **Ảnh sản phẩm, video, backup, static web** |
+
+          **Ví dụ ánh xạ đúng cho 3 tài nguyên trong câu hỏi:**
+          ```text
+          1. Ổ đĩa máy ảo / Database -> Block Storage (SSD IOPS cao)
+          2. Thư mục tài liệu nội bộ nhiều nhân viên/server cùng đọc ghi -> File Storage (NFS/SMB)
+          3. Ảnh sản phẩm TMĐT -> Object Storage + kết hợp CDN phân phối tới trình duyệt
+          ```
+
+          **Lưu ý & Bẫy phỏng vấn:**
+          - Lưu ý hai hiểu nhầm hay gặp: (1) Không thể mount trực tiếp một Object Storage (như S3) làm ổ đĩa cho Database vì Object Storage không hỗ trợ ghi đè từng byte tại chỗ (*in-place random block write* — mỗi lần sửa phải ghi lại toàn bộ object); (2) Block Storage thông thường bị khóa phạm vi **trong 1 Availability Zone**, không tự chia sẻ chéo AZ như File Storage hay Object Storage.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Một ứng dụng cần cho khách hàng truy cập website từ Internet nhưng chỉ máy chủ ứng dụng được kết nối tới cơ sở dữ liệu; bạn sẽ tổ chức mạng ảo, subnet, định tuyến và quy tắc tường lửa như thế nào?"
         knowledge: "Cần nắm kiến trúc mạng ảo (VPC/VNet) và phân đoạn theo tầng: phân tách public subnet (có tuyến đường tới Internet Gateway cho load balancer hoặc cổng vào) và private subnet (không có IP công khai, dùng bảng định tuyến nội bộ hoặc NAT Gateway cho chiều ra). Kết hợp quy tắc tường lửa (Security Group/NACL) theo nguyên tắc chỉ cho phép đúng cổng và nguồn từ tầng phía trước."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:** Tổ chức mạng ảo (VPC/VNet) theo **mô hình phân tầng 3 lớp subnet** — đặt Load Balancer ở **Public Subnet**, đặt máy chủ ứng dụng ở **Private Subnet**, đặt cơ sở dữ liệu ở **Isolated/Private Subnet sâu hơn** — kết hợp bảng định tuyến riêng và tường lửa theo nguyên tắc chỉ cho phép từng cặp tầng liền kề giao tiếp qua đúng cổng.
+
+          **Thiết kế phân tầng Subnet, Định tuyến & Tường lửa:**
+          1. **Public Subnet (tầng biên):** Route Table có tuyến `0.0.0.0/0 -> Internet Gateway`; chỉ đặt **Load Balancer** (nhận HTTPS `443` từ `0.0.0.0/0`) và NAT Gateway. Không đặt máy chủ app hay DB có Public IP ở đây.
+          2. **App Private Subnet (tầng ứng dụng):** không gán Public IP; Route Table chỉ định tuyến nội bộ VPC (hoặc `0.0.0.0/0 -> NAT Gateway` nếu app cần gọi API ra ngoài). Security Group của App chỉ mở cổng `8080` cho **nguồn từ Security Group của Load Balancer**.
+          3. **DB Isolated Subnet (tầng dữ liệu):** Route Table **chỉ chứa tuyến nội bộ VPC** (không có đường ra Internet). Security Group của DB chỉ mở cổng `5432`/`3306` cho **nguồn từ Security Group của App**.
+
+          **Ví dụ luồng lưu lượng & quy tắc Security Group (Stateful):**
+          ```text
+          Internet (443) -> [ALB in Public Subnet] -> (8080, src=SG-ALB) -> [App in Private Subnet] -> (5432, src=SG-App) -> [DB in Isolated Subnet]
+          ```
+
+          **Lưu ý & Bẫy phỏng vấn:**
+          - **Phân biệt Security Group (SG) vs Network ACL (NACL):** SG hoạt động ở mức instance/ENI và có tính **stateful** (mở chiều vào là tự cho phép gói tin trả lời đi ra), đồng thời tham chiếu được trực tiếp **ID của SG tầng trước** (`src = sg-app`) cực kỳ linh hoạt khi Auto Scaling thay đổi IP. Còn NACL hoạt động ở mức subnet và là **stateless** (bắt buộc phải mở cả chiều ephemeral ports `1024-65535` nếu chỉnh tay) — nên giữ NACL mặc định hoặc chỉ dùng NACL để chặn khẩn cấp một dải IP xấu.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -53,13 +179,46 @@ interviewQuestion:
       - index: 0
         question: "Khi doanh nghiệp chuyển cùng một hệ thống lần lượt từ IaaS sang PaaS rồi SaaS, bạn sẽ phân định trách nhiệm bảo mật giữa nhà cung cấp và khách hàng đối với vá hệ điều hành, cấu hình truy cập và bảo vệ dữ liệu ra sao?"
         knowledge: "Cần hiểu Mô hình Trách nhiệm Chia sẻ (Shared Responsibility Model): nhà cung cấp luôn bảo đảm an toàn của hạ tầng vật lý, ảo hóa và lớp nền tảng tùy theo mô hình, nhưng khi dịch chuyển từ IaaS lên PaaS và SaaS thì trách nhiệm vá OS/runtime giảm dần về phía khách hàng. Dù ở mô hình nào, khách hàng vẫn chịu trách nhiệm bảo vệ dữ liệu, phân loại thông tin và cấu hình danh tính, quyền truy cập."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:** Theo **Mô hình Trách nhiệm Chia sẻ (Shared Responsibility Model)**, khi chuyển dần từ **IaaS → PaaS → SaaS**, trách nhiệm vá hệ điều hành, mạng lõi và runtime được chuyển giao dần sang nhà cung cấp đám mây; nhưng **bảo vệ dữ liệu, phân loại thông tin và quản trị quyền truy cập/danh tính (IAM) luôn luôn thuộc về khách hàng** ở mọi mô hình.
+
+          **Bảng phân định trách nhiệm theo từng mô hình:**
+
+          | Lớp bảo mật | IaaS (EC2/VM) | PaaS (App Engine/Managed DB) | SaaS (M365/Salesforce) |
+          | :--- | :--- | :--- | :--- |
+          | **Hạ tầng vật lý & Hypervisor** | Nhà cung cấp | Nhà cung cấp | Nhà cung cấp |
+          | **Vá Hệ điều hành & Runtime** | **Khách hàng** | Nhà cung cấp | Nhà cung cấp |
+          | **Cấu hình mạng / Firewall** | **Khách hàng** | Chia sẻ (Endpoint/Ingress) | Nhà cung cấp |
+          | **Mã nguồn & Vá thư viện App** | **Khách hàng** | **Khách hàng** | Nhà cung cấp |
+          | **Cấu hình truy cập (IAM) & Dữ liệu** | **Khách hàng** | **Khách hàng** | **Khách hàng** |
+
+          **Ví dụ cụ thể về lỗi mất dữ liệu vẫn thuộc trách nhiệm khách hàng:**
+          - Dùng SaaS CRM hoặc PaaS Storage nhưng cấu hình nhầm quyền chia sẻ công khai (*public link* / *public S3 bucket*) hoặc tắt MFA khiến tài khoản nhân viên bị chiếm → nhà cung cấp hoàn toàn không chịu trách nhiệm thay cho sai sót cấu hình của khách hàng!
+
+          **Lưu ý & Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn kinh điển:** *"Dùng PaaS/SaaS rồi thì có cần đội bảo mật nữa không?"* — Có! Vì lớp rủi ro lớn nhất hiện nay là **cấu hình sai quyền truy cập, rò rỉ dữ liệu và lỗ hổng trong mã nguồn/dependency ứng dụng** (như Log4j nằm trong code app trên PaaS vẫn do khách hàng tự vá).
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Một nhóm phát triển cần cấp quyền cho lập trình viên, dịch vụ ứng dụng và nhân viên hỗ trợ trên tài nguyên cloud; bạn sẽ thiết kế quyền truy cập tối thiểu, quản lý thông tin xác thực và theo dõi hoạt động như thế nào?"
         knowledge: "Cần nắm nguyên tắc quản lý danh tính và truy cập (IAM): áp dụng đặc quyền tối thiểu (least privilege) tách biệt theo vai trò công việc, phân biệt danh tính con người (dùng SSO, MFA, nhóm quyền) với danh tính dịch vụ (dùng role/token tạm thời thay cho khóa tĩnh dài hạn), xoay vòng thông tin xác thực và bật nhật ký kiểm toán (audit log) ghi lại mọi lệnh gọi API."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:** Thiết kế IAM chuẩn cần tuân thủ **nguyên tắc đặc quyền tối thiểu (Least Privilege)**, tách biệt cơ chế xác thực giữa **con người** (SSO + MFA + nhóm quyền) và **máy/dịch vụ** (IAM Role / Workload Identity cấp token tạm thời thay khóa tĩnh), đồng thời bật **Audit Log** tập trung cho mọi lệnh gọi API.
+
+          **Phân bổ thiết kế theo 3 nhóm đối tượng:**
+          1. **Lập trình viên (Developer):** đăng nhập qua SSO/IdP doanh nghiệp kèm **MFA bắt buộc**, phân quyền qua Group (`Dev-Staging-PowerUser` ở non-prod, chỉ `ReadOnly` ở production).
+          2. **Dịch vụ ứng dụng (Workload):** tuyệt đối không tạo IAM User với Access Key/Secret tĩnh dán vào `.env`; gắn **IAM Role / Service Account** để nền tảng tự cấp và xoay vòng credential ngắn hạn.
+          3. **Nhân viên hỗ trợ (Support/Ops):** chỉ cấp quyền xem log/ticket (`ReadOnly` + ẩn dữ liệu PII), áp dụng **Just-In-Time (JIT) elevation** có phê duyệt và hết hạn tự động nếu cần xử lý sự cố production.
+
+          **Ví dụ chính sách tách quyền theo vai trò & theo dõi kiểm toán:**
+          ```text
+          - Dev: Allow dev/* (full), Allow prod/logs (read), Deny prod/* (write/delete)
+          - App Service Role: Allow s3:GetObject trên bucket "app-assets/*" (chỉ 1 bucket, 0 quyền IAM)
+          - Audit Log (CloudTrail / Cloud Audit Logs): ghi bất biến toàn bộ API call vào kho log riêng biệt
+          ```
+
+          **Lưu ý & Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn hay gặp:** giữ nguyên tài khoản **Root User** của tài khoản cloud để dùng hàng ngày hoặc tạo Access Key cho Root User — nguyên tắc chuẩn là khóa Root User bằng hardware/MFA, không tạo Access Key cho Root, và chỉ dùng tài khoản IAM/SSO phân tách rõ ràng.
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -68,18 +227,79 @@ interviewQuestion:
       - index: 0
         question: "Trong đợt khuyến mãi, lượng truy cập tăng gấp nhiều lần so với ngày thường; bạn sẽ quyết định khi nào tăng cấu hình một máy, khi nào mở rộng thêm máy và cách dùng cân bằng tải, tự động mở rộng để giữ hiệu năng như thế nào?"
         knowledge: "Cần phân biệt mở rộng dọc (scale-up: nâng CPU/RAM một máy, đơn giản nhưng có trần phần cứng và dễ gây gián đoạn) với mở rộng ngang (scale-out: thêm bản sao chạy song song sau Load Balancer để phân tán lưu lượng). Cần nắm cơ chế thiết kế ứng dụng không trạng thái kết hợp chính sách autoscaling (ngưỡng chỉ số, số máy tối thiểu/tối đa và thời gian ổn định cooldown)."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:** Trong đợt khuyến mãi tăng tải đột biến, tầng **ứng dụng web/API phải chọn mở rộng ngang (Scale-Out)** theo cơ chế không trạng thái (stateless) phía sau Load Balancer + Auto Scaling, còn **mở rộng dọc (Scale-Up)** chỉ dùng cho thành phần khó phân mảnh như CSDL quan hệ chính (dù vẫn có trần phần cứng và có thể gây downtime ngắn khi đổi cấu hình).
+
+          **So sánh Scale-Up (Mở rộng dọc) vs Scale-Out (Mở rộng ngang):**
+
+          | Tiêu chí | Scale-Up (Tăng CPU/RAM 1 máy) | Scale-Out (Thêm máy song song sau LB) |
+          | :--- | :--- | :--- |
+          | **Giới hạn mở rộng** | Bị chặn bởi trần phần cứng (max VM size) | Gần như không giới hạn |
+          | **Tính sẵn sàng (HA)** | Vẫn còn điểm lỗi đơn (SPOF) trên 1 máy | Chịu lỗi tốt (chết 1 node vẫn còn node khác) |
+          | **Tự động & Chi phí** | Thường phải restart; khó thu nhỏ tự động | Auto Scaling tăng/giảm linh hoạt theo tải thực |
+
+          **Điều kiện để Auto Scaling & Load Balancer hoạt động hiệu quả khi khuyến mãi:**
+          - Đưa session/cache ra ngoài VM (Redis) để các máy ứng dụng hoàn toàn **stateless**.
+          - Đặt chính sách Auto Scaling rõ ràng: `min = 2` (Multi-AZ), `max = 20` (chống bùng chi phí nếu bị DDoS), ngưỡng kích hoạt theo `RequestCountPerTarget` hoặc CPU `60%`, kèm **cooldown period** (ví dụ 180–300s) để tránh scale lên/xuống giật cục (*flapping*) và **Scheduled Scaling** pre-warm trước giờ mở bán.
+
+          **Ví dụ kịch bản Auto Scaling trước đợt Flash Sale:**
+          ```text
+          - Ngày thường: 2 instances -> Đứng trước giờ G 20 phút: Scheduled Scaling nâng min lên 8.
+          - Trong giờ cao điểm: Target Tracking giữ mức 300 req/s/instance (mở rộng tối đa 20 instance).
+          - Sau chiến dịch: Cooldown 5 phút rồi scale-in dần về 2 instance.
+          ```
+
+          **Lưu ý & Bẫy phỏng vấn:**
+          - Nếu ứng dụng vẫn lưu session đăng nhập trong RAM cục bộ (`HttpSession`) mà không dùng shared store (Redis), khi scale-out và bật `Sticky Session` thì node mới thêm vào có thể không nhận ngay tải cân bằng, còn khi scale-in tắt node cũ thì người dùng đang đứng trên node đó bị văng đăng nhập!
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Nếu một availability zone gặp sự cố và một nhân viên đồng thời xóa nhầm dữ liệu, bạn sẽ phân biệt giải pháp dự phòng, sao lưu và khôi phục, rồi xác định mục tiêu RTO và RPO cho hệ thống như thế nào?"
         knowledge: "Cần phân biệt tính sẵn sàng cao/dự phòng (High Availability/Redundancy: nhân bản nhiều AZ để chịu lỗi hạ tầng nhưng có thể đồng bộ luôn thao tác xóa nhầm) với sao lưu và khôi phục thảm họa (Backup/DR: lưu bản sao tách biệt theo thời điểm để khôi phục dữ liệu bị xóa hoặc hỏng). Từ mức độ chịu đựng của nghiệp vụ để định lượng RTO (thời gian phục hồi tối đa) và RPO (mất mát dữ liệu tối đa chấp nhận được)."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:** **Dự phòng / High Availability (Multi-AZ)** chỉ giải quyết sự cố phần cứng/mất một AZ nhưng **lập tức nhân bản luôn lệnh `DELETE`/`DROP` nhầm sang bản phụ**, nên để cứu dữ liệu bị nhân viên xóa nhầm bắt buộc phải có **Sao lưu tách biệt theo thời điểm (Backup / Point-in-Time Recovery)**; hai yếu tố này được định lượng bằng **RTO** và **RPO**.
+
+          **Phân biệt Dự phòng (HA) vs Sao lưu & Khôi phục (Backup/DR):**
+
+          | Khái niệm | Mục tiêu bảo vệ | Có chống được xóa nhầm / mã độc? |
+          | :--- | :--- | :--- |
+          | **High Availability (Multi-AZ)** | Chống chết phần cứng, mất điện/mạng 1 AZ | **Không** — lệnh xóa được đồng bộ tức thì sang replica |
+          | **Backup & PITR / Object Lock** | Lưu bản chụp bất biến tách biệt theo thời gian | **Có** — khôi phục ngược về giây trước khi xóa nhầm |
+
+          **Định nghĩa & Cách xác định RTO / RPO từ nghiệp vụ:**
+          - **RTO (*Recovery Time Objective*):** thời gian gián đoạn tối đa cho phép kể từ lúc sự cố xảy ra tới khi hệ thống phục vụ lại (quyết định tốc độ chuyển mạch/khôi phục hạ tầng).
+          - **RPO (*Recovery Point Objective*):** lượng dữ liệu tối đa (tính theo thời gian) chấp nhận mất mát (quyết định tần suất sao lưu / đồng bộ transaction log).
+
+          **Ví dụ áp dụng thực tế cho hệ thống đặt đơn:**
+          ```text
+          - RPO = 5 phút -> Bật sao lưu tự động hàng ngày + ghi liên tục transaction log/WAL (PITR mỗi 5 phút).
+          - RTO = 30 phút -> Multi-AZ tự failover < 2 phút cho lỗi AZ; có runbook khôi phục DB PITR đã diễn tập < 30 phút cho lỗi xóa nhầm.
+          ```
+
+          **Lưu ý & Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn kinh điển:** *"Tôi đã bật Multi-AZ synchronous replication rồi, vậy có cần backup hàng ngày nữa không?"* — Bắt buộc **CÓ**! Replication chỉ bảo vệ *availability* trước lỗi hạ tầng, còn Backup (tốt nhất tách sang tài khoản/vault khác hoặc bật chống xóa WORM) bảo vệ *data integrity* trước lỗi con người và ransomware.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Sau tháng đầu triển khai cloud, hóa đơn vượt ngân sách dù lượng người dùng thấp hơn dự kiến; bạn sẽ điều tra chi phí compute, storage, lưu lượng mạng, tài nguyên nhàn rỗi và thiết lập cảnh báo, tối ưu chi phí ra sao?"
         knowledge: "Cần nắm các thành phần cấu thành hóa đơn cloud (giờ chạy compute, dung lượng và snapshot lưu trữ, lưu lượng truyền dữ liệu ra ngoài Internet hoặc liên vùng — data egress) cùng công cụ quản lý chi phí: gắn thẻ phân loại tài nguyên (tagging), đặt ngưỡng cảnh báo ngân sách (budget alert), rà soát máy cấp dư cấu hình/tài nguyên mồ côi và áp dụng chính sách bật tắt theo lịch hoặc gói cam kết."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:** Khi người dùng ít hơn dự kiến mà hóa đơn cloud vẫn vượt trần, thủ phạm thường không phải tải người dùng mà là **tài nguyên cấp dư/chạy nhàn rỗi 24/7**, **ổ đĩa/snapshot mồ côi tích tụ**, và **chi phí truyền dữ liệu ẩn (NAT Gateway / Cross-AZ / Internet Egress)**; cần điều tra theo 4 nhóm chi phí và dựng cơ chế FinOps kiểm soát liên tục.
+
+          **Checklist điều tra 4 nguồn chi phí & Giải pháp tối ưu:**
+          1. **Compute nhàn rỗi / cấp dư (*Over-provisioning*):** xem biểu đồ CPU/RAM 30 ngày — hạ size VM (*right-sizing*), dùng lịch tắt môi trường Dev/Test ngoài giờ hành chính (`19:00–08:00`, giảm ~65% chi phí), và mua Savings Plans/Reserved cho phần tải nền ổn định.
+          2. **Storage & Snapshot mồ côi:** xóa ổ đĩa EBS/disk không gắn vào VM nào (*unattached volumes*), đặt Lifecycle Policy cho Object Storage và xóa snapshot cũ quá hạn.
+          3. **Lưu lượng mạng ẩn (*Data Transfer / Egress*):** kiểm tra phí NAT Gateway (chuyển lưu lượng S3/DynamoDB sang Gateway VPC Endpoint miễn phí), phí Cross-AZ và đặt CDN phía trước để giảm Internet egress.
+          4. **Quản trị FinOps (Tagging & Budget Alerts):** ép buộc gắn tag (`env`, `owner`, `service`) để biết đội nào tiêu tiền, và đặt Budget Alert theo ngưỡng **50% / 80% / 100% dự toán** (kèm Anomaly Detection).
+
+          **Ví dụ phân tích hóa đơn vượt dự toán điển hình:**
+          ```text
+          - 4 máy staging chạy 24/7 cấu hình 8 vCPU nhàn rỗi (CPU 3%) -> Right-size xuống 2 vCPU + tắt đêm/cuối tuần.
+          - 2 TB file log/backup không đặt Lifecycle trên S3 Standard -> Chuyển S3 IA/Glacier & xóa snapshot rác.
+          - Traffic tải ảnh qua NAT Gateway -> Gắn CDN + S3 VPC Endpoint.
+          ```
+
+          **Lưu ý & Bẫy phỏng vấn:**
+          - **Bẫy hóa đơn hay bị quên nhất:** ngay cả khi bạn **Stop (tắt)** một máy ảo EC2/VM (không trả tiền giờ compute nữa), bạn **vẫn bị tính tiền hàng tháng cho ổ đĩa Block Storage (EBS), Snapshot và IP tĩnh (Elastic IP) không gắn vào máy chạy**!
         readmeRelated:
           anchorList: []

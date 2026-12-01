@@ -6,19 +6,257 @@ caseStudy:
         situation: "Một công ty thương mại điện tử xây dựng container image cho dịch vụ thanh toán trong pipeline CI rồi gắn tag latest, nhưng mỗi môi trường kiểm thử và sản xuất lại tự tải image theo tag đó tại thời điểm triển khai. Sau khi một nhánh khác cập nhật tag trong registry, bản sản xuất phát sinh lỗi dù đội QA khẳng định đã kiểm thử thành công cùng tên phiên bản; nhóm phát hành cần điều tra danh tính artifact thực sự, khả năng truy vết từ commit đến bản chạy và điều kiện để xác nhận thứ được triển khai chính là thứ đã kiểm thử."
         resolve: "Loại bỏ hoàn toàn tag động `latest` khỏi quy trình thăng hạng môi trường; chỉ build artifact một lần duy nhất với tag bất biến gắn mã commit Git và truyền đúng digest SHA-256 (`image@sha256:...`) từ bước kiểm thử QA sang triển khai sản xuất. Thiết lập chính sách bất biến tag (tag immutability) trên registry để ngăn ghi đè phiên bản phát hành đã tồn tại, đồng thời đính kèm metadata nguồn gốc (commit SHA, thời gian build, mã pipeline) và chữ ký artifact để xác minh bản chạy trên production trùng khớp tuyệt đối với bản QA đã nghiệm thu."
         knowledge: "Nguyên tắc 'build once, promote across environments' bảo đảm mã thực thi không bị biên dịch lại hay thay đổi giữa các môi trường, nhưng chỉ có hiệu lực khi artifact được định danh bằng giá trị bất biến như digest SHA-256. Các tag khả biến như `latest` chỉ là nhãn tham chiếu có thể bị nhánh khác ghi đè trên registry, làm đứt gãy chuỗi truy vết từ commit đến runtime và khiến bản sản xuất khác với bản đã kiểm thử."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Tag `:latest` chỉ là một con trỏ khả biến trên Container Registry, **không phải định danh nội dung (content identity)**. Khi hai môi trường QA và Production đều kéo `:latest` tại hai thời điểm khác nhau, một nhánh feature hoặc hotfix đẩy image mới đè lên `:latest` ở khoảng giữa sẽ khiến Production chạy một bộ mã hoàn toàn khác bản QA vừa ký duyệt.
+          - **Phản ví dụ:** Lúc 10:00 QA test thành công `payment:latest` (lúc đó trỏ tới commit `aaa111`, digest `sha256:1111...`). Lúc 10:10 một nhánh phụ chạy CI ghi đè `payment:latest` bằng commit `bbb222` (`sha256:2222...`). Lúc 10:15 Production deploy `payment:latest` -> chạy code chưa qua QA và sập giao dịch!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Cặp cấu hình Before (build/deploy `:latest`) -> After: GitHub Actions "Build Once, Promote by Immutable Digest" + ECR Tag Immutability + Kubernetes Manifest ghim `@sha256:...`:**
+          ```yaml
+          # .github/workflows/build-once-promote.yml
+          name: Build Once and Promote by Digest
+          on:
+            push:
+              branches: ["main"]
+
+          jobs:
+            build-artifact:
+              runs-on: ubuntu-latest
+              outputs:
+                image_ref: ${{ steps.push.outputs.image_ref }} # vd: registry.example/payment@sha256:abcd...
+              steps:
+                - uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11
+                - id: push
+                  run: |
+                    SHORT_SHA=$(git rev-parse --short=12 HEAD)
+                    echo "Building & pushing immutable tag v-${SHORT_SHA} with OCI labels..."
+                    # docker build --label "org.opencontainers.image.revision=${GITHUB_SHA}" -t registry.example/payment:v-${SHORT_SHA} .
+                    # DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' registry.example/payment:v-${SHORT_SHA})
+                    echo "image_ref=registry.example/payment:v-${SHORT_SHA}@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" >> "$GITHUB_OUTPUT"
+
+            deploy-qa:
+              needs: build-artifact
+              environment: qa
+              runs-on: ubuntu-latest
+              steps:
+                - run: echo "Deploying EXACT QA digest ${{ needs.build-artifact.outputs.image_ref }}"
+
+            deploy-prod:
+              needs: [build-artifact, deploy-qa] # Chi len Prod sau khi chinh digest nay PASS QA!
+              environment: production
+              runs-on: ubuntu-latest
+              steps:
+                - run: echo "Promoting EXACT verified digest ${{ needs.build-artifact.outputs.image_ref }} to Production"
+          ```
+          ```yaml
+          # k8s-kyverno-disallow-latest.yaml (Policy chan triet de :latest tren Production cluster)
+          apiVersion: kyverno.io/v1
+          kind: ClusterPolicy
+          metadata:
+            name: require-immutable-image-digest
+          spec:
+            validationFailureAction: Enforce
+            rules:
+              - name: disallow-latest-and-require-digest
+                match:
+                  any:
+                    - resources:
+                        kinds: ["Pod"]
+                        namespaces: ["prod"]
+                validate:
+                  message: "Production pods MUST specify an immutable @sha256: digest and NEVER :latest."
+                  pattern:
+                    spec:
+                      containers:
+                        - image: "*@sha256:*"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng bản đang chạy trên Production khớp 100% digest với bản QA đã duyệt:**
+            ```bash
+            kubectl apply --dry-run=client -f k8s-kyverno-disallow-latest.yaml
+            python3 -c "import yaml; yaml.safe_load(open('.github/workflows/build-once-promote.yml'))"
+            # So sanh imageID thuc te dang chay giua QA va Prod:
+            kubectl --context=qa get pods -l app=payment -o jsonpath='{.items[0].status.containerStatuses[0].imageID}{"\n"}'
+            kubectl --context=prod get pods -l app=payment -o jsonpath='{.items[0].status.containerStatuses[0].imageID}{"\n"}'
+            ```
+          - **Case biên tự thử:** Đảm bảo không chạy lại `docker build` ở bước `deploy-prod`! Rất nhiều pipeline nhầm lẫn gọi là "dùng chung commit" nhưng build một lần ở QA rồi lại chạy `docker build` lần thứ 2 ở Prod -> chỉ cần một dependency bên ngoài cập nhật trong 10 phút đó là nhị phân Prod đã khác QA.
         readmeRelated: {anchorList: []}
       - index: 1
         situation: "Một ứng dụng quản lý kho dùng chung một artifact cho môi trường staging và production, nhưng lấy địa chỉ cơ sở dữ liệu, cấu hình bộ nhớ đệm và thông tin xác thực từ biến môi trường cùng kho bí mật. Trong lần phát hành đầu tháng, dịch vụ mới khởi động bình thường nhưng kết nối nhầm tới cơ sở dữ liệu staging và ghi một phần dữ liệu thật vào đó, trong khi cấu hình nhạy cảm xuất hiện trong log khởi động; đội vận hành phải đánh giá ranh giới giữa artifact và cấu hình đích, kiểm tra tính đúng đắn của môi trường cùng phạm vi ảnh hưởng dữ liệu."
         resolve: "Ngừng ngay dịch vụ vừa phát hành để chặn tiếp tục ghi dữ liệu thật vào cơ sở dữ liệu staging, đồng thời cô lập và khôi phục dữ liệu staging về mốc trước thời điểm phát hành sau khi trích xuất các bản ghi sản xuất bị ghi nhầm. Tách biệt tuyệt đối phạm vi nạp cấu hình giữa các môi trường (dùng tài khoản, vai trò IAM và đường dẫn kho bí mật riêng biệt để runtime sản xuất không thể đọc cấu hình staging), bổ sung bước kiểm tra tiền khởi động xác nhận tên môi trường trên cấu hình và cơ sở dữ liệu khớp với ngữ cảnh triển khai. Xóa bỏ đoạn in biến môi trường ra log lúc khởi chạy, dọn sạch log đã lưu và thực hiện xoay vòng toàn bộ bí mật từng bị lộ."
         knowledge: "Tách cấu hình môi trường khỏi artifact bất biến là thực hành chuẩn để tái sử dụng một bản dựng qua nhiều môi trường, nhưng chỉ an toàn khi đi kèm cơ chế cô lập quyền truy cập cấu hình và bí mật theo từng môi trường đích. Nếu thiếu rào chắn phân quyền hoặc thiếu bước xác minh chéo định danh môi trường khi khởi động, sai sót ở biến môi trường sẽ gây ghi chéo dữ liệu và việc ghi cấu hình nhạy cảm ra stdout sẽ làm rò rỉ thông tin xác thực."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Tuân theo 12-Factor App (tách config khỏi artifact) nhưng thiếu **3 hàng rào bảo vệ**:
+            1. **Thiếu cô lập IAM/Secret Path:** Pod Production vẫn có quyền đọc đường dẫn secret hoặc kết nối mạng tới DB Staging (và ConfigMap/Env bị copy nhầm `DB_HOST=db-staging...`).
+            2. **Thiếu Pre-flight Environment Guard lúc khởi động:** Ứng dụng khởi chạy mà không kiểm tra xem biến `APP_ENV=production` có khớp với metadata môi trường bên trong Database (`SELECT env_name FROM system_meta`) hay không.
+            3. **Log Leakage:** Startup script/code in toàn bộ `System.getenv()` hoặc chuỗi JDBC chứa mật khẩu ra `stdout` để debug -> làm lộ bí mật lên hệ thống log tập trung.
+          - **Phản ví dụ:** File manifest Production lấy nhầm `envFrom: secretRef: warehouse-staging-secrets`; Pod lên xanh `Ready`, ghi 1.200 phiếu xuất kho thật vào DB Staging đồng thời in `DB_URL=postgres://user:<PASSWORD>@staging-db...` ra log.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Cặp cấu hình kiểm soát môi trường Before (in toàn bộ env & không kiểm chứng chéo DB) -> After: Lớp `StartupEnvironmentGuard.java` (tự động từ chối khởi động nếu `APP_ENV != DB_METADATA_ENV` và che toàn bộ bí mật khi log):**
+          ```java
+          import java.util.Map;
+          import java.util.Set;
+
+          public class StartupEnvironmentGuard {
+
+              private static final Set<String> SECRET_KEYS = Set.of("DB_PASSWORD", "REDIS_AUTH", "API_SECRET", "JWT_KEY");
+
+              public static void verifyEnvironmentBoundary(String declaredEnv, String dbMetadataEnv, String dbHost) {
+                  if (declaredEnv == null || declaredEnv.isBlank()) {
+                      throw new IllegalStateException("APP_ENV is required!");
+                  }
+                  if (!declaredEnv.equals(dbMetadataEnv)) {
+                      // Fail-fast: DUNG KHOI DONG NGAY lap tuc truoc khi mo HTTP port neu DB khong thuoc dung moi truong!
+                      throw new IllegalStateException(
+                              "ENV_MISMATCH_ABORT: Runtime APP_ENV=" + declaredEnv
+                                      + " attempted to connect to DB env=" + dbMetadataEnv + " host=" + dbHost);
+                  }
+              }
+
+              public static String redactForStartupLog(Map<String, String> env) {
+                  StringBuilder sb = new StringBuilder("StartupConfig{");
+                  env.forEach((k, v) -> {
+                      boolean sensitive = SECRET_KEYS.contains(k) || k.contains("PASS") || k.contains("SECRET") || k.contains("TOKEN");
+                      sb.append(k).append("=").append(sensitive ? "***REDACTED***" : v).append(", ");
+                  });
+                  return sb.append("}").toString();
+              }
+
+              public static void main(String[] args) {
+                  // 1. Kiem chung fail-fast khi Production ket noi nham Staging DB:
+                  try {
+                      verifyEnvironmentBoundary("production", "staging", "db-staging.internal");
+                      throw new AssertionError("Should have aborted on env mismatch");
+                  } catch (IllegalStateException expected) {
+                      if (!expected.getMessage().contains("ENV_MISMATCH_ABORT")) throw expected;
+                  }
+                  // 2. Kiem chung khong lo secret ra log:
+                  String logLine = redactForStartupLog(Map.of("APP_ENV", "production", "DB_PASSWORD", "<EXAMPLE_SECRET>"));
+                  if (logLine.contains("<EXAMPLE_SECRET>")) {
+                      throw new AssertionError("Secret leaked into startup log!");
+                  }
+                  System.out.println("PASS: Env boundary guard & log redaction verified -> " + logLine);
+              }
+          }
+          ```
+
+          **B. Runbook ứng phó khẩn khi phát hiện ghi nhầm Production -> Staging & Lộ secret trong log:**
+          ```text
+          1. NGĂN CHẶN: Scale down / Stop ngay bản vừa deploy sai cấu hình (tránh ghi thêm vào Staging DB).
+          2. TRÍCH XUẤT & ĐỐI CHIẾU: Dựa vào timestamp phát hành và audit log/WAL của Staging DB, tách riêng các bản ghi giao dịch thật phát sinh trong cửa sổ lỗi để đưa về Production DB; sau đó restore Staging DB về snapshot sạch trước giờ phát hành.
+          3. XOAY VÒNG BÍ MẬT: Xoay vòng NGAY 100% mật khẩu DB, Redis, API key từng bị in ra stdout và xóa các dòng log chứa bí mật trên hệ thống log tập trung.
+          4. CÔ LẬP DÀI HẠN: Tách tài khoản/VPC/IAM Role để Pod Prod bị từ chối ở tầng mạng & IAM khi chạm tới Secret/DB của Staging.
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch & chạy kiểm chứng `StartupEnvironmentGuard`:**
+            ```bash
+            javac StartupEnvironmentGuard.java && java StartupEnvironmentGuard
+            ```
+          - **Case biên tự thử:** Ngoài bảng `system_meta(env_name)` bên trong mỗi Database, có thể kiểm tra chéo thêm **tên Hostname / VPC CIDR** hoặc **OIDC/IAM Account ID** lúc khởi động: nếu `APP_ENV=production` mà `STS GetCallerIdentity` trả về Account ID của Staging thì lập tức thoát với exit code `1` trước khi nhận bất kỳ request nào.
         readmeRelated: {anchorList: []}
       - index: 2
         situation: "Một dịch vụ API Java cần khoảng 90 giây để nạp dữ liệu tham chiếu sau khi container khởi động, nhưng hệ thống điều phối dùng cùng một endpoint cho startup, readiness và liveness check. Khi triển khai phiên bản mới, một số container bị khởi động lại liên tiếp, số khác được cân bằng tải đưa yêu cầu vào trước khi nạp xong dữ liệu và trả lỗi 503 trong giờ cao điểm; nhóm kỹ thuật phải phân tích ý nghĩa từng trạng thái sức khỏe và cách xác minh thời điểm phiên bản mới thực sự sẵn sàng phục vụ."
         resolve: "Tách riêng ba loại probe theo đúng vai trò trong vòng đời container: cấu hình `startupProbe` với ngưỡng thời gian lớn hơn 90 giây (ví dụ tổng cửa sổ 120–150 giây) để bảo vệ ứng dụng trong giai đoạn nạp dữ liệu tham chiếu ban đầu mà không bị liveness ngắt sớm. Thiết lập `readinessProbe` kiểm tra thực tế việc dữ liệu tham chiếu đã nạp xong và kết nối phụ thuộc sẵn sàng để bộ cân bằng tải chỉ chuyển lưu lượng vào khi dịch vụ sẵn sàng phục vụ, loại bỏ lỗi 503. Giữ `livenessProbe` ở mức nhẹ và nội bộ (chỉ đánh giá tiến trình còn phản hồi và không bị deadlock, tránh phụ thuộc trực tiếp vào dịch vụ bên ngoài) để không gây vòng lặp khởi động lại hàng loạt khi hệ thống ngoài gián đoạn tạm thời."
         knowledge: "Trong hệ thống điều phối container, ba cơ chế kiểm tra sức khỏe đảm nhiệm ba quyết định tách biệt: `startupProbe` tạm hoãn kiểm tra liveness và readiness đối với ứng dụng khởi động chậm; `readinessProbe` điều khiển việc đưa pod vào hoặc rút khỏi nhóm nhận lưu lượng của load balancer; còn `livenessProbe` quyết định khi nào container bị khởi động lại do treo tiến trình. Dùng chung một endpoint cho cả ba mục đích sẽ dẫn tới giết nhầm tiến trình đang khởi tạo hoặc mở lưu lượng quá sớm."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Dùng chung một endpoint và cùng ngưỡng kiểm tra cho cả `startup`, `readiness` và `liveness` tạo hai lỗi trái ngược nhau trong cùng một lần deploy:
+            1. **Nếu endpoint trả `503` trong 90s đầu khi đang nạp dữ liệu tham chiếu:** `livenessProbe` (mặc định fail sau 30s) tưởng container bị treo nên **kill và restart liên tục (`CrashLoopBackOff`)** trước khi ứng dụng kịp nạp xong ở giây thứ 90!
+            2. **Nếu endpoint trả `200` ngay khi HTTP server mở cổng:** `readinessProbe` lập tức đưa Pod vào Load Balancer ở giây thứ 5 -> người dùng thật nhận toàn bộ `503` trong suốt 85 giây còn lại khi cache chưa nạp xong.
+          - **Phản ví dụ:** Trong giờ cao điểm, rolling update tạo Pod mới; Pod nhận traffic ngay lúc giây thứ 10 trả 503 cho 500 request, hoặc bị kubelet gửi `SIGKILL` ở giây thứ 45 vì liveness fail.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Cấu hình Kubernetes Deployment tách bạch chuẩn 3 Probe (`startupProbe` 150s -> `readinessProbe` kiểm tra nạp xong cache -> `livenessProbe` nhẹ nội bộ):**
+          ```yaml
+          # k8s-java-three-probes.yaml
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: catalog-api
+          spec:
+            template:
+              spec:
+                containers:
+                  - name: catalog-api
+                    image: registry.example/catalog-api@sha256:0123456789abcdef
+                    ports:
+                      - containerPort: 8080
+                    # 1. StartupProbe: Bao ve ung dung khoi dong cham (cho toi da 15 * 10s = 150s > 90s)
+                    # Liveness & Readiness CHI bat dau chay SAU KHI StartupProbe thanh cong!
+                    startupProbe:
+                      httpGet:
+                        path: /health/startup
+                        port: 8080
+                      periodSeconds: 10
+                      failureThreshold: 15
+                      timeoutSeconds: 2
+                    # 2. ReadinessProbe: Quyet dinh Load Balancer co gui traffic vao Pod hay khong
+                    readinessProbe:
+                      httpGet:
+                        path: /health/ready
+                        port: 8080
+                      periodSeconds: 5
+                      failureThreshold: 2
+                      timeoutSeconds: 2
+                    # 3. LivenessProbe: Chi kiem tra process song/khong deadlock (KHONG goi DB ngoai)
+                    livenessProbe:
+                      httpGet:
+                        path: /health/live
+                        port: 8080
+                      periodSeconds: 10
+                      failureThreshold: 3
+                      timeoutSeconds: 2
+          ```
+
+          **B. Bộ trạng thái sức khỏe Java thuần minh họa chính xác 3 trạng thái tách biệt (`ProbeStateMachine.java`):**
+          ```java
+          import java.util.concurrent.atomic.AtomicBoolean;
+
+          public class ProbeStateMachine {
+              private final AtomicBoolean referenceDataLoaded = new AtomicBoolean(false);
+              private final AtomicBoolean shuttingDown = new AtomicBoolean(false);
+              private volatile boolean dbHealthy = true;
+
+              public int startupStatus()   { return referenceDataLoaded.get() ? 200 : 503; }
+              public int readinessStatus() { return (referenceDataLoaded.get() && dbHealthy && !shuttingDown.get()) ? 200 : 503; }
+              public int livenessStatus()  { return 200; } // Chi kiem tra event loop/HTTP thread con phan hoi
+
+              public void markReferenceDataLoaded() { referenceDataLoaded.set(true); }
+              public void setDbHealthy(boolean ok)  { dbHealthy = ok; }
+              public void beginShutdown()           { shuttingDown.set(true); }
+
+              public static void main(String[] args) {
+                  ProbeStateMachine p = new ProbeStateMachine();
+                  // Khi dang nap du lieu 90s dau: startup=503, readiness=503 (chua nhan traffic), liveness=200 (chua bi kill)
+                  if (p.startupStatus() != 503 || p.readinessStatus() != 503 || p.livenessStatus() != 200) {
+                      throw new AssertionError("Invalid warmup probe state");
+                  }
+                  p.markReferenceDataLoaded();
+                  if (p.startupStatus() != 200 || p.readinessStatus() != 200) {
+                      throw new AssertionError("Expected 200 after warmup");
+                  }
+                  // Khi DB ngoai tam loi: readiness=503 (rut khoi LB) nhung liveness VAN=200 (khong restart loop!)
+                  p.setDbHealthy(false);
+                  if (p.readinessStatus() != 503 || p.livenessStatus() != 200) {
+                      throw new AssertionError("Liveness should not fail when external DB drops");
+                  }
+                  System.out.println("PASS: 3-probe lifecycle state machine verified.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            ```bash
+            kubectl apply --dry-run=client -f k8s-java-three-probes.yaml
+            javac ProbeStateMachine.java && java ProbeStateMachine
+            ```
+          - **Case biên tự thử:** Đảm bảo không đặt `initialDelaySeconds` cứng quá dài thay cho `startupProbe`: nếu một bản tối ưu sau này chỉ mất 10s để nạp cache, `startupProbe` giúp Pod sẵn sàng nhận traffic ở giây thứ 10 ngay lập tức (không phải chờ hết 100s `initialDelaySeconds`), trong khi vẫn bảo vệ được khi mạng chậm mất tới 120s.
         readmeRelated: {anchorList: []}
   - groupID: 2
     groupName: "Chiến lược rollout và điều phối lưu lượng"
@@ -27,19 +265,201 @@ caseStudy:
         situation: "Một nền tảng đặt lịch vận hành 12 pod ứng dụng trên Kubernetes và định triển khai rolling update với maxUnavailable bằng 2; cụm gần hết tài nguyên, còn vài pod cũ giữ kết nối WebSocket lâu và những yêu cầu đặt lịch đang xử lý chưa hoàn tất. Khi thay thế pod, các phiên bị ngắt và pod mới phải chờ tài nguyên nên số replica sẵn sàng giảm dưới ngưỡng cam kết; nhóm triển khai cần đánh giá năng lực dự phòng, thời gian chờ kết thúc tác vụ, điều phối lưu lượng và tác động của tham số rollout đến khả dụng thực tế."
         resolve: "Điều chỉnh chiến lược rolling update sang `maxUnavailable: 0` và `maxSurge: 1` (hoặc giá trị phù hợp) sau khi bổ sung đủ năng lực tài nguyên dự phòng trên cụm, bảo đảm pod mới phải đạt trạng thái `Ready` trước khi chấm dứt bất kỳ pod cũ nào để giữ nguyên số replica sẵn sàng theo cam kết. Thiết lập quy trình thoát an toàn (graceful draining) cho phiên WebSocket và yêu cầu đặt lịch đang chạy: cấu hình `preStop` hook kết hợp `terminationGracePeriodSeconds` lớn hơn thời lượng xử lý tối đa, đồng thời bắt tín hiệu `SIGTERM` để ngừng nhận kết nối mới, đóng dần phiên WebSocket có thông báo để client tự kết nối lại sang pod mới và hoàn tất giao dịch đang mở. Khai báo `PodDisruptionBudget` bảo vệ số lượng replica tối thiểu khả dụng trong suốt quá trình vận hành."
         knowledge: "Trong Kubernetes rolling update, `maxUnavailable` cho phép giảm số pod sẵn sàng ngay trước khi pod mới lên, còn `maxSurge` tạo thêm pod tạm thời vượt định mức để thay thế không hụt công suất — nhưng `maxSurge` đòi hỏi cụm còn đủ tài nguyên dư để lập lịch pod mới. Với kết nối dài hạn như WebSocket, việc thiếu `preStop` chờ đồng bộ rút endpoint khỏi bộ cân bằng tải hoặc `terminationGracePeriodSeconds` quá ngắn sẽ cắt ngang phiên làm việc và làm sụt khả dụng thực tế."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:**
+            1. **Cấu hình `maxUnavailable: 2` trên cụm cạn headroom:** Kubernetes giết ngay 2 pod cũ trước khi pod mới lên (`12 -> 10`), nhưng vì cụm gần hết CPU/RAM nên pod mới bị `Pending` chờ autoscaler node mới -> số pod sẵn sàng tụt dưới ngưỡng SLA nhiều phút.
+            2. **Thiếu Graceful Drain cho WebSocket & In-flight booking:** Kubelet gửi `SIGTERM` song song với việc Ingress/kube-proxy rút IP khỏi EndpointSlice; nếu ứng dụng không có `preStop` delay và không chủ động đóng WebSocket với mã `1001 Going Away` (báo client reconnect), `terminationGracePeriodSeconds` mặc định 30s hết hạn sẽ gửi `SIGKILL` cắt ngang giao dịch đặt lịch đang chạy.
+          - **Phản ví dụ:** Đang giữ 12 pod phục vụ 100% tải; chạy rolling update với `maxUnavailable: 2`, 2 pod chết ngay lập tức, 2 pod mới kẹt `Pending` 4 phút vì thiếu CPU -> 10 pod còn lại quá tải, rớt 503 liên hoàn.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **Cấu hình Kubernetes Deployment (`maxUnavailable: 0`, `maxSurge: 1`, `preStop` + `terminationGracePeriodSeconds: 65`) + `PodDisruptionBudget` (`minAvailable: 12`) + Node Capacity Headroom Check:**
+          ```yaml
+          # k8s-booking-zero-downtime-rollout.yaml
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: booking-platform
+          spec:
+            replicas: 12
+            strategy:
+              type: RollingUpdate
+              rollingUpdate:
+                maxUnavailable: 0 # KHONG duoc tat pod cu truoc khi pod moi dat Ready!
+                maxSurge: 1       # Can du headroom tren cluster cho toi thieu +1 pod tam thoi
+            template:
+              spec:
+                terminationGracePeriodSeconds: 65
+                containers:
+                  - name: booking
+                    image: registry.example/booking@sha256:abcdef0123456789
+                    resources:
+                      requests: { cpu: "500m", memory: "1Gi" }
+                      limits:   { memory: "1Gi" }
+                    lifecycle:
+                      preStop:
+                        exec:
+                          # Cho 10s de EndpointSlice / LB rut pod khoi pool truoc khi app bat dau drain SIGTERM
+                          command: ["/bin/sh", "-c", "sleep 10"]
+          ---
+          apiVersion: policy/v1
+          kind: PodDisruptionBudget
+          metadata:
+            name: booking-pdb
+          spec:
+            minAvailable: 12 # Bao ve toi thieu 12 pod song khi bao tri node (node drain)
+            selector:
+              matchLabels:
+                app: booking-platform
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng tĩnh & kiểm tra headroom cụm trước khi dùng `maxSurge: 1`:**
+            ```bash
+            kubectl apply --dry-run=client -f k8s-booking-zero-downtime-rollout.yaml
+            # Kiem tra xem cac node hien co con du it nhat 500m CPU & 1Gi RAM de lap lich pod surge hay khong:
+            kubectl describe nodes | grep -A 5 "Allocated resources:"
+            # Theo doi qua trinh rollout khong bao gio tut xuong duoi 12/12 Ready:
+            kubectl rollout status deployment/booking-platform
+            ```
+          - **Case biên tự thử:** Đảm bảo ứng dụng khi nhận `SIGTERM` (sau 10s `preStop`) ngừng ngay nhận WebSocket/HTTP mới, chủ động gửi WebSocket Close frame `1001 (Going Away)` theo từng đợt nhỏ (*jittered reconnect* trải đều trong 15–30s) để hàng nghìn client không reconnect ồ ạt cùng một mili-giây vào các pod còn lại.
         readmeRelated: {anchorList: []}
       - index: 1
         situation: "Một doanh nghiệp triển khai phiên bản mới bằng blue-green deployment, trong đó hai nhóm máy dùng chung cơ sở dữ liệu và phiên bản mới thay đổi cách lưu địa chỉ giao hàng. Sau khi chuyển phần lớn lưu lượng từ nhóm blue sang green, nhóm hỗ trợ phát hiện yêu cầu chỉnh sửa đơn cũ thất bại; nếu chuyển lại lưu lượng ngay, ứng dụng cũ có nguy cơ không đọc được các bản ghi đã ghi theo cấu trúc mới. Nhóm phát hành cần đánh giá quan hệ giữa chuyển lưu lượng, tương thích lược đồ dữ liệu và điều kiện hoàn tác an toàn trong lúc cả hai phiên bản có thể cùng hoạt động."
         resolve: "Tạm dừng mở rộng lưu lượng và đánh giá nhanh phạm vi dữ liệu đã ghi theo cấu trúc mới; nếu có thể khắc phục ngay lỗi đọc/sửa đơn cũ bằng bản vá tương thích ngược trên nhóm green (hoặc định tuyến tạm luồng sửa đơn cũ nếu kiến trúc hỗ trợ), ưu tiên phương án giữ toàn vẹn dữ liệu thay vì chuyển mạch ngược mù quáng về blue khi blue không hiểu dữ liệu mới. Đối với quy trình phát hành kế tiếp, tuyệt đối không triển khai blue-green dùng chung cơ sở dữ liệu kèm thay đổi lược đồ phá vỡ tương thích ngược trong một lần cắt; phải áp dụng mẫu mở rộng và thu hẹp (expand-and-contract) để ở pha chuyển tiếp, cả nhóm green lẫn nhóm blue đều đọc và ghi tương thích hai chiều trên cùng lược đồ trước khi hoàn tác hoặc nâng cấp triệt để."
         knowledge: "Ưu điểm chuyển mạch và hoàn tác tức thì của blue-green deployment chỉ đúng trọn vẹn ở tầng ứng dụng không trạng thái; khi cả hai môi trường blue và green chia sẻ chung một cơ sở dữ liệu, trạng thái dữ liệu đã thay đổi sẽ không tự quay lui khi chuyển hướng bộ cân bằng tải. Do đó, khả năng hoàn tác an toàn trong mô hình dùng chung cơ sở dữ liệu phụ thuộc vào thiết kế lược đồ tương thích hai chiều (backward và forward compatibility) trong suốt thời gian chuyển tiếp."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Trong mô hình **Blue-Green dùng chung một Database**, chuyển đổi bộ cân bằng tải chỉ đổi tầng *stateless compute*; tầng *stateful DB* vẫn giữ nguyên các bản ghi mới do Green vừa tạo. Khi Green thay đổi cấu trúc cột/JSON địa chỉ giao hàng không tương thích ngược trong một lần deploy duy nhất:
+            - Green không đọc/sửa được bản ghi cũ do Blue tạo -> khách sửa đơn cũ bị lỗi!
+            - Blue (nếu chuyển mạch ngược về để hoàn tác) lại không đọc được các bản ghi mới mà Green vừa ghi theo cấu trúc mới -> kẹt cả tiến lẫn lùi (*No-Rollback Trap*)!
+          - **Phản ví dụ:** Chạy `ALTER TABLE orders RENAME COLUMN address_line TO shipping_json` rồi chuyển LB từ Blue sang Green: ngay lập tức 500 đơn cũ báo lỗi 500, nhưng rollback về Blue cũng làm 200 đơn mới vừa tạo bị crash!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Chiến lược DB Expand-and-Contract 3 pha cho phép Blue và Green cùng đọc/ghi an toàn trên cùng một Database (`expand_shipping_address.sql`):**
+          ```sql
+          -- PHA 1 (Expand — chay TRUOC khi deploy Green): Giu NGUYEN cot cu `address_text`, chi THEM cot moi `shipping_json` dang NULL!
+          ALTER TABLE orders ADD COLUMN shipping_json JSONB NULL;
+
+          -- Khi Green (v2) chay:
+          --   + DOC: Uu tien doc `shipping_json`, neu NULL thi fallback doc `address_text` (su dung duoc 100% don cu cua Blue!)
+          --   + GHI: Dual-write ghi DONG THOI ca `shipping_json` LAN `address_text` (de neu rollback ve Blue, Blue van doc duoc don moi!)
+          -- PHA 2 (Backfill): Chay job nen cap nhat `shipping_json` cho cac don cu theo batch nho.
+          -- PHA 3 (Contract — CHI chay o phien ban sau khi Blue da tat hoan toan & het cua so rollback):
+          --   ALTER TABLE orders DROP COLUMN address_text;
+          ```
+
+          **B. Bộ chuyển đổi đọc/ghi hai chiều bằng Java thuần (`ShippingAddressAdapter.java`) minh họa khả năng Blue-Green hoàn tác 0 mất mát dữ liệu:**
+          ```java
+          public class ShippingAddressAdapter {
+              record OrderRow(String legacyAddressText, String newShippingJson) {}
+
+              // Green (v2) doc duoc CA ban ghi cu (legacyAddressText != null) LAN ban ghi moi:
+              public static String readAddressInGreen(OrderRow row) {
+                  if (row.newShippingJson() != null) return row.newShippingJson();
+                  if (row.legacyAddressText() != null) return "{\"street\":\"" + row.legacyAddressText() + "\"}";
+                  throw new IllegalStateException("Both columns empty");
+              }
+
+              // Green (v2) ghi Dual-Write ca 2 cot -> neu phai switch nguoc ve Blue (v1), Blue van doc duoc legacyAddressText!
+              public static OrderRow writeDualInGreen(String street, String city) {
+                  return new OrderRow(street + ", " + city, "{\"street\":\"" + street + "\",\"city\":\"" + city + "\"}");
+              }
+
+              public static void main(String[] args) {
+                  OrderRow oldFromBlue = new OrderRow("123 Le Loi, HCM", null);
+                  if (!readAddressInGreen(oldFromBlue).contains("123 Le Loi")) throw new AssertionError("Green failed old order");
+                  OrderRow writtenByGreen = writeDualInGreen("45 Nguyen Hue", "HCM");
+                  if (writtenByGreen.legacyAddressText() == null || writtenByGreen.newShippingJson() == null) {
+                      throw new AssertionError("Dual-write broken for safe rollback to Blue");
+                  }
+                  System.out.println("PASS: Bidirectional Blue-Green schema compatibility verified.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac ShippingAddressAdapter.java && java ShippingAddressAdapter
+            ```
+          - **Case biên tự thử:** Kiểm tra kịch bản ngay lúc hiện tại đã lỡ chuyển sang Green và Green đã ghi 200 đơn mới thiếu cột cũ: **không rollback ngay về Blue**; giữ Green chạy, bổ sung nhanh một bản vá hotfix trên Green hỗ trợ đọc fallback đơn cũ (và chạy SQL/script điền bù cột cũ cho 200 đơn mới nếu vẫn muốn mở đường rollback về Blue).
         readmeRelated: {anchorList: []}
       - index: 2
         situation: "Một nền tảng bán vé thử nghiệm canary deployment với 5% lưu lượng chuyển sang bản mới của API đặt chỗ, còn 95% đi tới bản ổn định. Tỷ lệ lỗi tổng thể chỉ tăng từ 0,2% lên 0,4%, nhưng nhóm canary có tỷ lệ lỗi 4%, chủ yếu khi khách chọn ghế trong một phân khu nhất định; dashboard hiện chỉ hiển thị trung bình toàn dịch vụ và lượng yêu cầu canary còn ít. Đội SRE phải đánh giá cách phân tách tín hiệu theo phiên bản, độ tin cậy của mẫu và tiêu chí tiếp tục hoặc dừng tăng lưu lượng."
         resolve: "Dừng ngay kế hoạch tăng tỷ lệ lưu lượng canary và rút 5% lưu lượng về bản ổn định vì tỷ lệ lỗi 4% đang tập trung rõ rệt vào một luồng nghiệp vụ cụ thể (chọn ghế ở một phân khu) chứ không phải dao động ngẫu nhiên. Tách riêng bảng giám sát theo nhãn phiên bản (`canary` so với `stable`) và phân rã theo phân khu ghế cùng loại endpoint để 95% lưu lượng ổn định không che khuất lỗi của bản mới. Khi lưu lượng canary còn ít làm giảm độ tin cậy thống kê, kết hợp kiểm thử tổng hợp (synthetic tests) nhắm đúng kịch bản phân khu lỗi và giữ thời gian quan sát đủ lâu trước khi quyết định mở rộng hoặc dừng rollout."
         knowledge: "Giá trị cốt lõi của canary deployment nằm ở việc phát hiện sớm sai lệch trên một nhóm lưu lượng nhỏ trước khi ảnh hưởng toàn bộ người dùng; việc quan sát bằng chỉ số trung bình gộp chung cả bản ổn định lẫn bản canary sẽ làm loãng tín hiệu lỗi. Quyết định thăng hạng (promote) hay dừng rollout phải dựa trên so sánh từng phân khúc theo nhãn phiên bản (baseline và canary) với cỡ mẫu đủ đại diện cho các luồng nghiệp vụ trọng yếu."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Với 95% lưu lượng đi qua bản ổn định (error `0.2%`) và chỉ 5% qua bản Canary (error `4.0%`), phép cộng trung bình toàn dịch vụ cho ra:
+            `0.95 × 0.2% + 0.05 × 4.0% = 0.19% + 0.20% = 0.39% (~0.4%)`.
+            Dashboard gộp chung không tách nhãn `version="canary"` vs `version="stable"` làm **tỷ lệ lỗi tăng 20 lần (4.0% so với 0.2%) bị pha loãng** thành mức dao động nhẹ 0.4%! Ngoài ra, ở mức 5% lưu lượng, một phân khu ghế ít người chọn có cỡ mẫu nhỏ nên dễ bị bỏ sót nếu không phân rã theo nhãn phân khu và không chạy synthetic probe.
+          - **Phản ví dụ:** Hệ thống tự động Canary Promotion chỉ đặt ngưỡng `global_error_rate < 1%`; thấy `0.4% < 1%` nên tự tăng Canary từ `5% -> 25% -> 100%`, đẩy lỗi 4% lên toàn bộ khách hàng đặt vé!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Cấu hình Argo Rollouts `AnalysisTemplate` so sánh Tỷ lệ Lỗi tách biệt giữa `canary` vs `stable` + kiểm tra theo phân khúc `zone` + Yêu cầu cỡ mẫu tối thiểu (`>= 200` requests) trước khi đánh giá:**
+          ```yaml
+          # argo-canary-analysis.yaml
+          apiVersion: argoproj.io/v1alpha1
+          kind: AnalysisTemplate
+          metadata:
+            name: booking-canary-gate
+          spec:
+            args:
+              - name: canary-version
+            metrics:
+              - name: canary-vs-baseline-error-rate
+                interval: 1m
+                failureLimit: 2
+                # DUNG ROLLOUT neu ty le loi cua rieng canary > 1% (khi da du co mau >= 200 req)
+                successCondition: result[0] <= 0.01
+                provider:
+                  prometheus:
+                    address: http://prometheus.monitoring.svc:9090
+                    query: |
+                      (
+                        sum(rate(http_requests_total{app="booking", version="{{args.canary-version}}", status=~"5.."}[3m]))
+                        /
+                        clamp_min(sum(rate(http_requests_total{app="booking", version="{{args.canary-version}}"}[3m])), 0.001)
+                      )
+                      and
+                      (sum(increase(http_requests_total{app="booking", version="{{args.canary-version}}"}[5m])) >= 200)
+
+              - name: canary-per-zone-error-rate
+                interval: 1m
+                failureLimit: 1
+                successCondition: result[0] <= 0.015
+                provider:
+                  prometheus:
+                    address: http://prometheus.monitoring.svc:9090
+                    # Lay MAX ty le loi tren TUNG phan khu ghe (zone) de khong bi pha loang boi khu vuc khac!
+                    query: |
+                      max(
+                        sum(rate(booking_seat_errors_total{version="{{args.canary-version}}"}[3m])) by (seat_zone)
+                        /
+                        clamp_min(sum(rate(booking_seat_attempts_total{version="{{args.canary-version}}"}[3m])) by (seat_zone), 1)
+                      )
+          ```
+
+          **B. Synthetic Traffic Probe ép kiểm tra đủ mọi phân khu ghế (`VIP`, `ZONE_A`, `ZONE_B`, `BALCONY`) trên riêng nhánh Canary bằng header định tuyến (`X-Canary: always`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          for zone in VIP ZONE_A ZONE_B BALCONY; do
+            STATUS=$(curl -s -o /dev/null -w "%{http_code}" -H "X-Canary: always" \
+              "https://api.tickets.example/v1/seats/hold?zone=${zone}&dryRun=true")
+            echo "Canary synthetic probe zone=${zone} -> HTTP ${STATUS}"
+            test "${STATUS}" = "200"
+          done
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng tĩnh AnalysisTemplate & script synthetic:**
+            ```bash
+            kubectl apply --dry-run=client -f argo-canary-analysis.yaml
+            bash -n canary_synthetic_zones.sh
+            ```
+          - **Case biên tự thử:** Đảm bảo sử dụng **Equal-sized Baseline vs Canary** (ví dụ dành 5% cho `canary` và tách riêng 5% làm nhóm đối chứng `baseline` cùng thời điểm và cùng tuổi pod) khi so sánh P95 latency hay cache hit rate: bởi vì pod `stable` 95% đã chạy nhiều ngày nên cache nóng 100%, trong khi pod `canary` mới lên có thể hơi chậm hơn ở phút đầu; so sánh Canary với 1 pod Baseline mới khởi động cùng lúc giúp loại trừ sai số tuổi pod.
         readmeRelated: {anchorList: []}
   - groupID: 3
     groupName: "Thay đổi dữ liệu và tự động hóa CI/CD an toàn"
@@ -48,13 +468,135 @@ caseStudy:
         situation: "Một ứng dụng ngân hàng phát hành hai dịch vụ quản lý giao dịch và báo cáo trong các pipeline độc lập, đồng thời chạy thay đổi cơ sở dữ liệu để bỏ cột trạng thái cũ. Khi dịch vụ giao dịch phiên bản mới đã chạy nhưng dịch vụ báo cáo vẫn ở bản trước, các bản tin bất đồng bộ bắt đầu chứa trường dữ liệu mới khiến một phần báo cáo bị lỗi; nhóm điều phối cần phân tích thứ tự triển khai, hợp đồng dữ liệu giữa các phiên bản, thời gian tồn tại của thông điệp cũ và rủi ro khi rollback một dịch vụ mà không rollback dịch vụ còn lại."
         resolve: "Áp dụng quy trình thay đổi dữ liệu đa bước: hoãn bước xóa cột trạng thái cũ trên cơ sở dữ liệu cho đến khi toàn bộ dịch vụ đọc (bao gồm dịch vụ báo cáo) đã được nâng cấp và xác nhận không còn phụ thuộc vào cột đó. Trước khi dịch vụ giao dịch phát hành cấu trúc bản tin mới, nâng cấp dịch vụ báo cáo theo hướng dung thứ trường mới (tolerant reader) và hỗ trợ đọc song song cả định dạng cũ lẫn mới cho các thông điệp còn tồn trong hàng đợi, hoặc phát hành topic/schema phiên bản mới song song trong thời gian chuyển tiếp. Chuyển các bản tin lỗi vào Dead Letter Queue (DLQ) để phát lại sau khi dịch vụ báo cáo đã cập nhật, tránh rollback đơn lẻ dịch vụ giao dịch gây bất đồng bộ thêm với dữ liệu đã phát sinh."
         knowledge: "Trong hệ thống nhiều dịch vụ triển khai độc lập và giao tiếp qua hàng đợi bất đồng bộ, thông điệp phiên bản cũ có thể tồn tại trong hàng đợi lâu hơn thời gian rollout của một dịch vụ đơn lẻ. Để bảo toàn tính độc lập phát hành và khả năng hoàn tác từng phần, cả lược đồ cơ sở dữ liệu lẫn hợp đồng bản tin phải tuân thủ quy tắc tương thích xuôi và ngược (expand-and-contract cùng schema evolution) qua ít nhất hai chu kỳ phát hành trước khi dọn bỏ trường cũ."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Hai dịch vụ triển khai độc lập nhưng vi phạm quy tắc tương thích tiến hóa hợp đồng dữ liệu:
+            1. **Producer đi trước Consumer chưa dung thứ (Non-tolerant Reader):** Dịch vụ Báo cáo dùng `FAIL_ON_UNKNOWN_PROPERTIES=true` (hoặc schema cố định) nên khi Dịch vụ Giao dịch phát bản tin chứa trường mới, Consumer ném lỗi giải mã.
+            2. **Xóa cột DB quá sớm:** Chạy `DROP COLUMN legacy_status` ngay khi Dịch vụ Giao dịch lên bản mới làm Dịch vụ Báo cáo (và các bản tin cũ còn tồn trong hàng đợi) lỗi truy vấn.
+            3. **Rủi ro Rollback đơn lẻ:** Nếu vội vàng rollback Dịch vụ Giao dịch về v1 sau khi DB đã xóa cột hoặc bản tin v2 đã đẩy vào queue, sự lệch pha giữa v1/v2 còn nặng hơn.
+          - **Phản ví dụ:** Trong Kafka/RabbitMQ còn 50.000 bản tin định dạng v1 đang xếp hàng; vừa triển khai Giao dịch v2 (phát v2 + xóa cột cũ) là Báo cáo v1 chết toàn bộ với `UnrecognizedPropertyException`, còn các bản tin lỗi bị bỏ rơi nếu không có DLQ.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Thứ tự phát hành chuẩn Expand-and-Contract đa dịch vụ + Bộ đọc dung thứ `TolerantReportConsumer.java` (đọc được cả bản tin v1 cũ tồn trong hàng đợi lẫn bản tin v2 mới, kèm DLQ fallback):**
+          ```text
+          THỨ TỰ TRIỂN KHAI AN TOÀN (Không cần khóa chéo 2 pipeline cùng lúc):
+            1. [DB Expand]: Giữ nguyên cột cũ `legacy_status`, thêm cột/trường mới ở dạng optional/nullable.
+            2. [Consumer First — Tolerant Reader]: Nâng cấp Dịch vụ Báo cáo trước để bỏ qua field lạ và đọc được cả format v1 + v2 (và gắn DLQ cho message lỗi).
+            3. [Producer Second]: Nâng cấp Dịch vụ Giao dịch phát v2 (hoặc dual-emit trong cửa sổ chuyển tiếp).
+            4. [Wait Queue Drain & Verify]: Chờ 100% thông điệp v1 trong hàng đợi được tiêu thụ hết + chạy replay DLQ.
+            5. [DB Contract]: Chỉ sau 1–2 chu kỳ ổn định mới xóa cột `legacy_status` và code fallback cũ.
+          ```
+          ```java
+          import java.util.Map;
+
+          public class TolerantReportConsumer {
+
+              // Tolerant Reader: doc duoc ca payload v1 (statusCode cu) lan v2 (settlementState moi + field la)
+              public static String normalizeStatus(Map<String, Object> msg) {
+                  if (msg.containsKey("settlementState") && msg.get("settlementState") != null) {
+                      return msg.get("settlementState").toString();
+                  }
+                  if (msg.containsKey("statusCode") && msg.get("statusCode") != null) {
+                      return "LEGACY_" + msg.get("statusCode").toString();
+                  }
+                  throw new IllegalArgumentException("Unprocessable message -> route to DLQ");
+              }
+
+              public static void main(String[] args) {
+                  Map<String, Object> v1OldInQueue = Map.of("txId", 1, "statusCode", "OK");
+                  Map<String, Object> v2WithExtraField = Map.of("txId", 2, "settlementState", "SETTLED", "newTraceMeta", "xyz");
+                  if (!"LEGACY_OK".equals(normalizeStatus(v1OldInQueue))) throw new AssertionError("Failed v1");
+                  if (!"SETTLED".equals(normalizeStatus(v2WithExtraField))) throw new AssertionError("Failed v2");
+                  System.out.println("PASS: Tolerant reader supports v1 backlog and v2 unknown fields.");
+              }
+          }
+          ```
+
+          **B. Quy tắc Schema Registry (`BACKWARD_TRANSITIVE`) chặn CI trước khi Producer phát hành phá vỡ Consumer:**
+          ```bash
+          # Kiem tra tuong thich nguoc/xuoi bang Schema Registry API truoc khi deploy Producer:
+          curl -sS -X POST -H "Content-Type: application/vnd.schemaregistry.v1+json" \
+            --data '{"schema": "{\"type\":\"record\",\"name\":\"TxEvent\",\"fields\":[{\"name\":\"txId\",\"type\":\"long\"},{\"name\":\"settlementState\",\"type\":[\"null\",\"string\"],\"default\":null}]}"}' \
+            https://schema-registry.internal/compatibility/subjects/tx-events-value/versions/latest
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch & chạy kiểm chứng `TolerantReportConsumer`:**
+            ```bash
+            javac TolerantReportConsumer.java && java TolerantReportConsumer
+            ```
+          - **Case biên tự thử:** Đảm bảo trường mới thêm vào Avro/Protobuf/JSON Schema luôn có giá trị mặc định (`default: null` hoặc `optional`) và **tuyệt đối không đổi kiểu dữ liệu hoặc tái sử dụng số tag** của trường cũ đã xóa trong Protobuf. Nếu cần sửa lại các bản tin đã rớt vào **DLQ** trước khi nâng cấp Báo cáo, chỉ cần nâng cấp Báo cáo lên bản Tolerant Reader rồi bật worker replay từ DLQ về topic chính.
         readmeRelated: {anchorList: []}
       - index: 1
         situation: "Một công ty triển khai hệ thống tính phí qua CI/CD, trong đó bước build và unit test đã qua nhưng bản phát hành production không có bằng chứng kiểm thử tích hợp với cổng thanh toán mới. Pipeline dùng cùng tài khoản dịch vụ có quyền thay đổi cấu hình và khởi chạy triển khai, còn kỹ sư trực ca có thể bấm chạy lại một job từ commit bất kỳ mà không cần phê duyệt; nhóm DevOps phải đánh giá các cổng kiểm soát chất lượng, quyền phát hành và khả năng kiểm toán ai đã đưa phiên bản nào vào môi trường nào."
         resolve: "Thiết lập cổng kiểm soát chất lượng bắt buộc trước khi thăng hạng lên production: bổ sung kiểm thử tích hợp hoặc kiểm thử hợp đồng (contract test) với cổng thanh toán mới và chặn triển khai sản xuất nếu thiếu bằng chứng kiểm thử vượt qua từ chính artifact ứng viên. Phân tách quyền hạn theo nguyên tắc đặc quyền tối thiểu: tách tài khoản dịch vụ chỉnh sửa cấu hình khỏi tài khoản triển khai sản xuất, bật bảo vệ môi trường (protected environments) yêu cầu phê duyệt độc lập cho mọi lần chạy production và vô hiệu hóa quyền chạy lại tự do từ các commit cũ trên môi trường thật. Ghi nhận nhật ký kiểm toán bất biến gắn liền người phê duyệt, mã commit, digest artifact và thời điểm triển khai cho từng môi trường."
         knowledge: "Unit test chỉ xác minh logic nội bộ ở mức cô lập nên không thể bảo chứng khả năng tương tác thực tế với hệ thống bên ngoài như cổng thanh toán. Chuỗi CI/CD an toàn cho môi trường sản xuất cần kết hợp các cổng kiểm chứng chất lượng theo tầng (quality gates), phân tách nhiệm vụ (separation of duties) giữa quyền cấu hình và quyền phát hành, cùng vết kiểm toán không thể chối bỏ (audit trail) đối với mọi thay đổi đưa vào production."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Pipeline CI/CD tồn tại 4 lỗ hổng quản trị phát hành nghiêm trọng:
+            1. **Thiếu Integration / Contract Gate:** Chỉ chạy Unit Test (mock cổng thanh toán) -> không phát hiện sai chữ ký API/webhook với cổng thanh toán mới trên Production.
+            2. **Vi phạm Separation of Duties:** Một Service Account vừa có quyền sửa Secret/ConfigMap vừa có quyền deploy Production.
+            3. **Free Re-run Old Commits:** Trực ban có thể bấm nút *"Re-run job"* trên một commit cũ 2 tháng trước để đưa ngược mã cũ có lỗ hổng lên Production mà không qua quy trình duyệt thay đổi.
+            4. **Thiếu Audit Trail bất biến:** Không lưu dấu vết ai đã duyệt phát hành digest nào lên môi trường nào.
+          - **Phản ví dụ:** Trực ban bấm nhầm nút Re-run trên workflow run của tuần trước -> đè code cũ lên Production gây lỗi tính phí và không qua cổng kiểm thử tích hợp thanh toán.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **Cặp Pipeline Before (1 SA toàn quyền + chỉ Unit Test + cho phép re-run tùy ý) -> After: GitHub Actions Multi-Stage Quality Gate (Unit -> Contract/Integration Test trên Staging -> Protected Environment Approval -> Tách riêng Role Config vs Role Deploy + Ghi Audit Record):**
+          ```yaml
+          # .github/workflows/billing-gated-release.yml
+          name: Billing Gated Production Delivery
+          on:
+            workflow_dispatch:
+              inputs:
+                release_sha:
+                  description: "Exact commit SHA (must be head of main)"
+                  required: true
+
+          permissions:
+            id-token: write
+            contents: read
+
+          jobs:
+            build-and-unit-test:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11
+                - run: echo "Running mvn test & building immutable image digest..."
+
+            payment-integration-gate:
+              needs: build-and-unit-test
+              environment: staging
+              runs-on: ubuntu-latest
+              steps:
+                - name: Run Contract & Sandbox Payment Gateway Integration Tests
+                  run: |
+                    echo "Verifying signed requests & webhook callbacks against payment gateway sandbox..."
+                    # mvn verify -Ppayment-contract-tests
+
+            deploy-production:
+              needs: [build-and-unit-test, payment-integration-gate]
+              environment: production # Protected Environment: BAT BUOC 2 reviewer doc lap phe duyet + chi cho phep branch main!
+              runs-on: ubuntu-latest
+              steps:
+                - name: Guard Against Stale Commit Re-run
+                  run: |
+                    MAIN_HEAD=$(git ls-remote origin refs/heads/main | awk '{print $1}')
+                    if [[ "${GITHUB_SHA}" != "${MAIN_HEAD}" ]]; then
+                      echo "BLOCKED: Cannot deploy/re-run non-HEAD stale commit ${GITHUB_SHA} (main=${MAIN_HEAD})!" >&2
+                      exit 1
+                    fi
+                - name: Assume Deploy-Only OIDC Role (Khong co quyen sua IAM/Secrets)
+                  run: echo "Deploying verified digest with actor=${GITHUB_ACTOR} run_id=${GITHUB_RUN_ID}"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng tĩnh cấu hình Workflow & thiết lập Protected Environment:**
+            ```bash
+            python3 -c "import yaml; w=yaml.safe_load(open('.github/workflows/billing-gated-release.yml')); assert 'payment-integration-gate' in w['jobs']['deploy-production']['needs']"
+            # Tren GitHub API: bat buoc prevent_self_review=true va deployment_branch_policy cho production environment:
+            # gh api repos/corp/billing/environments/production -X PUT -F prevent_self_review=true
+            ```
+          - **Case biên tự thử:** Để hoàn tác nhanh trong trường hợp khẩn cấp mà không phá vỡ quy tắc chặn `re-run` commit cũ, hãy tạo một **Revert PR / Forward Rollback** (hoặc chọn trực tiếp digest ổn định trước đó từ danh sách *Approved Release Registry* đã qua đủ cổng kiểm thử) có người duyệt khẩn cấp và ghi vào cùng sổ kiểm toán phát hành.
         readmeRelated: {anchorList: []}
   - groupID: 4
     groupName: "Triển khai đa vùng, xác minh sau phát hành và hoàn tác"
@@ -63,11 +605,126 @@ caseStudy:
         situation: "Một dịch vụ video hoạt động tại hai region, mỗi region có cụm ứng dụng và cơ sở dữ liệu sao chép bất đồng bộ; đội triển khai phát hành phiên bản mới ở region thứ nhất trước, nhưng DNS và cơ chế chuyển vùng vẫn có thể đưa người dùng giữa hai region. Khi phiên bản mới bắt đầu ghi thêm thuộc tính vào hồ sơ khách hàng, yêu cầu tại region chưa nâng cấp xảy ra lỗi đọc và các phiên đăng nhập đứt quãng; nhóm vận hành cần xem xét trình tự cập nhật theo vùng, khả năng tương thích trong thời gian chuyển tiếp và điều kiện chuyển lưu lượng an toàn."
         resolve: "Tạm thời điều hướng hoặc ghim phiên người dùng về region đang xử lý ổn định nếu đủ năng lực tải, hoặc thực hiện hoàn tác/tắt ghi thuộc tính mới ở region thứ nhất để chấm dứt lỗi đọc và đứt phiên đăng nhập tại region còn lại. Tổ chức lại quy trình phát hành đa vùng thành hai pha tách biệt: ở pha 1, triển khai phiên bản mã mới có khả năng đọc dung thứ (bỏ qua thuộc tính lạ, giữ tương thích phiên đăng nhập cũ) lên lần lượt tất cả các region; chỉ ở pha 2, sau khi 100% region đã nâng cấp xong và kiểm tra ổn định mới bật tính năng ghi thuộc tính mới qua feature flag. Đồng thời kiểm tra chính sách định tuyến DNS/affinity để hạn chế người dùng nhảy qua lại giữa hai region trong cửa sổ sao chép bất đồng bộ."
         knowledge: "Khi phát hành tuần tự từng region trong kiến trúc đa vùng (multi-region) dùng cơ sở dữ liệu sao chép qua lại và định tuyến linh hoạt, sẽ luôn có giai đoạn chuyển tiếp mà cả phiên bản cũ và mới đồng thời phục vụ cùng một tập người dùng. Để tránh xung đột đọc ghi đa vùng, phần mềm phải hỗ trợ tương thích xuôi (forward compatibility) ở bản cũ hoặc tách rời việc triển khai mã ứng dụng khỏi thời điểm kích hoạt định dạng dữ liệu mới bằng feature flag."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Trong kiến trúc Multi-Region Active-Active dùng DB sao chép qua lại (hoặc đọc ghi đa vùng), việc deploy tuần tự **Region 1 (v2)** trước **Region 2 (v1)** tạo ra khoảng thời gian hai phiên bản khác nhau cùng truy cập chung một dữ liệu khách hàng:
+            1. Region 1 (v2) ghi thêm thuộc tính mới (`subscriptionTierV2`, định dạng session token mới) -> được DB replicate sang Region 2.
+            2. User có DNS/Anycast nhảy sang Region 2 (v1): code v1 không hiểu thuộc tính mới hoặc reject session token mới -> **lỗi đọc & văng đăng nhập hàng loạt**!
+          - **Phản ví dụ:** Triển khai v2 ở Singapore lúc 10:00 và lên lịch triển khai Tokyo lúc 14:00 (cách nhau 4 tiếng) mà không tách biệt *Deployment* với *Feature Activation* -> toàn bộ user đi qua Tokyo trong 4 tiếng đó bị lỗi phiên đăng nhập.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Quy trình phát hành đa vùng 2 Pha (Deployment decoupled from Activation via Feature Flag) + Cấu hình định tuyến Region Affinity (`geo-affinity`):**
+          ```yaml
+          # multi-region-rollout-plan.yaml
+          rollout_phases:
+            phase_1_deploy_forward_compatible_code:
+              description: "Deploy v2 code voi feature flag write_new_profile_v2 = FALSE o TAT CA regions"
+              regions_order:
+                - region: "ap-southeast-1"
+                  bake_time_minutes: 30
+                - region: "ap-northeast-1"
+                  bake_time_minutes: 30
+              compatibility_guarantee: "Read v1 & v2 formats; Write ONLY v1 format until 100% regions upgraded"
+
+            phase_2_activate_feature_flag:
+              precondition: "100% regions running v2 AND cross-region replication lag < 2s"
+              action: "Set feature flag write_new_profile_v2 = TRUE globally (can instant-kill if errors appear)"
+          ```
+          ```json
+          {
+            "flagKey": "write_new_profile_v2",
+            "defaultVariation": false,
+            "rules": [
+              { "description": "Bat tung nhom beta nho truoc khi bat toan cau", "percentage": 0, "variation": true }
+            ]
+          }
+          ```
+
+          **B. Script kiểm tra điều kiện tiên quyết trước khi chuyển sang Pha 2 hoặc chuyển lưu lượng giữa 2 Region (`check_multiregion_parity.sh`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          V_SG=$(curl -sf https://sg.video.example/internal/version)
+          V_JP=$(curl -sf https://jp.video.example/internal/version)
+          echo "SG=${V_SG} JP=${V_JP}"
+          if [[ "${V_SG}" != "${V_JP}" ]]; then
+            echo "HOLD_PHASE_2: Regions not at version parity yet! Keep write_new_profile_v2=false." >&2
+            exit 1
+          fi
+          echo "PASS: All regions at parity (${V_SG}). Safe to enable feature flag."
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            ```bash
+            python3 -c "import yaml; yaml.safe_load(open('multi-region-rollout-plan.yaml'))"
+            python3 -m json.tool feature_flag_profile_v2.json >/dev/null
+            bash -n check_multiregion_parity.sh
+            ```
+          - **Case biên tự thử:** Ngay cả khi không phát hành phiên bản mới, cơ chế **Replication Lag** giữa 2 Region (ví dụ trễ 2 giây) có thể khiến user vừa đăng nhập/đổi mật khẩu ở Region 1 rồi nhảy ngay sang Region 2 gặp lỗi *"session not found"*. Cần gắn **Region Stickiness Cookie / Token (`home_region=sg`)** ở tầng Edge để giữ cùng một phiên người dùng ổn định tại một Region trong suốt vòng đời phiên (trừ khi Region đó sập hẳn).
         readmeRelated: {anchorList: []}
       - index: 1
         situation: "Sau khi rollout dịch vụ đặt hàng hoàn tất và toàn bộ pod đều đạt readiness, pipeline tự động đánh dấu phát hành thành công; khoảng 15 phút sau, tỷ lệ thanh toán thành công giảm, số đơn bị xử lý trùng tăng và thời gian phản hồi p95 vượt SLO dù health check vẫn xanh. Ban sản phẩm yêu cầu hoàn tác ngay, nhưng bản mới đã ghi một số thay đổi không thể đảo ngược vào dữ liệu giao dịch; nhóm phát hành phải xác định phép kiểm chứng sau triển khai, ngưỡng quyết định xử lý sự cố và giới hạn của việc quay về artifact cũ."
         resolve: "Cập nhật định nghĩa hoàn tất phát hành bằng bước xác minh sau triển khai (post-deployment verification) quan sát các chỉ số nghiệp vụ và SLO thực tế (tỷ lệ thanh toán thành công, tỷ lệ đơn trùng, độ trễ p95) trong cửa sổ 15–30 phút sau rollout thay vì chỉ dựa vào readiness probe. Khi vi phạm ngưỡng SLO xảy ra, kích hoạt xử lý sự cố ngay lập tức: tắt nhanh nhánh tính năng lỗi qua feature flag hoặc hoàn tác về artifact ổn định nếu bản cũ đọc được dữ liệu hiện hữu, đồng thời triển khai kịch bản đối soát và giao dịch bù trừ (reconciliation/compensating actions) cho các đơn hàng bị xử lý trùng hoặc ghi dữ liệu không thể đảo ngược. Xây dựng sẵn sổ tay đánh giá tương thích dữ liệu trước khi thực hiện rollback artifact."
         knowledge: "Health check và readiness probe chỉ kiểm tra tình trạng sống và khả năng nhận kết nối của tiến trình chứ không phát hiện được hồi quy logic nghiệp vụ âm thầm (silent business regression) hay suy giảm hiệu năng p95 dưới tải thật. Hơn nữa, việc quay về artifact cũ chỉ khôi phục mã thực thi chứ không thể tự đảo ngược các tác dụng phụ đã ghi xuống dữ liệu giao dịch; do đó phát hành an toàn phải kết hợp xác minh sau triển khai theo SLO, feature flag và quy trình bù trừ dữ liệu."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:**
+            1. **Đánh đồng `Pod Ready` với `Release Healthy`:** `readinessProbe` chỉ kiểm tra tiến trình HTTP trả `200 OK`, hoàn toàn mù trước **hồi quy nghiệp vụ âm thầm** (như double-submit đơn hàng do thiếu idempotency key hoặc lỗi logic giảm giá làm cổng thanh toán từ chối) và **suy giảm hiệu năng P95** sau 15 phút chịu tải thật.
+            2. **Giới hạn của Code Rollback:** Quay về container image cũ (`kubectl rollout undo`) chỉ khôi phục **mã thực thi**, hoàn toàn **không tự động hoàn tác** các giao dịch đã ghi trùng hoặc các thay đổi trạng thái đã đẩy sang hệ thống thanh toán ngoài!
+          - **Phản ví dụ:** Pipeline báo `DEPLOY SUCCESS` ở phút thứ 3; 15 phút sau mới phát hiện 300 đơn hàng bị trừ tiền 2 lần -> rollback image dừng việc tạo lỗi mới, nhưng 300 đơn đã trùng vẫn phải có quy trình bù trừ hoàn tiền riêng.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Cổng Xác minh Sau Phát hành 20 phút dựa trên Business SLO (`post-deploy-slo-gate.yaml` — đo Tỷ lệ Thanh toán Thành công, Tỷ lệ Đơn trùng và P95 Latency thay vì chỉ nhìn Readiness):**
+          ```yaml
+          # post-deploy-slo-gate.yaml (Prometheus / Alertmanager rules cho cua so xac minh 20m sau rollout)
+          groups:
+            - name: post-deploy-business-slo-verification
+              rules:
+                - alert: PostDeployPaymentSuccessDrop
+                  expr: |
+                    (
+                      sum(rate(payment_attempts_total{status="success"}[5m]))
+                      /
+                      clamp_min(sum(rate(payment_attempts_total[5m])), 1)
+                    ) < 0.95
+                  for: 3m
+                  labels: { severity: critical, action: "trigger_rollback_or_killswitch" }
+
+                - alert: PostDeployDuplicateOrderSpike
+                  expr: sum(increase(order_duplicate_detected_total[10m])) > 0
+                  for: 1m
+                  labels: { severity: critical, action: "freeze_and_reconcile" }
+
+                - alert: PostDeployP95LatencySLOBreach
+                  expr: histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket{service="orders"}[5m])) by (le)) > 1.0
+                  for: 5m
+                  labels: { severity: page }
+          ```
+
+          **B. Sổ tay Quyết định Hoàn tác & Truy vấn SQL phát hiện đơn hàng bị xử lý trùng để chạy giao dịch bù trừ (Compensating Refund):**
+          ```sql
+          -- Tim cac don bi tao trung trong cua so su co (cung idempotency_key/cart_id trong 30 phut) de thuc hien hoan tien bu tru:
+          SELECT cart_id, COUNT(*) AS order_count,
+                 ARRAY_AGG(order_id ORDER BY created_at) AS duplicate_order_ids,
+                 MIN(created_at) AS first_created_at
+          FROM orders
+          WHERE created_at >= '2026-11-30T10:00:00Z'
+          GROUP BY cart_id
+          HAVING COUNT(*) > 1;
+          ```
+          ```text
+          QUYẾT ĐỊNH KHI VI PHẠM SLO SAU ROLLOUT:
+            1. [Ngắt lỗi tức thì]: Nếu lỗi nằm sau Feature Flag -> Tắt Flag (< 5s, không cần restart Pod). Nếu không có Flag & bản cũ tương thích dữ liệu hiện hữu -> Chạy `kubectl rollout undo` về digest cũ. Nếu schema/data mới làm bản cũ không đọc được -> Roll-forward bản vá khẩn.
+            2. [Bù trừ dữ liệu không thể đảo ngược]: Chạy truy vấn đối soát tìm đơn trùng / trạng thái kẹt -> Khởi chạy workflow hoàn tiền (Compensating Transaction) và thông báo khách hàng bị ảnh hưởng.
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng tĩnh rule SLO & kiểm tra lịch sử rollout để sẵn sàng rollback có kiểm soát:**
+            ```bash
+            promtool check rules post-deploy-slo-gate.yaml
+            # Kiem tra xem ban cu (revision truoc) co tuong thich du lieu hien tai truoc khi undo:
+            kubectl rollout history deployment/orders-service
+            ```
+          - **Case biên tự thử:** Đảm bảo không chạy bước **dọn dẹp bảng/cột cũ hoặc tắt cơ chế tương thích** trong vòng ít nhất 24–48 giờ sau khi rollout xong, và đặt cửa sổ theo dõi tự động (*Bake Time*) tối thiểu 15–30 phút trong pipeline CD trước khi chuyển trạng thái bản phát hành thành `VERIFIED_SUCCESS`.
         readmeRelated: {anchorList: []}

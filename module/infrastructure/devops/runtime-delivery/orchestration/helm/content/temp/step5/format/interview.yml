@@ -5,19 +5,119 @@ interviewQuestion:
       - index: 0
         question: "Bạn phân biệt chart, release, revision, chart version và appVersion trong Helm như thế nào, và sẽ dựa vào thông tin nào để truy vết chính xác phiên bản ứng dụng đang chạy trên Kubernetes?"
         knowledge: "Cần phân biệt rõ năm khái niệm: `chart` (gói mẫu tài nguyên), `release` (thực thể cài đặt cụ thể từ chart), `revision` (phiên bản lịch sử thay đổi của release), `chart version` (phiên bản đóng gói chart theo SemVer) và `appVersion` (phiên bản ứng dụng bên trong). Đồng thời nắm cách truy vết bằng `helm list`, `helm history`, `helm get manifest` và đối chiếu thẻ `image` đang chạy trên Pod/Deployment."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Trong Helm, **chart** là gói khuôn mẫu đóng gói tài nguyên Kubernetes, **release** là một thực thể cụ thể được cài từ chart đó vào cluster, còn **revision** là số thứ tự lịch sử của mỗi lần cài đặt/nâng cấp/rollback release đó. Trong `Chart.yaml`, **`version`** đánh dấu phiên bản của bản thân chart (theo SemVer), còn **`appVersion`** mang tính tham chiếu cho phiên bản ứng dụng được đóng gói; để truy vết chính xác phiên bản thực tế đang chạy trên cluster, không bao giờ chỉ nhìn `appVersion` mà phải đối chiếu **`helm history` / `helm get manifest`** với **image tag hoặc digest đang chạy thực tế trên Pod/Deployment**.
+
+          **2. Giải thích cơ chế & Bảng phân biệt 5 khái niệm**
+          | Khái niệm | Bản chất trong Helm | Ví dụ cụ thể |
+          | --- | --- | --- |
+          | **Chart** | Gói tài nguyên Kubernetes + template tái sử dụng (giống gói cài đặt `apt`/`rpm`) | Chart `order-service` |
+          | **Release** | Một phiên bản đang sống được triển khai từ chart (mỗi chart có thể tạo nhiều release) | `order-prod`, `order-staging` |
+          | **Revision** | Số đếm tăng dần `1, 2, 3...` lưu lịch sử trạng thái mỗi lần `install`/`upgrade`/`rollback` | `REVISION: 4` (từ lần `helm upgrade` thứ 3) |
+          | **Chart `version`** | Phiên bản đóng gói của chart trong `Chart.yaml` (bắt buộc theo SemVer) | `version: 1.4.2` (sửa template Helm -> tăng version này) |
+          | **`appVersion`** | Chuỗi mô tả phiên bản ứng dụng bên trong chart (mang tính thông tin, không bắt buộc SemVer) | `appVersion: "2.9.0"` |
+
+          - **Quy trình truy vết phiên bản ứng dụng đang chạy:**
+            1. Dùng `helm list -n <ns>` và `helm history <release> -n <ns>` để xem `REVISION` đang `deployed`, `CHART` version, `APP VERSION` và `UPDATED` timestamp.
+            2. Chạy `helm get values <release> -n <ns>` (xem `image.tag` ghi đè) và `helm get manifest <release> -n <ns>` để kiểm tra manifest cuối cùng Helm đã áp dụng.
+            3. Kiểm tra trực tiếp trên cluster bằng `kubectl get deploy,pod -l app.kubernetes.io/instance=<release> -o jsonpath='{.items[*].spec.containers[*].image}'` để bảo đảm không bị ai chỉnh tay (`kubectl set image` hoặc hotfix ngoài Helm) và đối chiếu đúng digest đang chạy.
+
+          **3. Ví dụ minh họa ngắn**
+          Các lệnh truy vết từ lớp quản lý Helm xuống tới container image thực tế trên Pod:
+          ```bash
+          helm history checkout-prod -n prod
+          helm get values checkout-prod -n prod --revision 7
+          kubectl get pod -n prod -l app.kubernetes.io/instance=checkout-prod \
+            -o custom-columns=POD:.metadata.name,IMAGE:.spec.containers[0].image
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phổ biến (`appVersion` bị lỗi thời so với `values.yaml`):* Người dùng thường truyền `-f prod-values.yaml --set image.tag=2.10.1` khi nâng cấp mà dùng lại chart `1.4.2` có `appVersion: "2.9.0"`. Lúc này `helm list` vẫn báo `APP VERSION: 2.9.0` dù container thực sự đang chạy `2.10.1`. Do đó chỉ dùng `appVersion` làm nhãn tham khảo, chân lý nằm ở `image` tag/digest trong `get manifest` và Pod spec.
+          - *Khác biệt sửa template vs sửa image:* Nếu sửa logic template trong chart (như thêm Ingress annotation) mà giữ nguyên app, phải tăng `Chart.yaml version` dù `appVersion` giữ nguyên.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Khi đóng gói một dịch vụ web có Deployment, Service và Ingress thành chart dùng chung, bạn sẽ tổ chức Chart.yaml, values.yaml, thư mục templates và quy ước tên tài nguyên như thế nào để nhiều release không xung đột?"
         knowledge: "Cần nắm cấu trúc chuẩn của Helm chart (`Chart.yaml`, `values.yaml`, `templates/`, `_helpers.tpl`, `NOTES.txt`) và các đối tượng dựng sẵn như `.Release.Name`, `.Chart.Name`, `.Values`. Phải hiểu quy ước sinh tên động (`fullname` trong `_helpers.tpl` tuân thủ giới hạn độ dài tên Kubernetes) và bộ nhãn chuẩn (`app.kubernetes.io/instance`, `app.kubernetes.io/name`) để nhiều release cùng namespace không xung đột tên hay selector."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để đóng gói dịch vụ web thành chart dùng chung cho phép cài nhiều release cùng một namespace mà không đụng tên tài nguyên hay selector Pod, tuyệt đối **không hardcode `metadata.name` hay `selector`** trong manifest. Thay vào đó, tổ chức theo cấu trúc chuẩn (`Chart.yaml`, `values.yaml`, `templates/_helpers.tpl`) và dùng các đối tượng dựng sẵn `.Release.Name`, `.Chart.Name` thông qua helper `fullname` (cắt giới hạn **63 ký tự** DNS label) kết hợp bộ nhãn chuẩn Kubernetes (`app.kubernetes.io/name`, `app.kubernetes.io/instance`).
+
+          **2. Giải thích cơ chế & Tổ chức cấu trúc Chart chuẩn**
+          - **Cấu trúc thư mục tối thiểu của một Chart dùng chung:**
+            - `Chart.yaml`: khai báo `apiVersion: v2`, `name`, `version`, `appVersion`, `type: application`.
+            - `values.yaml`: chứa cấu hình mặc định an toàn (`replicaCount`, `image`, `service`, `ingress`, `resources`).
+            - `templates/`: chứa `deployment.yaml`, `service.yaml`, `ingress.yaml`, `serviceaccount.yaml`, `NOTES.txt` (in hướng dẫn truy cập sau khi cài).
+            - `templates/_helpers.tpl`: nơi định nghĩa các named template (`define`) sinh tên và nhãn dùng chung.
+          - **Quy ước đặt tên & Selector chống xung đột giữa các release:**
+            - *Tên tài nguyên (`fullname`):* Sinh theo dạng `{{ .Release.Name }}-{{ .Chart.Name }}` (tránh lặp nếu tên release đã chứa tên chart), cắt ngắn `trunc 63 | trimSuffix "-"` để hợp lệ chuẩn DNS-1123 của Kubernetes. Nhờ vậy release `web-a` tạo `web-a-myapp` và `web-b` tạo `web-b-myapp`, không ghi đè lẫn nhau.
+            - *Bộ nhãn và `matchLabels` Selector:* Tách làm 2 nhóm rõ ràng:
+              - **Selector Labels (bất biến):** `app.kubernetes.io/name` (tên chart) và `app.kubernetes.io/instance` (`.Release.Name`) — dùng trong `Deployment.spec.selector.matchLabels` và `Service.spec.selector` để Service của release `web-a` *chỉ trỏ đúng Pod của `web-a`*.
+              - **Metadata Labels (thay đổi theo phiên bản):** `helm.sh/chart`, `app.kubernetes.io/version`, `app.kubernetes.io/managed-by: Helm` — chỉ gắn ở `metadata.labels`, không đưa vào `matchLabels` (vì `spec.selector` của Deployment là immutable!).
+
+          **3. Ví dụ minh họa ngắn**
+          Đoạn helper trong `templates/_helpers.tpl` bảo đảm không trùng tên và không hỏng khi nâng cấp chart version:
+          ```yaml
+          {{- define "webapp.fullname" -}}
+          {{- printf "%s-%s" .Release.Name .Chart.Name | trunc 63 | trimSuffix "-" -}}
+          {{- end -}}
+
+          {{- define "webapp.selectorLabels" -}}
+          app.kubernetes.io/name: {{ .Chart.Name }}
+          app.kubernetes.io/instance: {{ .Release.Name }}
+          {{- end -}}
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phổ biến (Đưa `helm.sh/chart` hoặc `app.kubernetes.io/version` vào `spec.selector.matchLabels`):* Vì `Deployment.spec.selector` không thể sửa sau khi tạo, nếu đưa version vào selector thì lần `helm upgrade` tăng version chart/app tiếp theo sẽ thất bại ngay lập tức với lỗi *immutable field*.
+          - *Xung đột ngoài tên Deployment/Service:* Dù đã đặt tên động cho Deployment/Service, nếu `Ingress` của hai release cùng trỏ vào một `host: api.example.com` và cùng `path: /`, hoặc dùng chung một tài nguyên cluster-scoped (như `ClusterRole` chưa gắn `.Release.Namespace`/`.Release.Name`), hai release vẫn sẽ xung đột khi cài cùng cluster.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Bạn thiết kế values mặc định, tệp cấu hình theo môi trường và giá trị ghi đè khi cài đặt hoặc nâng cấp như thế nào, đồng thời dùng schema để phát hiện cấu hình sai kiểu hoặc thiếu trường bắt buộc ra sao?"
         knowledge: "Cần hiểu thứ tự ưu tiên gộp giá trị trong Helm: `values.yaml` mặc định của chart, các tệp `-f/--values` theo thứ tự truyền vào và cờ `--set`/`--set-string` có mức ưu tiên cao nhất, kèm quy tắc gộp map so với thay thế list. Ngoài ra cần nắm vai trò của `values.schema.json` (JSON Schema) để kiểm tra tự động kiểu dữ liệu, ràng buộc định dạng và trường bắt buộc trước khi kết xuất template."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Chiến lược quản lý cấu hình sạch trong Helm là giữ **`values.yaml` mặc định** gọn nhẹ, đầy đủ giá trị an toàn; tách khác biệt từng môi trường vào các tệp riêng (`values-dev.yaml`, `values-prod.yaml`) truyền qua **`-f`** (file truyền sau ghi đè file trước), và chỉ dùng **`--set` / `--set-string`** ở mức ưu tiên cao nhất cho tham số động từ CI như `image.tag`. Để chặn sớm lỗi sai kiểu dữ liệu hoặc thiếu trường bắt buộc trước khi render manifest, cần đính kèm tệp **`values.schema.json`** (JSON Schema) ngay trong thư mục gốc của chart.
+
+          **2. Giải thích cơ chế & Thứ tự ưu tiên + Quy tắc gộp**
+          - **Thứ tự ưu tiên ghi đè từ thấp đến cao:**
+            1. `values.yaml` nằm bên trong chart (mặc định).
+            2. `values.yaml` của parent chart (nếu là subchart).
+            3. Các tệp truyền bằng `-f` / `--values` (theo thứ tự từ trái sang phải: `-f base.yaml -f prod.yaml` thì `prod.yaml` thắng).
+            4. Các cờ dòng lệnh `--set`, `--set-string`, `--set-file` (ưu tiên cao nhất; nhớ `--set-string` tránh kiểu `"1234"` bị ép thành số hoặc khoa học `1.2e+3`).
+          - **Quy tắc gộp Map vs List (điểm rất hay nhầm):**
+            - **Map / Object:** được *trộn sâu (deep merge)* — chỉ ghi đè các khóa trùng, giữ nguyên các khóa không nhắc tới (nếu muốn xóa một khóa có sẵn ở tầng dưới, gán giá trị `null`).
+            - **List / Array:** bị **thay thế toàn bộ (replace)**, không append! Nếu `values.yaml` có 2 `env` vars và `prod.yaml` khai báo lại list `env` với 1 phần tử, kết quả cuối cùng chỉ còn đúng 1 phần tử đó.
+          - **Kiểm chứng tự động bằng `values.schema.json`:**
+            - Helm tự động chạy validation với `values.schema.json` mỗi khi thực thi `helm install`, `helm upgrade`, `helm template` và `helm lint`.
+            - Cho phép kiểm tra kiểu (`integer`, `string`, `boolean`), `required` fields, giới hạn `minimum`/`maximum` (như `replicaCount >= 2`), `enum` (`dev | staging | prod`) hoặc `pattern` (format URL/image tag).
+
+          **3. Ví dụ minh họa ngắn**
+          Tệp `values.schema.json` bắt buộc khai báo `image.tag` dạng chuỗi và `replicaCount >= 1`:
+          ```json
+          {
+            "$schema": "https://json-schema.org/draft-07/schema#",
+            "type": "object",
+            "required": ["image", "replicaCount"],
+            "properties": {
+              "replicaCount": { "type": "integer", "minimum": 1 },
+              "image": {
+                "type": "object",
+                "required": ["repository", "tag"],
+                "properties": {
+                  "repository": { "type": "string", "minLength": 1 },
+                  "tag": { "type": "string", "minLength": 1 }
+                }
+              }
+            }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phổ biến 1 (`--set image.tag=123456` với Git short SHA toàn số):* Nếu SHA commit tình cờ toàn chữ số như `1234567`, `--set` tự hiểu là số nguyên/float khiến YAML render lỗi hoặc hỏng tên tag image; luôn dùng **`--set-string image.tag=...`** trong CI.
+          - *Bẫy phổ biến 2 (Thói quen dùng `--reuse-values` khi upgrade):* Dùng `helm upgrade --reuse-values` mà nâng lên chart version mới có thêm key mới trong `values.yaml` sẽ bỏ sót các giá trị mặc định mới của chart; tốt hơn là giữ toàn bộ values trong Git (`-f values-prod.yaml`) và không dùng `--reuse-values` một cách mù quáng.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -26,19 +126,116 @@ interviewQuestion:
       - index: 0
         question: "Khi template Helm sinh manifest Kubernetes không hợp lệ do điều kiện, vòng lặp hoặc thụt lề YAML, bạn sẽ vận dụng Go template, helper template và các bước kiểm tra kết quả render như thế nào để cô lập lỗi?"
         knowledge: "Cần nắm cú pháp Go template và hàm Sprig thông dụng trong Helm (`define`/`include`, `toYaml`, `nindent`, `indent`, kiểm soát khoảng trắng `{{-`/`-}}`, `required`). Phải hiểu cách tách logic dùng lại vào `_helpers.tpl`, quản lý ngữ cảnh scope (`.` và `$`) bên trong vòng lặp `range`, và dùng `helm template --debug` hoặc `--dry-run --debug` để soi manifest kết xuất kèm vị trí lỗi YAML."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để cô lập và sửa lỗi sinh manifest YAML trong Helm, trước hết phải chạy **`helm template --debug`** (hoặc `helm install --dry-run --debug`) để buộc Helm xuất ra toàn bộ YAML vừa render kèm số dòng lỗi kể cả khi YAML chưa hợp lệ. Về mặt viết template, cần làm chủ ba kỹ thuật cốt lõi: tách logic dùng lại vào **`_helpers.tpl`** gọi qua **`include`** (để nối pipeline với `nindent`/`indent`), kiểm soát chính xác **scope `.` và `$` bên trong khối `range`/`with`**, và xử lý khoảng trắng bằng **`{{-` / `-}}`** đi kèm `toYaml | nindent`.
+
+          **2. Giải thích cơ chế & Các nguyên nhân lỗi YAML thường gặp**
+          - **1. Thụt lề YAML sai khi nhúng khối dữ liệu (`include` + `nindent` vs `indent`):**
+            - Hàm `template` chỉ xuất thẳng ra dòng hiện tại, không ghép pipeline được; luôn dùng **`include "mychart.labels" . | nindent 4`** (hàm `nindent` tự chèn dấu xuống dòng + đúng 4 khoảng trắng cho mọi dòng bên trong).
+            - Với các khối object từ `values.yaml` như `resources` hay `affinity`: kết hợp **`{{- with .Values.resources }}`** và **`toYaml . | nindent 10`**.
+          - **2. Mất ngữ cảnh Scope (`.` vs `$`) trong `range` và `with`:**
+            - Bên trong vòng lặp `{{- range .Values.hosts }}`, dấu chấm **`.`** bị đổi thành phần tử hiện tại của mảng `hosts`, nên viết `{{ .Release.Name }}` bên trong vòng lặp sẽ bị rỗng hoặc báo lỗi `nil pointer`.
+            - Để truy cập gốc root object (`Release`, `Values`, `Chart`) bên trong `range`/`with`, bắt buộc dùng **`$.Release.Name`** hoặc gán biến trước vòng lặp (`{{- $releaseName := .Release.Name }}`).
+          - **3. Khoảng trắng thừa & thiếu điều kiện phòng thủ (`{{-` / `required`):**
+            - Chữ `{{-` cắt toàn bộ khoảng trắng/xuống dòng phía trước (cẩn thận kẻo dính 2 dòng YAML thành một), còn `-}}` cắt phía sau; cần kiểm tra kỹ dòng nối giữa hai block `if/range`.
+            - Dùng `required "Thông báo lỗi rõ ràng" .Values.host` để báo lỗi sớm ngay tên biến thiếu thay vì sinh ra trường YAML rỗng giá trị.
+
+          **3. Ví dụ minh họa ngắn**
+          Sửa đúng lỗi mất scope `$` và thụt lề khi lặp danh sách `ingress.hosts` kèm debug template:
+          ```yaml
+          {{- range .Values.ingress.hosts }}
+          - host: {{ .host | quote }}
+            http:
+              paths:
+                - path: {{ .path }}
+                  backend:
+                    service:
+                      name: {{ include "webapp.fullname" $ }} # Dùng $ thay cho . trong range!
+          {{- end }}
+          ```
+          Khi gặp lỗi parse YAML, chạy: `helm template my-rel ./chart -s templates/ingress.yaml --debug`.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phổ biến (Dùng `dict` để truyền nhiều tham số vào `include`):* Khi cần truyền cả root context `$` và biến cục bộ vào một helper trong `_helpers.tpl`, dùng `include "helper" (dict "root" $ "item" .)`; nếu quên, viết `include "helper" .` bên trong `range` sẽ làm helper bị thiếu `.Values` và `.Release`.
+          - *Lỗi đánh đồng kiểu `false` vs chưa khai báo trong `{{- if .Values.feature }}`:* Với giá trị boolean hoặc số `0`, `if` đánh giá cả `false`, `0`, `""`, `nil` là false. Nếu muốn phân biệt rõ giá trị `0` hợp lệ với chưa cấu hình, phải dùng `{{- if hasKey .Values "port" }}` hoặc `not (kindIs "invalid" .Values.port)`.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Nếu chart ứng dụng phụ thuộc chart PostgreSQL và Redis, bạn sẽ quản lý dependency, phiên bản tương thích, Chart.lock và nguồn phân phối chart như thế nào để các lần triển khai có thể tái tạo?"
         knowledge: "Cần hiểu cách khai báo phụ thuộc trong `Chart.yaml` (`dependencies` với ràng buộc phiên bản SemVer, `repository`, `condition`/`tags`), vai trò của `helm dependency update`/`build`, thư mục `charts/` và tệp `Chart.lock` khóa chặt phiên bản cùng digest subchart để tái tạo bản dựng. Đồng thời nắm cách truyền values xuống subchart qua tên subchart hoặc `global` và phân phối qua OCI registry/chart repository tin cậy."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để quản lý subchart PostgreSQL và Redis tái lập được giữa các môi trường, cần khai báo chúng trong mục **`dependencies`** của `Chart.yaml` với ràng buộc SemVer an toàn và cờ bật/tắt `condition` (ví dụ bật ở dev, tắt ở prod nếu dùng DB managed ngoài). Sau đó chạy **`helm dependency update`** để sinh tệp **`Chart.lock`** (khóa chính xác phiên bản và `digest` SHA-256) rồi commit `Chart.lock` lên Git; trên CI/CD chạy **`helm dependency build`** để tải đúng bản khóa đó, truyền cấu hình riêng xuống subchart qua key tên subchart hoặc `global`, và phân phối toàn bộ chart đã đóng gói qua **OCI Registry** tin cậy.
+
+          **2. Giải thích cơ chế & Quản lý vòng đời Dependency**
+          - **Khai báo trong `Chart.yaml`:**
+            - Chỉ định `name`, `version` (dùng ràng buộc như `~15.5.0` để chỉ nhận patch tương thích hoặc ghim cứng), `repository` (hỗ trợ cả HTTPS chart repo và `oci://...`), `alias` (nếu cần cài 2 instance Redis) và `condition: postgresql.enabled`.
+          - **Vai trò của `Chart.lock` và phân biệt `update` vs `build`:**
+            - `helm dependency update`: giải quyết lại dải SemVer theo `Chart.yaml`, tải `.tgz` mới nhất thỏa mãn vào `charts/` và **ghi mới `Chart.lock`** chứa exact version + SHA-256 digest. Chỉ chạy lệnh này trên máy dev khi chủ động nâng cấp dependency.
+            - `helm dependency build`: đọc trực tiếp **`Chart.lock`** để tái dựng lại chính xác thư mục `charts/` khớp 100% digest đã khóa — đây là lệnh bắt buộc dùng trong pipeline CI để bảo đảm **reproducible build**.
+          - **Truyền cấu hình xuống Subchart & Phân phối:**
+            - Trong `values.yaml` của chart cha, mọi giá trị dưới khóa `postgresql:` tự động truyền vào `.Values` của chart PostgreSQL (tương tự với `redis:`). Các cấu hình dùng chung nhiều chart (như `imageRegistry` hoặc `storageClass`) đặt dưới khóa **`global:`**.
+            - Đóng gói (`helm package`) và đẩy lên **OCI Registry** (`helm push oci://...`) kết hợp ký chứng thực (`helm provenance` / Cosign) và mirror các chart cộng đồng vào registry nội bộ để tránh rủi ro nguồn ngoài ngừng hoạt động hoặc bị xóa.
+
+          **3. Ví dụ minh họa ngắn**
+          Khai báo dependency có điều kiện trong `Chart.yaml` và truyền `values` xuống subchart trong `values.yaml`:
+          ```yaml
+          # Chart.yaml
+          dependencies:
+            - name: postgresql
+              version: "15.5.2"
+              repository: "oci://registry.internal.local/charts"
+              condition: postgresql.enabled
+            - name: redis
+              version: "~19.0.0"
+              repository: "oci://registry.internal.local/charts"
+              condition: redis.enabled
+          ```
+          ```yaml
+          # values.yaml (cha)
+          global:
+            storageClass: "gp3-encrypted"
+          postgresql:
+            enabled: true
+            auth: { database: "orders" }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phổ biến 1 (Không commit `Chart.lock` hoặc chạy nhầm `helm dependency update` trong CI deploy production):* Nếu `Chart.yaml` ghi `version: "^15.0.0"` và CI chạy `dependency update` mỗi lần build, hôm nay có thể kéo `15.5.0` nhưng ngày mai tự động kéo `15.8.0` mang thay đổi breaking bất ngờ dù code app không đổi.
+          - *Bẫy phổ biến 2 (Dùng subchart DB mặc định chạy luôn ở Production mà thiếu cấu hình lưu trữ/HA):* Nhúng PostgreSQL/Redis qua `dependencies` rất tiện cho dev/staging hoặc PoC, nhưng trên production cần cân nhắc dùng Managed DB hoặc Operator riêng để tránh `helm upgrade`/`uninstall` chart ứng dụng vô tình làm gián đoạn tầng dữ liệu.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Trước khi cài chart vào production, bạn sẽ kết hợp helm lint, kết xuất template, kiểm tra schema Kubernetes và chạy thử thay đổi như thế nào để phân biệt lỗi chart với lỗi chỉ xuất hiện khi tương tác với cluster thực tế?"
         knowledge: "Cần phân biệt phạm vi phát hiện lỗi của từng bước kiểm tra: `helm lint` và `helm template` bắt lỗi cấu trúc chart/YAML/values schema; công cụ kiểm tra schema Kubernetes (như kubeconform) xác minh tương thích API theo phiên bản cluster; còn `helm upgrade/install --dry-run=server` (hoặc plugin diff) mới kiểm chứng các ràng buộc phụ thuộc cluster như admission webhook, RBAC hay xung đột tài nguyên đang chạy."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Không một công cụ đơn lẻ nào bắt được hết mọi lỗi Helm, vì vậy phải thiết kế chuỗi kiểm tra theo **4 tầng tăng dần độ thực tế**: tầng tĩnh (**`helm lint`** và **`helm template`**) bắt lỗi cấu trúc chart, Go template, `values.schema.json` và cú pháp YAML; tầng kiểm tra đặc tả (**`kubeconform`**) xác minh tương thích Kubernetes API theo đúng phiên bản cluster; và tầng tương tác cluster (**`helm upgrade --dry-run=server`** cùng **`helm diff`**) để bắt các lỗi chỉ lộ khi chạm vào API server thực tế như Admission Webhook, RBAC, quota hay xung đột tài nguyên hiện hữu.
+
+          **2. Giải thích cơ chế & Phân tách phạm vi lỗi của từng lớp**
+          | Bước kiểm tra | Chạy ở đâu? | Loại lỗi phát hiện được | Không phát hiện được |
+          | --- | --- | --- | --- |
+          | **1. `helm lint --strict`** | Offline (CI) | Thiếu file bắt buộc, lỗi `Chart.yaml`, sai `values.schema.json`, cảnh báo template cơ bản | Lỗi sinh YAML ở nhánh `if` đang tắt hoặc sai API Kubernetes |
+          | **2. `helm template` + `kubeconform`** | Offline (CI) | Lỗi Go template, thụt lề YAML, sai trường/kiểu theo OpenAPI schema của K8s v1.30 (như API `extensions/v1beta1` đã bỏ) | Chính sách tổ chức (OPA/Kyverno), tài nguyên đã tồn tại cùng tên |
+          | **3. `helm diff upgrade`** | Kết nối cluster (read-only) | Thay đổi chính xác những dòng nào trên cluster so với revision đang chạy (cảnh báo trường immutable bị sửa) | Không chạy qua mutating/validating webhook trên toàn bộ luồng apply |
+          | **4. `helm upgrade --dry-run=server`** | Gửi lên K8s API Server (`server-side dry-run`) | **Lỗi cluster thực tế:** Validating/Mutating Admission Webhook (Kyverno/OPA), RBAC, LimitRange/ResourceQuota, lỗi `immutable` field, CRD thiếu | Thay đổi thực sự trạng thái dữ liệu hoặc lỗi runtime lúc Pod kéo image/khởi động |
+
+          - *Lưu ý phân biệt `--dry-run=client` vs `--dry-run=server` (từ Helm 3.13+):* `--dry-run` mặc định (client) chỉ render local không gọi API server nên không bắt được webhook hay lỗi `lookup`; bắt buộc truyền **`--dry-run=server`** khi muốn kiểm chứng với cluster thật mà chưa ghi vào etcd.
+
+          **3. Ví dụ minh họa ngắn**
+          Chuỗi lệnh kiểm tra 4 tầng từ offline CI đến server-side dry-run trước khi áp dụng vào production:
+          ```bash
+          helm lint ./charts/order-api -f values-prod.yaml --strict
+          helm template order-api ./charts/order-api -f values-prod.yaml \
+            | kubeconform -kubernetes-version 1.30.0 -strict -summary
+          helm diff upgrade order-api ./charts/order-api -n prod -f values-prod.yaml
+          helm upgrade --install order-api ./charts/order-api -n prod -f values-prod.yaml --dry-run=server
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phổ biến (Chỉ chạy `helm lint` trên `values.yaml` mặc định):* `helm lint` mặc định không test hết các tổ hợp trong `values-prod.yaml` (ví dụ nhánh `{{- if .Values.ingress.enabled }}` bị tắt ở mặc định nhưng bật ở prod). Cần lint và `helm template` riêng cho **từng tệp values môi trường** (hoặc dùng `chart-testing`/`helm unittest`).
+          - *Lỗi hàm `lookup` khi chạy offline:* Nếu template dùng hàm `lookup` để đọc Secret có sẵn trên cluster, khi chạy `helm template` offline hàm `lookup` luôn trả về rỗng — nên cần test thêm ở bước `--dry-run=server` hoặc thiết kế fallback an toàn.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -47,25 +244,165 @@ interviewQuestion:
       - index: 0
         question: "Trong lần nâng cấp một release có nhiều Pod, bạn sẽ theo dõi revision, tình trạng readiness, thời gian chờ và kết quả rollout như thế nào để quyết định khi nào bản phát hành thật sự sẵn sàng nhận lưu lượng?"
         knowledge: "Cần hiểu hành vi mặc định của `helm upgrade` (chỉ xác nhận áp dụng manifest lên API server) so với cờ `--wait` và `--timeout` (chờ các tài nguyên đạt trạng thái sẵn sàng theo readiness probe). Đồng thời nắm vai trò của `--atomic` để tự động hoàn tác khi quá hạn, cách theo dõi lịch sử qua `helm history`/`helm status` và kiểm tra trực tiếp tiến trình rollout qua `kubectl rollout status`."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Theo mặc định, `helm upgrade` kết thúc ngay sau khi gửi xong manifest lên Kubernetes API server và báo `deployed` kể cả khi các Pod mới đang `CrashLoopBackOff` hoặc chưa `Ready`. Để đảm bảo bản phát hành thực sự sẵn sàng nhận lưu lượng, bắt buộc truyền cờ **`--wait`** (hoặc **`--wait --atomic`**) kèm **`--timeout`** phù hợp, sau đó kiểm chứng thêm bằng **`helm history`/`helm status`** và **`kubectl rollout status`** cùng kiểm tra **`Endpoints`/readiness probe** của Service.
+
+          **2. Giải thích cơ chế & Phân biệt các chế độ theo dõi nâng cấp**
+          | Cơ chế / Cờ lệnh | Hành vi khi nâng cấp nhiều Pod | Khi nào nên dùng |
+          | --- | --- | --- |
+          | **`helm upgrade` (mặc định)** | Chỉ chờ API server nhận manifest; trả về exit code `0` tức thì | Không nên dùng cho production CI/CD vì che giấu lỗi runtime Pod |
+          | **`--wait --timeout 5m`** | Helm poll liên tục cho tới khi đủ số replica mong muốn của Deployment/StatefulSet chuyển sang `Ready` (pass `readinessProbe`), hoặc hết timeout thì báo `failed` | Chuẩn tối thiểu cho pipeline cần xác nhận ứng dụng đã lên đủ và khỏe |
+          | **`--atomic --timeout 5m`** | Tự động bật `--wait`; nếu quá timeout hoặc lỗi thì **tự động `helm rollback`** về revision ổn định trước đó (với `install` mới thì tự xóa) | Rất hữu ích cho tự động hóa an toàn (lưu ý tính tương thích ngược DB nếu có migration) |
+          | **`kubectl rollout status`** | Theo dõi trực tiếp tiến độ từng Pod cũ tắt / Pod mới lên của Deployment cụ thể | Dùng kiểm tra bổ sung sau khi deploy hoặc khi muốn tách bước apply khỏi bước quan sát rollout |
+
+          - **Khi nào bản phát hành thật sự sẵn sàng nhận lưu lượng?**
+            - `helm status <release>` hiển thị `STATUS: deployed` với revision mới nhất.
+            - Toàn bộ Pod mới đạt `READY 1/1` (nhờ `readinessProbe` kiểm tra ứng dụng thực sự sẵn sàng chứ không chỉ mở port TCP) và xuất hiện trong `kubectl get endpoints <service>` để Service/Ingress trỏ traffic vào.
+
+          **3. Ví dụ minh họa ngắn**
+          Lệnh nâng cấp an toàn kèm xác minh revision và trạng thái rollout thực tế trên Kubernetes:
+          ```bash
+          helm upgrade --install checkout ./charts/checkout -n prod -f values-prod.yaml \
+            --wait --atomic --timeout 5m --cleanup-on-fail
+
+          helm history checkout -n prod --max 3
+          kubectl rollout status deployment/checkout-webapp -n prod --timeout=120s
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phổ biến 1 (`helm upgrade` xanh nhưng `Pod` chết ở lần `rollback --atomic` hoặc lần sau):* Nếu release từng bị kẹt ở trạng thái `pending-upgrade` do mạng/CI bị kill giữa chừng, các lần `helm upgrade` tiếp theo sẽ lỗi *"another operation (install/upgrade/rollback) is in progress"*. Khi đó phải kiểm tra `helm history`, xử lý rollback/clean hoặc giải phóng Secret trạng thái bị treo.
+          - *Bẫy phổ biến 2 (`--wait` vẫn pass nếu `readinessProbe` sơ sài hoặc bị thiếu):* Nếu Pod không khai báo `readinessProbe` (hoặc đặt `initialDelaySeconds` quá ngắn, chỉ kiểm tra TCP port thay vì HTTP `/ready`), Kubernetes coi container là `Ready` ngay khi tiến trình vừa mở socket dù app chưa load xong cache/DB — dẫn đến lỗi 502 trong vài giây đầu nhận tải.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Khi thay đổi ConfigMap hoặc Secret qua values nhưng Pod vẫn sử dụng cấu hình cũ, bạn sẽ phân tích cách Kubernetes cập nhật tài nguyên và thiết kế cơ chế kích hoạt rollout phù hợp như thế nào, đồng thời bảo vệ dữ liệu bí mật trong values và lịch sử release ra sao?"
         knowledge: "Cần hiểu lý do Kubernetes không tự khởi động lại Pod khi `ConfigMap`/`Secret` thay đổi (biến môi trường không cập nhật và volume mount có độ trễ đồng bộ), từ đó vận dụng kỹ thuật tính checksum nội dung cấu hình đưa vào `podAnnotations` của Deployment để kích hoạt rollout. Đồng thời nhận thức rủi ro Helm lưu release history dạng Secret chứa cả plaintext values nên cần kết hợp giải pháp quản lý bí mật ngoài như External Secrets hoặc mã hóa values."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Kubernetes không tự khởi động lại Pod khi nội dung `ConfigMap` hoặc `Secret` được cập nhật bởi `helm upgrade`, vì Pod spec của Deployment không có thay đổi nào: biến môi trường (`env`/`envFrom`) giữ nguyên giá trị cũ suốt vòng đời Pod, còn file mount qua volume chỉ đồng bộ chậm theo chu kỳ `kubelet` (và nhiều app chỉ đọc config một lần lúc startup). Giải pháp chuẩn trong Helm là tính **hash SHA-256 của nội dung ConfigMap/Secret** (`checksum/config`) đưa vào **`spec.template.metadata.annotations`** của Deployment để ép rollout tự động mỗi khi cấu hình đổi; đồng thời không đưa bí mật thật vào `values` hay Secret do Helm quản lý mà dùng **External Secrets Operator / Sealed Secrets / Vault** để bảo vệ lịch sử release.
+
+          **2. Giải thích cơ chế & Hai bài toán: Kích hoạt Rollout + Bảo vệ Bí mật**
+          - **Cơ chế kích hoạt Rollout khi ConfigMap/Secret đổi:**
+            - Deployment controller chỉ tạo ReplicaSet mới (rolling update) khi trường nằm dưới **`spec.template`** thay đổi.
+            - Trong template `deployment.yaml`, dùng hàm `include (print $.Template.BasePath "/configmap.yaml") . | sha256sum` gắn vào `spec.template.metadata.annotations`. Mỗi khi một ký tự trong ConfigMap/Secret render ra thay đổi -> chuỗi checksum đổi -> Pod template hash đổi -> Kubernetes tự rolling update mượt mà!
+            - *Lưu ý bổ sung:* Có thể dùng công cụ ngoài như Reloader nếu Secret do External Secrets cập nhật độc lập ngoài vòng đời `helm upgrade`.
+          - **Bảo vệ dữ liệu bí mật trong `values` và lịch sử Release Helm:**
+            - Mặc định Helm lưu toàn bộ lịch sử mỗi revision trong một Kubernetes Secret có tên **`sh.release.v1.<release>.v<revision>`** (dạng JSON nén gzip + base64 — thực chất là **plaintext**, chỉ encode chứ không mã hóa nếu etcd chưa mã hóa). Ai có quyền đọc Secret trong namespace đều giải mã ra toàn bộ `--set` hay `values` của bạn.
+            - **Cách xử lý chuẩn sản xuất:**
+              1. *Tốt nhất:* Không cho Helm render `Secret` chứa password thật. Dùng Helm render tài nguyên **`ExternalSecret`** (chỉ chứa tên khóa tham chiếu sang AWS Secrets Manager / HashiCorp Vault / GCP Secret Manager) để controller tự đồng bộ vào Kubernetes `Secret`.
+              2. *Nếu bắt buộc giữ file values trong Git:* Mã hóa tệp bí mật bằng **`helm-secrets` + SOPS + KMS/Age**, chỉ giải mã lúc deploy và hạn chế chặt RBAC đọc `sh.release.v1.*` Secret kết hợp bật encryption-at-rest trên `etcd`.
+
+          **3. Ví dụ minh họa ngắn**
+          Gắn annotation checksum trong `templates/deployment.yaml` và tách bí mật qua `ExternalSecret`:
+          ```yaml
+          spec:
+            template:
+              metadata:
+                annotations:
+                  checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+          ```
+          ```yaml
+          # Thay vì lưu DB password trong values.yaml, chart render ExternalSecret:
+          apiVersion: external-secrets.io/v1beta1
+          kind: ExternalSecret
+          spec:
+            secretStoreRef: { name: prod-vault-store, kind: ClusterSecretStore }
+            data:
+              - secretKey: DB_PASSWORD
+                remoteRef: { key: "prod/order-api", property: "db_password" }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phổ biến 1 (Dùng `subPath` khi mount ConfigMap/Secret vào Pod):* Nếu mount file cấu hình với `volumeMounts[].subPath`, ngay cả kubelet cũng **không bao giờ đồng bộ** cập nhật nội dung file vào container đang chạy — bắt buộc phải có rollout checksum (hoặc bỏ `subPath` nếu app hỗ trợ hot-reload).
+          - *Bẫy phổ biến 2 (Dùng `randAlphaNum` trong template Secret):* Nếu viết `password: {{ randAlphaNum 16 }}` mỗi lần `helm upgrade` hàm sinh ngẫu nhiên lại tạo mật khẩu mới tinh, làm đổi checksum và phá vỡ kết nối với DB đã khởi tạo mật khẩu cũ! Với mật khẩu cần sinh tự động, phải dùng `lookup` giữ giá trị cũ hoặc quản lý ngoài bằng Secrets Manager.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Nếu cần chạy tác vụ migration cơ sở dữ liệu trước khi phiên bản ứng dụng mới hoạt động, bạn sẽ đánh giá việc dùng Helm hooks, thứ tự thực thi, chính sách dọn Job và khả năng phục hồi khi migration thất bại như thế nào?"
         knowledge: "Cần nắm cơ chế Helm hooks (`pre-install`, `pre-upgrade`, `post-upgrade`, `hook-weight` sắp xếp thứ tự và `hook-delete-policy` kiểm soát dọn dẹp Job). Phải hiểu đặc thù tài nguyên hook tách khỏi vòng đời release thông thường (không tự rollback theo revision), đòi hỏi kịch bản migration có tính idempotent, tương thích ngược với phiên bản cũ và phương án xử lý khi hook hoặc upgrade thất bại."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Helm hỗ trợ chạy DB migration qua cơ chế **Hooks** (thường là một `Job` gắn annotation `helm.sh/hook: pre-install,pre-upgrade`) kết hợp **`hook-weight`** để sắp thứ tự và **`hook-delete-policy`** để dọn Job cũ. Tuy nhiên, cần nhận thức rõ giới hạn cốt lõi: **tài nguyên hook nằm ngoài vòng đời quản lý của Helm release và KHÔNG tự hoàn tác khi `helm rollback`**. Vì vậy, script migration bắt buộc phải có tính **idempotent**, **tương thích ngược (Expand-and-Contract)** với phiên bản app cũ đang chạy song song, và có phương án xử lý rõ ràng khi Job thất bại giữa chừng.
+
+          **2. Giải thích cơ chế & Đánh giá các khía cạnh vận hành Hook**
+          - **Thứ tự thực thi & Annotations điều khiển Hook:**
+            - `helm.sh/hook: pre-install,pre-upgrade`: Helm áp dụng và chờ `Job` hook chạy thành công (`Complete`) rồi mới nâng cấp `Deployment` mới.
+            - `helm.sh/hook-weight: "-5"` (số nguyên dạng chuỗi, xếp tăng dần từ âm đến dương): chạy nhiều hook theo thứ tự (ví dụ tạo backup snapshot ở weight `-10`, chạy schema migration ở weight `-5`).
+            - `helm.sh/hook-delete-policy`: quyết định thời điểm xóa Job cũ:
+              - `before-hook-creation`: giữ lại Pod/log của lần chạy vừa rồi để debug nếu lỗi, và tự xóa Job cũ ngay trước lần nâng cấp tiếp theo (**khuyến nghị**).
+              - `hook-succeeded`: xóa ngay sau khi Job thành công để khỏi rác cluster (nhưng `before-hook-creation` tiện debug hơn).
+          - **Rủi ro & Phục hồi khi Migration thất bại:**
+            - Nếu Job migration ở `pre-upgrade` thất bại sau khi chạm ngưỡng `backoffLimit` (hoặc timeout), `helm upgrade` sẽ dừng lại và **Deployment cũ vẫn nguyên vẹn không bị ảnh hưởng**.
+            - *Tuy nhiên*, nếu migration chạy được nửa chừng (đã sửa một phần bảng DB) hoặc `pre-upgrade` thành công nhưng app mới lỗi khiến ta phải `helm rollback`, Helm **không chạy `down migration`**. Do đó schema DB phải tương thích cả bản `v1` lẫn `v2` (chỉ thêm cột nullable/bảng mới, không xóa/đổi tên cột bản cũ đang dùng).
+
+          **3. Ví dụ minh họa ngắn**
+          Khai báo Job DB migration dùng Helm Hook với chính sách dọn an toàn trước lần chạy kế tiếp:
+          ```yaml
+          apiVersion: batch/v1
+          kind: Job
+          metadata:
+            name: {{ include "webapp.fullname" . }}-db-migrate
+            annotations:
+              "helm.sh/hook": pre-install,pre-upgrade
+              "helm.sh/hook-weight": "0"
+              "helm.sh/hook-delete-policy": before-hook-creation
+          spec:
+            backoffLimit: 1
+            template:
+              spec:
+                restartPolicy: Never
+                containers:
+                  - name: migrate
+                    image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+                    command: ["./migrate", "up"] # Công cụ migration idempotent (Flyway/Liquibase/Goose)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phổ biến 1 (Dùng `hook-delete-policy: hook-failed` hoặc quên `before-hook-creation`):* Nếu đặt `hook-failed`, khi migration fail Helm xóa mất Pod làm kỹ sư không đọc được log lỗi; ngược lại nếu không đặt `before-hook-creation`, lần `helm upgrade` sau bị lỗi *"Job already exists: cannot re-create immutable Job"*.
+          - *Bẫy phổ biến 2 (Tách migration khỏi `helm upgrade` khi dữ liệu lớn):* Với các bảng hàng trăm triệu dòng mà `ALTER TABLE` có thể khóa bảng nhiều phút, không nên nhét vào `pre-upgrade` hook có timeout cứng của Helm; nên tách thành bước chạy riêng có giám sát trước khi triển khai app (hoặc dùng online schema migration tool), đặc biệt trong GitOps (Argo CD dùng `PreSync` hook thay cho Helm hook thuần).
         readmeRelated:
           anchorList: []
       - index: 3
         question: "Khi chart cài đặt cả CustomResourceDefinition và các custom resource phụ thuộc, bạn sẽ xử lý trình tự cài đặt, giới hạn nâng cấp hoặc xóa CRD của Helm và tương thích giữa các phiên bản như thế nào?"
         knowledge: "Cần nắm giới hạn thiết kế của Helm đối với thư mục `crds/`: CRD chỉ được cài đặt một lần khi `helm install` mới và Helm cố tình không tự nâng cấp hay xóa CRD trong `helm upgrade`/`uninstall` để tránh mất dữ liệu custom resource hiện có. Từ đó cần biết chiến lược tách chart quản lý CRD riêng hoặc kiểm soát nâng cấp CRD thủ công/GitOps kèm đánh giá tương thích phiên bản API."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Theo thiết kế có chủ đích của Helm v3, mọi manifest đặt trong thư mục **`crds/`** chỉ được cài đặt một lần duy nhất khi **`helm install`** mới (trước khi render `templates/` để các Custom Resource phụ thuộc không bị lỗi thiếu CRD), và Helm **từ chối tự động nâng cấp hay xóa CRD** khi chạy `helm upgrade` hoặc `helm uninstall` nhằm tránh thảm họa xóa sạch toàn bộ Custom Resource (CR) trên cluster. Để quản lý trọn vòng đời nâng cấp và tương thích phiên bản CRD an toàn trên production, thực hành chuẩn là **tách CRD thành một chart/bước quản lý riêng** (hoặc đồng bộ qua GitOps controller có chính sách `Replace`/`ServerSideApply`) trước khi nâng cấp chart ứng dụng/operator.
+
+          **2. Giải thích cơ chế & Chiến lược xử lý CRD**
+          - **Tại sao Helm khóa chặt thư mục `crds/`?**
+            - Khi xóa một CRD trong Kubernetes, API server sẽ **cascade-delete toàn bộ các Custom Resource** thuộc loại đó trên mọi namespace (ví dụ xóa CRD `Certificate` hay `Prometheus` sẽ bay sạch cấu hình đang chạy của toàn cluster).
+            - Do đó Helm chỉ cài đặt file trong `crds/` (không hỗ trợ Go templating trong thư mục này) ở lần `install` đầu tiên và bỏ qua ở `upgrade`/`uninstall`.
+          - **Hai chiến lược xử lý nâng cấp CRD và CR phụ thuộc:**
+            1. **Tách Chart CRD riêng (Khuyến nghị rộng rãi - ví dụ mô hình của cert-manager, kube-prometheus-stack):**
+               - Tạo chart hoặc bước riêng (`<app>-crds`) đặt CRD trong `templates/` của chart riêng đó (không dùng `helm uninstall` tùy tiện, gắn annotation `helm.sh/resource-policy: keep`).
+               - Khi nâng cấp: áp dụng chart CRD mới trước bằng Server-Side Apply -> kiểm tra conversion/tương thích -> sau đó mới chạy `helm upgrade` chart chính chứa operator và CR.
+            2. **Kiểm soát bằng GitOps / Hook trước Upgrade (có kiểm duyệt):**
+               - Áp dụng `kubectl apply --server-side -f crds/` như bước riêng có phê duyệt trong pipeline CI/CD trước `helm upgrade`, hoặc cấu hình Argo CD sync wave (`sync-wave: "-1"` cho CRD, `"0"` cho CR) kèm bảo vệ `helm.sh/resource-policy: keep`.
+          - **Kiểm soát tương thích phiên bản API giữa các release:**
+            - Không bao giờ xóa phiên bản API cũ (ví dụ `v1alpha1`) khỏi `spec.versions` của CRD ngay lập tức nếu còn CR đang lưu trong `etcd` ở version đó; phải đánh dấu `served: true, storage: false` cho version cũ, nâng cấp `storage: true` cho version mới (`v1`), chuyển đổi hết CR hiện có rồi mới loại bỏ version cũ ở bản nâng cấp sau.
+
+          **3. Ví dụ minh họa ngắn**
+          Tách quy trình nâng cấp an toàn gồm 2 bước (CRD trước -> App & CR sau) và gắn policy bảo vệ không bị xóa nhầm:
+          ```yaml
+          # Trong chart riêng quản lý CRD (hoặc giữ an toàn khi uninstall):
+          apiVersion: apiextensions.k8s.io/v1
+          kind: CustomResourceDefinition
+          metadata:
+            name: paymentpolicies.payments.example.com
+            annotations:
+              "helm.sh/resource-policy": keep   # Ngăn helm uninstall xóa mất CRD & toàn bộ CR!
+          ```
+          ```bash
+          # Quy trình nâng cấp chuẩn khi có đổi CRD schema:
+          helm upgrade --install my-app-crds ./charts/my-app-crds --server-side
+          helm upgrade --install my-app ./charts/my-app -n prod -f values-prod.yaml --wait
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phổ biến 1 (Chuyển CRD từ `crds/` sang `templates/` trong cùng một chart):* Nếu làm ẩu điều này trên cluster đang chạy, thứ nhất CR và CRD render cùng lúc có thể bị race condition ở bản cài mới, thứ hai khi ai đó chạy `helm uninstall` chart đó sẽ xóa bay CRD kéo theo mất dữ liệu toàn cluster (nếu quên `helm.sh/resource-policy: keep`), và thứ ba có thể gặp lỗi vượt giới hạn kích thước annotation `last-applied-configuration` (262KB) của `kubectl` nếu không dùng Server-Side Apply.
+          - *Bẫy phổ biến 2 (Nâng cấp chart operator nhưng quên nâng cấp CRD trong `crds/`):* Vì Helm lặng lẽ bỏ qua thư mục `crds/` khi chạy `helm upgrade`, operator mới vừa lên chạy lại CR chứa trường mới mà CRD trên cluster vẫn là bản cũ -> API server từ chối nhận manifest hoặc controller crash liên tục do sai schema.
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -74,12 +411,80 @@ interviewQuestion:
       - index: 0
         question: "Nếu helm upgrade làm ứng dụng lỗi trên production, bạn sẽ sử dụng lịch sử release để lựa chọn rollback hay sửa tiến lên, rồi xác minh tài nguyên, cấu hình và thay đổi dữ liệu nào không tự quay về trạng thái cũ như thế nào?"
         knowledge: "Cần hiểu cơ chế của `helm rollback <release> <revision>`: tạo một revision mới mang lại manifest của revision cũ cho các tài nguyên Helm quản lý. Tuy nhiên phải nhận thức giới hạn không tự hoàn tác đối với dữ liệu trong database, PVC, dữ liệu bên ngoài hay tài nguyên hook, từ đó đánh giá tiêu chí chọn rollback tức thì hay roll-forward và kiểm tra lại trạng thái Pod, cấu hình, dữ liệu sau khôi phục."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Khi `helm upgrade` gây sự cố trên production, ưu tiên hàng đầu là **khôi phục dịch vụ nhanh (mitigate first)** bằng **`helm rollback <release> <revision_lành>`** — thao tác này không xóa lịch sử mà tạo một **revision mới** đưa toàn bộ manifest do Helm quản lý quay về trạng thái của revision ổn định trước đó. Tuy nhiên, nếu đợt upgrade vừa rồi đã **thay đổi schema DB phá vỡ tương thích ngược** hoặc làm hỏng dữ liệu, rollback có thể không đủ hoặc làm lỗi nặng hơn, buộc phải chọn **roll-forward (vá nhanh)**; và sau khi rollback luôn phải xác minh lại những thứ Helm **không tự hoàn tác** gồm dữ liệu DB/PVC, CRD và các tài nguyên Hook/ngoài cluster.
+
+          **2. Giải thích cơ chế & Tiêu chí chọn Rollback vs Roll-forward**
+          | Tiêu chí | Chọn `helm rollback` (Ưu tiên mặc định) | Chọn Roll-forward (Sửa tiến lên) |
+          | --- | --- | --- |
+          | **Tình huống phù hợp** | Lỗi bug code mới, sai biến môi trường/ConfigMap, sai `resources`, tương thích DB vẫn giữ nguyên | Bản mới đã chạy DB migration không tương thích ngược (drop/rename cột) hoặc lỗi nhẹ ở YAML có thể sửa và chạy CI lại trong vài phút |
+          | **Tốc độ khôi phục** | Rất nhanh (vài chục giây áp dụng lại manifest cũ + kéo image cũ đã cache trên node) | Phụ thuộc thời gian build/test/ký image mới trong CI |
+          | **Tác động lịch sử** | Tạo Revision `N+1` giống Revision `K` (`helm history` giữ đủ vết để kiểm toán) | Tạo Revision `N+1` mới hoàn toàn |
+
+          - **Những thành phần KHÔNG tự quay về trạng thái cũ khi `helm rollback`:**
+            1. **Dữ liệu bên trong Database & `PersistentVolumeClaim` (PVC):** Dữ liệu đã ghi/xóa/migrate trong DB hoặc trên volume giữ nguyên trạng thái mới.
+            2. **Tài nguyên Hook (`pre-upgrade` / `post-upgrade` Job):** Hook chạy độc lập ở thời điểm upgrade nên không bị hoàn tác dữ liệu đã tác động (trừ khi bạn viết `pre-rollback` hook riêng, thường rất rủi ro).
+            3. **CRD và tài nguyên ngoài Helm:** CRD không đổi theo rollback; các thay đổi gửi tới dịch vụ ngoài (webhook, object trên S3, cache Redis định dạng mới) cũng không tự quay lại.
+          - **Quy trình xác minh sau Rollback:** Kiểm tra `helm history` thấy revision mới ở trạng thái `deployed`, chạy `kubectl rollout status` xác nhận Pod bản cũ lên `Ready`, kiểm tra dữ liệu thực tế/cache format có xung đột với code cũ không, và theo dõi SLI error rate/latency trở về ngưỡng SLO.
+
+          **3. Ví dụ minh họa ngắn**
+          Các bước tra cứu revision ổn định cuối cùng và thực hiện rollback kèm theo dõi xác minh:
+          ```bash
+          helm history order-api -n prod --max 5     # Giả sử revision 11 là deployed tốt gần nhất, 12 bị lỗi
+          helm rollback order-api 11 -n prod --wait --timeout 5m
+          kubectl get deploy,pod -n prod -l app.kubernetes.io/instance=order-api
+          ```
+          *Lưu ý sau lệnh trên:* revision trên `helm history` trở thành **`13`** (với mô tả `Rollback to 11`), không phải quay về số `11`.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phổ biến 1 (Quên giữ đủ số revision lịch sử hoặc xóa nhầm):* Mặc định `helm upgrade --history-max` giữ 10 revision (nhiều công cụ chỉnh về 2–3 để tiết kiệm Secret). Nếu nâng cấp hỏng nhiều lần liên tiếp, revision ổn định có thể bị đẩy trôi mất nếu `history-max` đặt quá nhỏ.
+          - *Bẫy phổ biến 2 (Rollback bằng `helm` khi đang dùng GitOps như Argo CD/Flux):* Nếu bạn chạy tay `helm rollback` trực tiếp trên cluster trong khi Git vẫn giữ bản lỗi mới, chỉ 3 phút sau Argo CD/Flux sẽ tự động đồng bộ đè bản lỗi lên lại (`self-heal`)! Trong hệ thống GitOps, rollback chuẩn phải là **`git revert`** trên repo khai báo.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Bạn sẽ tích hợp phát hành Helm vào CI/CD hoặc GitOps như thế nào để kiểm chứng chart và image, phân quyền triển khai, phê duyệt thay đổi và xử lý sự khác biệt giữa trạng thái khai báo với release đang chạy?"
         knowledge: "Cần nắm hai mô hình tự động hóa Helm: Push-based CI/CD (pipeline kiểm tra chart/image, xác thực chữ ký và chạy `helm upgrade --install` theo quyền RBAC giới hạn) và Pull-based GitOps (controller như Argo CD hoặc Flux đồng bộ liên tục từ Git/OCI chart + values và tự phát hiện drift). Phải biết ghim phiên bản chart và image digest, áp dụng cổng phê duyệt PR/môi trường và xử lý trạng thái lỗi/drift release."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Có hai mô hình chuẩn để tự động hóa phát hành Helm: **Push-based CI/CD** (pipeline thực thi `helm upgrade --install` trực tiếp vào cluster) và **Pull-based GitOps** (Argo CD hoặc Flux nằm trong cluster liên tục kéo chart + values từ Git/OCI để đồng bộ — được ưu tiên cho production). Dù theo mô hình nào, đều phải bảo đảm: **kiểm chứng chart & quét/ký image** ở CI, **ghim chặt chart version + image digest**, áp dụng **RBAC quyền tối thiểu + phê duyệt theo môi trường (PR/Environment Gate)** và có cơ chế **phát hiện, xử lý sai lệch (drift detection)** giữa trạng thái khai báo với release đang chạy.
+
+          **2. Giải thích cơ chế & So sánh Push CI/CD vs Pull GitOps**
+          | Khía cạnh | Push-based CI/CD (`helm upgrade`) | Pull-based GitOps (Argo CD / Flux `HelmRelease`) |
+          | --- | --- | --- |
+          | **Cơ chế triển khai** | Runner CI ngoài cluster giữ kubeconfig/OIDC token đẩy lệnh `helm upgrade` vào K8s API | Controller chạy trong cluster tự pull repo Git + OCI Chart về render/apply |
+          | **Bảo mật & Phân quyền** | Cần mở kết nối tới K8s API và giữ quyền RBAC deploy trên CI runner (cần thu hẹp theo namespace) | **An toàn hơn:** không lộ credential cluster ra ngoài CI; phân quyền tách bạch giữa quyền merge Git (Dev/Reviewer) và quyền apply nội bộ |
+          | **Phê duyệt thay đổi** | Environment protection gate trên GitHub Actions/GitLab CI | Pull Request review + `CODEOWNERS` + hiển thị `helm diff` ngay trên PR trước khi merge vào nhánh `prod` |
+          | **Xử lý Drift (chỉnh tay ngoài luồng)** | Chỉ phát hiện khi chạy lại pipeline hoặc chạy job `helm diff` định kỳ | Controller phát hiện **`OutOfSync` gần như tức thì** và tự cảnh báo hoặc tự động hoàn nguyên (`self-heal`) |
+
+          - **Quy trình tích hợp chuẩn từ CI đến Production:**
+            1. *CI Build & Verify:* Build image -> quét lỗ hổng (Trivy) + ký chứng thực (Cosign) -> lấy **`image@sha256:...` digest**. Đồng thời chạy `helm lint`, `kubeconform`, `helm unittest`, đóng gói và đẩy chart kèm chữ ký lên **OCI Registry**.
+            2. *Promote & Approve:* Pipeline mở PR tự động cập nhật `chart.version` và `image.tag`/`digest` vào `values-prod.yaml` trên GitOps repo (kèm comment kết quả diff). Người phụ trách review và approve PR.
+            3. *Xử lý lỗi & Drift:* Khi release lệch trạng thái hoặc `OutOfSync`/`Failed`: kiểm tra lý do drift (hotfix khẩn trên cluster hay HPA/webhook tự sửa field như `replicas`), đồng bộ hotfix hợp lệ về Git hoặc bổ sung `ignoreDifferences` cho trường do HPA quản lý, rồi để controller hội tụ lại.
+
+          **3. Ví dụ minh họa ngắn**
+          Khai báo Flux `HelmRelease` (GitOps) ghim chart version, tự kiểm chứng và tự xử lý khi nâng cấp lỗi:
+          ```yaml
+          apiVersion: helm.toolkit.fluxcd.io/v2
+          kind: HelmRelease
+          metadata:
+            name: checkout-api
+            namespace: prod
+          spec:
+            interval: 5m
+            chart:
+              spec:
+                chart: checkout-api
+                version: "2.4.1"                 # Ghim version cụ thể, không dùng wildcard rộng
+                sourceRef: { kind: HelmRepository, name: internal-oci }
+            upgrade:
+              remediation: { retries: 2, remediateLastFailure: true } # Rollback an toàn nếu fail
+            driftDetection:
+              mode: warn                         # Hoặc enabled để tự sửa drift cấu hình
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phổ biến 1 (Gắn `image.tag: latest` hoặc `version: "*"` trong GitOps):* Dùng tag động như `latest` hoặc `main` khiến trạng thái trên Git không phản ánh chính xác phiên bản nào đang chạy, mất khả năng audit và rollback deterministic. Luôn ghim semantic tag + digest bất biến.
+          - *Bẫy phổ biến 2 (Xung đột Drift giữa GitOps và HPA/Kyverno):* Nếu `values.yaml` khai báo `replicaCount: 3` nhưng trên production `HorizontalPodAutoscaler` nâng số Pod lên `8`, GitOps không cấu hình bỏ qua `spec.replicas` (hoặc bỏ hẳn `replicas` khi bật HPA) sẽ liên tục báo `OutOfSync` hoặc tự động kéo tụt Pod từ 8 xuống 3 gây sập tải!
         readmeRelated:
           anchorList: []

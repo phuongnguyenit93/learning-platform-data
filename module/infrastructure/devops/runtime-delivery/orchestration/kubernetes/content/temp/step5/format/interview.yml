@@ -5,17 +5,89 @@ interviewQuestion:
       - index: 0
         question: "Khi khai báo trạng thái mong muốn của một workload Kubernetes, bạn sẽ giải thích vai trò của API server, etcd, controller, scheduler và kubelet trong quá trình đưa trạng thái thực tế về đúng khai báo như thế nào?"
         knowledge: "Kiến trúc control plane và node trong vòng lặp điều hòa (reconciliation loop): kube-apiserver (cổng giao tiếp duy nhất xác thực, kiểm tra hợp lệ và ghi/đọc trạng thái), etcd (kho lưu trữ trạng thái cluster nhất quán), controller-manager (Deployment/ReplicaSet controller tạo hoặc xóa Pod theo sai lệch trạng thái), kube-scheduler (gán node phù hợp cho Pod chưa được lập lịch) và kubelet trên node (theo dõi Pod được gán, gọi container runtime chạy container và báo cáo trạng thái về API server)."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Kubernetes đưa trạng thái thực tế về đúng trạng thái mong muốn thông qua **vòng lặp điều hòa (Reconciliation Loop)** dựa trên giao tiếp trung tâm qua **`kube-apiserver`**: mọi thành phần đều chỉ đọc/ghi trạng thái với `etcd` thông qua API Server và phản ứng theo sự kiện watch để liên tục thu hẹp sai lệch.
+
+          **2. Vai trò từng thành phần trong chuỗi điều phối `Deployment → Pod Running`**
+          1. **`kube-apiserver`:** Cổng giao tiếp duy nhất của cluster — thực hiện Authentication, Authorization (RBAC), Admission Control (Mutating/Validating Webhooks) và ghi đối tượng `Deployment` hợp lệ vào `etcd`.
+          2. **`etcd`:** Kho key-value phân tán nhất quán (Raft) lưu toàn bộ trạng thái mong muốn và trạng thái báo cáo của cluster.
+          3. **`kube-controller-manager` (Deployment & ReplicaSet Controller):** Watch thấy có `Deployment` mới → tạo `ReplicaSet` → `ReplicaSet` controller thấy thiếu Pod so với `replicas` → tạo các đối tượng `Pod` ở trạng thái `Pending` (`spec.nodeName` còn trống).
+          4. **`kube-scheduler`:** Watch thấy Pod chưa có `nodeName` → chạy pha **Filtering** (đủ CPU/RAM, không vướng Taint/Affinity) và **Scoring** (cân bằng tải/topology) → cập nhật `spec.nodeName` (Bind) qua API Server.
+          5. **`kubelet` (trên Node đích):** Watch thấy Pod được gán cho node mình → gọi container runtime (`containerd`/`CRI-O`) qua CRI kéo image, thiết lập mạng CNI, gắn volume, chạy probe và cập nhật `Pod.status` về lại API Server.
+
+          **3. Ví dụ minh họa luồng tạo Pod khi chạy `kubectl apply`**
+          ```text
+          kubectl apply -> kube-apiserver -> etcd (lưu Deployment)
+            -> Deployment/ReplicaSet Controller tạo Pod (nodeName="")
+            -> kube-scheduler gán Pod (nodeName="worker-02")
+            -> kubelet trên worker-02 gọi containerd + CNI -> Pod chuyển Running/Ready!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy 1 — "Scheduler trực tiếp gọi Kubelet để chạy Pod":** Sai! Các thành phần Kubernetes **không gọi trực tiếp lẫn nhau** — tất cả giao tiếp bất đồng bộ theo cơ chế **Watch & State** thông qua `kube-apiserver`.
+          - **Bẫy 2 — Nếu Pod bị xóa tay ngoài ý muốn:** `ReplicaSet` controller lập tức phát hiện `actual < desired` và tạo lại Pod mới (nhưng tên Pod và IP mới); còn nếu chính `kubelet` hoặc node mất kết nối (`Unknown`), node controller sẽ chờ hết `pod-eviction-timeout` trước khi đánh dấu đuổi Pod để lập lịch sang node khác.
         readmeRelated: {anchorList: []}
       - index: 1
         question: "Bạn sẽ phân biệt các giai đoạn vòng đời Pod, trạng thái container, init container và các loại startup, readiness, liveness probe như thế nào để tránh đưa lưu lượng tới ứng dụng chưa sẵn sàng hoặc khởi động lại sai lúc?"
         knowledge: "Phân biệt Pod phase (Pending, Running, Succeeded, Failed, Unknown) với trạng thái container (Waiting, Running, Terminated) và vai trò init container (chạy tuần tự hoàn tất trước container ứng dụng); chức năng ba loại probe: startupProbe (bảo vệ ứng dụng khởi động chậm trước khi bật các probe khác), readinessProbe (quyết định đưa Pod vào hay loại khỏi EndpointSlice nhận lưu lượng) và livenessProbe (quyết định kubelet khởi động lại container khi bế tắc, tránh kiểm tra phụ thuộc ngoài gây restart dây chuyền)."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để tránh đẩy traffic vào Pod chưa sẵn sàng hoặc restart nhầm ứng dụng khởi động chậm, cần nắm rõ **Pod Phase** (`Pending`, `Running`, `Succeeded`, `Failed`, `Unknown`) vs **Container State** (`Waiting`, `Running`, `Terminated`), dùng **Init Container** cho tác vụ tiền điều kiện chạy tuần tự trước, và phân tách chính xác nhiệm vụ của **3 Probe (`startupProbe`, `readinessProbe`, `livenessProbe`)**.
+
+          **2. Phân tách Vòng đời Pod, Init Container và 3 loại Probe**
+          - **Pod Phase vs Container State:** Một Pod ở phase `Running` chỉ có nghĩa nó đã được gắn node và ít nhất 1 container đã tạo — không đồng nghĩa container ứng dụng sẵn sàng (`Ready = True`) hay không bị lỗi `CrashLoopBackOff` (Container state = `Waiting`).
+          - **Init Container:** Chạy **tuần tự** từng container một và bắt buộc thoát thành công (`exit 0`) trước khi container chính khởi chạy (phù hợp kiểm tra DB sẵn sàng, nạp chứng chỉ/seed config).
+          - **So sánh 3 loại Probe:**
+            | Probe | Mục đích | Hành động khi Fail | Lưu ý cấu hình chuẩn |
+            |---|---|---|---|
+            | **`startupProbe`** | Bảo vệ app khởi động chậm (vd Java Spring/WildFly boot 45–90s) | Vô hiệu hóa `liveness`/`readiness` cho tới khi pass; nếu fail quá ngưỡng → restart container | Dùng `failureThreshold × periodSeconds` > max boot time |
+            | **`readinessProbe`** | Xác định Pod có đủ điều kiện nhận traffic chưa | **Loại IP Pod khỏi `EndpointSlice`** (Service ngừng gửi traffic tới Pod đó), **KHÔNG restart** | Kiểm tra sẵn sàng cục bộ + kết nối phụ thuộc quan trọng nếu cần |
+            | **`livenessProbe`** | Phát hiện tiến trình bị deadlock / kẹt vĩnh viễn | Kubelet **kill & restart container** | Chỉ check nội bộ tiến trình (`/health/live`), **KHÔNG** ping DB/API ngoài! |
+
+          **3. Ví dụ minh họa phối hợp 3 Probe cho ứng dụng Java**
+          ```yaml
+          startupProbe:   { httpGet: { path: /health/live, port: 8080 }, periodSeconds: 5, failureThreshold: 24 } # Tối đa 120s boot
+          readinessProbe: { httpGet: { path: /health/ready, port: 8080 }, periodSeconds: 5, failureThreshold: 3 }
+          livenessProbe:  { httpGet: { path: /health/live, port: 8080 }, periodSeconds: 10, failureThreshold: 3 }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy 1 — Kiểm tra Database trong `livenessProbe`:** Khi DB chậm 30 giây, toàn bộ Pod app fail `livenessProbe` và bị Kubelet **restart đồng loạt (Restart Storm)** dù tiến trình JVM vẫn khỏe; chỉ dùng DB check trong `readinessProbe` để rút traffic tạm thời!
+          - **Bẫy 2 — Thiếu `startupProbe` khi app khởi động chậm:** Đặt `initialDelaySeconds` cố định quá ngắn trên `livenessProbe` khiến container bị kill ngay giữa lúc đang khởi động, rơi vào vòng lặp chết chóc (`CrashLoopBackOff`). Dùng `startupProbe` giúp vừa bảo vệ boot chậm vừa giữ `livenessProbe` nhạy khi đã chạy ổn định.
         readmeRelated: {anchorList: []}
       - index: 2
         question: "Khi nâng cấp Deployment phục vụ lưu lượng production, bạn sẽ lựa chọn chiến lược RollingUpdate, maxSurge, maxUnavailable và điều kiện kiểm tra rollout như thế nào để hạn chế gián đoạn và có thể quay về phiên bản ổn định?"
         knowledge: "Cơ chế kiểm soát tốc độ thay thế Pod của chiến lược RollingUpdate qua maxSurge (số Pod vượt mức mong muốn tối đa được tạo thêm) và maxUnavailable (số Pod không sẵn sàng tối đa cho phép khi nâng cấp); vai trò của minReadySeconds, readinessProbe, progressDeadlineSeconds và PodDisruptionBudget kết hợp tắt kết nối êm (preStop/SIGTERM) để không rớt yêu cầu; cơ chế lưu lịch sử ReplicaSet qua revisionHistoryLimit phục vụ theo dõi rollout và quay lui."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để nâng cấp Deployment Production không gián đoạn và rollback nhanh, ta cấu hình **`RollingUpdate`** theo hướng **"tạo mới trước khi hủy cũ" (`maxUnavailable: 0`, `maxSurge: 1` hoặc `25%`)**, kết hợp `readinessProbe` + `minReadySeconds` để xác minh Pod mới ổn định, `preStop` + `SIGTERM` để drain kết nối êm, `PodDisruptionBudget (PDB)` bảo vệ khi bảo trì node, và `progressDeadlineSeconds` + `revisionHistoryLimit` để phát hiện kẹt và quay lui tức thì.
+
+          **2. Cơ chế từng tham số an toàn Rollout**
+          - **`maxSurge` vs `maxUnavailable`:**
+            - `maxUnavailable: 0` + `maxSurge: 25%` (hoặc `1`): Bảo đảm 100% công suất Pod khỏe luôn duy trì suốt quá trình rollout — chỉ xóa Pod cũ **sau khi** Pod mới đạt `Ready = True` và vượt qua `minReadySeconds` (vd 15s không crash sớm).
+          - **Graceful Shutdown (`preStop` + `terminationGracePeriodSeconds`):**
+            - Khi Pod nhận lệnh xóa, Kubelet gửi `SIGTERM` và song song EndpointSlice controller gỡ IP Pod khỏi kube-proxy/Ingress (mất 1–2s lan truyền). Thêm `preStop: sleep 10` trước khi ứng dụng nhận `SIGTERM` giúp LB/kube-proxy ngừng đẩy request mới trước khi app đóng cổng HTTP.
+          - **Kiểm soát kẹt, PDB & Rollback:**
+            - `progressDeadlineSeconds`: Nếu rollout không tiến triển sau N giây (vd `300s`), trạng thái chuyển sang `ProgressDeadlineExceeded` để CI/CD tự động phát hiện và dừng.
+            - `PodDisruptionBudget (PDB)`: Bảo đảm khi node drain/auto-upgrade không bị đuổi quá mức `minAvailable` cùng lúc.
+            - `revisionHistoryLimit`: Giữ lại số ReplicaSet cũ (vd `10`) phục vụ `kubectl rollout undo`.
+
+          **3. Ví dụ minh họa Production `Deployment` RollingUpdate chuẩn**
+          ```yaml
+          spec:
+            replicas: 4
+            revisionHistoryLimit: 10
+            progressDeadlineSeconds: 300
+            minReadySeconds: 15
+            strategy:
+              type: RollingUpdate
+              rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy 1 — `maxUnavailable: 0` với cụm hết tài nguyên hoặc RWO PVC:** Nếu node đã chật CPU/RAM (hoặc Pod gắn `ReadWriteOnce` PVC ở trạng thái `StatefulSet`/`Recreate`), `maxSurge: 1` + `maxUnavailable: 0` sẽ khiến Pod mới bị **`Pending` mãi mãi** vì không thể tạo thêm Pod trước khi xóa Pod cũ!
+          - **Bẫy 2 — Quên `preStop` sleep khi có tải cao:** Rất nhiều đội gặp lỗi `HTTP 502 Bad Gateway` rải rác lúc rollout dù đã bật `readinessProbe`: nguyên nhân là race condition giữa `SIGTERM` giết server tức thì trong pod trước khi iptables/Envoy kịp cập nhật gỡ endpoint cũ ra khỏi bảng định tuyến.
         readmeRelated: {anchorList: []}
   - groupID: 2
     groupName: "Networking và Lưu trữ trên Kubernetes"
@@ -23,17 +95,97 @@ interviewQuestion:
       - index: 0
         question: "Một Service không chuyển tiếp được lưu lượng tới Pod dù Pod vẫn đang chạy, bạn sẽ kiểm tra selector, EndpointSlice, cổng, DNS và sự khác biệt giữa ClusterIP, NodePort và LoadBalancer theo trình tự nào?"
         knowledge: "Luồng định tuyến Service trong Kubernetes: đối khớp nhãn label selector giữa Service và Pod, kiểm tra Pod ở trạng thái Ready được ghi nhận trong EndpointSlice, đối chiếu port với targetPort (số hoặc tên cổng ứng dụng thực sự lắng nghe) và phân giải DNS nội bộ CoreDNS (<service>.<namespace>.svc.cluster.local); phân biệt phạm vi của ClusterIP (nội bộ cluster), NodePort (mở cổng trên mọi node) và LoadBalancer (cấp cân bằng tải ngoài từ nhà cung cấp hạ tầng)."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Khi Service không chuyển tiếp được traffic tới Pod đang chạy, ta kiểm tra theo đúng thứ tự chuỗi định tuyến từ trên xuống: **Label Selector → `EndpointSlice` (Pod `Ready`) → Đối chiếu `port` / `targetPort` & bind address (`0.0.0.0`) → Phân giải CoreDNS & NetworkPolicy/kube-proxy**.
+
+          **2. Trình tự kiểm tra 4 bước & Phân biệt 3 loại Service**
+          1. **Kiểm tra Selector & `EndpointSlice`:** Chạy `kubectl get endpointslices -l kubernetes.io/service-name=<svc>`: nếu danh sách endpoint rỗng, nghĩa là `spec.selector` của Service **không khớp** `metadata.labels` của Pod hoặc `readinessProbe` của Pod đang **fail** (không ở trạng thái `Ready`).
+          2. **Đối chiếu `port`, `targetPort` & `containerPort`:** Xác nhận `targetPort` (số cổng hoặc tên cổng `http`) khớp chính xác cổng mà ứng dụng bên trong container thực sự lắng nghe, và ứng dụng bind `0.0.0.0` (nếu bind `127.0.0.1` thì traffic từ node/Service vào bị `Connection refused`).
+          3. **Kiểm tra CoreDNS & kube-proxy:** Từ một pod test gọi thử `nslookup <svc>.<ns>.svc.cluster.local` và gọi trực tiếp cả `<ClusterIP>:<port>` lẫn `<PodIP>:<targetPort>` để tách lỗi DNS khỏi lỗi kube-proxy/CNI/NetworkPolicy.
+          - **So sánh 3 loại Service:**
+            | Loại Service | Phạm vi truy cập | Cơ chế hoạt động |
+            |---|---|---|
+            | **`ClusterIP`** *(Mặc định)* | Chỉ trong **nội bộ cluster** | Cấp IP ảo nội bộ ổn định; giao tiếp microservice-to-microservice |
+            | **`NodePort`** | Trong cluster + **từ ngoài qua `<NodeIP>:<30000-32767>`** | Mở một cổng cố định trên **tất cả các node** trỏ vào ClusterIP |
+            | **`LoadBalancer`** | **Công khai qua Cloud LB** (ALB/NLB/GLB) | Tự động tạo NodePort + cấp External Load Balancer từ cloud provider |
+
+          **3. Ví dụ minh họa chuỗi lệnh triage nhanh**
+          ```bash
+          kubectl -n prod get svc,endpointslices -l app=orders
+          kubectl -n prod get pods -l app=orders -o wide --show-labels
+          # Thử gọi trực tiếp PodIP vs ClusterIP từ pod debug để khoanh vùng
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy 1 — App lắng nghe `127.0.0.1:8080` thay vì `0.0.0.0:8080`:** `kubectl port-forward` hoặc probe cục bộ đôi khi vẫn qua (hoặc `exec curl localhost` thành công), nhưng mọi traffic qua `Service` đều nhận `Connection refused`!
+          - **Bẫy 2 — Giao tiếp khác Namespace chỉ gọi tên ngắn `http://orders-svc`:** Thiếu tên namespace (`http://orders-svc.prod-orders.svc.cluster.local`) làm CoreDNS chỉ tìm trong namespace hiện tại của caller và báo `NXDOMAIN`. Ngoài ra lưu ý `externalTrafficPolicy: Local` trên LoadBalancer/NodePort chỉ giữ Pod trên node nhận traffic — nếu node đó không có Pod, health check LB có thể fail.
         readmeRelated: {anchorList: []}
       - index: 1
         question: "Bạn sẽ giải thích vai trò của CNI, Ingress hoặc Gateway và NetworkPolicy trong luồng truy cập vào ứng dụng Kubernetes như thế nào, đồng thời xác minh chính sách chặn lưu lượng có được thành phần mạng thực thi hay không?"
         knowledge: "Phân tầng mạng Kubernetes: plugin CNI (cấp phát IP cho Pod và thiết lập kết nối mạng phẳng giữa các Pod/node), Ingress Controller hoặc Gateway API (định tuyến HTTP/HTTPS tầng 7 từ bên ngoài vào Service theo host/path/TLS) và NetworkPolicy (tường lửa mức Pod/Namespace chọn lọc theo podSelector/namespaceSelector/ipBlock); lưu ý việc thực thi NetworkPolicy phụ thuộc vào plugin CNI có hỗ trợ nên cần kiểm chứng trực tiếp bằng thử nghiệm kết nối."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Trong luồng truy cập vào Kubernetes, **Ingress / Gateway API** đảm nhận định tuyến L7 từ bên ngoài vào Service, **CNI plugin** cấp IP và thiết lập kết nối L3/L4 giữa các Pod/Node, còn **NetworkPolicy** đóng vai trò tường lửa L3/L4 cấp Pod/Namespace — nhưng hiệu lực thực thi NetworkPolicy phụ thuộc vào CNI plugin có hỗ trợ hay không nên **bắt buộc phải kiểm chứng thực tế** bằng test kết nối từ hai đầu được phép và bị chặn.
+
+          **2. Phân tầng vai trò & Xác minh thực thi NetworkPolicy**
+          - **Ingress / Gateway API (Tầng 7 — North-South):** Chấm dứt TLS, định tuyến theo `Host`/`Path`/Header tới `Service` đích (Gateway API là chuẩn thế hệ mới tách rõ vai trò hạ tầng `GatewayClass`/`Gateway` với định tuyến ứng dụng `HTTPRoute`).
+          - **CNI Plugin (Calico, Cilium, Flannel, AWS VPC CNI):** Cấp phát IP Pod và định tuyến gói tin giữa mọi Pod (mạng phẳng không NAT nội bộ).
+          - **NetworkPolicy (Firewall L3/L4 — East-West & Ingress/Egress):** Mặc định Kubernetes **cho phép mọi kết nối (`allow all`)** giữa các Pod; khi có ít nhất 1 `NetworkPolicy` chọn tới Pod, mọi chiều được khai báo (`Ingress`/`Egress`) sẽ chuyển sang **default deny** trừ các luồng khớp `podSelector`, `namespaceSelector` hoặc `ipBlock`.
+          - **Cách xác minh chính sách thực sự được CNI thực thi:**
+            1. Kiểm tra CNI đang chạy trên `kube-system` (ví dụ Flannel thuần **không** thực thi `NetworkPolicy`, AWS VPC CNI cần bật eBPF Network Policy Agent hoặc Calico/Cilium).
+            2. Chạy bài test đối xứng từ Pod nguồn hợp lệ (phải `200 OK`) và từ Pod không có nhãn hợp lệ (phải `timeout` / `Connection timed out`), kết hợp xem log drop eBPF (`cilium monitor --type drop`) hoặc iptables/conntrack.
+
+          **3. Ví dụ minh họa `NetworkPolicy` chặn mặc định và chỉ mở đúng Caller**
+          ```yaml
+          apiVersion: networking.k8s.io/v1
+          kind: NetworkPolicy
+          metadata: { name: allow-only-gateway-to-orders, namespace: prod-orders }
+          spec:
+            podSelector: { matchLabels: { app: orders-api } }
+            policyTypes: ["Ingress"]
+            ingress:
+              - from: [{ namespaceSelector: { matchLabels: { role: api-gateway } } }]
+                ports: [{ protocol: TCP, port: 8080 }]
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy 1 — Tạo `NetworkPolicy` có `policyTypes: ["Egress"]` mà quên mở cổng UDP/TCP `53` tới CoreDNS:** Toàn bộ Pod bị chặn cả truy vấn DNS nên mọi lời gọi tên miền dịch vụ đều fail!
+          - **Bẫy 2 — Tin vào `kubectl apply -f netpol.yaml` thành công:** API Server luôn lưu tài nguyên `NetworkPolicy` vào `etcd` kể cả khi cụm dùng CNI không hỗ trợ (như Flannel thuần) mà không báo lỗi gì! Luôn phải test thực tế luồng bị chặn để chứng minh firewall đang hoạt động.
         readmeRelated: {anchorList: []}
       - index: 2
         question: "Đối với ứng dụng cần lưu dữ liệu qua nhiều lần tái tạo Pod, bạn sẽ thiết kế PersistentVolume, PersistentVolumeClaim, StorageClass và chế độ truy cập như thế nào để tránh lỗi gắn volume hoặc mất dữ liệu khi Pod chuyển node?"
         knowledge: "Mô hình trừu tượng lưu trữ bền vững: PersistentVolume (tài nguyên lưu trữ), PersistentVolumeClaim (yêu cầu dung lượng và access mode từ workload) và StorageClass (cấp phát động qua CSI driver với volumeBindingMode như WaitForFirstConsumer để khớp zone với node chạy Pod và reclaimPolicy Retain/Delete bảo vệ dữ liệu); phân biệt access modes (ReadWriteOnce chỉ gắn một node tại một thời điểm, ReadWriteMany, ReadOnlyMany) và rủi ro gắn dữ liệu cục bộ khi Pod dời sang node khác."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để lưu dữ liệu bền vững qua các lần tái tạo hoặc dời node của Pod, ta dùng **`StorageClass` (cấp phát động qua mạng/CSI với `volumeBindingMode: WaitForFirstConsumer` và `reclaimPolicy: Retain`)** kết hợp **`PersistentVolumeClaim (PVC)`** thay cho ổ đĩa cục bộ `hostPath`/`emptyDir`, đồng thời chọn **Access Mode (`RWO`/`RWX`)** và chiến lược Deployment/StatefulSet khớp với khả năng gắn đồng thời của ổ lưu trữ.
+
+          **2. Cơ chế phối hợp PV – PVC – StorageClass & Access Modes**
+          - **Mối quan hệ 3 lớp:** `StorageClass` định nghĩa loại đĩa (EBS gp3, Ceph, EFS) và chính sách; ứng dụng tạo `PVC` yêu cầu dung lượng + Access Mode; CSI driver tự động cấp phát `PV` và bind 1-1 với `PVC`.
+          - **Hai tham số sống còn trên `StorageClass`:**
+            1. `volumeBindingMode: WaitForFirstConsumer`: Trì hoãn tạo đĩa cho đến khi `kube-scheduler` chọn xong node/AZ cho Pod → **tránh tuyệt đối** lỗi tạo đĩa ở `zone-a` trong khi Pod bị lập lịch sang `zone-b` (lỗi `Volume node affinity conflict`)!
+            2. `reclaimPolicy: Retain`: Giữ lại đĩa vật lý ngay cả khi `PVC` bị xóa nhầm (thay vì `Delete` mặc định xóa sạch dữ liệu).
+          - **Access Modes:**
+            | Access Mode | Ý nghĩa gắn kết | Phù hợp với |
+            |---|---|---|
+            | **`ReadWriteOnce` (`RWO`)** | Gắn đọc/ghi vào **1 node duy nhất tại 1 thời điểm** (nhiều pod trên cùng node vẫn đọc/ghi được) | Database, Kafka, `StatefulSet` (`ebs`, `pd-ssd`) |
+            | **`ReadWriteMany` (`RWX`)** | Nhiều node gắn đọc/ghi **đồng thời** | Chia sẻ file tĩnh/CMS giữa nhiều replica (`NFS`, `EFS`, `CephFS`) |
+            | **`ReadOnlyMany` (`ROX`)** | Nhiều node gắn **chỉ đọc** | Nạp model ML/dataset tĩnh chung cho nhiều Pod |
+
+          **3. Ví dụ minh họa `StorageClass` an toàn cho Database StatefulSet**
+          ```yaml
+          apiVersion: storage.k8s.io/v1
+          kind: StorageClass
+          metadata: { name: fast-nvme-retain }
+          provisioner: ebs.csi.aws.com
+          volumeBindingMode: WaitForFirstConsumer # Khớp AZ với Pod!
+          reclaimPolicy: Retain                   # Không tự xóa đĩa khi mất PVC!
+          allowVolumeExpansion: true
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy 1 — Lỗi `Multi-Attach error` khi dùng `RollingUpdate` trên Deployment gắn `RWO` PVC:** Nếu Deployment gắn 1 `RWO` PVC có `maxSurge: 1` / `maxUnavailable: 0`, Pod mới sinh ra ở Node B không thể gắn cùng đĩa `RWO` đang bị Pod cũ giữ ở Node A → Pod mới kẹt `ContainerCreating` mãi! Giải pháp: dùng **`StatefulSet`** (mỗi replica có `volumeClaimTemplates` PVC riêng) hoặc đặt `strategy: Recreate` nếu là single-pod app dùng `RWO`.
+          - **Bẫy 2 — Dùng `hostPath` / `local PV` cho workload di động:** Dữ liệu nằm cứng trên đĩa vật lý Node A sẽ mất/không thể truy cập khi Pod chuyển sang Node B (cụm auto-scale hoặc node hỏng). Luôn dùng Network Block/File Storage (EBS, Ceph, Longhorn) cho workload cần di chuyển giữa các node.
         readmeRelated: {anchorList: []}
   - groupID: 3
     groupName: "Scheduling và Quản lý tài nguyên Pod"
@@ -41,12 +193,66 @@ interviewQuestion:
       - index: 0
         question: "Khi các Pod quan trọng cần phân tán trên nhiều node và vùng sẵn sàng nhưng liên tục Pending, bạn sẽ phân tích resource requests, node affinity, taint/toleration và topology spread constraints để xác định nguyên nhân scheduling như thế nào?"
         knowledge: "Quy trình lọc (filtering) và chấm điểm (scoring) của kube-scheduler: kiểm tra tổng resource requests (CPU/memory) còn trống trên node, quy tắc nodeSelector/nodeAffinity (ràng buộc cứng required so với ưu tiên preferred), cặp Taint trên node và Toleration trên Pod, cùng topologySpreadConstraints (maxSkew, topologyKey, whenUnsatisfiable: DoNotSchedule vs ScheduleAnyway); cách phân tích Pod Events (FailedScheduling) để xác định điều kiện cản trở việc lập lịch."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Khi Pod bị **`Pending`**, bước đầu tiên luôn là đọc thông điệp `FailedScheduling` trong `kubectl describe pod` để biết chính xác điều kiện lọc (**Filtering**) nào của `kube-scheduler` đang chặn toàn bộ các node: **thiếu `resource requests`**, **vướng `nodeAffinity` cứng**, **thiếu `toleration` khớp với `taint`**, hay **`topologySpreadConstraints` đặt `DoNotSchedule` quá chặt**.
+
+          **2. Phân tích 4 điều kiện lập lịch & Cách xử lý xung đột**
+          - **Resource Requests (`cpu`/`memory`):** Scheduler kiểm tra `Allocatable - Tổng Requests hiện tại >= Pod Requests` (dựa trên *Requests*, không phải mức đang dùng thực tế!). Nếu node còn dư RAM thật nhưng tổng *requests* đã đầy (over-requested), Pod mới vẫn `Pending`.
+          - **Node Selector & `nodeAffinity`:**
+            - `requiredDuringSchedulingIgnoredDuringExecution`: Ràng buộc **cứng** — không có node khớp nhãn thì Pod nằm `Pending` mãi.
+            - `preferredDuringScheduling...`: Chỉ cộng điểm (**Scoring**) — vẫn cho phép lập lịch sang node khác nếu thiếu.
+          - **Taint (trên Node) & Toleration (trên Pod):** Taint (`NoSchedule`/`NoExecute`) đẩy Pod ra trừ khi Pod có `toleration` tương ứng (lưu ý: `toleration` chỉ *cho phép* vào chứ **không ép** Pod vào node đó nếu thiếu `nodeAffinity` đi kèm!).
+          - **`topologySpreadConstraints`:** Phân tán Pod đều theo `topologyKey` (vd `topology.kubernetes.io/zone` hoặc `kubernetes.io/hostname`) với độ lệch tối đa `maxSkew`. Nếu chọn `whenUnsatisfiable: DoNotSchedule` với `maxSkew: 1` nhưng 1 AZ đang thiếu node, Pod mới không được xếp sang AZ khác và bị `Pending`! Dùng `ScheduleAnyway` nếu ưu tiên tính sẵn sàng của replica mới hơn độ cân bằng tuyệt đối.
+
+          **3. Ví dụ minh họa cấu hình phân tán đa AZ linh hoạt & đọc Event `FailedScheduling`**
+          ```yaml
+          topologySpreadConstraints:
+            - maxSkew: 1
+              topologyKey: topology.kubernetes.io/zone
+              whenUnsatisfiable: ScheduleAnyway # Chuyển sang DoNotSchedule nếu bắt buộc phân tán cứng!
+              labelSelector: { matchLabels: { app: payments } }
+          ```
+          ```bash
+          kubectl -n prod describe pod payments-7b9d-xyz | grep -A 5 "FailedScheduling"
+          # VD output: "0/6 nodes are available: 2 node(s) had untolerated taint, 4 Insufficient cpu."
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy 1 — Nhầm `Toleration` là `Affinity`:** Nhiều người gắn `toleration: dedicated=gpu` để Pod chạy trên GPU node nhưng quên thêm `nodeAffinity` — kết quả scheduler vẫn xếp Pod đó chạy lạc sang CPU node bình thường!
+          - **Bẫy 2 — Tổ hợp `DoNotSchedule` + `podAntiAffinity` cứng theo hostname:** Nếu có 3 node mà chạy 4 replica đều gắn `podAntiAffinity` cứng (`required`) không cho 2 Pod cùng node, replica thứ 4 chắc chắn bị `Pending` vĩnh viễn dù các node còn 80% tài nguyên trống. Dùng `preferredDuringScheduling` hoặc `topologySpreadConstraints` kiểm soát `maxSkew` hợp lý.
         readmeRelated: {anchorList: []}
       - index: 1
         question: "Nếu ứng dụng Java trên Kubernetes bị OOMKilled hoặc giảm hiệu năng dù node còn tài nguyên, bạn sẽ đánh giá requests, limits, QoS, CPU throttling và hành vi JVM như thế nào trước khi thay đổi cấu hình?"
         knowledge: "Cơ chế cgroups và phân lớp QoS (Guaranteed, Burstable, BestEffort) dựa trên resource requests và limits; nguyên nhân Pod bị OOMKilled (tiến trình vượt memory limit của container dù node còn RAM, đặc biệt khi JVM ngoài heap còn tiêu thụ metaspace, thread stack, direct memory và code cache) và hiện tượng CPU throttling bởi CFS quota khi đặt CPU limit quá hẹp; nguyên tắc nhận diện container của JVM (UseContainerSupport, MaxRAMPercentage) để cân chỉnh tài nguyên."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Ứng dụng Java trên Kubernetes bị **`OOMKilled` (Exit Code 137)** hoặc **chậm bất thường dù node còn tài nguyên** là do kernel **cgroups** thực thi cứng `limits.memory` và `limits.cpu` ở cấp từng container (độc lập với phần trống của node): vượt `limits.memory` bị OOM kill ngay, còn đặt `limits.cpu` quá thấp gây **CFS CPU throttling** khiến JVM bị bóp nhịp thực thi.
+
+          **2. Cơ chế cgroups, QoS & Hành vi JVM trong Container**
+          - **Phân lớp QoS (`Guaranteed`, `Burstable`, `BestEffort`):**
+            - `Guaranteed` (`requests == limits` cho mọi container): Ưu tiên cao nhất, ít bị kubelet evict khi node thiếu RAM.
+            - `Burstable` (`requests < limits`): Được burst nếu node còn trống nhưng dễ bị evict trước `Guaranteed` khi node áp lực RAM.
+          - **Tại sao Java bị `OOMKilled` dù `-Xmx` nhỏ hơn `limits.memory`?**
+            - Bộ nhớ tiến trình Java = `Heap (-Xmx)` + **`Metaspace` + `Direct/Off-heap Memory` (Netty) + `Thread Stacks` (`threads × 1MB`) + `Code Cache` + `GC/Native overhead`**.
+            - Nếu đặt `limits.memory = 1Gi` và `-XX:MaxRAMPercentage=85.0` (Heap 850MB), chỉ cần thêm ~200MB Metaspace + Direct Memory + Thread stacks là tổng RSS chạm `1Gi` → Kernel cgroup OOM killer bắn chết container ngay (`Exit Code 137`) dù host còn trống 30GB!
+          - **Tại sao CPU throttling xảy ra dù node rỗi?**
+            - Linux CFS giới hạn CPU theo **chu kỳ 100ms**: với `limits.cpu: 500m`, container chỉ được chạy tối đa `50ms` trong mỗi cửa sổ `100ms`. Khi JVM GC hoặc JIT compiler cần burst 4 thread chạy trong 20ms đồng thời (`4 × 20ms = 80ms > 50ms`), nó hết hạn mức chỉ sau `12.5ms` và **bị kernel đóng băng `87.5ms`** chờ chu kỳ tiếp theo!
+
+          **3. Ví dụ minh họa cấu hình JVM & Resources chuẩn Production**
+          ```yaml
+          resources:
+            requests: { cpu: "500m", memory: "1Gi" }
+            limits:   { memory: "1Gi" } # Có thể bỏ cpu limit (hoặc đặt đủ cao 2000m) để tránh CFS throttling!
+          env:
+            - name: JAVA_TOOL_OPTIONS
+              # Để Heap chiếm ~65-70% (chừa 30-35% cho Metaspace, Netty Direct Memory, Thread Stack)
+              value: "-XX:+UseContainerSupport -XX:MaxRAMPercentage=65.0 -XX:MaxDirectMemorySize=160m"
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy 1 — Đặt `limits.cpu` quá chật cho ứng dụng Java nhạy độ trễ:** Nhiều chuyên gia khuyến nghị đặt `requests.cpu` chính xác (làm cơ sở lập lịch & `Guaranteed` memory bằng `requests.memory == limits.memory`), nhưng **nới rộng hoặc không đặt `limits.cpu`** (hoặc dùng `2000m+`) kết hợp theo dõi `container_cpu_cfs_throttled_periods_total` để tránh bóp nghẽn GC/JIT pause.
+          - **Bẫy 2 — JVM đời cũ (JDK 8 trước u191):** Không tự nhận diện giới hạn cgroup của container mà đọc nhầm RAM/CPU của cả máy chủ vật lý (`64GB / 32 cores`), dẫn tới cấp phát Heap/GC threads quá lớn và bị OOMKilled tức thì khi vừa khởi động! Luôn dùng JDK 11/17/21+ với `-XX:+UseContainerSupport` (bật mặc định).
         readmeRelated: {anchorList: []}
   - groupID: 4
     groupName: "Bảo mật RBAC, Autoscaling, Cấu hình và Khắc phục sự cố"
@@ -54,20 +260,191 @@ interviewQuestion:
       - index: 0
         question: "Bạn sẽ thiết kế quyền RBAC cho một workload và nhóm vận hành theo nguyên tắc đặc quyền tối thiểu như thế nào, xét đến ServiceAccount, Role hoặc ClusterRole và ranh giới truy cập giữa các namespace?"
         knowledge: "Mô hình phân quyền RBAC trên Kubernetes: tách danh tính workload qua ServiceAccount riêng biệt (tắt automountServiceAccountToken nếu Pod không cần gọi Kubernetes API) và danh tính người vận hành; phân biệt phạm vi Role (gắn trong một namespace qua RoleBinding) với ClusterRole (tài nguyên toàn cluster hoặc mẫu quyền tái sử dụng theo namespace qua RoleBinding); giới hạn chặt apiGroups, resources, resourceNames và verbs."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Thiết kế RBAC theo nguyên tắc **đặc quyền tối thiểu (Least Privilege)** gồm 3 bước: tách riêng **`ServiceAccount` cho từng workload** (tắt `automountServiceAccountToken: false` nếu Pod không gọi Kubernetes API), dùng **`Role` + `RoleBinding` để khóa ranh giới trong từng Namespace**, và giới hạn chi tiết từng `apiGroups`, `resources`, `verbs` (thậm chí `resourceNames`) thay vì dùng wildcard `*`.
+
+          **2. Nguyên tắc thiết kế cho Workload & Nhóm vận hành**
+          - **Cho Workload (`ServiceAccount`):**
+            - Không dùng `default` ServiceAccount chung trong namespace.
+            - Nếu ứng dụng thuần REST/DB không cần gọi Kubernetes API → đặt `automountServiceAccountToken: false` để dù Pod bị RCE cũng không đọc được token gọi API Server.
+            - Nếu cần đọc trạng thái nội bộ (ví dụ leader election hoặc đọc ConfigMap cụ thể) → tạo `Role` chỉ cấp `get`/`watch` trên đúng `resourceNames` cần thiết.
+          - **Phân biệt `Role` vs `ClusterRole` & `RoleBinding` vs `ClusterRoleBinding`:**
+            | Tổ hợp | Phạm vi hiệu lực | Khi nào sử dụng chuẩn |
+            |---|---|---|
+            | **`Role` + `RoleBinding`** | Chỉ trong **1 Namespace** | Workload hoặc quyền dev/ops trong namespace dự án cụ thể |
+            | **`ClusterRole` + `RoleBinding`** | Chỉ trong **1 Namespace** (tái sử dụng template `ClusterRole`) | Mẫu quyền chuẩn (`view`, `edit` hoặc custom) gắn riêng cho từng team ở từng namespace |
+            | **`ClusterRole` + `ClusterRoleBinding`** | **Toàn bộ Cluster** (mọi namespace + tài nguyên cluster như `Node`, `PV`) | Chỉ dành cho controller hạ tầng (CNI, Ingress, Prometheus scraper) hoặc Platform Admin |
+
+          **3. Ví dụ minh họa RBAC tối thiểu cho Pod & Nhóm DevOps Namespace**
+          ```yaml
+          apiVersion: v1
+          kind: ServiceAccount
+          metadata: { name: orders-api-sa, namespace: prod-orders }
+          automountServiceAccountToken: false # Pod nghiệp vụ không gọi K8s API -> không mount token!
+          ---
+          apiVersion: rbac.authorization.k8s.io/v1
+          kind: Role
+          metadata: { name: config-reader, namespace: prod-orders }
+          rules:
+            - apiGroups: [""]
+              resources: ["configmaps"]
+              resourceNames: ["orders-feature-flags"] # Chỉ đọc đúng 1 ConfigMap!
+              verbs: ["get", "watch"]
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy 1 — Cấp quyền `get/list` trên `secrets` hoặc `create` trên `pods/exec`:** Cho phép đọc mọi `secrets` trong namespace đồng nghĩa đọc được cả token của các ServiceAccount khác; còn cấp `pods/exec` cho developer trên Production cho phép họ nhảy vào Pod đọc thẳng biến môi trường chứa mật khẩu DB/API key!
+          - **Bẫy 2 — Quên kiểm tra quyền bằng `kubectl auth can-i`:** Trước khi bàn giao, luôn xác minh bằng `kubectl auth can-i --as=system:serviceaccount:prod-orders:orders-api-sa get secrets -n prod-orders` (phải trả `no`). Tránh tuyệt đối `verbs: ["*"]` hay `resources: ["*"]`.
         readmeRelated: {anchorList: []}
       - index: 1
         question: "Khi số lượng yêu cầu tăng đột biến nhưng Horizontal Pod Autoscaler không mở rộng ứng dụng như kỳ vọng, bạn sẽ kiểm tra metric, mục tiêu scaling, resource requests, khả năng lập lịch và giới hạn tài nguyên cluster như thế nào?"
         knowledge: "Cơ chế tính số replica mục tiêu của HorizontalPodAutoscaler (tỷ lệ giữa giá trị metric từ Metrics Server/custom metrics API với ngưỡng đích, kết hợp minReplicas/maxReplicas và stabilizationWindow); các nguyên nhân thường gặp khiến không mở rộng: thiếu khai báo resource requests trên container, lỗi nguồn metric hoặc nhầm loại Utilization/AverageValue, Pod mới bị Pending do thiếu node/ResourceQuota và nhu cầu phối hợp với Cluster Autoscaler."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Khi **HorizontalPodAutoscaler (HPA)** không scale ra dù traffic tăng vọt, ta kiểm tra `kubectl describe hpa` theo chuỗi: **Nguồn Metric (`Metrics Server`/Custom API) → `resource.requests` trên Container → Công thức `Utilization` vs `AverageValue` → Giới hạn `maxReplicas`/`ResourceQuota`/Node capacity (Cluster Autoscaler)**.
+
+          **2. Trình tự 5 điểm kiểm tra nguyên nhân gốc**
+          1. **Kiểm tra `resource.requests` trên mọi container trong Pod:** Để tính `Utilization` (ví dụ `70% CPU`), HPA chia `usage thực tế / requests.cpu`. Nếu thiếu `requests.cpu` (kể cả trên một sidecar container mới thêm!), HPA báo `unknown` / `missing request for cpu` và **ngừng scale hoàn toàn**.
+          2. **Kiểm tra nguồn Metric (`kubectl get --raw` / `kubectl top pods`):** Metrics Server có thể bị lỗi hoặc trễ (mặc định cập nhật mỗi 15–60s); nếu CPU tăng chậm nhưng thread HTTP bị nghẽn chờ DB/API ngoài (CPU thấp, RPS/Queue cao), HPA theo CPU sẽ đứng im — lúc đó phải scale theo **Custom/External Metrics** (RPS, Queue depth qua Prometheus Adapter hoặc KEDA).
+          3. **Kiểm tra nhầm lẫn `Utilization` vs `AverageValue` & `maxReplicas`:** Đặt `AverageValue: 80` cho CPU tương đương 80 cores thay vì `80%` (`Utilization: 80`)! Hoặc `currentReplicas` đã chạm trần `maxReplicas`.
+          4. **Kiểm tra `stabilizationWindowSeconds` & `scaleUp` policy:** `behavior.scaleUp` đặt quá bảo thủ (vd tăng tối đa 1 pod mỗi 5 phút) làm không kịp đón spike đột ngột.
+          5. **Pod mới đã được HPA tăng nhưng bị `Pending`:** Kiểm tra xem `ResourceQuota` của namespace có đầy không, hoặc node đã hết tài nguyên trong khi **Cluster Autoscaler / Karpenter** bị chậm hoặc chạm trần max node group.
+
+          **3. Ví dụ minh họa đọc chẩn đoán HPA & cấu hình scaleUp nhanh**
+          ```bash
+          kubectl -n prod describe hpa orders-api-hpa
+          # Chú ý phần Metrics (vd "<unknown> / 70%") và Conditions (ScalingActive: False / ScalingLimited: True)
+          ```
+          ```yaml
+          behavior:
+            scaleUp:
+              stabilizationWindowSeconds: 0 # Phản ứng ngay với tải đột biến thay vì chờ ổn định
+              policies:
+                - type: Percent
+                  value: 100 # Cho phép nhân đôi số Pod mỗi 30s khi spike!
+                  periodSeconds: 30
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy 1 — App I/O-bound dùng HPA theo CPU:** Ứng dụng Java WebFlux hoặc REST API chờ DB bị chậm thường có **CPU chỉ 15%** trong khi hàng đợi request đầy nghẽn → HPA theo CPU 70% không bao giờ kích hoạt! Phải dùng RPS / `http_requests_in_flight` / Kafka consumer lag (KEDA).
+          - **Bẫy 2 — Thiếu `requests` trên Sidecar (Istio/Linkerd/Fluentbit):** Khi bật auto-inject sidecar mà quên đặt `requests.cpu` cho container sidecar, HPA v2 không tính được tỷ lệ phần trăm chung cho cả Pod và dừng hoạt động.
         readmeRelated: {anchorList: []}
       - index: 2
         question: "Bạn sẽ quản lý ConfigMap, Secret và danh tính workload qua các môi trường như thế nào để tránh lộ thông tin nhạy cảm, bảo đảm cập nhật cấu hình được ứng dụng tiếp nhận và giảm rủi ro khi xoay khóa?"
         knowledge: "Cơ chế nạp ConfigMap và Secret (biến môi trường không tự cập nhật khi container đang chạy so với gắn volume tự đồng bộ chậm theo chu kỳ nhưng vẫn cần ứng dụng reload hoặc khởi động lại Pod); giới hạn bảo mật của Kubernetes Secret mặc định (chỉ mã hóa base64, cần bật encryption at rest trong etcd, siết RBAC hoặc tích hợp External Secrets/CSI Secret Store/Workload Identity để cấp bí mật ngắn hạn và hỗ trợ xoay khóa an toàn)."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để quản lý cấu hình và bí mật an toàn qua nhiều môi trường, cần tách biệt cấu hình không nhạy cảm (`ConfigMap`) khỏi dữ liệu nhạy cảm (`Secret`), không lưu `Secret` dạng bản rõ hay `base64` thô trong Git, mà dùng **Workload Identity** kết hợp **External Secrets Operator (ESO)** hoặc **Secrets Store CSI Driver** để lấy bí mật từ vault/KMS ngoài cluster. Đồng thời, cần bật **Encryption at rest** cho `etcd`, siết **RBAC** theo namespace/tên tài nguyên, và kích hoạt rolling restart (ví dụ qua hash annotation hoặc công cụ reloader) mỗi khi cấu hình thay đổi để ứng dụng tiếp nhận đồng bộ trên toàn bộ Pod.
+
+          **2. Cơ chế nạp, giới hạn của Secret và chiến lược xoay khóa (rotation)**
+          - **Biến môi trường (`env` / `envFrom`) vs. Gắn Volume (`volumes`)**:
+            - Khi inject `ConfigMap`/`Secret` qua biến môi trường, giá trị được nạp **một lần lúc container khởi tạo**. Nếu bạn sửa `ConfigMap`/`Secret` sau đó, tiến trình đang chạy **không tự thấy giá trị mới** cho tới khi Pod được tạo lại.
+            - Khi mount dưới dạng Volume (`subPath` ngoại lệ — **không tự cập nhật**), `kubelet` định kỳ đồng bộ lại symlink `..data` theo chu kỳ `syncFrequency` (mặc định khoảng 1 phút). Tuy nhiên, file trên đĩa thay đổi không đồng nghĩa ứng dụng tự đọc lại: phần lớn app (Spring Boot, Node.js, Go...) chỉ đọc cấu hình lúc startup trừ khi có file watcher/hot-reload.
+          - **Giới hạn bảo mật mặc định của Kubernetes `Secret`**:
+            - `Secret` mặc định chỉ mã hóa **`base64`** (encoding, không phải encryption) và được lưu thẳng vào `etcd`. Bất kỳ ai đọc được `etcd` snapshot hoặc có quyền `get/list/watch secrets` đều giải mã được ngay.
+            - Khắc phục: cấu hình `EncryptionConfiguration` trên API server để mã hóa `Secret` at rest trong `etcd` (ưu tiên tích hợp KMS v2), giới hạn RBAC tới mức `resourceNames` thay vì wildcard `*`, và tắt `automountServiceAccountToken` cho các Pod không cần gọi Kubernetes API.
+          - **Quản lý đa môi trường & Workload Identity**:
+            - Thay vì cấp tĩnh API key/DB password dài hạn cho Pod, hãy gắn **ServiceAccount** với **Workload Identity** (ví dụ AWS IRSA / EKS Pod Identity, GCP Workload Identity, Azure Workload Identity) qua token OIDC ngắn hạn có audience/expiry rõ ràng để Pod tự xác thực trực tiếp với cloud service hoặc Vault mà không cần lưu static secret.
+            - Với dữ liệu nhạy cảm bắt buộc phải truyền vào app (ví dụ password legacy DB), dùng **ESO** kéo từ Vault/Cloud Secrets Manager theo `refreshInterval`, kết hợp **dual-credential / staggered rotation** (tạo secret v2 song song với v1 -> rollout app -> thu hồi v1) để tránh downtime.
+
+          **3. Ví dụ minh họa kích hoạt rollout tự động khi cấu hình thay đổi và mount volume an toàn**
+          Cách chuẩn để đảm bảo `Deployment` luôn rollout khi `ConfigMap`/`Secret` đổi (ngay cả khi dùng `envFrom`) là gắn hash của cấu hình vào `spec.template.metadata.annotations` (Kustomize `configMapGenerator` hoặc Helm `sha256sum`):
+
+          ```yaml
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: billing-api
+            namespace: prod-billing
+          spec:
+            template:
+              metadata:
+                annotations:
+                  # Khi nội dung Secret/ConfigMap đổi, hash đổi -> buộc ReplicaSet rollout mới
+                  checksum/config: "9f86d081884c7d659a2feaa0c55ad015"
+              spec:
+                serviceAccountName: billing-api-sa
+                automountServiceAccountToken: false
+                containers:
+                  - name: app
+                    image: registry.example.com/billing-api:1.4.2
+                    volumeMounts:
+                      - name: db-creds
+                        mountPath: /var/run/secrets/db
+                        readOnly: true
+                volumes:
+                  - name: db-creds
+                    secret:
+                      secretName: billing-db-creds
+          ```
+
+          ```bash
+          # Kiểm tra mức bảo vệ RBAC của ServiceAccount đang chạy workload
+          kubectl auth can-i list secrets -n prod-billing \
+            --as=system:serviceaccount:prod-billing:billing-api-sa
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy `subPath` không tự đồng bộ**: Rất nhiều đội mount `ConfigMap` bằng `subPath: application.yml` để giữ nguyên các file khác trong thư mục `/app/config`, nhưng `kubelet` **không cập nhật** mount có `subPath`. Giải pháp là mount vào thư mục riêng (ví dụ `/app/config/override`) thay vì dùng `subPath`.
+          - **Nhầm `base64` với mã hóa và commit `Secret` lên Git**: Không bao giờ lưu `kind: Secret` dạng thô lên Git; nếu buộc phải lưu qua GitOps, phải dùng `SealedSecrets`, `SOPS` hoặc tốt hơn là chỉ lưu `ExternalSecret` CRD tham chiếu tới secret store ngoài.
+          - **Dùng `Stakater Reloader` hoặc hash annotation một cách có kiểm soát**: Khi xoay khóa ở Vault -> ESO cập nhật `Secret` -> Reloader kích hoạt rolling update cho `Deployment`. Phải thiết lập `PodDisruptionBudget` và `maxUnavailable: 0` để việc rollout do rotation không làm gián đoạn traffic.
         readmeRelated: {anchorList: []}
       - index: 3
         question: "Sau khi cập nhật Deployment, container trong các Pod liên tục báo CrashLoopBackOff hoặc ImagePullBackOff, bạn sẽ kết hợp sự kiện Kubernetes, log container, thông tin image, probe và lịch sử rollout như thế nào để xác định nguyên nhân và phục hồi dịch vụ an toàn?"
         knowledge: "Quy trình chẩn đoán sự cố rollout trên Kubernetes: phân biệt ImagePullBackOff (sai tên/tag image, lỗi registry hoặc thiếu imagePullSecrets) với CrashLoopBackOff (ứng dụng thoát sớm, sai lệnh khởi chạy, thiếu cấu hình, OOMKilled hoặc livenessProbe thất bại liên tiếp); kết hợp kiểm tra Pod Events, log container trước khi sập (--previous), mã thoát exit code và thao tác kiểm soát rollout (pause/undo về revision ổn định trước khi sửa nguyên nhân gốc)."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Khi rollout gặp `ImagePullBackOff` hoặc `CrashLoopBackOff`, nguyên tắc đầu tiên trên môi trường production là **chặn lan rộng lỗi và khôi phục dịch vụ trước** (tạm dừng bằng `kubectl rollout pause` hoặc hoàn tác về revision ổn định bằng `kubectl rollout undo` nếu Pod mới làm giảm năng lực phục vụ), sau đó mới phân tích nguyên nhân gốc theo chuỗi tín hiệu: **Pod Events (`describe`) -> trạng thái container & exit code -> log container hiện tại/lần chạy trước (`--previous`) -> đối chiếu cấu hình Deployment (image, command/args, env/secret, resources, livenessProbe)**.
+
+          **2. Phân biệt trạng thái lỗi và quy trình khoanh vùng theo tín hiệu**
+          - **Nhóm lỗi kéo image (`ErrImagePull` / `ImagePullBackOff`)**:
+            - Container **chưa từng khởi chạy** nên `kubectl logs` sẽ trống. Phải đọc phần `Events` trong `kubectl describe pod <pod>`.
+            - Nguyên nhân thường gặp: sai tên image/tag hoặc registry trả `404 manifest unknown`; thiếu hoặc sai `imagePullSecrets` (`401/403 unauthorized`); node không ra được registry (DNS, firewall/proxy, chứng chỉ TLS tự ký); hoặc bị giới hạn rate limit (ví dụ Docker Hub `429 Too Many Requests`).
+          - **Nhóm lỗi sập lặp (`CrashLoopBackOff`)**:
+            - `CrashLoopBackOff` không phải tên lỗi gốc, mà là **trạng thái `kubelet` áp dụng backoff tăng dần** (10s, 20s, 40s... tối đa 5 phút) vì container liên tục thoát hoặc bị kill.
+            - Đọc `lastState.terminated` trong `kubectl describe pod`:
+              - **`Exit Code 137` + `Reason: OOMKilled`**: Tiến trình vượt `resources.limits.memory` hoặc node cạn RAM; cần kiểm tra heap/JVM flags (`-XX:MaxRAMPercentage`), memory leak hoặc nâng limit.
+              - **`Exit Code 137` / `143` nhưng không phải OOM**: Thường do **`livenessProbe` thất bại liên tiếp** (app khởi động chậm hơn `initialDelaySeconds + periodSeconds * failureThreshold` mà chưa dùng `startupProbe`, hoặc `livenessProbe` trỏ sai endpoint/port hoặc gọi dependency ngoài).
+              - **`Exit Code 1` hoặc `2`**: Lỗi tầng ứng dụng (thiếu biến môi trường, sai file config, không kết nối được DB khi boot, lỗi migration).
+              - **`Exit Code 126` / `127`**: Sai quyền thực thi entrypoint (`Permission denied`) hoặc sai đường dẫn binary trong `command`/`args`.
+            - Dùng `kubectl logs <pod> -c <container> --previous` để xem đúng stdout/stderr của lần chạy vừa bị sập trước khi backoff.
+
+          **3. Ví dụ minh họa chuỗi lệnh chẩn đoán và phục hồi rollout an toàn**
+          ```bash
+          # 1. Bảo vệ dịch vụ đang chạy: tạm dừng rollout hoặc rollback ngay về revision ổn định
+          kubectl rollout status deployment/order-api -n prod-orders
+          kubectl rollout history deployment/order-api -n prod-orders
+          kubectl rollout undo deployment/order-api -n prod-orders
+
+          # 2. Thu thập tín hiệu từ Pod lỗi (hoặc Pod giữ lại để debug trên staging/canary)
+          kubectl get pods -n prod-orders -l app=order-api
+          kubectl describe pod order-api-7d9f8c6b5-xk2pq -n prod-orders
+
+          # 3. Xem exitCode, reason (OOMKilled/Error) và log của lần sập liền trước
+          kubectl get pod order-api-7d9f8c6b5-xk2pq -n prod-orders \
+            -o jsonpath='{.status.containerStatuses[0].lastState.terminated}'
+          kubectl logs order-api-7d9f8c6b5-xk2pq -n prod-orders --previous --tail=200
+          ```
+
+          ```yaml
+          # Khắc phục bẫy livenessProbe giết nhầm app khởi động chậm bằng startupProbe
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            failureThreshold: 30
+            periodSeconds: 5   # Cho phép tối đa 150s để app khởi động
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            periodSeconds: 10
+            failureThreshold: 3
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Đừng quên `maxUnavailable: 0` và `readinessProbe`**: Nếu Deployment cấu hình `readinessProbe` hời hợt hoặc `maxUnavailable` quá cao, khi Pod mới `CrashLoopBackOff`, traffic vẫn có thể sụt giảm nghiêm trọng dù các Pod cũ đáng lẽ phải được giữ lại.
+          - **Bẫy `kubectl logs` không có `--previous`**: Nếu chạy `kubectl logs` đúng lúc container đang ở pha `Waiting (CrashLoopBackOff)`, log hiện tại có thể rỗng hoặc chưa kịp ghi traceback; luôn kiểm tra cả `--previous`.
+          - **Không để `kubectl rollout undo` trôi khỏi GitOps**: Nếu cluster vận hành bằng Argo CD/Flux ở chế độ auto-sync, lệnh `rollout undo` thủ công có thể bị GitOps controller sync đè lại bản lỗi. Trong quy trình GitOps, cần **revert commit trên Git** (hoặc tạm pause auto-sync trong lúc sự cố khẩn cấp rồi revert Git ngay sau đó).
         readmeRelated: {anchorList: []}

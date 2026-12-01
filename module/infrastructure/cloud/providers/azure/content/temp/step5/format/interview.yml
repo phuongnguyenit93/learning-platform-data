@@ -5,19 +5,95 @@ interviewQuestion:
       - index: 0
         question: "Khi một doanh nghiệp có nhiều nhóm sản phẩm và môi trường phát triển, kiểm thử, production trên Azure, bạn sẽ tổ chức management group, subscription, resource group, tag và Azure Policy như thế nào để quản lý quyền, tiêu chuẩn cấu hình và chi phí?"
         knowledge: "Cần nắm hệ thống phân cấp quản trị 4 tầng của Azure (Management Group → Subscription → Resource Group → Resource) cùng cơ chế kế thừa quyền và chính sách xuống các tầng dưới. Cần hiểu cách tách Subscription theo ranh giới thanh toán/hạn mức/môi trường, gom tài nguyên cùng vòng đời vào Resource Group, áp dụng Azure Policy (deny, audit, modify/inherit tags) để cưỡng chế chuẩn cấu hình và dùng tag làm chiều phân bổ chi phí."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi tổ chức hạ tầng theo mô hình phân cấp 4 tầng của Azure (**Management Group → Subscription → Resource Group → Resource**), tách `Subscription` theo từng nhóm sản phẩm/môi trường để cô lập quota và thanh toán, dùng `Resource Group` theo vòng đời triển khai, và ép chuẩn bảo mật lẫn gắn `Tag` tự động từ tầng `Management Group` bằng **Azure Policy**.
+
+          #### 2. Cơ chế phân cấp và vai trò từng tầng
+
+          | Tầng quản trị | Mục tiêu thiết kế chính | Ranh giới quyền & Chính sách (Kế thừa từ trên xuống) |
+          | --- | --- | --- |
+          | **Management Group** | Nhóm logic theo khối (ví dụ `LandingZones/Prod`, `LandingZones/NonProd`, `Sandbox`) | Gắn `Azure Policy` toàn công ty (chỉ cho phép region hợp lệ, cấm public IP không qua WAF, yêu cầu tag) và RBAC quản trị cấp nền tảng |
+          | **Subscription** | Ranh giới **thanh toán, quota API/vCPU** và cô lập môi trường (mỗi team/môi trường có thể là 1 subscription riêng, như `orders-prod`, `orders-dev`) | Phân quyền `Contributor`/`Reader` theo phạm vi ứng dụng; giới hạn blast radius và tách biệt hóa đơn trực tiếp |
+          | **Resource Group (RG)** | Gom các tài nguyên có **cùng vòng đời triển khai/xóa bỏ** (ví dụ `rg-orders-prod-app`) | Gán RBAC hẹp cho pipeline CI/CD hoặc nhóm vận hành ứng dụng cụ thể |
+          | **Tag + Azure Policy** | Phân bổ chi phí (chargeback/showback) theo `costCenter`, `owner`, `env`, `app` | Dùng policy `Deny` nếu thiếu tag bắt buộc hoặc `Modify` / `Inherit a tag from the resource group` để tự động kế thừa tag xuống mọi tài nguyên con |
+
+          #### 3. Ví dụ cấu trúc phân cấp & quy tắc Policy gắn Tag
+
+          ```text
+          Tenant Root Group
+          ├── Platform (Connectivity, Identity, Management Subscriptions)
+          └── LandingZones
+              ├── Corp-Prod   (Policy: Require Tag + Deny non-VN/SG regions + Deny Public Blob)
+              │   └── sub-orders-prod -> rg-orders-api-prod [Tags: env=prod, costCenter=CC-102]
+              └── NonProd     (Policy: Inherit Tags + Allowed cheaper VM SKUs)
+                  └── sub-orders-dev  -> rg-orders-api-dev  [Tags: env=dev, costCenter=CC-102]
+          ```
+
+          #### 4. Lưu ý thực tế / Bẫy phỏng vấn
+          - **RBAC và Azure Policy khác nhau:** RBAC kiểm soát *"ai được làm gì"* (access), còn Azure Policy kiểm soát *"trạng thái cấu hình tài nguyên có hợp lệ không"* (guardrail). Kể cả tài khoản `Owner` cũng bị Azure Policy `Deny` chặn nếu vi phạm tiêu chuẩn cấu hình.
+          - **Bẫy chia Resource Group:** Đừng chia RG theo "loại tài nguyên" (1 RG chứa toàn bộ DB của 10 app khác nhau); hãy chia theo **cùng vòng đời** (lifecycle) để triển khai, phân quyền và dọn dẹp môi trường thử nghiệm an toàn chỉ với 1 thao tác xóa RG.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Một ứng dụng cho phép nhân viên đăng nhập bằng Microsoft Entra ID và cần đọc bí mật trong Azure Key Vault mà không lưu thông tin xác thực trong mã nguồn; bạn sẽ phối hợp Azure RBAC, managed identity và nguyên tắc đặc quyền tối thiểu như thế nào?"
         knowledge: "Cần phân biệt xác thực người dùng qua Microsoft Entra ID (OIDC/OAuth 2.0, token theo phiên) với định danh cho dịch vụ chạy trên Azure qua Managed Identity (System-assigned gắn vòng đời tài nguyên hoặc User-assigned dùng chung). Kết hợp phân quyền theo mô hình Azure RBAC ở phạm vi hẹp nhất (như Key Vault Secrets User trên đúng vault hoặc secret cụ thể) thay cho access policy rộng hay chuỗi bí mật tĩnh."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi tách bạch hai luồng danh tính: dùng **Microsoft Entra ID (OIDC/OAuth 2.0)** để xác thực nhân viên đầu cuối, và bật **Managed Identity** trên tài nguyên tính toán Azure để ứng dụng lấy token gọi **Azure Key Vault** qua **Azure RBAC** với vai trò tối thiểu `Key Vault Secrets User` — loại bỏ hoàn toàn client secret/connection string tĩnh khỏi mã nguồn và biến môi trường.
+
+          #### 2. Phối hợp xác thực người dùng, Managed Identity và Azure RBAC
+
+          - **Xác thực nhân viên (User Identity):** Ứng dụng đăng ký một App Registration trong Microsoft Entra ID (chế độ single-tenant, cấp tối thiểu quyền `User.Read`), dùng OIDC authorization code flow (+ PKCE) để nhận `ID token`/`Access token` theo phiên đăng nhập, kết hợp Conditional Access (MFA) của doanh nghiệp.
+          - **Định danh dịch vụ (Workload Identity):** Bật **Managed Identity** cho App Service / VM / AKS / Container Apps; nền tảng Azure tự cấp phát và luân chuyển credential ngầm qua Instance Metadata Service (IMDS).
+            - *System-assigned Managed Identity:* gắn 1-1 với vòng đời tài nguyên (xóa app thì identity tự mất), phù hợp cho từng service riêng lẻ.
+            - *User-assigned Managed Identity:* tồn tại độc lập, dùng chung khi nhiều VM/instance cần bộ quyền giống nhau hoặc cần cấu hình RBAC trước khi tạo tài nguyên.
+          - **Phân quyền đặc quyền tối thiểu (Least Privilege với Azure RBAC):** Bật chế độ phân quyền `Azure role-based access control` trên Key Vault (thay cho Vault Access Policy cũ). Chỉ gán role **`Key Vault Secrets User`** (chỉ đọc giá trị secret) ở scope hẹp nhất là **từng secret cụ thể** hoặc từng Key Vault riêng cho ứng dụng, tuyệt đối không gán `Key Vault Administrator` hay `Contributor` cho runtime identity.
+
+          #### 3. Ví dụ cấu hình Azure CLI & mã lấy secret bằng `DefaultAzureCredential`
+
+          ```bash
+          # Bật System-assigned identity và cấp quyền chỉ đọc đúng 1 secret trên Key Vault
+          az webapp identity assign -g rg-app-prod -n app-portal
+          az role assignment create --assignee <PRINCIPAL_ID> --role "Key Vault Secrets User" \
+            --scope /subscriptions/<SUB_ID>/resourceGroups/rg-app-prod/providers/Microsoft.KeyVault/vaults/kv-portal-prod/secrets/db-password
+          ```
+
+          Trong mã ứng dụng (Java/Azure SDK), chỉ cần khởi tạo `DefaultAzureCredentialBuilder().build()` — chạy trên Azure sẽ tự dùng Managed Identity, còn dưới local dev tự lấy phiên đăng nhập Azure CLI mà không đổi dòng code nào.
+
+          #### 4. Lưu ý thực tế / Bẫy phỏng vấn
+          - **Bẫy phân quyền RBAC trên Key Vault:** Gán role `Contributor` hoặc `Owner` ở cấp Subscription **không cho phép đọc giá trị secret** trong data plane nếu Key Vault bật RBAC; bắt buộc phải gán data-plane role như `Key Vault Secrets User`.
+          - **Hạn chế quyền ghi của runtime app:** Ứng dụng chỉ tiêu thụ secret không bao giờ nên có quyền `set`/`delete`/`purge` secret (`Key Vault Secrets Officer` chỉ dành cho pipeline quản lý bí mật hoặc quản trị viên).
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Với ứng dụng web ba tầng có giao diện công khai nhưng cơ sở dữ liệu chỉ được truy cập nội bộ, bạn sẽ bố trí Azure Virtual Network, subnet, Network Security Group, Application Gateway và Private Endpoint như thế nào để kiểm soát luồng mạng?"
         knowledge: "Cần hiểu phân đoạn mạng trong Azure Virtual Network theo từng subnet chuyên biệt (subnet riêng cho Application Gateway đóng vai trò reverse proxy/WAF tầng 7, subnet cho tầng ứng dụng và subnet cho cơ sở dữ liệu/Private Endpoint). Kết hợp Network Security Group (NSG) và Application Security Group (ASG) lọc luồng vào/ra theo nguyên tắc chặn mặc định, đồng thời dùng Private Endpoint ánh xạ dịch vụ PaaS vào IP riêng trong VNet để loại bỏ truy cập công khai."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi đặt cả 3 tầng vào một **Azure Virtual Network (VNet)** chia thành **3 subnet chuyên biệt** (`snet-agw`, `snet-app`, `snet-data`), đặt **Application Gateway (kèm WAF v2)** làm điểm vào công khai duy nhất ở tầng 7, cô lập tầng cơ sở dữ liệu PaaS bằng **Private Endpoint** (tắt public network access), và chặn chéo giữa các tầng bằng **Network Security Group (NSG)** kết hợp **ASG** theo nguyên tắc chặn mặc định.
+
+          #### 2. Bố trí thành phần mạng và kiểm soát luồng đi
+
+          | Tầng / Subnet | Thành phần triển khai | Quy tắc NSG & Kiểm soát lưu lượng |
+          | --- | --- | --- |
+          | **1. Biên công khai (`snet-agw`)** | **Application Gateway + WAF v2** (Public IP duy nhất) | NSG cho phép HTTPS (`443`) từ `Internet`, cổng điều khiển hạ tầng `GatewayManager` (`65200-65535`) và `AzureLoadBalancer`; chặn toàn bộ cổng khác |
+          | **2. Tầng ứng dụng (`snet-app`)** | App Service (VNet Integration) / AKS / Container Apps / VM | Không gắn Public IP; NSG chỉ cho phép Inbound HTTP/HTTPS từ dải CIDR của `snet-agw` tới `ASG-App`; Outbound chỉ cho phép tới `snet-data` (cổng DB) và dịch vụ cần thiết |
+          | **3. Tầng dữ liệu (`snet-data`)** | **Private Endpoint** của Azure SQL / Cosmos DB / Storage | Gắn **Private DNS Zone** (ví dụ `privatelink.database.windows.net`) liên kết VNet để phân giải FQDN DB về Private IP nội bộ; tắt hoàn toàn Public Network Access trên dịch vụ DB; NSG chỉ nhận cổng `1433`/`5432` từ `snet-app` |
+
+          #### 3. Ví dụ luồng gói tin đầu cuối (End-to-End Flow)
+
+          ```text
+          Client (HTTPS :443)
+            ──> Application Gateway + WAF (snet-agw, Public IP)
+            ──> [NSG Allow from snet-agw only] ──> Backend API (snet-app, Private IP)
+            ──> Private DNS Zone -> Private Endpoint IP (snet-data, 10.0.3.10:1433)
+            ──> Azure SQL Database (Public Access = Disabled)
+          ```
+
+          #### 4. Lưu ý thực tế / Bẫy phỏng vấn
+          - **Bẫy quên rule `GatewayManager` trên NSG của Application Gateway:** Nếu gắn NSG vào subnet `snet-agw` mà quên mở Inbound port `65200-65535` từ Service Tag `GatewayManager`, Azure sẽ báo lỗi không thể quản trị/health-check được Application Gateway v2.
+          - **Lưu ý tính năng Private Endpoint:** `NSG` trên subnet chứa Private Endpoint chỉ có hiệu lực khi bật thuộc tính `privateEndpointNetworkPolicies = Enabled` trên subnet đó; đồng thời `Application Gateway` bắt buộc phải nằm trong một subnet riêng không chứa loại tài nguyên khác.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -26,13 +102,56 @@ interviewQuestion:
       - index: 0
         question: "Khi triển khai một API dài hạn, một tác vụ xử lý sự kiện ngắn và nhiều microservice, bạn sẽ chọn giữa Azure Virtual Machines, App Service, Azure Container Apps, AKS và Azure Functions dựa trên tiêu chí quản trị, độ linh hoạt, mở rộng và chi phí nào?"
         knowledge: "Cần đối chiếu phổ dịch vụ tính toán Azure theo mức độ trừu tượng hóa hạ tầng: Virtual Machines (toàn quyền OS, tự vá và vận hành), App Service (PaaS cho web/API chuẩn hóa, hỗ trợ deployment slot), Azure Container Apps (chạy container serverless tự co giãn theo HTTP/KEDA không phải quản trị control plane Kubernetes), AKS (kiểm soát sâu orchestration Kubernetes cho hệ sinh thái microservice lớn) và Azure Functions (FaaS hướng sự kiện, co giãn về 0)."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Không dùng một dịch vụ duy nhất cho tất cả: với kịch bản hỗn hợp này, tôi ưu tiên **Azure App Service** (hoặc **Container Apps**) cho API dài hạn đơn giản, **Azure Functions** cho tác vụ sự kiện ngắn co giãn về 0, và **Azure Container Apps** hoặc **AKS** cho cụm nhiều microservice tùy mức độ kiểm soát Kubernetes mà đội ngũ thực sự cần.
+
+          #### 2. Bảng đối chiếu 5 dịch vụ tính toán Azure theo 4 tiêu chí
+
+          | Dịch vụ | Quản trị hạ tầng | Độ linh hoạt runtime | Cơ chế mở rộng | Mô hình chi phí tối ưu cho |
+          | --- | --- | --- | --- | --- |
+          | **Virtual Machines (IaaS)** | Cao nhất (tự vá OS, cài runtime, bảo mật) | Tuyệt đối (kernel, driver, legacy OS) | Theo VM Scale Sets (phút) | Workload kế thừa đặc thù hoặc phần mềm yêu cầu quyền cấp hệ điều hành |
+          | **App Service (PaaS)** | Thấp (Azure quản lý OS & runtime, có Deployment Slots) | Trung bình (web/API tiêu chuẩn hoặc 1 container) | Autoscale theo CPU/RAM/HTTP queue | **API web dài hạn** ổn định cần triển khai nhanh, ít đội vận hành |
+          | **Azure Container Apps (ACA)** | Rất thấp (serverless container, không quản control plane K8s) | Cao (mọi container + Dapr/Envoy tích hợp) | **KEDA + HTTP scaling**, co giãn về 0 | **Microservice vừa/nhỏ** & worker bất đồng bộ muốn dùng container nhưng tránh gánh nặng vận hành K8s |
+          | **Azure Kubernetes Service (AKS)** | Trung bình–Cao (Azure quản control plane; bạn quản node pool, CRD, CNI, ingress) | Cao nhất cho container orchestration | HPA + KEDA + Cluster Autoscaler | **Hệ sinh thái microservice lớn** cần custom networking, service mesh, multi-team chuẩn K8s |
+          | **Azure Functions (FaaS)** | Thấp nhất (chỉ viết hàm) | Thấp (giới hạn thời gian chạy ở gói Consumption) | Theo sự kiện (Event Grid/Service Bus), **scale to zero** | **Tác vụ ngắn hướng sự kiện** (trả tiền theo lượt chạy + GB-giây) |
+
+          #### 3. Ví dụ ánh xạ kiến trúc thực tế cho 3 workload trong đề bài
+          - **API dài hạn (checkout/core REST API):** Chạy trên **App Service (Premium v3)** để tận dụng blue-green qua Deployment Slots mà không tốn công vận hành cluster.
+          - **Tác vụ xử lý sự kiện ngắn (gửi email, nén ảnh, webhook):** Chạy trên **Azure Functions** (Consumption hoặc Flex Consumption) để tự động dừng tốn tiền khi không có sự kiện.
+          - **Cụm 10–30 microservices giao tiếp gRPC/event:** Bắt đầu bằng **Azure Container Apps** (hỗ trợ sẵn KEDA scale về 0); chỉ nâng lên **AKS** khi cần tùy biến sâu CNI/NetworkPolicy, GPU node pool hoặc các operator Kubernetes phức tạp.
+
+          #### 4. Lưu ý thực tế / Bẫy phỏng vấn
+          - **Bẫy "Over-engineering với AKS":** Chọn AKS cho một hệ thống chỉ có 3–5 dịch vụ khiến team tốn chi phí vận hành nâng cấp phiên bản K8s, ingress, cert-manager và trả tiền tối thiểu cho các system node chạy 24/7.
+          - **Giới hạn timeout & cold start của Azure Functions:** Gói Consumption mặc định timeout ở 5 phút (tối đa 10 phút) và có độ trễ cold start; nếu cần tác vụ chạy lâu hơn hoặc phản hồi mili-giây ổn định 24/7, cần chuyển sang gói Premium/App Service Plan hoặc dùng Container Apps Job.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Một hệ thống bán hàng trên Azure thường ít truy cập nhưng tăng tải đột biến và phải chịu được sự cố một availability zone; bạn sẽ thiết kế cân bằng tải, autoscale, health probe và phân bổ năng lực tính toán ra sao để đáp ứng mục tiêu sẵn sàng?"
         knowledge: "Cần hiểu kiến trúc zone-redundant trên Azure bằng cách đặt Load Balancer/Application Gateway hỗ trợ đa Availability Zone kết hợp phân bổ các instance (VM Scale Sets hoặc container/app instances) trải đều qua các zone. Cần nắm cấu hình health probe để loại bỏ node lỗi kịp thời, quy tắc autoscale theo chỉ số tải thực (kết hợp cooldown và số instance tối thiểu/tối đa) và lựa chọn tầng dịch vụ hoặc warm capacity để hấp thụ xung tải."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi thiết kế kiến trúc **Zone-Redundant** xuyên suốt từ tầng vào (**Application Gateway v2** hoặc **Standard Load Balancer** phân bổ qua 3 Availability Zones) xuống tầng tính toán (**VMSS / App Service Premium v3 / Container Apps bật zone redundancy**), kết hợp **Autoscale đa tín hiệu** có ngưỡng `minInstances >= 3` (trải đều tối thiểu 1 instance/zone) và **Health Probe phản ứng nhanh** để vừa sống sót khi sập 1 zone, vừa hấp thụ được xung tải đột biến.
+
+          #### 2. Thiết kế chi tiết 4 trụ cột đáp ứng xung tải & chịu lỗi Availability Zone
+
+          - **Cân bằng tải đa vùng (Zone-Redundant Load Balancing):** Dùng `Application Gateway v2` (tầng 7) hoặc `Azure Load Balancer Standard SKU` cấu hình `zones: ["1", "2", "3"]`. Lưu ý **Basic SKU** không hỗ trợ Availability Zone và đang bị khai tử — bắt buộc dùng **Standard/v2**.
+          - **Phân bổ năng lực chịu lỗi 1 zone + Warm Capacity:** Đặt tối thiểu **3 instance** (mỗi zone 1 instance, ví dụ dùng `Zone Balance = Strict/BestEffort` trên VMSS hoặc `zoneRedundant: true` trên App Service/ACA). Khi mất 1 zone (mất 33% công suất), 2 zone còn lại vẫn tiếp tục phục vụ ngay không cần chờ cấp phát mới; với hệ thống flash sale tăng tải đột ngột hàng chục lần, giữ lượng **warm capacity** hợp lý hoặc đặt rule **scale-out theo bậc lớn** (ví dụ `+50%` hoặc `+4 instances` thay vì `+1`).
+          - **Autoscale theo tải thực + Cooldown chống dao động (flapping):** Kích hoạt scale-out theo chỉ số sát trải nghiệm như **HTTP Queue Length / Concurrent Requests** (hoặc RPS trên Application Gateway) bên cạnh CPU (`> 65%` trong 2–3 phút). Đặt **cooldown scale-out ngắn** (1–3 phút) để mở rộng kịp đợt tăng đột biến, nhưng **cooldown scale-in dài** (10–15 phút) để tránh hạ replica quá sớm giữa hai làn sóng truy cập.
+          - **Health Probe tách biệt điểm kiểm tra:** Trỏ HTTP probe vào endpoint readiness thực sự (ví dụ `/health/ready`, `interval: 5s`, `unhealthyThreshold: 3` -> loại node lỗi trong 15 giây) và cấu hình `Pre-stop / graceful drain` để kết nối đang dở kịp hoàn tất trước khi thu hồi instance khi scale-in.
+
+          #### 3. Ví dụ khai báo rule Autoscale & Health Probe (tóm tắt logic)
+
+          ```text
+          Min instances = 3 (1/AZ)  |  Max instances = 30
+          Scale-Out Rule: Avg RequestsPerInstance > 80 over 2m -> Increase by +4 instances (Cooldown: 2m)
+          Scale-In  Rule: Avg RequestsPerInstance < 25 over 10m -> Decrease by -2 instances (Cooldown: 10m)
+          Health Probe:   GET /health/ready every 5s, Timeout 3s, Unhealthy threshold = 3 (15s failover)
+          ```
+
+          #### 4. Lưu ý thực tế / Bẫy phỏng vấn
+          - **Bẫy "Tưởng chạy đa zone nhưng thực ra không":** Nếu chỉ bật zone redundancy ở **App/Compute** mà **Database** (Azure SQL / Redis) hoặc **Application Gateway** đặt ở Single Zone (non-zonal), toàn bộ hệ thống vẫn sập khi zone chứa thành phần đơn lẻ đó gặp sự cố. Mọi thành phần trên critical path phải đều hỗ trợ Zone-Redundant.
+          - **Bẫy `scale-to-zero` khi tải bùng phát:** Nếu chọn chế độ co giãn về `0` cho hệ thống bán hàng cần độ trễ thấp lúc cao điểm mở bán, chi phí rẻ lúc nhàn rỗi sẽ đánh đổi bằng **cold start hàng loạt** làm timeout các request đầu tiên; giải pháp đúng là giữ ít nhất 1 instance/zone hoặc dùng lịch trình **Scheduled Autoscale** tăng sẵn dung lượng 15 phút trước giờ flash sale.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -41,25 +160,119 @@ interviewQuestion:
       - index: 0
         question: "Một nền tảng cần lưu ảnh sản phẩm, ổ dữ liệu của máy ảo và thư mục chia sẻ giữa nhiều máy chủ; bạn sẽ phân biệt Azure Blob Storage, Azure Managed Disks và Azure Files theo kiểu truy cập, độ trễ, khả năng chia sẻ và giá thành như thế nào?"
         knowledge: "Cần phân biệt ba dịch vụ lưu trữ cốt lõi của Azure: Managed Disks (lưu trữ khối gắn trực tiếp cho VM, độ trễ rất thấp và IOPS cao theo các tầng Ultra/Premium/Standard), Azure Files (hệ thống tệp chia sẻ qua SMB/NFS để nhiều máy mount đồng thời như ổ mạng dùng chung) và Azure Blob Storage (lưu trữ đối tượng phi cấu trúc qua HTTP/REST với các tầng truy cập Hot/Cool/Cold/Archive tối ưu chi phí theo tần suất đọc)."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi tách đúng dịch vụ theo mô hình truy cập dữ liệu: dùng **Azure Blob Storage** để lưu ảnh sản phẩm phân phối qua HTTP/CDN, **Azure Managed Disks** làm ổ đĩa khối tốc độ cao cho máy ảo hoặc database tự quản, và **Azure Files** làm thư mục mạng chia sẻ đồng thời giữa nhiều máy chủ qua giao thức SMB/NFS.
+
+          #### 2. Bảng phân biệt 3 dịch vụ lưu trữ cốt lõi trên Azure
+
+          | Tiêu chí | **Azure Blob Storage (Object)** | **Azure Managed Disks (Block)** | **Azure Files (File Share)** |
+          | --- | --- | --- | --- |
+          | **Kiểu truy cập** | HTTP/HTTPS REST API, SDK, SAS URL (`object` phẳng theo container) | Gắn trực tiếp làm ổ đĩa khối (`/dev/sdX`, `C:\`) cho VM / AKS PV | Mount qua **SMB 3.0** hoặc **NFS v4.1** như thư mục mạng phân cấp |
+          | **Độ trễ & IOPS** | Trung bình–thấp theo HTTP; thông lượng cực lớn cho file media/backup | **Rất thấp (< 1–2 ms)**, IOPS & throughput cao nhất (Ultra Disk / Premium SSD v2) | Thấp–trung bình (nhanh hơn trên tầng **Premium Files** dựa trên SSD) |
+          | **Khả năng chia sẻ** | Hàng triệu client đọc/ghi đồng thời qua REST / CDN | **Gắn 1 VM tại 1 thời điểm** (chỉ chia sẻ đặc thù nếu bật *Shared Disks* kèm cluster FS) | **Nhiều VM / Pod mount đọc-ghi đồng thời** dễ dàng trên đa OS |
+          | **Cấu trúc giá thành** | **Rẻ nhất trên mỗi GB**, chia tầng **Hot / Cool / Cold / Archive** theo tần suất đọc + phí transaction | Trả theo **dung lượng cấp phát & cấp hiệu năng (SKU)** bất kể dung lượng thực dùng | Trả theo **dung lượng thực dùng** (Standard Pay-as-you-go) hoặc **dung lượng cấp phát** (Premium) |
+
+          #### 3. Ví dụ ánh xạ trực tiếp cho 3 nhu cầu trong đề bài
+          - **Ảnh sản phẩm (hàng triệu file tĩnh đọc nhiều):** Đưa vào **Blob Storage (Hot tier)** đứng sau **Azure Front Door / CDN** để giảm egress và hạ độ trễ tải ảnh toàn cầu; ảnh cũ ít truy cập chuyển tự động sang **Cool/Archive**.
+          - **Ổ dữ liệu cho VM / hệ quản trị DB chạy trên VM:** Gắn **Premium SSD / Premium SSD v2** (`ReadOnly` host caching cho ổ dữ liệu chỉ đọc/index) để đạt độ trễ mili-giây ổn định.
+          - **Thư mục cấu hình/file xuất báo cáo dùng chung nhiều VM/container:** Mount một **Azure Files share** (`SMB` tích hợp Entra ID hoặc `NFS`) vào đồng thời tất cả máy chủ web/worker mà không cần dựng file server thủ công.
+
+          #### 4. Lưu ý thực tế / Bẫy phỏng vấn
+          - **Bẫy chi phí Blob Storage Archive/Cool:** Tầng `Archive` rẻ nhất về giá lưu trữ nhưng dữ liệu ở trạng thái offline — muốn đọc lại phải **rehydrate** (mất nhiều giờ và tốn phí retrieval theo GB cao). Không đưa dữ liệu có thể cần truy cập đột xuất ngay vào `Archive`.
+          - **Bẫy dùng nhầm Azure Files thay Managed Disk cho DB:** Không đặt file dữ liệu của PostgreSQL/SQL Server lên SMB Azure Files (dễ nghẽn khóa tệp và độ trễ cao); database luôn cần **Managed Disks** (hoặc dùng dịch vụ PaaS như Azure SQL).
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Ứng dụng đặt hàng yêu cầu giao dịch nhất quán trong khi hệ thống ghi nhận hành vi người dùng cần xử lý lượng lớn bản ghi linh hoạt; bạn sẽ so sánh Azure SQL Database với Azure Cosmos DB và xác định chiến lược phân vùng, mở rộng, sao lưu như thế nào?"
         knowledge: "Cần nắm đặc điểm kiến trúc của Azure SQL Database (CSDL quan hệ, giao dịch ACID chặt chẽ, lược đồ cố định, mở rộng theo vCore/DTU hoặc read replica) so với Azure Cosmos DB (NoSQL đa mô hình phân tán toàn cầu, thông lượng đo bằng RU/s, 5 mức nhất quán tùy chỉnh). Cần hiểu vai trò quyết định của partition key trong Cosmos DB để tránh hot partition cùng cơ chế Point-in-Time Restore và geo-replication."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi chọn **Azure SQL Database** cho dữ liệu đặt hàng vì yêu cầu **ACID đa bảng chặt chẽ** và ràng buộc quan hệ ổn định, còn **Azure Cosmos DB** cho luồng ghi nhận hành vi người dùng nhờ **lược đồ linh hoạt, độ trễ ghi dưới 10 ms theo RU/s và khả năng mở rộng ngang không giới hạn** theo partition key.
+
+          #### 2. Bảng so sánh kiến trúc, phân vùng, mở rộng & sao lưu
+
+          | Tiêu chí | **Azure SQL Database (Quan hệ)** | **Azure Cosmos DB (NoSQL phân tán toàn cầu)** |
+          | --- | --- | --- |
+          | **Mô hình dữ liệu & Tính nhất quán** | Bảng quan hệ, JOIN phức tạp, **ACID tuyệt đối** cho giao dịch thanh toán/tồn kho | Tài liệu JSON / Key-Value / Graph... (schema-free); **5 mức nhất quán** (`Strong`, `Bounded Staleness`, `Session`, `Consistent Prefix`, `Eventual`) |
+          | **Chiến lược phân vùng (Partitioning)** | Chủ yếu chạy trên 1 logical node chính; có thể table partitioning nội bộ hoặc sharding thủ công | Tự động chia thành **Logical/Physical Partition** dựa trên **Partition Key** bắt buộc (mọi truy vấn nhanh cần đi kèm partition key) |
+          | **Chiến lược mở rộng (Scaling)** | Tăng vCore/DTU (scale-up), tách read workload bằng **Read Scale-Out / Geo-Replica**, hoặc **Hyperscale** (lên tới 100 TB) | Mở rộng **tuyến tính theo Request Units (RU/s)** — hỗ trợ **Autoscale RU/s** (giảm xuống 10% khi rảnh) và **multi-region writes** |
+          | **Sao lưu & Phục hồi** | Tự động backup liên tục với **Point-in-Time Restore (PITR)** (7–35 ngày) & **Long-Term Retention (LTR)** tới 10 năm; Active Geo-Replication | **Periodic Backup** hoặc **Continuous Backup** cho phép PITR tới từng giây (7 hoặc 30 ngày) và khôi phục container/item đã xóa |
+
+          #### 3. Ví dụ chọn Partition Key & cấu hình nhất quán thực tế
+          - **Trên Azure Cosmos DB cho bảng `UserEvents`:** Tránh dùng `eventDate` hoặc `eventType` làm partition key vì hàng triệu user cùng ghi vào 1 ngày sẽ tạo **hot partition** làm cạn RU cục bộ và nghẽn HTTP `429`. Thay vào đó dùng **`/userId`** hoặc khóa ghép **`/tenantId + /userId` (Hierarchical Partition Key)** để phân tán đều tải ghi qua mọi physical partition, đặt mức nhất quán mặc định **`Session`** (user luôn đọc thấy hành vi mình vừa thao tác mà không tốn gấp đôi RU như `Strong`).
+          - **Trên Azure SQL Database cho bảng `Orders`/`OrderItems`:** Dùng tầng **General Purpose** hoặc **Business Critical** (với Zone Redundant + Read Scale-Out replica để đọc báo cáo không ảnh hưởng giao dịch ghi đơn hàng).
+
+          #### 4. Lưu ý thực tế / Bẫy phỏng vấn
+          - **Bẫy "Cross-partition query" trong Cosmos DB:** Nếu thường xuyên truy vấn không kèm `partitionKey`, Cosmos DB phải fan-out tới mọi physical partition, làm **RU/s tăng vọt và chậm dần khi dữ liệu lớn**. Luôn thiết kế data model theo query pattern.
+          - **Bẫy không bật `Continuous Backup` từ đầu trên Cosmos DB:** Một số cấu hình cũ mặc định dùng `Periodic Backup` (chỉ snapshot định kỳ, không PITR chính xác từng giây cho mọi thao tác xóa item); hãy bật `Continuous (7-day hoặc 30-day)` ngay cho dữ liệu quan trọng.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Một hệ thống lưu hợp đồng khách hàng trong Azure Blob Storage cần ngăn tải xuống trái phép nhưng vẫn cho phép chia sẻ có thời hạn; bạn sẽ kết hợp quyền truy cập, SAS, mã hóa, Private Endpoint, versioning và chính sách vòng đời như thế nào?"
         knowledge: "Cần nắm các lớp bảo vệ dữ liệu trên Azure Blob Storage: tắt anonymous public access ở mức storage account, dùng User Delegation SAS (ký bằng Entra ID, thời hạn ngắn, quyền hẹp chỉ đọc đúng blob) hoặc Stored Access Policy để có thể thu hồi, mã hóa dữ liệu bằng khóa quản lý (SSE/CMK), cô lập đường truyền qua Private Endpoint và bật blob versioning/soft delete kèm Lifecycle Management tự chuyển tầng lưu trữ theo tuổi tệp."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi áp dụng mô hình **phòng thủ nhiều lớp** trên Azure Blob Storage: tắt hoàn toàn truy cập ẩn danh và chia sẻ qua **User Delegation SAS** (thời hạn ngắn, giới hạn đúng `read` trên từng hợp đồng qua HTTPS), chặn truy cập mạng công khai từ ứng dụng nội bộ bằng **Private Endpoint**, bật **Customer-Managed Keys (CMK)** kết hợp **Blob Versioning + Soft Delete** chống mất/sửa dữ liệu, và dùng **Lifecycle Management** tự động đẩy hợp đồng cũ sang tầng `Cool`/`Archive`.
+
+          #### 2. Phối hợp 6 lớp kiểm soát bảo mật & vòng đời hợp đồng
+
+          - **1. Quyền truy cập & RBAC:** Đặt `allowBlobPublicAccess = false` và tắt `Shared Key access` (buộc dùng **Microsoft Entra ID** + Azure RBAC như `Storage Blob Data Contributor/Reader` cho dịch vụ nội bộ thay vì dùng chung Storage Account Access Key vĩnh viễn).
+          - **2. Chia sẻ có thời hạn bằng User Delegation SAS:** Khi cần gửi link tải tạm thời cho khách hàng hoặc đối tác, backend dùng Managed Identity xin **User Delegation Key** từ Entra ID để ký **Blob-level SAS** (`sp=r`, chỉ đọc 1 blob duy nhất, hết hạn sau 5–15 phút, `spr=https` và có thể giới hạn dải IP `sip`). Ưu thế vượt trội so với Service SAS thường là không bao giờ lộ Account Key và tự mất hiệu lực nếu thu hồi quyền RBAC của identity phát hành. *(Nếu dùng Service SAS kiểu truyền thống, gắn vào `Stored Access Policy` để có thể thu hồi ngay trước hạn).*
+          - **3. Mã hóa (Encryption):** Mọi blob tự động được mã hóa ở trạng thái nghỉ (SSE AES-256) và bắt buộc HTTPS (`TLS >= 1.2`) khi truyền tải; với hợp đồng nhạy cảm cần đáp ứng compliance, cấu hình **Customer-Managed Keys (CMK)** lưu trong **Azure Key Vault**.
+          - **4. Cô lập mạng với Private Endpoint:** Gắn Private Endpoint cho tiểu tài nguyên `blob` vào VNet nội bộ và tắt public network access nếu chỉ ứng dụng/portal đứng giữa proxy mới lấy tệp (trường hợp khách hàng bên ngoài bấm trực tiếp link SAS thì mở chọn lọc qua tường lửa hoặc cấp phát qua ứng dụng proxy nội bộ thay cho direct public endpoint).
+          - **5. Bảo vệ toàn vẹn (Versioning & Soft Delete / Immutability):** Bật **Blob Versioning**, **Soft Delete** (cả cho blob và container trong 14–30 ngày) và **Immutable Storage (WORM time-based retention)** cho hợp đồng đã ký nhằm ngăn bị ghi đè hoặc xóa bởi lỗi code lẫn ransomware.
+          - **6. Lifecycle Management:** Đặt policy JSON tự động chuyển hợp đồng từ `Hot` → `Cool` sau 90 ngày không sửa và → `Archive` sau 365 ngày để giảm chi phí lưu trữ dài hạn.
+
+          #### 3. Ví dụ chính sách Lifecycle Management (JSON ngắn gọn)
+
+          ```json
+          {
+            "rules": [{
+              "name": "contract-lifecycle",
+              "enabled": true,
+              "type": "Lifecycle",
+              "definition": {
+                "filters": { "blobTypes": ["blockBlob"], "prefixMatch": ["contracts/"] },
+                "actions": { "baseBlob": { "tierToCool": { "daysAfterModificationGreaterThan": 90 }, "tierToArchive": { "daysAfterModificationGreaterThan": 365 } } }
+              }
+            }]
+          }
+          ```
+
+          #### 4. Lưu ý thực tế / Bẫy phỏng vấn
+          - **Bẫy "Không thể thu hồi một Account/Service SAS thông thường":** Một SAS token không gắn với `Stored Access Policy` là stateless — một khi đã phát ra với hạn dài, cách duy nhất hủy nó là **xoay Storage Account Key** (làm sập mọi dịch vụ đang dùng key đó). Vì vậy luôn chọn **User Delegation SAS** thời hạn cực ngắn hoặc **Stored Access Policy**.
+          - **Bẫy `Private Endpoint` vs link SAS gửi thẳng cho người dùng cuối:** Nếu Storage Account đặt `publicNetworkAccess: Disabled`, người dùng bên ngoài Internet sẽ **không thể tự tải link SAS trực tiếp** trừ khi đi qua VPN/proxy ứng dụng trung gian hoặc cho phép truy cập từ IP/Front Door hợp lệ.
         readmeRelated:
           anchorList: []
       - index: 3
         question: "Khi ảnh được tải lên Blob Storage, hệ thống cần tạo ảnh thu nhỏ và gửi thông báo bất đồng bộ; bạn sẽ phối hợp Event Grid, Azure Functions và Service Bus ra sao để chịu được lỗi tạm thời, sự kiện gửi lặp và thời điểm xử lý tăng đột biến?"
         knowledge: "Cần phân biệt vai trò giữa Event Grid (định tuyến sự kiện nhẹ theo cơ chế push gần thời gian thực từ nguồn như Blob Created) và Service Bus (hàng đợi thông điệp doanh nghiệp có bộ đệm lưu trữ, cơ chế lock-timeout, dead-letter queue và điều tiết tốc độ tiêu thụ). Kết hợp Azure Functions xử lý theo hướng bất đồng bộ cùng thiết kế hàm lũy đẳng (idempotent) và chính sách retry có backoff để chống trùng lặp hoặc lỗi tạm thời."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi dùng **Event Grid** làm lớp bắt sự kiện `BlobCreated` gần thời gian thực, **đẩy thông điệp vào Azure Service Bus Queue/Topic** làm bộ đệm điều tiết tải (load leveling) và giao cho **Azure Functions** (thiết kế **lũy đẳng – idempotent**) tiêu thụ để tạo ảnh thu nhỏ lẫn gửi thông báo bất đồng bộ an toàn trước xung tải và lỗi tạm thời.
+
+          #### 2. Vai trò từng dịch vụ và cơ chế chịu lỗi, chống trùng lặp, giảm tải
+
+          | Thành phần | Vai trò trong pipeline | Cơ chế bảo vệ trước lỗi, gửi lặp & tăng tải đột biến |
+          | --- | --- | --- |
+          | **Azure Event Grid** | Bắt sự kiện `Microsoft.Storage.BlobCreated` lọc theo hậu tố (`.jpg`, `.png`) và prefix (`/uploads/`) | Tự động **retry với exponential backoff** lên tới 24h; **KHÔNG đẩy trực tiếp vào Function** khi tải nổ lớn dễ vượt quá giới hạn concurrency của DB/downstream |
+          | **Azure Service Bus (Queue / Topic)** | Đệm thông điệp giữa Event Grid và worker; có thể dùng **Topic + 2 Subscriptions** (1 cho tạo thumbnail, 1 cho gửi thông báo) | Hấp thụ **xung tải (spike)** mà không làm rơi thông điệp; hỗ trợ **Peek-Lock**, `MaxDeliveryCount` + **Dead-Letter Queue (DLQ)** và **Duplicate Detection** (`MessageId = blobETag/eventId`) |
+          | **Azure Functions** | Tiêu thụ từ Service Bus (`ServiceBusTrigger`), resize ảnh và phát thông báo | Giới hạn `maxConcurrentCalls` để bảo vệ CPU/bộ nhớ hoặc hệ thống đích; hoàn tất `CompleteMessage` chỉ sau khi ghi thumbnail xong; lỗi tạm thời thì `Abandon` để retry hoặc chuyển vào DLQ |
+
+          #### 3. Ví dụ luồng xử lý & xử trí trùng lặp (Idempotency)
+
+          ```text
+          Upload ảnh (container /uploads)
+            ──> Event Grid (Filter: BlobCreated & .jpg/.png)
+            ──> Service Bus Topic ("media-uploaded", DuplicateDetection = true)
+                ├── Sub-Thumbnail ──> FunctionResize (Idempotent: kiểm tra/ghi đè deterministic path "/thumbs/{blobName}_{etag}.webp")
+                └── Sub-Notify    ──> FunctionNotify (Idempotent: upsert log thông báo theo eventId trước khi gửi)
+          ```
+
+          #### 4. Lưu ý thực tế / Bẫy phỏng vấn
+          - **Bẫy vòng lặp vô tận (Infinite Loop) khi ghi lại vào cùng Blob Container:** Nếu Function lưu ảnh thu nhỏ vào **cùng container gốc** với tiền tố không tách lọc trên Event Grid, mỗi ảnh thu nhỏ được tạo lại kích hoạt tiếp sự kiện `BlobCreated` -> bùng nổ hóa đơn và CPU. Luôn xuất ảnh vào **container riêng** (ví dụ `thumbnails`) hoặc lọc cứng `subjectBeginsWith` trên Event Grid Subscription.
+          - **Vì sao chèn Service Bus sau Event Grid thay vì nối thẳng Event Grid → Function:** Event Grid là cơ chế **push** rất nhanh (gửi theo lô nếu subscriber chậm hoặc trả 429/5xx, rồi mới DLQ ra blob), không cung cấp **Peek-Lock xử lý lâu**, **Session ordering** hay **tùy chỉnh tốc độ tiêu thụ (competing consumers / throttling)** mượt như Service Bus. Kết hợp cả hai tận dụng đúng điểm mạnh của từng dịch vụ.
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -68,18 +281,89 @@ interviewQuestion:
       - index: 0
         question: "Sau khi phát hành phiên bản mới, người dùng báo API chậm nhưng tài nguyên máy chủ chưa quá tải; bạn sẽ sử dụng Azure Monitor, Application Insights và Log Analytics để liên kết metrics, logs, traces, đặt cảnh báo và xác định nguyên nhân như thế nào?"
         knowledge: "Cần hiểu hệ sinh thái quan sát của Azure: Azure Monitor thu thập metrics (chỉ số chuỗi thời gian độ trễ thấp để phát hiện bất thường và kích hoạt alert) và logs đổ về Log Analytics Workspace (truy vấn bằng KQL), trong khi Application Insights cung cấp distributed tracing, biểu đồ phụ thuộc (Application Map) và profiler để đối chiếu từng request chậm qua Operation ID nhằm tách biệt lỗi nội bộ mã nguồn với nghẽn ở DB hoặc API ngoài."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Khi CPU/RAM chưa quá tải mà API vẫn chậm sau deploy, nguyên nhân thường nằm ở **khóa luồng (lock/thread starvation), N+1 query tới DB hoặc gọi phụ thuộc ngoài (dependency latency)**; tôi dùng **Application Insights** (tracing theo `operation_Id` + Application Map) kết hợp **KQL trên Log Analytics Workspace** để đối chiếu độ trễ từng chặng trước-và-sau mốc **Release Annotation**, đồng thời đặt **Azure Monitor Metric/Log Alert** theo P95/P99 latency.
+
+          #### 2. Quy trình liên kết Metrics → Traces → Logs để khoanh vùng nguyên nhân
+
+          - **Bước 1 — Đọc Metrics trên Azure Monitor (Phát hiện nhanh & so sánh baseline):** Kiểm tra `HttpResponseTime` (P95/P99), `ThreadPool` / active connections của App Service/AKS so với trước thời điểm deploy bản mới (gắn **Release Annotation** trên Application Insights để thấy vạch phân chia rõ ràng).
+          - **Bước 2 — Khoanh vùng bằng Application Insights (Distributed Tracing & Application Map):**
+            - Mở **Application Map** và mục **Performance** để tách xem thời gian chậm nằm ở **`App Code` (Server duration trừ Dependency duration)** hay nằm ở **Dependency** (Azure SQL, Redis, API đối tác).
+            - Bấm vào một request mẫu có `duration > 2000ms`, dùng **`operation_Id`** (W3C `traceparent`) để xem toàn bộ thác nước End-to-End Transaction (ví dụ: phát hiện 1 HTTP call lặp lại 50 truy vấn SQL tuần tự — lỗi N+1 mới phát sinh ở release mới).
+            - Nếu thời gian nằm ngay trong mã ứng dụng mà CPU thấp, bật **Application Insights Profiler** hoặc lấy thread/lock trace để bắt deadlock hay `Thread.sleep`/blocking I/O đồng bộ.
+          - **Bước 3 — Đào sâu & đặt Alert trên Log Analytics (KQL):** Truy vấn chéo bảng `requests`, `dependencies` và `exceptions` theo `operation_Id` và cấu hình **Azure Monitor Alert** kích hoạt khi P95 latency vượt ngưỡng SLO trong 5 phút liên tiếp, gửi tới **Action Group** (Teams/Slack/PagerDuty).
+
+          #### 3. Ví dụ truy vấn KQL đối chiếu thời gian API với Dependency theo `operation_Id`
+
+          ```kusto
+          requests
+          | where timestamp > ago(1h) and duration > 1500
+          | join kind=inner (
+              dependencies
+              | summarize depCount = count(), depTotalMs = sum(duration) by operation_Id, target
+          ) on operation_Id
+          | project timestamp, name, url, apiMs = duration, target, depCount, depTotalMs
+          | order by apiMs desc | take 20
+          ```
+
+          #### 4. Lưu ý thực tế / Bẫy phỏng vấn
+          - **Bẫy "Adaptive Sampling" làm mất trace khi sự cố:** Mặc định Application Insights bật Adaptive Sampling khi lưu lượng cao, có thể bỏ qua một số request thành công nhưng chậm; cần kiểm tra tỉ lệ sampling hoặc giữ nguyên 100% trace cho request có `duration` cao / lỗi để không hụt bằng chứng điều tra.
+          - **Bẫy chỉ đặt cảnh báo theo `Average Latency`:** Giá trị trung bình (Average) che giấu hoàn toàn hiện tượng **tail latency** (5% người dùng chờ 10 giây trong khi 95% còn lại chờ 50 ms). Luôn đặt cảnh báo theo **Percentile (P95/P99)** để phát hiện đúng triệu chứng người dùng than phiền.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Nếu một availability zone ngừng hoạt động hoặc dữ liệu production bị xóa nhầm, bạn sẽ lựa chọn giải pháp dự phòng, Azure Backup, Azure Site Recovery và kiểm thử phục hồi theo RTO/RPO như thế nào để bảo đảm ứng dụng tiếp tục phục vụ?"
         knowledge: "Cần phân biệt giải pháp sẵn sàng cao tại chỗ (Zone-Redundant/Geo-Redundant như ZRS, GRS, multi-AZ compute) với cơ chế bảo vệ dữ liệu và khôi phục thảm họa: Azure Backup (sao lưu theo lịch có điểm khôi phục độc lập và bất biến chống xóa nhầm/ransomware) và Azure Site Recovery (sao chép trạng thái máy ảo liên tục sang vùng dự phòng kèm kế hoạch failover và diễn tập non-disruptive DR drill để đo thực tế theo RTO/RPO)."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi tách rõ ba kịch bản theo **RTO/RPO**: dùng kiến trúc **Zone-Redundant (HA đa AZ)** để sống sót tức thì khi sập 1 Availability Zone, dùng **Azure Backup (Immutable Vault + Soft Delete)** để khôi phục dữ liệu production bị xóa nhầm/ransomware, và dùng **Azure Site Recovery (ASR)** kèm diễn tập failover định kỳ để phục hồi toàn vùng khi xảy ra thảm họa cấp Region.
+
+          #### 2. Đối chiếu công cụ phục hồi theo kịch bản sự cố & mục tiêu RTO/RPO
+
+          | Kịch bản sự cố | Giải pháp phù hợp trên Azure | Mục tiêu RTO / RPO điển hình | Cơ chế bảo đảm an toàn |
+          | --- | --- | --- | --- |
+          | **1. Sập 1 Availability Zone** | Kiến trúc **HA Zone-Redundant** (App/VMSS/LB/SQL trải đều 3 AZ + **ZRS/GZRS** cho Storage) | **RTO: giây–vài phút**<br>**RPO: ~0** (đồng bộ liên vùng AZ) | Không cần thao tác failover thủ công hay restore; lưu lượng tự định tuyến sang 2 AZ còn sống |
+          | **2. Xóa nhầm dữ liệu / Ransomware** | **Azure Backup** (Recovery Services / Backup Vault) + DB **PITR** + Storage **Soft Delete / Versioning** | **RTO: phút–vài giờ** (tùy dung lượng)<br>**RPO: phút** (PITR DB) hoặc **giờ/ngày** (lịch backup) | Bật **Immutable Vault** & **Multi-User Authorization (MUA)** để chính tài khoản bị xâm nhập cũng không xóa được bản sao lưu |
+          | **3. Sập cả Region (DR cho VM/Workload)** | **Azure Site Recovery (ASR)** sao chép liên tục sang Paired/Secondary Region | **RTO: ~15–60 phút** (qua Recovery Plan)<br>**RPO: giây–vài phút** (RPO liên tục) | Định nghĩa thứ tự khởi động tự động trong **Recovery Plan** (DB → Middleware → App) và cập nhật Traffic Manager/Front Door |
+
+          #### 3. Ví dụ quy trình kiểm thử phục hồi (DR Drill) không gián đoạn
+          - **Với Azure Site Recovery:** Thực hiện **Test Failover** định kỳ mỗi quý vào một **VNet cô lập (Isolated Test VNet)** ở region dự phòng — hệ thống production đang chạy hoàn toàn không bị ảnh hưởng; đo thời gian từ lúc bấm failover đến lúc health check ứng dụng ở region đích trả về `200 OK` để đối chiếu với **RTO cam kết**.
+          - **Với Azure Backup & SQL PITR:** Chạy kiểm thử restore bản backup sang một **Resource Group / DB tạm thời** theo lịch hàng tháng và chạy truy vấn kiểm tra tính toàn vẹn dữ liệu để đo **RTO thực tế** (thay vì chỉ nhìn trạng thái "Backup Succeeded").
+
+          #### 4. Lưu ý thực tế / Bẫy phỏng vấn
+          - **Bẫy "Geo-Replication / GRS không chống được lỗi xóa nhầm dữ liệu":** Khi nhân bản đồng bộ/bất đồng bộ (ZRS, GRS, SQL Geo-Replica), lệnh `DROP TABLE` hoặc xóa file hợp lệ cũng sẽ bị **nhân bản sang bản sao** gần như ngay lập tức. Chỉ **Backup độc lập theo điểm thời gian (PITR / Immutable Backup)** mới cứu được lỗi con người và mã độc mã hóa dữ liệu.
+          - **Bẫy "Backup chưa từng test restore coi như chưa có backup":** Không ít hệ thống đến lúc sự cố mới phát hiện thiếu key CMK để giải mã bản backup, thiếu quota vCPU ở region dự phòng hoặc thời gian copy dữ liệu thực tế vượt gấp 5 lần RTO cam kết.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Khi nhiều nhóm cùng triển khai hạ tầng Azure và hóa đơn tháng đầu vượt dự toán, bạn sẽ dùng Bicep, kiểm soát thay đổi, tag, Azure Cost Management và budget alert như thế nào để giảm sai lệch cấu hình và tối ưu chi phí mà không ảnh hưởng mức phục vụ?"
         knowledge: "Cần nắm cách kết hợp Hạ tầng dưới dạng mã (Azure Bicep) chạy qua quy trình what-if và kiểm duyệt PR để ngăn cấp phát nhầm SKU đắt tiền hay cấu hình trôi lệch, với bộ công cụ FinOps trên Azure: gắn tag bắt buộc theo nhóm/môi trường, phân tích chi phí theo chiều tag trên Azure Cost Management, cấu hình Budget Alert kèm Action Group cảnh báo sớm theo tỷ lệ tiêu thụ và áp dụng Azure Advisor, auto-shutdown hay Reserved Instances."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi chặn nguyên nhân gốc ngay từ lúc cấp phát bằng **Azure Bicep module chuẩn hóa + `az deployment group what-if`** trong Pull Request để kiểm soát SKU trước khi chạy thật, kết hợp **Tag bắt buộc + Azure Cost Management + Budget Alert** cảnh báo sớm theo mốc tiêu thụ thực lẫn dự báo (forecasted), và tối ưu hóa bằng **Azure Advisor, lịch tắt môi trường Non-Prod và Reserved Instances/Savings Plan** cho tải ổn định mà không hạ cấp SLA production.
+
+          #### 2. Phối hợp IaC, quản trị thay đổi và FinOps trên Azure
+
+          - **1. Chặn drift & cấp phát quá tay bằng Bicep + PR Review:** Đóng gói các module **Bicep** cho từng loại tài nguyên (giới hạn tham số `allowed` SKU cho môi trường `dev`/`test` không được chọn dòng GPU/Business Critical đắt tiền); mọi thay đổi hạ tầng phải đi qua CI/CD chạy `what-if` để reviewer nhìn rõ tài nguyên nào sắp tạo/thay đổi trước khi merge, đồng thời hạn chế quyền bấm tay trên Portal ở môi trường dùng chung.
+          - **2. Minh bạch hóa chi phí theo nhóm bằng Tag & Cost Management:** Bắt buộc bộ tag (`team`, `app`, `env`, `costCenter`) qua Azure Policy; mở **Cost Analysis** nhóm theo `Tag` và `Meter Category` để tìm nhanh hạng mục tăng đột biến (như băng thông egress, Log Analytics ingestion dư thừa hoặc disk premium không gắn vào VM nào — unattached disks).
+          - **3. Cảnh báo sớm bằng Azure Budgets + Action Groups:** Thiết lập Budget hàng tháng theo Subscription/RG với nhiều ngưỡng cảnh báo: **50%, 80% Actual** và **100% Forecasted** (cảnh báo trước khi hết tháng dựa trên tốc độ đốt tiền hiện tại), gắn Action Group gửi Slack/Email cho Tech Lead — ở môi trường `Sandbox/Dev` có thể tự động kích hoạt webhook thu hẹp hoặc tạm dừng tài nguyên thử nghiệm.
+          - **4. Tối ưu chi phí an toàn không giảm mức phục vụ (SLO):**
+            - Áp **Auto-shutdown** ngoài giờ làm việc (19h–7h và cuối tuần) cho VM/AKS dev-test (tiết kiệm ~65% chi phí Non-Prod).
+            - Đọc khuyến nghị từ **Azure Advisor (Cost tab)** để right-size VM đang dưới 10% CPU hoặc xóa orphan Public IP / unattached disk.
+            - Mua **Azure Savings Plans** hoặc **Reserved Instances (1–3 năm)** cho phần năng lực nền chạy 24/7 ở production (giảm 30–60% đơn giá mà kiến trúc vận hành giữ nguyên).
+
+          #### 3. Ví dụ câu lệnh kiểm tra thay đổi trước khi áp dụng Bicep (`what-if`)
+
+          ```bash
+          az deployment group what-if \
+            --resource-group rg-orders-prod \
+            --template-file infra/main.bicep \
+            --parameters env=prod
+          ```
+
+          #### 4. Lưu ý thực tế / Bẫy phỏng vấn
+          - **Bẫy "Đặt Budget chỉ có Actual 100%":** Khi nhận được email báo đạt 100% Actual thì tháng đó đã hết ngân sách (hoặc một cấu hình sai đã chạy suốt 2 tuần). Luôn kết hợp cả **Actual threshold sớm (50%, 80%)** lẫn **Forecasted threshold (100%)**, cộng thêm Anomaly Alert của Azure Cost Management.
+          - **Bẫy "Xóa log hoặc hạ SKU bừa ở Production để cắt chi phí":** Tắt diagnostic logs hoặc hạ chuẩn Azure SQL từ Zone-Redundant xuống Basic làm giảm giá trước mắt nhưng phá vỡ khả năng điều tra sự cố và cam kết sẵn sàng. Hãy tối ưu bằng **giảm log debug dư thừa/đặt retention hợp lý** và **cam kết Savings Plan/RI** cho workload ổn định trước khi chạm vào dung lượng dự phòng production.
         readmeRelated:
           anchorList: []

@@ -6,14 +6,253 @@ caseStudy:
         situation: "Một công ty thương mại điện tử dùng Terraform và HCL để triển khai VPC, cụm máy chủ ứng dụng và cơ sở dữ liệu cho ba môi trường phát triển, kiểm thử và sản xuất; hiện mỗi nhóm sao chép thư mục cấu hình rồi sửa trực tiếp, khiến loại máy, quy tắc mạng và phiên bản provider khác nhau ngoài dự kiến. Đợt nâng cấp gần đây làm kết quả lập kế hoạch trên máy lập trình viên khác với máy CI dù cùng một commit, trong khi nhóm phải phát hành hằng tuần và chứng minh được chính xác phiên bản cấu hình đã dùng. Đội nền tảng cần đánh giá cách tổ chức resource, module, biến đầu vào, đầu ra và ràng buộc phiên bản Terraform/provider để bảo đảm tính tái lập giữa các môi trường."
         resolve: "Loại bỏ việc sao chép thư mục thủ công bằng cách đóng gói VPC, cụm ứng dụng và cơ sở dữ liệu thành các module HCL dùng chung có gắn phiên bản (versioned modules), còn mỗi môi trường chỉ giữ một root module mỏng gọi lại các module chuẩn với tệp biến `.tfvars` riêng và ràng buộc `validation` trên biến đầu vào (như danh sách loại máy hoặc dải CIDR hợp lệ). Khai báo khối `terraform { required_version = ... required_providers { ... } }` với toán tử giới hạn tương thích rõ ràng (như `~>`) và đưa tệp khóa `.terraform.lock.hcl` vào Git để máy lập trình viên và máy CI cài đúng cùng phiên bản và checksum provider cho cùng một commit. Gắn thẻ phát hành (Git tag) cho từng bản phát hành hằng tuần, đồng thời dùng `output` có kiểm soát giữa các tầng module và lưu bản sao kế hoạch/mã nguồn gắn commit hash để chứng minh chính xác cấu hình đã áp dụng."
         knowledge: "Trong Terraform, cấu trúc phân tách giữa root module (đại diện cho đơn vị triển khai và môi trường) và child module tái sử dụng giúp chuẩn hóa hạ tầng mà vẫn cho phép tham số hóa qua biến đầu vào (`variable`) và giá trị trả về (`output`). Tệp khóa phụ thuộc `.terraform.lock.hcl` ghi nhận chính xác phiên bản và mã băm (checksum) của từng provider đã chọn, bảo đảm tính tái lập (reproducibility) khi chạy `terraform init` và `plan` trên nhiều máy khác nhau. Ràng buộc `required_version` và `required_providers` ngăn việc nâng cấp ngầm phiên bản Terraform CLI hoặc provider làm thay đổi hành vi lập kế hoạch ngoài ý muốn."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Việc sao chép nguyên thư mục `.tf` cho từng môi trường và bỏ trống ràng buộc phiên bản + không commit `.terraform.lock.hcl` dẫn tới trôi lệch cấu hình và kết quả `plan` khác nhau giữa máy lập trình viên và CI:
+
+          ```hcl
+          # PHẢN VÍ DỤ: không khóa required_version / provider version và copy-paste file .tf rời rạc
+          terraform {
+            required_providers {
+              aws = { source = "hashicorp/aws" } # Không có version constraint -> tự tải bản mới nhất!
+            }
+          }
+          variable "instance_type" { type = string } # Không validation -> prod/dev sửa tay tùy ý
+          ```
+
+          Khi nhà cung cấp phát hành phiên bản provider mới, máy CI chạy `terraform init` tải bản mới hơn máy dev (hoặc khác hệ điều hành không có lock checksum), sinh ra plan khác nhau trên cùng một commit.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **1) Cấu trúc tổ chức Root Module mỏng theo môi trường & Child Modules dùng chung gắn phiên bản:**
+
+          ```text
+          infra-terraform/
+          ├── modules/
+          │   ├── vpc/                 # Child module mạng chuẩn (main.tf, variables.tf, outputs.tf)
+          │   ├── app-cluster/
+          │   └── database/
+          └── envs/
+              ├── dev/                 # Root module mỏng: versions.tf, main.tf, terraform.tfvars, .terraform.lock.hcl
+              ├── staging/
+              └── prod/
+          ```
+
+          **2) Khóa phiên bản Terraform/Provider và `validation` đầu vào trong Root Module (`envs/prod/versions.tf` & `envs/prod/main.tf`):**
+
+          ```hcl
+          # envs/prod/versions.tf
+          terraform {
+            required_version = "~> 1.9.0"
+
+            required_providers {
+              aws = {
+                source  = "hashicorp/aws"
+                version = "~> 5.75.0"
+              }
+            }
+          }
+          ```
+
+          ```hcl
+          # modules/app-cluster/variables.tf (ràng buộc đầu vào chặt bằng validation)
+          variable "env" {
+            type = string
+            validation {
+              condition     = contains(["dev", "staging", "prod"], var.env)
+              error_message = "env must be one of: dev, staging, prod."
+            }
+          }
+
+          variable "instance_type" {
+            type = string
+            validation {
+              condition     = can(regex("^(t3|m6i|c6i)\\.(medium|large|xlarge)$", var.instance_type))
+              error_message = "instance_type must belong to approved compute families."
+            }
+          }
+
+          variable "vpc_cidr" {
+            type = string
+            validation {
+              condition     = can(cidrhost(var.vpc_cidr, 0))
+              error_message = "vpc_cidr must be a valid IPv4 CIDR block."
+            }
+          }
+          ```
+
+          ```hcl
+          # envs/prod/main.tf (gọi child module gắn Git tag bất biến thay vì nhánh chính đang trôi)
+          module "network" {
+            source   = "git::https://github.com/exampleorg/infra-modules.git//modules/vpc?ref=v2.4.0"
+            env      = "prod"
+            vpc_cidr = var.vpc_cidr
+          }
+
+          module "app" {
+            source        = "git::https://github.com/exampleorg/infra-modules.git//modules/app-cluster?ref=v2.4.0"
+            env           = "prod"
+            vpc_id        = module.network.vpc_id
+            subnet_ids    = module.network.private_subnet_ids
+            instance_type = var.instance_type
+          }
+
+          output "app_endpoint" {
+            value       = module.app.alb_dns_name
+            description = "Public endpoint of production app cluster"
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          ```bash
+          # 1. Sinh tệp khóa đa nền tảng (macOS ARM + Linux CI x86_64) và commit .terraform.lock.hcl vào Git:
+          cd envs/prod
+          terraform providers lock \
+            -platform=linux_amd64 \
+            -platform=darwin_arm64
+
+          # 2. Trên CI bắt buộc chạy init với -lockfile=readonly để cấm âm thầm đổi provider ngoài lockfile:
+          terraform init -lockfile=readonly
+          terraform fmt -check -recursive && terraform validate
+          terraform plan -var-file=terraform.tfvars -out=prod-v2.4.0.tfplan
+          ```
+
+          **Case biên tự thử:**
+          1. Nếu lập trình viên dùng macOS Apple Silicon (`darwin_arm64`) chỉ chạy `terraform init` thông thường rồi commit `.terraform.lock.hcl`, máy CI Linux (`linux_amd64`) chạy `init -lockfile=readonly` sẽ báo thiếu `h1:` checksum của `linux_amd64`; lệnh `terraform providers lock -platform=linux_amd64 -platform=darwin_arm64` giải quyết triệt để lỗi này.
+          2. Gắn thẻ phát hành Git tag (`v2.4.0`) và lưu lại cả tệp `prod-v2.4.0.tfplan` + commit SHA sau mỗi đợt phát hành hằng tuần để đối chiếu kiểm toán.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một doanh nghiệp tài chính có sáu kỹ sư cùng quản lý hạ tầng sản xuất bằng Terraform; tệp state từng được đặt trên máy cá nhân, dẫn đến một lần hai người chạy apply gần như đồng thời khiến trạng thái ghi nhận khác với tài nguyên thực tế. Công ty đang cân nhắc chuyển state sang backend dùng chung, nhưng state có thể chứa thông tin kết nối nhạy cảm, nhà cung cấp lưu trữ có cơ chế khóa riêng và một lần chạy CI bị ngắt giữa chừng từng để lại khóa chưa được giải phóng. Nhóm vận hành phải phân tích yêu cầu về bảo vệ, phân quyền, mã hóa, phiên bản, khóa đồng thời, khôi phục state và quy trình xác minh an toàn khi quá trình apply thất bại."
         resolve: "Di chuyển toàn bộ state sang remote backend dùng chung (như kho lưu trữ đối tượng kết hợp cơ chế khóa phân tán) có bật mã hóa khi lưu trữ (encryption at rest bằng khóa quản lý riêng) và mã hóa khi truyền (TLS), đồng thời bật lưu phiên bản đối tượng (object versioning) và ghi nhật ký truy cập để có thể khôi phục khi tệp state hỏng. Phân quyền chặt theo nguyên tắc tối thiểu: chỉ pipeline CI/CD hoặc nhóm vận hành được ủy quyền mới có quyền ghi state sản xuất, tách biệt quyền đọc state khỏi lập trình viên thông thường vì state vẫn có thể lưu thông tin kết nối nhạy cảm dưới dạng văn bản thuần. Kích hoạt state locking để ngăn hai phiên `apply` chạy song song; nếu một tiến trình CI bị ngắt giữa chừng để lại khóa treo, phải kiểm tra log xác nhận tiến trình cũ đã thực sự dừng và kiểm tra tài nguyên thực tế trước khi thực hiện mở khóa cưỡng bức (`force-unlock`), sau đó chạy `terraform plan` đối chiếu lại toàn bộ state với hạ tầng thực rồi mới tiếp tục."
         knowledge: "Tệp `terraform.tfstate` lưu ánh xạ giữa địa chỉ tài nguyên trong HCL và ID thực tế trên nhà cung cấp, đồng thời có thể chứa cả thuộc tính nhạy cảm ngay cả khi biến hoặc output đã gắn `sensitive = true`. Remote backend giải quyết bài toán cộng tác bằng bộ nhớ tập trung kết hợp khóa đồng thời (state locking) để bảo đảm tính tuần tự khi ghi state và lịch sử phiên bản (state versioning) để quay lui khi cần. Cơ chế `force-unlock` chỉ xử lý nhãn khóa bị kẹt do sập tiến trình đột ngột chứ không hoàn tác các tài nguyên đã tạo nửa chừng; do đó sau một lần `apply` thất bại luôn phải kiểm tra lại trạng thái thực tế bằng `plan` trước khi thực thi tiếp."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Lưu `terraform.tfstate` cục bộ trên laptop hoặc dùng chung S3 không có state locking / không mã hóa CMK:
+
+          ```hcl
+          # PHẢN VÍ DỤ: Local state mặc định hoặc remote backend thiếu encryption, versioning và locking
+          terraform {
+            backend "s3" {
+              bucket = "unsecured-tfstate"
+              key    = "prod/terraform.tfstate"
+              # Thiếu encrypt = true, kms_key_id, use_lockfile / dynamodb_table, bucket chưa bật Versioning & TLS-only!
+            }
+          }
+          ```
+
+          Hai kỹ sư chạy `apply` đồng thời sẽ tạo 2 nhánh state xung đột; tệp state có thể chứa password DB/private key ở dạng cleartext dù HCL đã đánh dấu `sensitive = true`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **1) Hạ tầng khởi tạo Remote Backend bảo mật chuẩn doanh nghiệp tài chính (S3 Versioning + KMS CMK + TLS-only + Access Logging + State Locking):**
+
+          ```hcl
+          # bootstrap-backend/main.tf
+          resource "aws_kms_key" "tfstate_kms" {
+            description             = "CMK for Production Terraform State"
+            enable_key_rotation     = true
+            deletion_window_in_days = 30
+          }
+
+          resource "aws_s3_bucket" "tfstate" {
+            bucket = "examplefin-prod-tfstate"
+          }
+
+          resource "aws_s3_bucket_versioning" "tfstate_ver" {
+            bucket = aws_s3_bucket.tfstate.id
+            versioning_configuration {
+              status = "Enabled"
+            }
+          }
+
+          resource "aws_s3_bucket_server_side_encryption_configuration" "tfstate_sse" {
+            bucket = aws_s3_bucket.tfstate.id
+            rule {
+              apply_server_side_encryption_by_default {
+                kms_master_key_id = aws_kms_key.tfstate_kms.arn
+                sse_algorithm     = "aws:kms"
+              }
+              bucket_key_enabled = true
+            }
+          }
+
+          resource "aws_s3_bucket_public_access_block" "tfstate_pab" {
+            bucket                  = aws_s3_bucket.tfstate.id
+            block_public_acls       = true
+            block_public_policy     = true
+            ignore_public_acls      = true
+            restrict_public_buckets = true
+          }
+
+          # Bắt buộc TLS (từ chối HTTP thuần) và tách quyền ghi state chỉ cho CI Prod Role
+          resource "aws_s3_bucket_policy" "tfstate_tls_and_least_priv" {
+            bucket = aws_s3_bucket.tfstate.id
+            policy = jsonencode({
+              Version = "2012-10-17"
+              Statement = [
+                {
+                  Sid       = "DenyInsecureTransport"
+                  Effect    = "Deny"
+                  Principal = "*"
+                  Action    = "s3:*"
+                  Resource  = [aws_s3_bucket.tfstate.arn, "${aws_s3_bucket.tfstate.arn}/*"]
+                  Condition = { Bool = { "aws:SecureTransport" = "false" } }
+                }
+              ]
+            })
+          }
+
+          resource "aws_dynamodb_table" "tfstate_lock" {
+            name         = "examplefin-prod-tfstate-lock"
+            billing_mode = "PAY_PER_REQUEST"
+            hash_key     = "LockID"
+            attribute {
+              name = "LockID"
+              type = "S"
+            }
+          }
+          ```
+
+          **2) Cấu hình Backend trong Root Module Sản xuất (`envs/prod/backend.tf`):**
+
+          ```hcl
+          terraform {
+            backend "s3" {
+              bucket         = "examplefin-prod-tfstate"
+              key            = "core/prod/terraform.tfstate"
+              region         = "ap-southeast-1"
+              encrypt        = true
+              kms_key_id     = "arn:aws:kms:ap-southeast-1:<EXAMPLE_ACCOUNT_ID>:key/<EXAMPLE_KEY_ID>"
+              dynamodb_table = "examplefin-prod-tfstate-lock"
+              # Trên Terraform >= 1.10 có thể dùng thêm `use_lockfile = true` (native S3 lockfile)
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          ```bash
+          # 1. Di chuyển an toàn từ local state lên remote backend (Terraform tự hỏi và copy state lên S3):
+          terraform init -migrate-state
+
+          # 2. Runbook xử lý khi CI bị ngắt giữa chừng để lại khóa treo:
+          # BƯỚC A: Xác nhận chắc chắn không còn pipeline CI/kỹ sư nào đang chạy apply trên state này!
+          # BƯỚC B: Lấy Lock ID từ thông báo lỗi rồi mở khóa cưỡng bức:
+          terraform force-unlock -force <LOCK_ID>
+          # BƯỚC C: BẮT BUỘC chạy plan đối chiếu lại hạ tầng thật với state sau lần apply bị ngắt:
+          terraform plan
+
+          # 3. Khôi phục state từ phiên bản S3 trước đó nếu state bị hỏng/ghi sai:
+          aws s3api list-object-versions --bucket examplefin-prod-tfstate --prefix core/prod/terraform.tfstate
+          ```
+
+          **Case biên tự thử:**
+          1. Lưu ý với **dữ liệu nhạy cảm trong state**: ngay cả khi đã đánh dấu `sensitive = true` trong `variable`/`output`, giá trị như mật khẩu `aws_db_instance.password` vẫn lưu văn bản thuần trong JSON state (dùng `ephemeral` values / `write-only` attributes trên Terraform >= 1.10–1.11 nếu provider hỗ trợ, kết hợp khóa chặt quyền đọc S3 state bucket + KMS Decrypt chỉ cho CI/SRE được ủy quyền).
+          2. Không bao giờ chạy `force-unlock` theo thói quen khi chưa xác minh job CI trước đó đã thật sự dừng: nếu job cũ vẫn đang chạy `apply` ở tiến trình ngầm, mở khóa sớm sẽ gây hỏng state (split-brain) ngay lập tức.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -23,21 +262,271 @@ caseStudy:
         situation: "Một nền tảng SaaS quản lý 120 máy ảo bằng Terraform nhưng đội trực sự cố thường thay đổi security group và kích thước máy trực tiếp qua giao diện nhà cung cấp để xử lý tình huống khẩn cấp; sau một tháng, bản Terraform plan đề xuất đảo ngược nhiều thay đổi, trong đó có một quy tắc tạm thời đã được bảo mật phê duyệt. Một số tài nguyên còn bị xóa ngoài Terraform khiến trạng thái thực tế không khớp state, còn nhóm kinh doanh yêu cầu không ngừng dịch vụ khi đối chiếu. Nhóm kỹ thuật cần xây dựng cách phát hiện và phân loại drift, đánh giá tác động của các hành động đề xuất trong plan, xử lý ngoại lệ được phê duyệt và đưa cấu hình trở lại trạng thái có kiểm soát mà không gây mất dịch vụ."
         resolve: "Chạy `terraform plan` định kỳ ở chế độ chỉ đọc (không áp dụng tự động) để đối chiếu trạng thái thực tế của 120 máy ảo với HCL và state mà không làm gián đoạn dịch vụ; phân loại từng sai lệch thành nhóm: xóa ngoài luồng, chỉnh sửa trái phép, hoặc ngoại lệ khẩn cấp đã được bảo mật phê duyệt. Đọc kỹ ký hiệu hành động trong bản plan (cập nhật tại chỗ `~`, tạo mới `+`, hay thay thế buộc xóa trước/tạo sau `-/+`) để đánh giá rủi ro dừng dịch vụ (ví dụ đổi kích thước máy có thể gây khởi động lại hoặc thay thế). Đối với quy tắc bảo mật tạm thời đã được duyệt, cập nhật bổ sung vào mã HCL (gắn ghi chú thời hạn thu hồi) để mã phản ánh đúng thực tế có kiểm soát thay vì để plan ghi đè xóa mất; với tài nguyên đã bị xóa ngoài Terraform nhưng không còn cần thiết thì xóa khai báo tương ứng hoặc cập nhật state bằng khối `removed` (hoặc gỡ khỏi state có kiểm soát), còn các sửa đổi trái phép thì lên lịch áp dụng trong cửa sổ bảo trì an toàn."
         knowledge: "Terraform thực hiện phát hiện sai lệch cấu hình (drift detection) bằng bước làm mới (refresh) trong quá trình `plan`, đối chiếu giá trị thực tế từ API nhà cung cấp với state và cấu hình HCL để đề xuất tập hành động hội tụ. Trong thực tế vận hành, sửa drift không đồng nghĩa với việc tự động `apply` mù quáng mọi bản plan, vì hành động cập nhật tại chỗ hay thay thế (`-/+`) có thể làm khởi động lại máy chủ hoặc xóa quy tắc mạng đang phục vụ xử lý sự cố. Quản trị drift hiệu quả đòi hỏi đồng bộ hóa hai chiều có kiểm soát: cập nhật HCL đối với thay đổi khẩn cấp hợp lệ và chuẩn hóa quy trình đưa hệ thống trở về nguồn chân lý trong Git."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi đội trực sự cố chỉnh sửa trực tiếp Security Group và kích thước VM trên Web Console rồi không cập nhật lại Git, sau một tháng bản `terraform plan` báo hàng loạt thay đổi gây gián đoạn nếu chạy `apply` tự động mù quáng:
+
+          ```text
+          # PHẢN VÍ DỤ: Chạy `terraform apply -auto-approve` để "ép về HCL" sẽ gây hậu quả:
+          ~ aws_security_group.app_sg
+            - ingress { from_port = 8443 ... } # XÓA mất rule khẩn cấp mà Bảo mật đã phê duyệt!
+          -/+ aws_instance.worker[12]            # forces replacement (khởi động lại / mất kết nối VM đang chạy!)
+          + aws_instance.legacy_node             # Tài nguyên đã xóa ngoài luồng bị tạo lại vô ích!
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **1) Workflow CI/CD phát hiện Drift định kỳ ở chế độ chỉ đọc (`drift-detection.yml` — không bao giờ tự apply đè):**
+
+          ```yaml
+          # .github/workflows/drift-detection.yml
+          name: Daily Terraform Drift Detection
+          on:
+            schedule:
+              - cron: '0 2 * * *'
+            workflow_dispatch:
+
+          jobs:
+            detect-drift:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - uses: hashicorp/setup-terraform@v3
+                - name: Run Read-Only Plan & Classify Drift
+                  working-directory: envs/prod
+                  run: |
+                    terraform init -lockfile=readonly
+                    set +e
+                    terraform plan -detailed-exitcode -no-color -out=drift.tfplan > drift_plan.txt
+                    RC=$?
+                    set -e
+                    # Exit code 0: No drift | 1: Error | 2: Drift detected!
+                    if [ "$RC" -eq 2 ]; then
+                      terraform show -json drift.tfplan | jq -r '
+                        .resource_changes[] | select(.change.actions != ["no-op"]) |
+                        "\(.change.actions | join(",")) | \(.address)"'
+                      echo "DRIFT_DETECTED=true" >> "$GITHUB_ENV"
+                      exit 2
+                    elif [ "$RC" -eq 1 ]; then
+                      exit 1
+                    fi
+          ```
+
+          **2) Đồng bộ hóa hai chiều có kiểm soát trong HCL (`envs/prod/drift-reconcile.tf`):**
+          - **Ngoại lệ khẩn cấp đã duyệt:** Đưa thẳng vào mã HCL kèm comment ticket & ngày thu hồi.
+          - **Tài nguyên đã bị xóa ngoài Terraform và không còn cần giữ (Terraform >= 1.7):** Dùng khối `removed` với `destroy = false` để gỡ khỏi state sạch sẽ (hoặc xóa khối resource sau khi kiểm tra không phụ thuộc).
+
+          ```hcl
+          # 1. Đồng bộ rule khẩn cấp đã được Security phê duyệt vào HCL (thay vì để plan xóa mất)
+          resource "aws_vpc_security_group_ingress_rule" "emergency_partner_allow" {
+            security_group_id = aws_security_group.app_sg.id
+            cidr_ipv4         = "198.51.100.24/32"
+            from_port         = 8443
+            to_port           = 8443
+            ip_protocol       = "tcp"
+            # Ticket SEC-4421: Temporary allow until 2026-12-15
+            description       = "Temporary approved partner ingress (SEC-4421)"
+          }
+
+          # 2. Tài nguyên đã bị xóa thủ công bên ngoài nhưng không cần tạo lại -> gỡ khỏi state có kiểm soát
+          removed {
+            from = aws_instance.decommissioned_worker
+            lifecycle {
+              destroy = false
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          ```bash
+          # 1. Chỉ cập nhật state đối với thay đổi hợp lệ (kiểm tra trước bằng plan, KHÔNG mù quáng):
+          terraform plan -refresh-only
+          # Hoặc nếu đã cập nhật HCL khớp console, chạy `terraform plan` để xác nhận không còn phá hủy (`0 to destroy`):
+          terraform plan -detailed-exitcode
+
+          # 2. Chỉ sửa các thay đổi trái phép (như đổi instance_type gây reboot) trong cửa sổ bảo trì đã đăng ký!
+          ```
+
+          **Case biên tự thử:**
+          1. Phân biệt rõ `terraform plan -refresh-only`: lệnh này chỉ cập nhật tệp state theo thực tế trên cloud chứ **không sửa tài nguyên thật**; chỉ dùng `apply -refresh-only` sau khi bạn đã cập nhật HCL tương ứng (hoặc chấp nhận đồng bộ state cho thuộc tính tự đổi bên ngoài), nếu không lần chạy `plan` thường kế tiếp vẫn sẽ đề xuất đẩy hạ tầng về lại HCL cũ.
+          2. Trên Terraform < 1.7 chưa hỗ trợ khối `removed`, dùng `terraform state rm <address>` có lưu backup trước khi xóa khai báo khỏi `.tf`.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một nhà bán lẻ đã có mạng riêng, 18 máy chủ và cơ sở dữ liệu sản xuất được tạo thủ công trước khi áp dụng Terraform; bộ phận quản trị muốn quản lý các tài nguyên này bằng mã nhưng không được tạo trùng, xóa hoặc thay địa chỉ mạng đang sử dụng. Nhóm thử thêm khai báo resource và chạy plan thì Terraform đề xuất tạo mới nhiều đối tượng có tên tương tự, trong khi cấu hình thực tế còn thiếu một số thuộc tính bắt buộc trong tài liệu bàn giao. Đội hạ tầng phải đánh giá quy trình nhận quyền quản lý tài nguyên hiện hữu vào state, cách đối chiếu địa chỉ resource với đối tượng thực, hiệu chỉnh HCL và kiểm chứng kế hoạch thay đổi trước lần apply đầu tiên."
         resolve: "Thực hiện quy trình nhận quyền quản lý tài nguyên hiện hữu thông qua khối `import` (hoặc lệnh `import` theo từng đối tượng), ánh xạ chính xác địa chỉ resource dự kiến trong HCL với mã định danh thực tế (ID/ARN) của mạng riêng, 18 máy chủ và cơ sở dữ liệu sản xuất, tuyệt đối không chạy `apply` khi bản `plan` còn hiển thị dấu `+` tạo mới trùng lặp hoặc `-/+` thay thế. Sau khi đối chiếu, sử dụng công cụ sinh mã gợi ý hoặc đọc thông số thực tế từ state đã nạp để điền đầy đủ các thuộc tính thực sự đang chạy trên hạ tầng (bao gồm các tham số chưa có trong tài liệu bàn giao hoặc các thiết lập mặc định của nhà cung cấp). Hiệu chỉnh HCL lặp lại và chạy `terraform plan` cho đến khi kết quả báo `No changes` (0 thay đổi) cho các tài nguyên trọng yếu, hoặc chỉ còn các cập nhật nhỏ không gây gián đoạn đã được phê duyệt, rồi mới khóa quy trình trước khi cho phép `apply`."
         knowledge: "Terraform chỉ quản lý một tài nguyên nếu nó tồn tại ánh xạ trong tệp state; nếu chỉ viết khối `resource` trong HCL mà chưa liên kết state, Terraform sẽ hiểu đó là tài nguyên mới và lên kế hoạch tạo trùng. Cơ chế `import` đưa thông tin tài nguyên đang chạy vào state nhưng đòi hỏi người dùng phải viết và tinh chỉnh phần khai báo HCL tương ứng khớp hoàn toàn với thuộc tính thực tế (đặc biệt các thuộc tính `ForceNew` không thể sửa tại chỗ). Tiêu chuẩn vàng trước lần `apply` đầu tiên sau khi import hệ thống sản xuất là đạt được bản `plan` không có thay đổi phá hủy (`No changes` hoặc chỉ đổi metadata an toàn)."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Nhóm mới chỉ viết khối `resource "aws_vpc" "retail_vpc" { ... }` và 18 khối `aws_instance` vào HCL mà không có ánh xạ trong `terraform.tfstate`. Khi chạy `terraform plan`, Terraform thấy trong state chưa có gì nên đề xuất `+ create` tạo mới toàn bộ VPC, 18 VM và DB trùng lắp:
+
+          ```text
+          # PHẢN VÍ DỤ: State rỗng -> Terraform muốn tạo mới toàn bộ hạ tầng sản xuất song song!
+          Plan: 20 to add, 0 to change, 0 to destroy.
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Sử dụng cơ chế **Declarative `import` blocks (Terraform >= 1.5)** kết hợp cờ `-generate-config-out` để tự động ánh xạ ID thực tế và sinh mã HCL nháp sát với cấu hình đang chạy thật (không tạo trùng, không phá hủy):
+
+          **1) Tệp khai báo ánh xạ nhập tài nguyên (`imports.tf`):**
+
+          ```hcl
+          # imports.tf (ánh xạ chính xác ID tài nguyên đang chạy trên production vào địa chỉ HCL mục tiêu)
+          import {
+            to = aws_vpc.retail_prod
+            id = "vpc-0a1b2c3d4e5f67890"
+          }
+
+          import {
+            to = aws_db_instance.retail_orders_db
+            id = "retail-orders-prod-db"
+          }
+
+          # Import hàng loạt 18 máy chủ đang chạy qua for_each với khóa định danh ổn định
+          locals {
+            existing_servers = {
+              "app-01" = "i-01111111111111101"
+              "app-02" = "i-01111111111111102"
+              # ... liệt kê đủ 18 cặp tên logic -> EC2 Instance ID thực tế ...
+            }
+          }
+
+          import {
+            for_each = local.existing_servers
+            to       = aws_instance.retail_servers[each.key]
+            id       = each.value
+          }
+          ```
+
+          **2) Quy trình sinh mã, tinh chỉnh thuộc tính `ForceNew` và đạt tiêu chuẩn vàng `No changes` trước lần `apply` đầu tiên:**
+
+          ```bash
+          # Bước 1: Cho Terraform đọc cấu hình thực tế qua API để tự sinh file HCL nháp (chưa đụng tới hạ tầng!)
+          terraform plan -generate-config-out=generated_resources.tf
+
+          # Bước 2: Rà soát generated_resources.tf (thay giá trị hardcode nhạy cảm, giữ đúng các thuộc tính ForceNew như ami, subnet_id, availability_zone, vpc_cidr_block)
+          # Sau đó kiểm tra lặp đi lặp lại với plan:
+          terraform plan -detailed-exitcode
+          # Lặp bước chỉnh HCL cho tới khi exit code = 0 ("No changes. Your infrastructure matches the configuration.")
+          # hoặc 0 destroy / 0 add và chỉ có cập nhật tag/metadata an toàn được duyệt!
+
+          # Bước 3: Thực hiện apply chỉ để ghi ánh xạ vào state (khi plan xác nhận 0 phá hủy):
+          terraform apply
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          ```bash
+          # 1. Xác nhận 20 tài nguyên đã nằm trong state với đúng địa chỉ HCL:
+          terraform state list
+
+          # 2. Kiểm tra lại một lần nữa để bảo đảm sạch tuyệt đối trước khi bật CI/CD thông thường:
+          terraform plan -detailed-exitcode   # Phải trả exit code 0 (No changes)
+          ```
+
+          **Case biên tự thử:**
+          1. Lưu ý với **dữ liệu bí mật như `password` của `aws_db_instance`**: API của cloud provider không bao giờ trả lại mật khẩu plain-text khi import, nên sau khi import, `plan` có thể trống giá trị `password` hoặc dùng `ignore_changes = [password]` trong `lifecycle` (hoặc quản lý mật khẩu qua `manage_master_user_password = true`) để tránh Terraform đòi reset mật khẩu DB sản xuất ở lần apply đầu!
+          2. Sau khi import thành công và hoàn tất đối soát, có thể giữ lại hoặc gỡ bỏ các khối `import { ... }` khỏi mã nguồn (trên Terraform >= 1.5 khối `import` mang tính idempotent, khi state đã có tài nguyên thì không thực hiện lại).
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Một công ty logistics có module Terraform tạo subnet và quy tắc mạng cho 40 kho hàng; ban đầu nhóm dùng count theo vị trí trong danh sách kho, nhưng khi xóa một kho ở giữa danh sách, plan cho thấy nhiều địa chỉ resource bị dịch chuyển và một số subnet đang hoạt động có nguy cơ bị thay thế. Doanh nghiệp còn muốn đổi tên module và tái cấu trúc thư mục cấu hình mà vẫn giữ nguyên các tài nguyên sản xuất, đồng thời hệ thống theo dõi chi phí dựa trên tên định danh ổn định. Nhóm phải phân tích quan hệ giữa địa chỉ Terraform và tài nguyên thực, lựa chọn cách định danh khi lặp resource, ảnh hưởng của việc đổi cấu trúc module đến state và tiêu chí chấp nhận kế hoạch không gây thay thế ngoài ý muốn."
         resolve: "Chuyển đổi cơ chế lặp tài nguyên từ `count` (định danh theo chỉ số mảng `[0]`, `[1]`, ...) sang `for_each` sử dụng khóa định danh bất biến theo từng kho hàng (như mã kho duy nhất) để việc thêm hoặc xóa một kho ở giữa không làm dịch chuyển địa chỉ của 39 kho còn lại. Khi thực hiện chuyển từ `count` sang `for_each`, đổi tên module và sắp xếp lại thư mục, khai báo các khối `moved { from = ... to = ... }` trong HCL để chỉ dẫn Terraform cập nhật lại địa chỉ trong tệp state thay vì hiểu nhầm là xóa tài nguyên cũ và tạo tài nguyên mới. Trước khi hợp nhất thay đổi, kiểm tra kỹ bản `terraform plan` với tiêu chí chấp nhận bắt buộc là 0 tài nguyên bị hủy hoặc thay thế (`0 to destroy`, chỉ hiển thị các phép chuyển địa chỉ state) và giữ nguyên các tag/tên định danh phục vụ hệ thống theo dõi chi phí."
         knowledge: "Terraform định danh mỗi thực thể tài nguyên trong state bằng địa chỉ đầy đủ (gồm đường dẫn module, loại resource, tên resource và khóa chỉ mục). Dùng `count` gắn địa chỉ với vị trí số nguyên liên tiếp nên khi phần tử đầu hoặc giữa danh sách bị xóa, các phần tử phía sau bị đổi chỉ mục và Terraform sẽ lên kế hoạch cập nhật hoặc thay thế lại chúng. Ngược lại, `for_each` neo địa chỉ vào khóa chuỗi (map key/set) ổn định, còn khối `moved` cho phép tái cấu trúc (refactoring) tên module hoặc đường dẫn tài nguyên ngay trong mã nguồn để di chuyển ánh xạ state an toàn mà không làm gián đoạn hạ tầng thật."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Dùng `count` theo chỉ mục danh sách (`list`) cho 40 kho hàng:
+
+          ```hcl
+          # PHẢN VÍ DỤ: Xóa kho ở vị trí [5] làm các kho [6..39] dịch chỉ mục về [5..38] -> thay thế subnet hàng loạt!
+          variable "warehouses" {
+            type = list(object({ code = string, cidr = string }))
+          }
+          resource "aws_subnet" "warehouse_subnet" {
+            count      = length(var.warehouses)
+            vpc_id     = var.vpc_id
+            cidr_block = var.warehouses[count.index].cidr
+          }
+          ```
+
+          Địa chỉ trong state gắn với `[0]..[39]`. Khi xóa kho ở giữa mảng, `warehouse_subnet[5]` đổi CIDR sang kho cũ số 6 (`ForceNew`), buộc Terraform **xóa và tạo lại hàng loạt subnet đang chạy**!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **1) Chuyển sang `for_each` dùng mã kho bất biến (`map`) + đổi tên module có bảo toàn state bằng các khối `moved`:**
+
+          ```hcl
+          # modules/warehouse_network/main.tf (dùng for_each với khóa bất biến là warehouse code)
+          variable "warehouses" {
+            type = map(object({
+              cidr              = string
+              availability_zone = string
+            }))
+          }
+
+          resource "aws_subnet" "warehouse_subnet" {
+            for_each          = var.warehouses
+            vpc_id            = var.vpc_id
+            cidr_block        = each.value.cidr
+            availability_zone = each.value.availability_zone
+
+            tags = {
+              Name          = "wh-${each.key}-subnet"
+              WarehouseCode = each.key # Giữ tag ổn định cho hệ thống theo dõi chi phí (FinOps)
+            }
+          }
+          ```
+
+          ```hcl
+          # envs/prod/refactoring_moved.tf
+          # Khai báo khối `moved` trong HCL để chuyển từ `module.old_net[0]` (count) sang `module.logistics_net["WH-HCM-01"]` (for_each)
+          moved {
+            from = module.old_warehouse_net.aws_subnet.warehouse_subnet[0]
+            to   = module.logistics_network.aws_subnet.warehouse_subnet["WH-HN-01"]
+          }
+
+          moved {
+            from = module.old_warehouse_net.aws_subnet.warehouse_subnet[1]
+            to   = module.logistics_network.aws_subnet.warehouse_subnet["WH-HCM-01"]
+          }
+          # (Sinh đầy đủ 40 khối `moved` ánh xạ 1-1 từ index cũ -> mã kho cố định mới, hoặc di chuyển cả module nếu giữ cùng internal structure)
+          ```
+
+          **2) Script kiểm tra tiêu chí chấp nhận tự động trước khi cho phép merge PR tái cấu trúc (`verify-zero-destroy.sh`):**
+
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          terraform plan -out=refactor.tfplan
+          DESTROY_COUNT=$(terraform show -json refactor.tfplan | jq '[.resource_changes[] | select(.change.actions | index("delete"))] | length')
+          ADD_COUNT=$(terraform show -json refactor.tfplan | jq '[.resource_changes[] | select(.change.actions | index("create"))] | length')
+
+          echo "Planned creates=$ADD_COUNT, destroys=$DESTROY_COUNT"
+          if [ "$DESTROY_COUNT" -ne 0 ] || [ "$ADD_COUNT" -ne 0 ]; then
+            echo "FAIL: Refactoring plan must have 0 adds and 0 destroys!"
+            exit 1
+          fi
+          echo "PASS: Pure state address refactoring verified (0 adds, 0 destroys)."
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          ```bash
+          chmod +x verify-zero-destroy.sh
+          ./verify-zero-destroy.sh
+
+          # Xem rõ các dòng "has moved to" trong output của terraform plan:
+          terraform plan -no-color | grep -E 'has moved to|Plan:'
+          ```
+
+          **Case biên tự thử:**
+          1. Lưu ý giới hạn của `moved` block: `moved` chỉ di chuyển địa chỉ bên trong **cùng một tệp state** (và không chuyển giữa hai `source` module tải từ registry ngoài có phạm vi tách biệt hoàn toàn theo một số phiên bản cũ — hãy dùng `moved` ở root module gọi tới địa chỉ đầy đủ `module.A.res -> module.B.res`).
+          2. Với kho hàng thực sự cần giải thể sau khi chuyển sang `for_each`: xóa key `"WH-DN-05"` khỏi `var.warehouses` -> `plan` sẽ chỉ xóa đúng `aws_subnet.warehouse_subnet["WH-DN-05"]` và giữ nguyên 39 kho còn lại không hề dịch chuyển địa chỉ!
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -47,21 +536,340 @@ caseStudy:
         situation: "Một nền tảng đặt phòng triển khai bằng Terraform gồm mạng, subnet, bộ cân bằng tải, cụm ứng dụng và cơ sở dữ liệu; thỉnh thoảng apply thất bại khi tài nguyên mạng vừa được tạo nhưng API của nhà cung cấp chưa cho phép dịch vụ phía sau sử dụng, còn một số quyền truy cập chỉ hình thành sau bước gán chính sách. Nhóm từng thêm phụ thuộc tường minh tùy tiện vào nhiều resource khiến kế hoạch triển khai chậm và khó xác định nguồn lỗi. Đội kiến trúc cần đánh giá đồ thị phụ thuộc do Terraform suy ra từ tham chiếu, trường hợp cần thể hiện phụ thuộc nghiệp vụ rõ ràng, giới hạn giữa thứ tự tạo tài nguyên và trạng thái dịch vụ đã sẵn sàng, cũng như cách kiểm tra một lần apply bị lỗi từng phần."
         resolve: "Ưu tiên sử dụng phụ thuộc ngầm (implicit dependency) bằng cách truyền trực tiếp thuộc tính đầu ra của tài nguyên trước (như `vpc_id`, `subnet_ids`, `role_arn`) vào tham số của tài nguyên sau để Terraform tự suy diễn đồ thị phụ thuộc tối ưu và giữ khả năng thực thi song song cao. Gỡ bỏ các `depends_on` thừa và chỉ giữ `depends_on` tường minh cho các phụ thuộc ẩn mà Terraform không nhìn thấy qua tham chiếu thuộc tính (như dịch vụ ứng dụng chỉ chạy được sau khi bản ghi gán chính sách IAM hoặc quy tắc định tuyến Internet gateway hoàn tất). Đối với độ trễ hội tụ nội bộ của API nhà cung cấp (eventual consistency), bổ sung thời gian chờ/cơ chế kiểm tra sẵn sàng (timeouts hoặc bước kiểm chứng trạng thái dịch vụ) thay vì nhồi thêm `depends_on`; khi `apply` thất bại từng phần, kiểm tra thông báo lỗi theo nút đồ thị bị kẹt, xử lý nguyên nhân gốc (quyền hoặc giới hạn hạn mức) rồi chạy lại `plan` và `apply` để tiếp tục hoàn thiện các nhánh còn lại dựa trên state đã lưu những tài nguyên thành công trước đó."
         knowledge: "Terraform xây dựng đồ thị phụ thuộc có hướng không chu trình (DAG) chủ yếu từ tham chiếu biểu thức giữa các resource và data source để tối đa hóa mức độ thực thi song song (parallelism). Lạm dụng `depends_on` ép đồ thị bị tuần tự hóa, làm chậm quá trình triển khai và thậm chí buộc nhiều tài nguyên phụ thuộc phải tính lại kế hoạch không cần thiết; `depends_on` chỉ nên dùng cho phụ thuộc hành vi ẩn không thể hiện qua tham số. Ngoài ra, đồ thị Terraform chỉ bảo đảm thứ tự gọi API tạo tài nguyên (resource creation order), không tự động đồng nghĩa dịch vụ bên trong đã khởi động xong hay quyền IAM đã lan truyền tức thì trên hạ tầng phân tán."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Nhóm phát triển nhồi `depends_on` vào cả các resource đã tham chiếu thuộc tính của nhau và ép chuỗi tuần tự thủ công, nhưng vẫn gặp lỗi API eventual consistency hoặc IAM propagation delay:
+
+          ```hcl
+          # PHẢN VÍ DỤ:
+          # 1. Lạm dụng depends_on dư thừa lên toàn bộ module/resource -> phá hủy tính song song của DAG
+          # 2. Thiếu depends_on ở nơi thực sự có phụ thuộc hành vi ẩn (như S3/ECS cần IAM Policy attachment xong trước,
+          #    hoặc EKS/ASG cần IGW route table xong trước khi gọi API ngoài)
+          resource "aws_ecs_service" "booking_api" {
+            name       = "booking-api"
+            cluster    = aws_ecs_cluster.main.id
+            depends_on = [aws_vpc.main, aws_subnet.private, aws_lb.main, aws_db_instance.main] # Dư thừa và chậm!
+          }
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Thiết kế DAG chuẩn bằng **phụ thuộc ngầm (attribute references)** tối đa song song, chỉ dùng `depends_on` cho đúng phụ thuộc hành vi ẩn (IAM role policy attachment, Internet Gateway), kèm `time_sleep` / `timeouts` / `postcondition` cho eventual consistency:
+
+          ```hcl
+          # main.tf (Phụ thuộc ngầm tối ưu DAG + depends_on đúng chỗ cho phụ thuộc ẩn)
+          resource "aws_iam_role" "booking_task_role" {
+            name               = "booking-task-role"
+            assume_role_policy = data.aws_iam_policy_document.ecs_assume.json
+          }
+
+          resource "aws_iam_role_policy_attachment" "booking_s3_attach" {
+            role       = aws_iam_role.booking_task_role.name
+            policy_arn = aws_iam_policy.booking_s3.arn
+          }
+
+          # Phụ thuộc hành vi ẩn: API IAM cần vài giây lan truyền toàn cầu trước khi ECS task assume role khi khởi chạy
+          resource "time_sleep" "wait_iam_propagation" {
+            depends_on      = [aws_iam_role_policy_attachment.booking_s3_attach]
+            create_duration = "15s"
+          }
+
+          resource "aws_ecs_service" "booking_api" {
+            name            = "booking-api"
+            cluster         = aws_ecs_cluster.main.id           # Implicit dependency
+            task_definition = aws_ecs_task_definition.api.arn   # Implicit dependency
+            launch_type     = "FARGATE"
+
+            network_configuration {
+              subnets         = aws_subnet.private[*].id        # Implicit dependency
+              security_groups = [aws_security_group.api.id]     # Implicit dependency
+            }
+
+            load_balancer {
+              target_group_arn = aws_lb_target_group.api.arn    # Implicit dependency -> tự kéo sau LB listener
+              container_name   = "api"
+              container_port   = 8080
+            }
+
+            # Chỉ khai báo depends_on tường minh cho phụ thuộc ẩn không có mặt trong thuộc tính:
+            # 1) IAM policy propagation; 2) Listener rule đã gắn vào ALB trước khi ECS đăng ký target
+            depends_on = [
+              time_sleep.wait_iam_propagation,
+              aws_lb_listener.https
+            ]
+
+            timeouts {
+              create = "15m"
+              update = "15m"
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          ```bash
+          # 1. Xuất và kiểm tra đồ thị phụ thuộc DAG thực tế Terraform sinh ra (tìm các cạnh phụ thuộc bất thường):
+          terraform graph -type=plan | head -n 40
+          # Hoặc trực quan hóa bằng Graphviz: terraform graph | dot -Tsvg > dag.svg
+
+          # 2. Khi apply thất bại từng phần (partial apply):
+          # State đã lưu mọi tài nguyên đã tạo thành công trước nút lỗi.
+          # Sau khi sửa nguyên nhân gốc (vd tăng quota hoặc thêm depends_on), chạy lại plan -> apply để tiếp tục phần còn dở:
+          terraform plan
+          terraform apply
+          ```
+
+          **Case biên tự thử:**
+          1. Lưu ý khi đặt `depends_on` ở **cấp gọi `module "app" { depends_on = [...] }`**: mọi resource và data source bên trong toàn bộ module con đó đều bị ép chờ, thậm chí khiến `data` source bị trì hoãn đọc sang lúc `apply` (làm `plan` hiện `(known after apply)` hàng loạt gây mù thông tin xem trước)! Hạn chế tối đa đặt `depends_on` lên cả module.
+          2. Với khối `check { ... }` (Terraform >= 1.5), bạn có thể kiểm chứng liên tục sau bước apply xem endpoint `/readyz` của ALB/service đã phản hồi `200 OK` chưa mà không làm hỏng đồ thị tạo tài nguyên.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một công ty bảo hiểm triển khai hạ tầng Terraform qua pipeline CI/CD; mỗi pull request được tạo plan để kiểm tra, nhưng lần gần đây một thay đổi khác được hợp nhất sau khi plan được phê duyệt, khiến người trực vận hành không chắc apply sẽ dùng đúng cấu hình đã xem xét. Pipeline hiện sử dụng khóa truy cập đám mây dài hạn, cùng tài khoản có quyền xóa tài nguyên sản xuất, và hai lần phát hành có thể chạy đồng thời trên một state. Ban kiểm soát yêu cầu truy vết người phê duyệt, hạn chế quyền triển khai và ngăn thay đổi không được duyệt. Nhóm DevOps cần thiết kế điểm kiểm soát từ kiểm tra HCL, tạo và lưu plan đến apply, xử lý plan không còn phù hợp, đồng thời quản trị danh tính, quyền và đồng thời hóa các lần triển khai."
         resolve: "Thiết kế quy trình CI/CD theo mô hình Plan-on-PR và Apply-after-Approval có khóa phiên bản chặt: trên pull request tự động chạy kiểm tra định dạng (`fmt`), xác thực cú pháp (`validate`), phân tích bảo mật tĩnh và tạo bản kế hoạch lưu thành artifact bất biến (`plan.tfplan`) gắn với mã commit; nếu có commit mới được hợp nhất làm thay đổi trạng thái hoặc mã nguồn khiến bản kế hoạch trở nên lỗi thời (stale plan), pipeline phải tự động vô hiệu hóa phê duyệt cũ và bắt buộc sinh lại plan mới để duyệt lại. Thay thế khóa truy cập tĩnh dài hạn bằng cơ chế xác thực liên kết ngắn hạn (như OIDC/federated identity) tách riêng hai vai trò: vai trò chỉ đọc cho bước `plan` trên PR và vai trò có quyền ghi (kèm hạn chế xóa tài nguyên nhạy cảm) chỉ được kích hoạt ở bước `apply` trên nhánh chính sau khi có chữ ký phê duyệt lưu vết trong hệ thống CI. Cấu hình concurrency lock ở mức pipeline kết hợp state locking ở backend để bảo đảm tại một thời điểm chỉ có duy nhất một phiên triển khai chạy trên một state."
         knowledge: "Trong CI/CD cho Terraform, lưu tệp kế hoạch nhị phân (saved plan file) từ bước kiểm duyệt và truyền thẳng vào `terraform apply <plan_file>` bảo đảm thứ được triển khai khớp chính xác với thứ đã phê duyệt, và Terraform sẽ tự từ chối áp dụng nếu state đã thay đổi sau thời điểm tạo plan (chống stale plan). Nguyên tắc phân tách đặc quyền (separation of duties) đòi hỏi giai đoạn `plan` trên nhánh mở rộng chỉ dùng quyền đọc hạ tầng, còn quyền thay đổi sản xuất được cấp thông qua danh tính ngắn hạn (ephemeral credentials) gắn điều kiện nhánh và người phê duyệt để giảm rủi ro lộ khóa tĩnh. Kết hợp hàng đợi đồng thời của CI với khóa backend ngăn xung đột ghi state và bảo toàn dấu vết kiểm toán."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Pipeline cũ chạy `terraform apply -auto-approve` lại từ đầu sau khi merge mà không dùng tệp plan đã duyệt, dùng static IAM key chung cho cả PR lẫn Apply và không khóa chạy đồng thời:
+          - Giữa lúc review PR và lúc chạy `apply`, một PR khác merge trước đã làm đổi `main` hoặc đổi state -> `apply` tự tính plan mới áp dụng thay đổi chưa từng được người trực phê duyệt!
+          - PR mở từ nhánh feature vẫn đang dùng chung secret có quyền xóa hạ tầng sản xuất!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Pipeline GitHub Actions chuẩn kiểm soát 2 pha (**Plan-on-Main-Commit → Manual Approval → Apply Exact Saved Plan**) với OIDC tách quyền Read-Only vs Production-Apply và Concurrency Lock:
+
+          ```yaml
+          # .github/workflows/terraform-controlled-cd.yml
+          name: Controlled Terraform Delivery (Plan -> Approve -> Apply)
+          on:
+            pull_request:
+              branches: [main]
+            push:
+              branches: [main]
+
+          # Khóa tuần tự theo state production: tuyệt đối không để 2 apply chạy song song!
+          concurrency:
+            group: tf-prod-state
+            cancel-in-progress: false
+
+          permissions:
+            id-token: write
+            contents: read
+            pull-requests: write
+
+          jobs:
+            # Job 1: Chạy trên PR (chỉ dùng OIDC Role READ-ONLY + ghi state lock nếu cần hoặc -lock=false cho PR review)
+            pr-plan:
+              if: github.event_name == 'pull_request'
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - uses: hashicorp/setup-terraform@v3
+                - uses: aws-actions/configure-aws-credentials@v4
+                  with:
+                    role-to-assume: arn:aws:iam::<EXAMPLE_PROD_ACCOUNT>:role/tf-plan-readonly-oidc
+                    aws-region: ap-southeast-1
+                - name: Static Checks & Read-Only Plan
+                  working-directory: envs/prod
+                  run: |
+                    terraform init -lockfile=readonly
+                    terraform fmt -check -recursive
+                    terraform validate
+                    terraform plan -lock=false -no-color
+
+            # Job 2: Sau khi PR merge vào main -> tạo Saved Plan bất biến gắn đúng commit SHA hiện tại
+            build-approved-plan:
+              if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+              runs-on: ubuntu-latest
+              outputs:
+                plan_sha256: ${{ steps.save.outputs.plan_sha256 }}
+              steps:
+                - uses: actions/checkout@v4
+                - uses: hashicorp/setup-terraform@v3
+                - uses: aws-actions/configure-aws-credentials@v4
+                  with:
+                    role-to-assume: arn:aws:iam::<EXAMPLE_PROD_ACCOUNT>:role/tf-plan-readonly-oidc
+                    aws-region: ap-southeast-1
+                - id: save
+                  working-directory: envs/prod
+                  run: |
+                    terraform init -lockfile=readonly
+                    terraform plan -out=prod-${{ github.sha }}.tfplan
+                    echo "plan_sha256=$(sha256sum prod-${{ github.sha }}.tfplan | awk '{print $1}')" >> "$GITHUB_OUTPUT"
+                - uses: actions/upload-artifact@v4
+                  with:
+                    name: saved-tfplan-${{ github.sha }}
+                    path: envs/prod/prod-${{ github.sha }}.tfplan
+                    retention-days: 5
+
+            # Job 3: Dừng chờ phê duyệt của Ban kiểm soát / SRE trong Protected Environment, rồi apply ĐÚNG file plan đã duyệt
+            apply-prod:
+              needs: build-approved-plan
+              runs-on: ubuntu-latest
+              environment: production-terraform-apply # Yêu cầu >= 1 reviewer phê duyệt & khóa theo nhánh main
+              steps:
+                - uses: actions/checkout@v4
+                - uses: hashicorp/setup-terraform@v3
+                - uses: actions/download-artifact@v4
+                  with:
+                    name: saved-tfplan-${{ github.sha }}
+                    path: envs/prod
+                - uses: aws-actions/configure-aws-credentials@v4
+                  with:
+                    role-to-assume: arn:aws:iam::<EXAMPLE_PROD_ACCOUNT>:role/tf-prod-apply-oidc
+                    aws-region: ap-southeast-1
+                - name: Verify Plan Checksum & Execute Exact Saved Plan
+                  working-directory: envs/prod
+                  run: |
+                    echo "${{ needs.build-approved-plan.outputs.plan_sha256 }}  prod-${{ github.sha }}.tfplan" | sha256sum -c -
+                    terraform init -lockfile=readonly
+                    # Nếu có commit/apply khác làm đổi state trong lúc chờ duyệt, Terraform TỰ ĐỘNG TỪ CHỐI stale plan!
+                    terraform apply -auto-approve prod-${{ github.sha }}.tfplan
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          ```bash
+          # 1. Kiểm tra hành vi chống Stale Plan của Terraform:
+          # Tạo saved plan A -> áp dụng một thay đổi khác lên state -> chạy `terraform apply planA.tfplan`:
+          # Terraform báo lỗi ngay: "Error: Saved plan is stale" và từ chối thực thi!
+
+          # 2. Xác nhận vai trò OIDC Read-Only ở bước pr-plan không có quyền ghi state hoặc xóa tài nguyên:
+          aws iam simulate-principal-policy \
+            --policy-source-arn arn:aws:iam::<EXAMPLE_PROD_ACCOUNT>:role/tf-plan-readonly-oidc \
+            --action-names "ec2:TerminateInstances" "rds:DeleteDBInstance" "s3:PutObject"
+          ```
+
+          **Case biên tự thử:**
+          1. **Bảo vệ dữ liệu nhạy cảm trong Saved Plan Artifact:** Tệp `prod-*.tfplan` nhị phân chứa các thuộc tính tài nguyên và giá trị nhạy cảm của state; phải đặt `retention-days` ngắn (3–5 ngày), không tải lên artifact công khai ở repo public, hoặc sử dụng Terraform Cloud / Atlantis / tự mã hóa artifact trước khi lưu.
+          2. Với vai trò `tf-prod-apply-oidc`, gắn thêm IAM policy `Deny` các hành động hủy dữ liệu trọng yếu (`rds:DeleteDBInstance`, `s3:DeleteBucket`, `kms:ScheduleKeyDeletion`) để ngay cả khi được duyệt nhầm cũng không thể xóa dữ liệu sản xuất từ pipeline thường.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Một doanh nghiệp truyền thông vận hành cùng một module Terraform cho tài khoản thử nghiệm và tài khoản sản xuất tại hai vùng đám mây; đội phát triển từng truyền nhầm thông tin xác thực sản xuất khi chạy cấu hình thử nghiệm, dẫn đến tạo tài nguyên ở sai tài khoản và phát sinh hóa đơn ngoài dự kiến. Một số module cần truy cập tài nguyên ở vùng thứ hai để thiết lập dự phòng, còn người dùng của môi trường thử nghiệm không được xem nội dung state sản xuất. Nhóm nền tảng phải đánh giá ranh giới tách state và backend, cách truyền cấu hình provider cho module, quản lý biến theo môi trường, cấp quyền tối thiểu và kiểm soát chi phí để giảm rủi ro triển khai sai phạm vi."
         resolve: "Tách hoàn toàn tệp state và backend lưu trữ theo từng môi trường (thư mục hoặc kho lưu trữ riêng biệt kèm khóa truy cập độc lập giữa tài khoản thử nghiệm và tài khoản sản xuất), tuyệt đối không dùng chung một backend có quyền truy cập ngang bằng khiến kỹ sư thử nghiệm có thể đọc được dữ liệu trong state sản xuất. Cố định cấu hình `provider` (bao gồm ID tài khoản đích hoặc vai trò giả mạo `assume_role` và vùng địa lý) ngay tại root module của từng môi trường; với các module cần thiết lập dự phòng đa vùng, khai báo provider phụ bằng `alias` ở root module và truyền tường minh qua thuộc tính `providers = { ... }` vào child module thay vì để module tự định nghĩa provider bên trong. Áp dụng kiểm soát quyền tối thiểu theo tài khoản (tài khoản test không thể giả mạo role sang prod), tách biệt tệp biến môi trường và gắn quy tắc ngân sách/giới hạn loại tài nguyên trong CI để chặn tạo tài nguyên đắt tiền trên môi trường thử nghiệm."
         knowledge: "Ranh giới cô lập an toàn nhất trong Terraform là tách biệt cả tài khoản đích, backend lưu state lẫn bộ thông tin xác thực theo từng môi trường, vì Terraform workspace trên cùng một backend vẫn chia sẻ chung quyền truy cập lưu trữ và cấu hình khởi tạo. Trong thiết kế module tái sử dụng, child module nên giữ trạng thái không phụ thuộc thông tin xác thực (provider-agnostic) và nhận cấu hình đa vùng thông qua `provider` alias do root module truyền xuống (`providers` meta-argument), giúp module hoạt động nhất quán trên mọi tài khoản và vùng mà không làm mất khả năng dùng `for_each` hay `moved`. Việc ràng buộc tài khoản mục tiêu rõ ràng trong khối provider và phân quyền IAM tách biệt loại bỏ nguy cơ triển khai nhầm môi trường sản xuất."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Hai lỗi cấu trúc gây ra sự cố triển khai nhầm tài khoản và lộ state sản xuất:
+          1. Dùng `terraform workspace` (`test` / `prod`) trên **cùng một S3 backend** -> kỹ sư thử nghiệm có quyền đọc state trong cùng bucket S3 có thể xem dữ liệu nhạy cảm của `prod`.
+          2. Không khóa `allowed_account_ids` trong `provider` và đặt khối `provider` cứng bên trong child module -> khi truyền nhầm credential của `prod` lúc chạy thư mục `test`, Terraform âm thầm tạo tài nguyên vào tài khoản `prod`!
+
+          ```hcl
+          # PHẢN VÍ DỤ: Child module tự khai báo provider cứng bên trong + không khóa allowed_account_ids
+          provider "aws" {
+            region = "us-east-1" # Nếu truyền nhầm AWS_PROFILE=prod khi chạy ở env/test -> tạo nhầm ngay vào Prod!
+          }
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **1) Tách hoàn toàn Backend + Provider khóa cứng `allowed_account_ids` + `alias` đa vùng ở Root Module (`envs/test/` vs `envs/prod/`):**
+
+          ```hcl
+          # envs/test/backend.tf (Backend và tài khoản tách biệt 100% với Prod)
+          terraform {
+            backend "s3" {
+              bucket = "examplemedia-test-tfstate" # Bucket thuộc tài khoản TEST, dev không có quyền chạm bucket PROD
+              key    = "media/test/terraform.tfstate"
+              region = "ap-southeast-1"
+              encrypt = true
+            }
+          }
+          ```
+
+          ```hcl
+          # envs/test/providers.tf (Khóa cứng đúng Account ID thử nghiệm + alias cho vùng dự phòng DR)
+          provider "aws" {
+            region              = "ap-southeast-1"
+            allowed_account_ids = ["<EXAMPLE_TEST_ACCOUNT_ID>"] # TỪ CHỐI NGAY nếu lỡ truyền credential của Prod!
+            assume_role {
+              role_arn = "arn:aws:iam::<EXAMPLE_TEST_ACCOUNT_ID>:role/terraform-test-deployer"
+            }
+          }
+
+          provider "aws" {
+            alias               = "dr"
+            region              = "ap-northeast-1"
+            allowed_account_ids = ["<EXAMPLE_TEST_ACCOUNT_ID>"]
+            assume_role {
+              role_arn = "arn:aws:iam::<EXAMPLE_TEST_ACCOUNT_ID>:role/terraform-test-deployer"
+            }
+          }
+          ```
+
+          **2) Child Module `modules/media_replication` giữ chuẩn Provider-Agnostic (chỉ khai báo `configuration_aliases`, không tự đặt credentials) & nhận `providers` từ Root Module:**
+
+          ```hcl
+          # modules/media_replication/versions.tf
+          terraform {
+            required_providers {
+              aws = {
+                source                = "hashicorp/aws"
+                configuration_aliases = [aws.dr]
+              }
+            }
+          }
+          ```
+
+          ```hcl
+          # modules/media_replication/main.tf
+          resource "aws_s3_bucket" "primary" {
+            bucket = "${var.env}-media-primary"
+          }
+
+          resource "aws_s3_bucket" "replica" {
+            provider = aws.dr
+            bucket   = "${var.env}-media-dr-replica"
+          }
+          ```
+
+          ```hcl
+          # envs/test/main.tf (Root module truyền tường minh provider chính và provider alias dr xuống child module)
+          module "media_storage" {
+            source = "../../modules/media_replication"
+            env    = "test"
+            providers = {
+              aws    = aws
+              aws.dr = aws.dr
+            }
+          }
+          ```
+
+          **3) Chính sách OPA kiểm soát chi phí/loại máy trên môi trường `test` (`policies/test_cost_guardrail.rego`):**
+
+          ```rego
+          package terraform.cost
+          import future.keywords.in
+
+          deny[msg] {
+            input.variables.env.value == "test"
+            rc := input.resource_changes[_]
+            rc.type == "aws_instance"
+            not rc.change.after.instance_type in {"t3.micro", "t3.small", "t3.medium"}
+            msg := sprintf("COST DENY [test]: Disallowed oversized instance_type '%s' on %s", [rc.change.after.instance_type, rc.address])
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          ```bash
+          # 1. Kiểm thử cơ chế chặn nhầm tài khoản: thử export credential của PROD rồi chạy plan trong envs/test:
+          # Terraform sẽ lập tức chặn ngay bằng lỗi: "Account ID <EXAMPLE_PROD_ACCOUNT_ID> is not in allowed_account_ids"
+          cd envs/test && terraform init && terraform plan
+
+          # 2. Kiểm tra policy kiểm soát chi phí trước khi apply bằng conftest + infracost:
+          terraform show -json tfplan.binary > tfplan.json
+          conftest test tfplan.json --policy ../../policies/
+          # infracost breakdown --path tfplan.json
+          ```
+
+          **Case biên tự thử:**
+          1. Nhờ giữ child module không chứa khối `provider "aws" { ... }` có cấu hình cụ thể mà chỉ dùng `configuration_aliases = [aws.dr]`, module này vẫn sử dụng được bình thường với `for_each`, `count` và `moved` (nếu khai báo `provider` có cấu hình bên trong module con, Terraform sẽ cấm `for_each`/`count` trên module đó!).
+          2. Bổ sung AWS Budget Alert + Service Control Policy (SCP) ở tầng tài khoản Test để khóa trần chi phí và cấm tạo các dòng instance GPU/DB đắt tiền ngay cả khi chạy ngoài Terraform.
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -71,13 +879,210 @@ caseStudy:
         situation: "Một ứng dụng ngân hàng dùng Terraform quản lý cơ sở dữ liệu giao dịch, ổ lưu trữ và máy chủ API; sau khi đổi thuộc tính của một resource trong HCL, plan bất ngờ đề xuất thay thế cơ sở dữ liệu chứa nhiều năm dữ liệu, trong khi hợp đồng chỉ cho phép gián đoạn tối đa 20 phút và dữ liệu phải có thể phục hồi về thời điểm gần sự cố. Nhóm triển khai cân nhắc thay đổi cấu hình theo từng giai đoạn nhưng chưa xác định thuộc tính nào buộc tạo lại resource, dữ liệu nào nằm ngoài vòng đời tài nguyên và hành động nào được phép áp dụng tự động. Đội kỹ thuật phải đánh giá thông tin thay thế hiển thị trong plan, phụ thuộc giữa resource, mức bảo vệ tài nguyên quan trọng, quy trình kiểm tra sao lưu và điều kiện dừng triển khai khi nguy cơ mất dữ liệu xuất hiện."
         resolve: "Dừng ngay quy trình triển khai khi bản `terraform plan` hiển thị ký hiệu `-/+` (destroy and recreate) và chú thích `# forces replacement` trên thuộc tính của cơ sở dữ liệu giao dịch hoặc ổ lưu trữ trọng yếu. Cấu hình khối `lifecycle { prevent_destroy = true }` trên mọi cơ sở dữ liệu và ổ lưu trữ dữ liệu bền vững để Terraform từ chối ngay tại bước lập kế hoạch nếu có bất kỳ thay đổi nào vô tình dẫn tới xóa tài nguyên, đồng thời cân nhắc tách lớp dữ liệu bền vững sang state độc lập có quy trình thay đổi riêng biệt với tầng API không trạng thái. Nếu bắt buộc phải thay đổi thuộc tính `ForceNew` (như đổi loại động cơ, mã hóa đĩa hoặc dải mạng), không để Terraform tự xóa và tạo lại tại chỗ; thay vào đó thực hiện chiến lược triển khai song song xanh-lục: kiểm chứng bản sao lưu/khôi phục theo thời điểm (PITR) hoạt động thành công, tạo cụm DB mới từ snapshot mới nhất (`create_before_destroy` hoặc khai báo resource mới riêng biệt), đồng bộ dữ liệu chênh lệch, chuyển hướng ứng dụng trong cửa sổ dưới 20 phút rồi mới thu hồi tài nguyên cũ sau khi xác minh an toàn."
         knowledge: "Một số thuộc tính của tài nguyên hạ tầng mang tính bất biến phía nhà cung cấp (`ForceNew`), nên khi thay đổi trong HCL, bản `plan` sẽ báo buộc thay thế (`-/+ forces replacement`), mặc định thực hiện xóa tài nguyên cũ trước khi tạo tài nguyên mới và gây mất toàn bộ dữ liệu nằm bên trong nếu không có bảo vệ. Khối `lifecycle { prevent_destroy = true }` đóng vai trò hàng rào bảo vệ cấp công cụ chống xóa nhầm trong các luồng tự động hóa, nhưng không thay thế được chiến lược sao lưu, kiểm thử khôi phục và kiến trúc tách biệt dữ liệu bền vững (stateful) khỏi tầng tính toán (stateless). Với hệ thống yêu cầu độ sẵn sàng cao và RPO gần bằng 0, mọi thay đổi phá hủy trên DB phải chuyển thành quy trình di trú có kiểm soát ngoài chu kỳ thay thế tự động của Terraform."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi thay đổi một thuộc tính `ForceNew` trên tài nguyên cơ sở dữ liệu giao dịch (như `engine_version` nâng major, `kms_key_id`, `availability_zone` hoặc `identifier`) mà DB nằm chung state với tầng API không trạng thái và không có `prevent_destroy`:
+
+          ```text
+          # PHẢN VÍ DỤ:
+          # /+ aws_db_instance.core_tx_db must be replaced
+          -/+ resource "aws_db_instance" "core_tx_db" {
+                ~ kms_key_id = "arn:aws:kms:...:old" -> "arn:aws:kms:...:new" # forces replacement
+              }
+          # Mặc định Terraform chạy DESTROY DB cũ TRƯỚC khi CREATE DB mới -> MẤT SẠCH NHIỀU NĂM DỮ LIỆU + DOWNTIME DÀI!
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **1) Tách lớp dữ liệu bền vững (`envs/prod-data/`) sang State độc lập, bật `lifecycle { prevent_destroy = true }`, xóa bảo vệ cấp provider (`deletion_protection = true`) và backup PITR:**
+
+          ```hcl
+          # envs/prod-data/database.tf
+          resource "aws_db_instance" "core_tx_db" {
+            identifier              = "bank-core-tx-prod"
+            engine                  = "postgres"
+            engine_version          = "16.4"
+            instance_class          = "db.r6i.2xlarge"
+            storage_encrypted       = true
+            kms_key_id              = var.db_kms_key_arn
+            deletion_protection     = true # Khóa xóa ở chính Cloud API
+            backup_retention_period = 35   # Hỗ trợ Point-In-Time Recovery (PITR)
+            skip_final_snapshot     = false
+            final_snapshot_identifier = "bank-core-tx-final-${formatdate("YYYYMMDDhhmm", timestamp())}"
+
+            lifecycle {
+              prevent_destroy = true # Terraform TỪ CHỐI ngay từ lúc plan nếu có bất kỳ hành động xóa/replace nào!
+              ignore_changes  = [final_snapshot_identifier]
+            }
+          }
+          ```
+
+          **2) Cổng kiểm tra tự động trong CI (`guard-stateful-destroy.sh`) dừng triển khai ngay lập tức nếu `plan.json` có hành động `delete` trên tài nguyên stateful:**
+
+          ```bash
+          #!/usr/bin/env bash
+          # guard-stateful-destroy.sh <plan.json>
+          set -euo pipefail
+          PLAN_JSON="${1:?}"
+
+          RISKY=$(jq -r '
+            .resource_changes[]
+            | select(.type == "aws_db_instance" or .type == "aws_ebs_volume" or .type == "aws_rds_cluster")
+            | select(.change.actions | index("delete"))
+            | "\(.address) -> actions=\(.change.actions | join(",")) reason=\(.action_reason // "n/a")"
+          ' "$PLAN_JSON")
+
+          if [ -n "$RISKY" ]; then
+            echo "EMERGENCY STOP: Destructive/ForceNew change detected on stateful storage/database:"
+            echo "$RISKY"
+            exit 1
+          fi
+          echo "PASS: No destructive replacement on stateful resources."
+          ```
+
+          **3) Quy trình Di trú Xanh-Lục (Blue-Green DB Migration) khi bắt buộc phải đổi thuộc tính `ForceNew` (gián đoạn < 20 phút, không mất dữ liệu):**
+          1. Kiểm tra snapshot + PITR gần nhất khôi phục thử thành công ở môi trường staging.
+          2. Khai báo **resource mới riêng biệt** (`aws_db_instance.core_tx_db_v2`) khởi tạo từ snapshot/read-replica hoặc AWS DMS/logical replication đồng bộ liên tục dữ liệu chênh lệch (`lag < 1s`).
+          3. Vào cửa sổ bảo trì (< 20 phút): chuyển app sang read-only ngắn -> đợi replication lag = 0 -> đổi endpoint/DNS sang `core_tx_db_v2` -> chạy smoke test giao dịch.
+          4. Giữ `core_tx_db` cũ dự phòng 48h rồi mới gỡ `prevent_destroy` & `deletion_protection` thu hồi sau khi đã lưu final snapshot.
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          ```bash
+          # 1. Thử đổi `kms_key_id` trên HCL có `prevent_destroy = true`:
+          terraform plan
+          # Kỳ vọng: Terraform báo lỗi ngay "Error: Instance cannot be destroyed ... Resource core_tx_db has lifecycle.prevent_destroy set"
+
+          # 2. Chạy gate trên mọi plan JSON trước khi phê duyệt apply:
+          terraform show -json prod.tfplan > prod.plan.json
+          ./guard-stateful-destroy.sh prod.plan.json
+          ```
+
+          **Case biên tự thử:**
+          1. **Cẩn trọng với `create_before_destroy = true` trên Database:** Không dùng `create_before_destroy` một mình như "phép màu" cho DB có tên/identifier cố định hoặc chứa dữ liệu giao dịch đang ghi liên tục — tạo DB mới trùng `identifier` sẽ lỗi API, còn tạo khác tên cũng không tự sao chép dữ liệu giao dịch mới phát sinh giữa hai DB! Bắt buộc dùng quy trình nhân bản/đồng bộ Blue-Green.
+          2. Nếu xóa hẳn khối `resource "aws_db_instance"` khỏi file `.tf`, lưu ý rằng `lifecycle { prevent_destroy = true }` cũng biến mất khỏi HCL — vì vậy **bắt buộc phải bật thêm `deletion_protection = true` phía Cloud API** và guard script ở tầng CI.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một doanh nghiệp giáo dục tái sử dụng module Terraform để tạo hệ thống đăng nhập phục vụ 30.000 sinh viên, nhưng mỗi lần chỉnh quy tắc mạng hoặc biến đầu vào đều phát sinh lỗi chỉ được phát hiện khi chạy apply ở môi trường tích hợp; nhóm vận hành còn thiếu bằng chứng rằng thay đổi đáp ứng chính sách bảo mật và ngân sách trước khi đưa vào sản xuất. Sau sự cố mất một vùng triển khai, ban lãnh đạo yêu cầu có thể tái dựng hạ tầng từ mã đã phê duyệt, đối chiếu state với thực tế và kiểm tra dịch vụ sau khôi phục. Nhóm nền tảng cần xác định các mức kiểm tra cấu hình, kiểm thử module và giả định đầu vào, đánh giá plan và chính sách trước apply, lưu dấu vết phiên bản triển khai và diễn tập khả năng tái tạo hạ tầng trong điều kiện sự cố."
         resolve: "Xây dựng hệ thống kiểm thử nhiều tầng trước khi áp dụng lên môi trường tích hợp và sản xuất: ở tầng mã nguồn dùng `terraform fmt`, `terraform validate`, khối `validation` trong biến đầu vào và công cụ kiểm thử tích hợp của Terraform (`terraform test` với kịch bản mock hoặc sandbox ngắn hạn) để kiểm tra logic module và các giả định đầu vào; ở tầng kế hoạch triển khai xuất bản `plan` sang định dạng có cấu trúc (JSON) rồi chạy kiểm tra chính sách tự động (Policy as Code) và ước lượng chi phí để tạo bằng chứng tuân thủ bảo mật/ngân sách trước bước phê duyệt `apply`. Lưu trữ bộ mã đã gắn thẻ phát hành, tệp `.terraform.lock.hcl` và nhật ký phiên bản triển khai để làm nguồn khôi phục duy nhất. Khi xảy ra sự cố mất một vùng hoặc trong các buổi diễn tập định kỳ, khởi tạo hạ tầng dự phòng ở vùng mới từ đúng phiên bản mã đã phê duyệt (tham số hóa vùng mục tiêu qua biến/provider), chạy `plan` đối chiếu lại tính toàn vẹn state và thực thi bộ kiểm tra chức năng đăng nhập đầu cuối trước khi mở lưu lượng cho 30.000 sinh viên."
         knowledge: "Lệnh `terraform validate` chỉ kiểm tra tính hợp lệ về cú pháp và kiểu dữ liệu cục bộ bên trong HCL, không phát hiện được lỗi logic nghiệp vụ, vi phạm chính sách bảo mật hay lỗi ràng buộc phía API nhà cung cấp. Việc kết hợp kiểm thử đơn vị/tích hợp cho module (`terraform test`), kiểm định kế hoạch bằng Policy as Code (đánh giá JSON plan trước `apply`) và ước lượng chi phí giúp dịch chuyển phát hiện lỗi về sớm (shift-left) và tạo bằng chứng kiểm toán khách quan. Khả năng phục hồi thảm họa (disaster recovery) thực chất chỉ được bảo chứng khi mã cấu hình tách bạch tốt tham số vùng, khóa chặt phiên bản provider và được kiểm chứng qua diễn tập tái dựng định kỳ kèm kiểm tra dịch vụ đầu cuối."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Quy trình hiện tại chỉ chạy `terraform validate` trước khi `apply` lên môi trường tích hợp:
+          - `terraform validate` hoàn toàn **không kiểm tra** logic giá trị biến đầu vào (ví dụ mở CIDR `0.0.0.0/0`, trùng dải subnet), không đánh giá bảo mật/chi phí trên `plan`, và các tham số vùng (AMI/AZ/region) bị hardcode khiến khi mất một vùng triển khai không thể tái dựng nhanh sang vùng dự phòng.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **1) Tầng 1 — Kiểm thử đơn vị & giả định biến của Module bằng `terraform test` (`modules/auth_platform/tests/auth_validation.tftest.hcl` + `check` sau apply):**
+
+          ```hcl
+          # modules/auth_platform/tests/auth_validation.tftest.hcl (Terraform >= 1.7 mock_provider)
+          mock_provider "aws" {}
+
+          variables {
+            region            = "ap-southeast-1"
+            vpc_cidr          = "10.30.0.0/16"
+            allowed_admin_cidr = "10.30.10.0/24"
+            min_capacity      = 4
+          }
+
+          # Test 1: Plan thành công với cấu hình chuẩn cho 30.000 sinh viên và xác minh tag vùng
+          run "valid_plan_config" {
+            command = plan
+            assert {
+              condition     = aws_autoscaling_group.auth_nodes.min_size >= 4
+              error_message = "Auth platform requires at least 4 nodes for 30,000 students."
+            }
+          }
+
+          # Test 2: Kiểm thử phủ định (expect_failures) bảo đảm biến đầu vào từ chối CIDR mở rộng 0.0.0.0/0
+          run "reject_public_admin_cidr" {
+            command = plan
+            variables {
+              allowed_admin_cidr = "0.0.0.0/0"
+            }
+            expect_failures = [
+              var.allowed_admin_cidr
+            ]
+          }
+          ```
+
+          **2) Tầng 2 — Tham số hóa vùng cho DR & Continuous Health Check ngay trong HCL (`envs/auth-dr/main.tf`):**
+
+          ```hcl
+          variable "target_region" {
+            type    = string
+            default = "ap-southeast-2"
+          }
+
+          provider "aws" {
+            region = var.target_region
+          }
+
+          module "auth_platform" {
+            source             = "git::https://github.com/exampleedu/infra.git//modules/auth_platform?ref=v3.2.0"
+            region             = var.target_region
+            vpc_cidr           = "10.40.0.0/16"
+            allowed_admin_cidr = "10.40.10.0/24"
+            min_capacity       = 4
+          }
+
+          # Khối check (Terraform >= 1.5) kiểm chứng dịch vụ đăng nhập thực sự trả HTTP 200 sau khi tái dựng DR
+          check "auth_login_endpoint_ready" {
+            data "http" "login_health" {
+              url = "https://${module.auth_platform.alb_dns_name}/auth/healthz"
+            }
+            assert {
+              condition     = data.http.login_health.status_code == 200
+              error_message = "Auth login service is not healthy after DR provisioning!"
+            }
+          }
+          ```
+
+          **3) Tầng 3 — Pipeline kiểm chứng trước Apply + Lưu bằng chứng bảo mật/ngân sách (`.github/workflows/verify-and-dr-evidence.yml`):**
+
+          ```yaml
+          # Sinh bằng chứng tự động: fmt -> validate -> terraform test -> JSON plan -> OPA Policy + Infracost
+          jobs:
+            shift-left-verify:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - uses: hashicorp/setup-terraform@v3
+                - name: Module Unit Tests & Static Checks
+                  run: |
+                    terraform fmt -check -recursive
+                    cd modules/auth_platform && terraform init -backend=false && terraform validate && terraform test
+                - name: Generate Plan, Policy Compliance & Cost Estimate Evidence
+                  working-directory: envs/auth-prod
+                  run: |
+                    terraform init -lockfile=readonly
+                    terraform plan -out=release.tfplan
+                    terraform show -json release.tfplan > release-plan.json
+                    conftest test release-plan.json --policy ../../policies/ > policy-evidence.txt
+                    # infracost breakdown --path release-plan.json --format json > cost-evidence.json
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          ```bash
+          # 1. Chạy bộ kiểm thử module HCL cục bộ (không tạo tài nguyên thật nhờ mock_provider):
+          cd modules/auth_platform && terraform test -verbose
+
+          # 2. Diễn tập tái dựng vùng dự phòng DR từ đúng Git tag đã phê duyệt (v3.2.0):
+          git checkout v3.2.0
+          cd envs/auth-dr
+          terraform init -lockfile=readonly
+          terraform plan -var="target_region=ap-southeast-2" -out=dr-drill.tfplan
+          # Sau khi apply dr-drill.tfplan, xác minh lại state sạch và chạy synthetic login test cho 30.000 user profile:
+          terraform plan -var="target_region=ap-southeast-2" -detailed-exitcode
+          ```
+
+          **Case biên tự thử:**
+          1. Lưu ý không chỉ dựa vào `mock_provider` cho tất cả bài test: `mock_provider` kiểm chứng logic HCL, vòng lặp `for_each`, `validation` và điều kiện output rất nhanh trong PR, nhưng vẫn cần một **test tích hợp ngắn hạn trên sandbox thật** (chỉ áp dụng cho module mạng/tính toán thay đổi lớn) để bắt các lỗi ràng buộc riêng của API cloud như giới hạn độ dài tên hay AMI ID theo từng region.
+          2. Khi diễn tập tái dựng DR sang `target_region` mới, tuyệt đối không hardcode AMI ID của region cũ hoặc tên S3 bucket toàn cầu trùng với bucket đang bị kẹt ở region cũ.
         readmeRelated:
           anchorList: []

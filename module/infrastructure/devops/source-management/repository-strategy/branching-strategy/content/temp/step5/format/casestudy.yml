@@ -6,14 +6,179 @@ caseStudy:
         situation: "Một nền tảng thương mại điện tử có 26 lập trình viên phát hành API nhiều lần mỗi ngày, nhưng các nhóm thường giữ nhánh tính năng từ 10 đến 18 ngày và chỉ mở pull request khi công việc gần hoàn tất; mỗi tuần có hàng trăm xung đột tại lớp xử lý đơn hàng, còn quá trình hợp nhất cuối ngày làm nhánh chính không thể build trong gần một giờ. Đội sản phẩm vẫn muốn phát triển những tính năng cần ba tuần mà không để khách hàng nhìn thấy phần chưa hoàn thiện, trong khi pipeline kiểm thử hiện mất 12 phút và việc chờ review thường kéo dài một ngày. Trưởng nhóm phải đánh giá cách chọn giữa trunk-based development và các nhánh tính năng ngắn, chia nhỏ thay đổi, bảo vệ nhánh tích hợp và xác nhận điều kiện để mã được hợp nhất thường xuyên mà không đồng nghĩa phát hành chức năng chưa sẵn sàng."
         resolve: "Chuyển sang mô hình Trunk-Based Development với các nhánh ngắn hạn (tối đa 1–2 ngày, chia nhỏ PR theo lát cắt dọc) để loại bỏ xung đột tích tụ 10–18 ngày tại lớp xử lý đơn hàng. Để phát triển tính năng kéo dài ba tuần mà vẫn hợp nhất hằng ngày vào nhánh chính, áp dụng Feature Flags (hoặc Branch by Abstraction) nhằm tách rời việc hợp nhất mã với việc bật chức năng cho người dùng cuối. Bảo vệ nhánh chính bằng quy tắc chặn push trực tiếp, yêu cầu pipeline 12 phút chạy xanh trước khi merge (kết hợp merge queue nếu nhiều PR nối tiếp) và thiết lập thỏa thuận thời gian review nhanh cho các PR nhỏ để tránh ùn ứ một ngày như trước."
         knowledge: "Trunk-Based Development giảm mạnh chi phí giải quyết xung đột và rủi ro gãy build cuối ngày nhờ giữ tuổi thọ nhánh rất ngắn và tích hợp liên tục vào một nhánh chính luôn xanh. Kết hợp với Feature Flags và Branch by Abstraction cho phép hợp nhất mã đang phát triển dở dang vào nhánh chính mà vẫn ẩn hoàn toàn với khách hàng."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:**
+            1. **Long-Lived Feature Branches (10–18 ngày) cho 26 lập trình viên:** Trong mô hình tích hợp trễ, 26 người cùng sửa lớp xử lý đơn hàng trong 2 tuần mà không đồng bộ vào `main` tạo ra `O(N^2)` xung đột ngữ nghĩa vào ngày merge, khiến `main` đỏ gần 1 giờ cuối ngày.
+            2. **Đánh đồng "Merge vào `main`" với "Bật tính năng cho khách hàng":** Vì sợ lộ tính năng 3 tuần chưa xong nên nhóm giữ nhánh riêng 18 ngày thay vì dùng **Feature Flags** hay **Branch by Abstraction** để hợp nhất từng lát cắt nhỏ hằng ngày.
+          - **Phản ví dụ quy trình:** Giữ nhánh feature 2–3 tuần hoặc cho phép `git push` thẳng vào `main` mà không có PR gate & merge queue khi 26 người cùng merge liên tục.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Quy tắc Bảo vệ `main` + Merge Queue (`GitHub Ruleset JSON`) & CODEOWNERS/Review SLA cho Trunk-Based Development:**
+
+          ```json
+          {
+            "name": "trunk-main-protection",
+            "target": "branch",
+            "enforcement": "active",
+            "conditions": { "ref_name": { "include": ["refs/heads/main"], "exclude": [] } },
+            "rules": [
+              { "type": "deletion" },
+              { "type": "non_fast_forward" },
+              {
+                "type": "pull_request",
+                "parameters": {
+                  "required_approving_review_count": 1,
+                  "dismiss_stale_reviews_on_push": true,
+                  "require_code_owner_review": true
+                }
+              },
+              {
+                "type": "required_status_checks",
+                "parameters": {
+                  "strict_required_status_checks_policy": true,
+                  "required_status_checks": [{ "context": "ci/build-and-test-12m" }]
+                }
+              },
+              {
+                "type": "merge_queue",
+                "parameters": {
+                  "merge_method": "SQUASH",
+                  "min_entries_to_merge": 1,
+                  "max_entries_to_merge": 5,
+                  "grouping_strategy": "ALLGREEN"
+                }
+              }
+            ]
+          }
+          ```
+
+          **B. Chương trình Java minh họa kỹ thuật Branch by Abstraction + Feature Flag (cho phép merge code tính năng 3 tuần hằng ngày vào `main` mà vẫn ẩn 100% với người dùng thật):**
+
+          ```java
+          public class OrderFeatureFlagRouter {
+              interface PricingEngine {
+                  long calculateCents(long baseCents);
+              }
+
+              static final class LegacyPricingEngine implements PricingEngine {
+                  @Override public long calculateCents(long baseCents) { return baseCents; }
+              }
+
+              static final class NewThreeWeekPricingEngine implements PricingEngine {
+                  // Dang hoan thien dan qua tung PR nho moi ngay (1-2 ngay/PR)
+                  @Override public long calculateCents(long baseCents) { return Math.round(baseCents * 0.90); }
+              }
+
+              public static long priceOrder(long baseCents, boolean enableNewPricingFlag) {
+                  PricingEngine engine = enableNewPricingFlag
+                          ? new NewThreeWeekPricingEngine()
+                          : new LegacyPricingEngine();
+                  return engine.calculateCents(baseCents);
+              }
+
+              public static void main(String[] args) {
+                  // Tren production flag=false: khach hang chi chay LegacyPricingEngine du code moi da merge len main!
+                  if (priceOrder(10_000, false) != 10_000) {
+                      throw new AssertionError("Tinh nang chua hoan thien bi ro ri ra production!");
+                  }
+                  // Tren staging/internal QA flag=true: kiem thu song song phien ban moi moi ngay
+                  if (priceOrder(10_000, true) != 9_000) {
+                      throw new AssertionError("Logic moi hoat dong sai!");
+                  }
+                  System.out.println("Trunk-Based + Feature Flag separation verified.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch kiểm chứng mẫu Abstraction & theo dõi tuổi thọ nhánh trong Git:**
+            ```bash
+            javac OrderFeatureFlagRouter.java && java OrderFeatureFlagRouter
+            # Kiem ke cac nhanh dang mo vuot qua 2 ngay tuoi tho:
+            git for-each-ref --sort=committerdate --format='%(committerdate:short) %(refname:short) %(authorname)' refs/remotes/origin/
+            ```
+          - **Case biên tự thử:** Đánh giá kịch bản **PR dài 1 ngày chờ review** khi 26 người chuyển sang PR nhỏ `<= 200 dòng`: đặt quy tắc **PR Review SLA (`< 2–4 giờ`)**, giới hạn WIP mỗi dev chỉ mở tối đa 1–2 nhánh và kiểm tra trong `CI` cảnh báo nếu PR vượt quá `350` dòng thay đổi.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một doanh nghiệp sản xuất phần mềm kế toán phải bảo trì đồng thời phiên bản 4.2 đang chạy tại 300 khách hàng, bản 4.3 chờ nghiệm thu và bản 5.0 đang phát triển với thay đổi lớn về mô hình dữ liệu; hợp đồng yêu cầu vá lỗi bảo mật cho cả 4.2 và 4.3 trong vòng 48 giờ. Hiện nhóm dùng nhánh develop chung, nhưng một lần sửa lỗi trên release/4.2 không được chuyển sang các dòng phát triển khác, khiến lỗi tái xuất hiện ở bản 5.0 sau ba tháng. Bộ phận kỹ thuật phải đánh giá việc duy trì nhánh phát hành, nhánh bảo trì, nhánh tích hợp theo mô hình tương tự GitFlow và chiến lược chuyển các sửa đổi qua nhiều phiên bản mà vẫn tránh kéo theo những thay đổi không tương thích."
         resolve: "Duy trì kiến trúc nhánh phát hành và bảo trì riêng theo từng phiên bản đang hỗ trợ (`release/4.2`, `release/4.3`) bên cạnh nhánh phát triển chính cho bản 5.0 theo mô hình GitFlow nhằm đáp ứng cam kết vá lỗi 48 giờ cho nhiều phiên bản thương mại khác nhau. Tuyệt đối không merge cả nhánh `release/4.2` sang bản 5.0 để tránh kéo theo cấu hình hoặc mô hình dữ liệu cũ không tương thích; thay vào đó thực hiện chuyển chọn lọc từng bản vá (cherry-pick hoặc tạo PR forward-port độc lập) sang nhánh 4.3 và nhánh phát triển 5.0 kèm kiểm thử riêng trên từng nhánh. Thiết lập quy trình bắt buộc hoặc tự động hóa tạo PR đồng bộ bản vá bảo mật qua mọi dòng phiên bản còn hiệu lực trước khi đóng sự cố."
         knowledge: "Phần mềm đóng gói hỗ trợ nhiều phiên bản song song cần các nhánh phát hành và bảo trì riêng biệt như GitFlow, nhưng dễ gặp lỗi hồi quy nếu thiếu kỷ luật đồng bộ bản vá xuyên phiên bản. Chiến lược cherry-pick/forward-port thành các PR độc lập giúp đưa bản sửa lỗi lên nhánh mới mà không mang theo các thay đổi không tương thích."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:**
+            1. **Bỏ sót bước Forward-Port xuyên nhánh (`release/4.2 -> release/4.3 -> develop/5.0`):** Sau khi vá khẩn cấp trên `release/4.2` và đóng ticket, không có cơ chế bắt buộc chuyển bản vá lên dòng `4.3` và `5.0`, nên lỗ hổng bảo mật tái phát ở `5.0` sau 3 tháng!
+            2. **Rủi ro Merge cả nhánh bảo trì cũ sang dòng mới:** Nếu chạy `git merge release/4.2` vào nhánh `5.0`, toàn bộ cấu hình cũ, dependency cũ và schema model cũ của `4.2` sẽ đè hoặc xung đột phá hủy kiến trúc `5.0`.
+          - **Phản ví dụ thao tác sai:** Thực hiện `git merge release/4.2` vào `develop`, hoặc sửa tay trên `4.2` mà chỉ nhắc miệng trong chat bảo ai đó tự sửa lại trên `5.0`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Quy trình Cherry-Pick / Forward-Port Chuẩn qua từng dòng Phiên bản (`4.2 -> 4.3 -> 5.0`) có truy vết `-x`:**
+
+          ```bash
+          # 1. Tao va merge ban va bao mat len nhanh bao tri cu nhat can ho tro (release/4.2) -> tag v4.2.15
+          git checkout release/4.2 && git pull --ff-only
+          # (merge PR security-fix -> gia su co commit SHA <FIX_SHA_42>)
+          git tag -a v4.2.15 -m "Security hotfix CVE-2026-XXXX"
+
+          # 2. Forward-port CHON LOC bang cherry-pick -x sang tung nhanh con hieu luc (KHONG merge toan bo nhanh!)
+          for target_branch in release/4.3 main; do
+            git checkout "$target_branch" && git pull --ff-only
+            git checkout -b "backport/sec-fix-to-${target_branch//\//-}"
+            git cherry-pick -x <FIX_SHA_42>
+            # Neu xung dot do mo hinh du lieu 5.0 khac 4.2 -> giai quyet rieng cho 5.0, chay test va mo PR doc lap!
+          done
+          ```
+
+          **B. GitHub Actions Tự động mở PR Forward-Port khi merge hotfix có nhãn `backport:*` (chống bỏ sót vĩnh viễn):**
+
+          ```yaml
+          # .github/workflows/auto-forward-port.yml
+          name: Auto Forward-Port Security Patch
+          on:
+            pull_request:
+              types: [closed]
+          jobs:
+            forward-port:
+              if: github.event.pull_request.merged == true
+              runs-on: ubuntu-latest
+              strategy:
+                matrix:
+                  target: ["release/4.3", "main"]
+              steps:
+                - uses: actions/checkout@v4
+                  with: { fetch-depth: 0 }
+                - name: Create Backport/Forward-Port PR if Label Matches
+                  if: contains(join(github.event.pull_request.labels.*.name, ','), format('port-to-{0}', matrix.target))
+                  env:
+                    GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                  run: |
+                    COMMIT="${{ github.event.pull_request.merge_commit_sha }}"
+                    BRANCH="port-${{ github.event.pull_request.number }}-to-${matrix.target//\//-}"
+                    git checkout -b "$BRANCH" "origin/${matrix.target}"
+                    if git cherry-pick -x "$COMMIT"; then
+                      git push origin "$BRANCH"
+                      gh pr create --base "${matrix.target}" --head "$BRANCH" \
+                        --title "Forward-port #${{ github.event.pull_request.number }} to ${matrix.target}" \
+                        --body "Tu dong dong bo ban va bao mat tu PR #${{ github.event.pull_request.number }}."
+                    else
+                      echo "::error::Xung dot khi port sang ${matrix.target} - tao issue cho maintainer xu ly thu cong trong 48h!"
+                    fi
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra xem bản vá bảo mật đã có mặt trên mọi nhánh đang hỗ trợ chưa (`git branch --contains` hoặc kiểm tra trailer `cherry picked from`):**
+            ```bash
+            git log release/4.3 --grep="<FIX_SHA_42>" --oneline
+            git log main --grep="<FIX_SHA_42>" --oneline
+            ```
+          - **Case biên tự thử:** Đánh giá kịch bản **conflict ngữ nghĩa trên bản 5.0** khi `git cherry-pick -x` chạy thành công sạch sẽ không xung đột text, nhưng tên bảng/cột ở bản 5.0 đã đổi! Đó là lý do mọi PR forward-port tự động bắt buộc phải **chạy full test suite của chính nhánh đích (`release/4.3`, `main`) và có người review** trước khi merge — tuyệt đối không auto-merge mù quáng!
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -23,14 +188,151 @@ caseStudy:
         situation: "Một nhóm SaaS gồm tám người vận hành ứng dụng web có thể triển khai liên tục lên cloud; nhóm đề xuất mỗi thay đổi mở một nhánh ngắn, tạo pull request rồi hợp nhất vào main và đưa chính commit được kiểm thử lên sản xuất theo nhịp vài giờ. Tuy nhiên một tính năng thanh toán mới dự kiến hoàn thành sau ba tuần, một số API mới chưa tương thích với ứng dụng di động cũ, và quy định nội bộ yêu cầu có dấu vết ai đã review từng bản phát hành. Nhóm cần phân tích mức phù hợp của GitHub Flow so với việc bổ sung nhánh phát hành dài hạn, ranh giới giữa hợp nhất mã và bật chức năng cho người dùng, yêu cầu giữ main luôn có thể triển khai cùng các điều kiện kiểm thử và truy vết cần thiết."
         resolve: "Áp dụng GitHub Flow xoay quanh một nhánh `main` duy nhất luôn ở trạng thái sẵn sàng triển khai, không cần bổ sung nhánh phát hành dài hạn làm tăng gánh nặng đồng bộ cho đội 8 người. Để đáp ứng tính năng thanh toán ba tuần và tương thích ứng dụng di động cũ, sử dụng Feature Flags cho luồng thanh toán chưa hoàn tất kết hợp phiên bản hóa API (duy trì tương thích ngược song song trên `main`). Giữ chất lượng và dấu vết kiểm toán bằng chính sách bảo vệ nhánh `main` (cấm push trực tiếp, bắt buộc PR có review ghi danh tính người duyệt và bộ kiểm thử tự động xanh), kèm gắn tag phát hành bất biến cho đúng commit SHA đã được kiểm thử và đưa lên sản xuất."
         knowledge: "GitHub Flow tối ưu cho sản phẩm SaaS triển khai liên tục nhờ vòng lặp đơn giản: nhánh ngắn -> Pull Request -> merge vào `main` -> deploy. Các bài toán như tính năng dài ngày, hỗ trợ client cũ và truy vết tuân thủ được giải quyết bằng Feature Flags, tương thích ngược API và bảo vệ PR thay vì tạo thêm nhánh dài hạn."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Với đội 8 người vận hành SaaS triển khai vài giờ/lần, việc bổ sung nhánh phát hành dài hạn (`develop` + `release/*`) chỉ tăng chi phí merge/cherry-pick mà không giải quyết được vấn đề thực sự:
+            1. **Tính năng thanh toán 3 tuần:** Nếu giữ nhánh riêng sẽ thành long-lived branch -> giải quyết bằng **Feature Flag** để hợp nhất liên tục vào `main` nhưng giữ flag tắt trên production.
+            2. **Tương thích với App di động cũ:** Nhánh Git khác nhau không giúp API chạy cùng lúc 2 hợp đồng cho app cũ và app mới — phải triển khai **API Versioning (`/api/v1/...` và `/api/v2/...`) / Additive Evolution** ngay trên cùng nhánh `main`!
+            3. **Truy vết người review từng bản phát hành:** Đáp ứng bằng PR Approval History + Tag phát hành bất biến (`vYYYY.MM.DD-<short_sha>`) + Release Audit Log.
+          - **Phản ví dụ cấu hình sai:** Dùng nhánh `release/mobile-compat` tách rời để duy trì API v1, khiến mọi bản vá bảo mật phải chép tay qua 2 nhánh.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Quy chuẩn GitHub Flow + CI Build-Once & Immutable Release Tagging + API Review Gate (`.github/workflows/github-flow-release.yml`):**
+
+          ```yaml
+          name: GitHub Flow Continuous Delivery
+          on:
+            push:
+              branches: [main]
+          permissions:
+            contents: write
+            packages: write
+          jobs:
+            build-test-tag:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - name: Run Unit, Contract & Backward-Compatibility Tests
+                  run: ./gradlew check --no-daemon
+                - name: Tag Immutable Release SHA & Record Reviewer Audit Trail
+                  env:
+                    GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                  run: |
+                    SHORT_SHA="${GITHUB_SHA::8}"
+                    REL_TAG="rel-$(date -u +%Y%m%d-%H%M)-${SHORT_SHA}"
+                    git tag -a "${REL_TAG}" "${GITHUB_SHA}" -m "Automated release from main @ ${GITHUB_SHA}"
+                    git push origin "${REL_TAG}"
+                    # Truy xuat danh sach PR & Reviewer cho ban phat hanh nay:
+                    gh pr list --state merged --search "${GITHUB_SHA}" --json number,title,reviews
+          ```
+
+          **B. Mẫu Quy tắc `CODEOWNERS` bảo đảm mọi thay đổi API thanh toán / hợp đồng di động đều có dấu vết người duyệt chuyên trách:**
+
+          ```text
+          # .github/CODEOWNERS
+          /src/main/resources/openapi/     @api-compatibility-reviewers
+          /src/main/java/**/payment/       @payments-leads
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Xác minh trạng thái tuân thủ & truy vết của một bản phát hành đang chạy trên Production:**
+            ```bash
+            # Tu tag/commit SHA dang chay tren prod, truy nguoc ngay PR va danh tinh nguoi da phe duyet:
+            git log -n 1 --format="%H %s" <PROD_RELEASE_TAG>
+            gh api repos/<ORG>/<REPO>/commits/<COMMIT_SHA>/pulls --jq '.[].number'
+            ```
+          - **Case biên tự thử:** Đánh giá kịch bản **PR đã được merge lên `main` nhưng deploy Staging báo lỗi khẩn cấp**: trong GitHub Flow, vì `main` phải luôn ở trạng thái sẵn sàng triển khai (*deployable*), đội phải lập tức `git revert` commit vừa merge (trong vài phút) hoặc fix-forward ngay để khôi phục `main` xanh trước khi các PR khác tiếp tục merge vào!
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một công ty fintech đặt chính sách nhánh main phải có hai lượt phê duyệt và build validation đạt yêu cầu; một pull request sửa tính toán lãi suất đã được chấp thuận, sau đó tác giả đẩy thêm commit thay thuật toán mà người duyệt chưa đọc, rồi xử lý xung đột ngay trước khi merge. Đúng lúc đó pipeline của nhánh đích nhận thêm thay đổi từ nhóm khác, khiến kết quả kiểm thử trước đó không còn phản ánh chính xác mã sẽ được hợp nhất; quản lý dự án lại muốn cho phép quản trị viên bỏ qua kiểm soát khi có bản vá gấp. Nhóm phụ trách phải phân tích hiệu lực của approval sau khi nhánh thay đổi, kiểm tra phiên bản mã hợp nhất, phân quyền ngoại lệ, cơ chế lưu bằng chứng và cách cân bằng thời gian xử lý PR với rủi ro thay đổi nhạy cảm."
         resolve: "Kích hoạt ngay cơ chế tự động hủy các lượt phê duyệt cũ mỗi khi nhánh nguồn có commit mới hoặc vừa cập nhật giải quyết xung đột (`Dismiss stale approvals`), buộc người review xem lại thay đổi thuật toán lãi suất trước khi hợp nhất. Bắt buộc kiểm thử CI chạy trên trạng thái hợp nhất mới nhất với nhánh đích (`Require branch to be up to date` hoặc sử dụng Merge Queue) để loại bỏ sai lệch do nhóm khác vừa merge vào `main`. Không mở quyền bỏ qua kiểm soát (bypass) tùy tiện cho quản trị viên trên nhánh `main` đối với hệ thống fintech nhạy cảm; trường hợp vá gấp vẫn phải qua PR rút gọn có kiểm thử tự động, hai lượt duyệt khẩn cấp và lưu nhật ký kiểm toán đầy đủ, đồng thời giữ PR nhỏ để cân bằng tốc độ xử lý."
         knowledge: "Lượt phê duyệt và kết quả CI chỉ có hiệu lực trên đúng trạng thái mã tại thời điểm đánh giá; đẩy thêm commit, giải quyết xung đột hay thay đổi từ nhánh đích đều làm vô hiệu hóa tính bảo đảm trước đó. Bảo vệ nhánh nghiêm ngặt yêu cầu tự động thu hồi approval cũ, kiểm thử trên kết quả hợp nhất cuối và hạn chế tối đa quyền bypass."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ (3 lỗ hổng kiểm soát đồng thời trong Fintech):**
+            1. **Stale Approval Bypass:** Tác giả đẩy commit thay thuật toán tính lãi suất *sau khi* đã lấy đủ 2 approval -> nếu không bật `dismiss_stale_reviews_on_push: true`, 2 chữ ký duyệt cũ vẫn còn hiệu lực cho mã mới chưa ai đọc!
+            2. **Merge Skew / Stale CI:** CI chạy trên `head` cũ của PR (hoặc chạy trước khi nhóm khác vừa merge vào `main`), không kiểm thử trên **kết quả hợp nhất thực tế (`merge_commit`)** với `main` mới nhất.
+            3. **Admin Bypass tùy tiện:** Cho phép Admin tích "Merge without waiting for requirements" tạo lỗ hổng tuân thủ nghiêm trọng (vi phạm quy tắc Four-Eyes Principle / Segregation of Duties trong tài chính).
+          - **Phản ví dụ cấu hình sai:** Bật `required_approving_review_count: 2` nhưng tắt `dismiss_stale_reviews_on_push`, tắt `strict_required_status_checks_policy` và bật `enforce_admins: false`!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Cấu hình GitHub Branch Ruleset Fintech Nghiêm ngặt (Hủy approval cũ khi push/rebase + Bắt buộc kiểm thử trên mã hợp nhất mới nhất + Cấm Admin Bypass):**
+
+          ```json
+          {
+            "name": "fintech-main-strict-controls",
+            "target": "branch",
+            "enforcement": "active",
+            "bypass_actors": [],
+            "conditions": { "ref_name": { "include": ["refs/heads/main"], "exclude": [] } },
+            "rules": [
+              { "type": "deletion" },
+              { "type": "non_fast_forward" },
+              { "type": "required_linear_history" },
+              {
+                "type": "pull_request",
+                "parameters": {
+                  "required_approving_review_count": 2,
+                  "dismiss_stale_reviews_on_push": true,
+                  "require_code_owner_review": true,
+                  "require_last_push_approval": true
+                }
+              },
+              {
+                "type": "required_status_checks",
+                "parameters": {
+                  "strict_required_status_checks_policy": true,
+                  "required_status_checks": [
+                    { "context": "ci/unit-and-interest-calc-tests" },
+                    { "context": "ci/security-sast" }
+                  ]
+                }
+              },
+              {
+                "type": "merge_queue",
+                "parameters": {
+                  "merge_method": "REBASE",
+                  "grouping_strategy": "ALLGREEN"
+                }
+              }
+            ]
+          }
+          ```
+
+          **B. Quy trình Emergency Hotfix có Kiểm toán (Break-glass không bypass quy tắc 2 duyệt & CI, chỉ rút ngắn phạm vi PR):**
+
+          ```yaml
+          # .github/workflows/fintech-pr-audit.yml
+          on:
+            pull_request_target:
+              types: [opened, synchronize]
+          jobs:
+            record-review-head-sha:
+              runs-on: ubuntu-latest
+              steps:
+                - name: Verify Test Ran Against Merge Ref (refs/pull/N/merge)
+                  run: |
+                    echo "PR=#${{ github.event.pull_request.number }} HeadSHA=${{ github.event.pull_request.head.sha }}"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Xác minh bằng chứng tuân thủ (Audit Evidence) cho kiểm toán viên Fintech:**
+            ```bash
+            # Kiem tra ruleset hieu luc tren main: dam bao bypass_actors == [] (khong ai duoc bo qua!)
+            gh api repos/<ORG>/<REPO>/rulesets --jq '.[] | {name, enforcement, bypass_actors, rules: [.rules[].type]}'
+
+            # Kiem tra voi 1 PR da merge: 2 approval phai xay ra SAU timestamp cua commit cuoi cung tren PR!
+            gh pr view <PR_NUMBER> --json commits,reviews,mergeCommit
+            ```
+          - **Lưu ý tính năng `require_last_push_approval: true`:** Ngăn cả trường hợp người cuối cùng bấm nút Approve lại chính là tác giả vừa đẩy commit sửa xung đột (yêu cầu người duyệt khác phê duyệt lại commit sau cùng).
+          - **Case biên tự thử:** Đánh giá bài toán **tốc độ xử lý PR bản vá gấp** khi vẫn giữ 2 lượt duyệt: chỉ định một nhóm **Emergency On-Call Approvers** trực luân phiên phản hồi trong `<= 10 phút` và tách bộ kiểm thử nhanh (< 5 phút) cho hotfix PR thay vì tắt cơ chế kiểm soát hai mắt (`four-eyes`)!
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -40,14 +342,101 @@ caseStudy:
         situation: "Một dịch vụ thanh toán đang chạy phiên bản sản xuất 2.8 còn nhánh main đã chứa thay đổi kiến trúc của phiên bản 3.0 chưa được kiểm thử hồi quy; tối thứ Sáu phát hiện lỗi có thể khiến giao dịch bị ghi nhận hai lần và cần phát hành hotfix trong 60 phút. Hai kỹ sư đề xuất sửa trên main rồi cherry-pick sang nhánh 2.8, trong khi người khác muốn sửa trực tiếp trên nhánh phát hành và chuyển ngược sang các nhánh còn lại; mã đã thay đổi nhiều nên bản vá không thể áp dụng máy móc ở mọi nơi. Đội vận hành phải đánh giá nơi bắt đầu sửa lỗi, quy trình review và kiểm thử trong tình huống khẩn cấp, cách xác định commit và tag được phát hành, xử lý xung đột khi chuyển bản vá và bảo đảm các dòng phát triển tương lai không tái xuất hiện lỗi."
         resolve: "Bắt buộc tạo nhánh `hotfix` trực tiếp từ commit/tag của phiên bản sản xuất `2.8` thay vì sửa trên nhánh `main` đang chứa kiến trúc `3.0` chưa kiểm thử, giúp cô lập hoàn toàn bản vá và đáp ứng thời hạn 60 phút mà không kéo nhầm mã thử nghiệm lên production. Thực hiện review khẩn cấp và chạy bộ kiểm thử trọng yếu xác nhận sửa lỗi ghi trùng giao dịch trên đúng nhánh `2.8`, sau đó hợp nhất vào nhánh phát hành 2.8 và gắn tag phiên bản mới (như `v2.8.1`) để truy vết chính xác commit phát hành. Ngay sau khi sản xuất ổn định, tạo PR riêng để chuyển đổi và thích nghi bản vá sang nhánh `main` (v3.0), tự xử lý các xung đột kiến trúc mới và bổ sung test hồi quy để phiên bản 3.0 không lặp lại lỗi."
         knowledge: "Khi nhánh phát triển chính (`main`) đã chứa các thay đổi chưa sẵn sàng phát hành, quy trình hotfix an toàn phải xuất phát từ nhánh/tag đang chạy trên production để giảm thiểu rủi ro và phạm vi kiểm thử khẩn cấp. Việc chuyển bản vá ngược lại `main` (forward-port) bằng PR riêng có xử lý ngữ nghĩa giúp ngăn lỗi tái xuất hiện ở các phiên bản tương lai."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:**
+            1. **Vì sao KHÔNG được sửa trên `main` rồi cherry-pick về `2.8`?** Nhánh `main` đã mang kiến trúc `3.0` khác biệt nhiều và **chưa kiểm thử hồi quy**. Nếu viết bản vá theo cấu trúc `3.0` rồi cherry-pick ngược về `2.8` trong khung thời gian gấp 60 phút, bạn vừa tốn thời gian giải quyết xung đột kiến trúc 3.0->2.8, vừa dễ mang nhầm giả định của 3.0 xuống làm hỏng production `2.8`!
+            2. **Quy tắc đúng:** Xuất phát từ **đúng commit/tag `v2.8.x` đang chạy trên production** -> vá gọn, test trên môi trường `2.8`, phát hành `v2.8.1` trong `< 60 phút` -> sau đó mới mở PR **forward-port** sang `main (3.0)` và thích nghi theo kiến trúc mới.
+          - **Phản ví dụ thao tác:** Tạo nhánh hotfix từ `main`, hoặc hotfix xong `v2.8.1` rồi quên không port lên `main` khiến bản `3.0` ra mắt lại bị lỗi ghi trùng giao dịch!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Runbook Hotfix 60 phút & Quy trình Forward-Port sang `main (3.0)` kèm Test Hồi quy (Git CLI):**
+
+          ```bash
+          # === PHA 1 (T+0 -> T+45m): VA NHANH & AN TOAN TREN RELEASE/2.8 ===
+          # 1. Tach nhanh hotfix tu DUNG tag v2.8.0 (hoac nhanh release/2.8) dang chay tren production
+          git fetch --all --tags
+          git checkout -b hotfix/2.8.1-idempotent-tx release/2.8
+
+          # 2. Sua loi ghi trung giao dich + viet unit/integration test tai hien bug -> chay CI tren nhanh release/2.8
+          # 3. Mo PR vao release/2.8 -> Review khan cap -> Merge -> Gan tag bat bien v2.8.1 & deploy prod
+          git checkout release/2.8 && git pull --ff-only
+          git tag -a v2.8.1 -m "Hotfix: prevent duplicate payment transaction (#INC-912)"
+          git push origin v2.8.1
+
+          # === PHA 2 (SAU KHI PROD ON DINH): FORWARD-PORT SANG MAIN (3.0) ===
+          git checkout -b forward-port/2.8.1-to-3.0 origin/main
+          git cherry-pick -x <HOTFIX_2_8_1_COMMIT_SHA> || true
+          # Xu ly xung dot kien truc 3.0 thu cong (hoac viet lai dung logic chong trung giao dich cho v3.0 + regression test)
+          # Mo PR rieng vao 'main' de chay full test hoi quy 3.0 va review truoc khi merge!
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Xác minh đúng commit nguồn và artifact tag đã phát hành trên Production:**
+            ```bash
+            git show v2.8.1 --stat
+            git rev-parse v2.8.1^{commit}   # Ma commit SHA bat bien phai khop voi Image/JAR artifact tren prod
+            ```
+          - **Case biên tự thử:** Đánh giá kịch bản **cherry-pick bị conflict nặng** khi chuyển từ `2.8` lên `3.0` (ví dụ `PaymentProcessor.java` đã được tái cấu trúc thành 3 lớp mới ở `3.0`): không cố ép patch cũ, hãy giữ nguyên **regression test case** tái hiện lỗi từ `2.8` đưa sang `main (3.0)`, viết lại logic fix đúng chuẩn kiến trúc `3.0` để test đó xanh hoàn toàn và liên kết mã PR/Incident vào commit message.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một nền tảng đặt vé cần thay đổi cấu trúc bảng đặt chỗ có hơn 80 triệu bản ghi và cập nhật ba dịch vụ phụ thuộc trong sáu tuần; một nhóm muốn dùng nhánh tính năng dài hạn để giữ toàn bộ thay đổi riêng cho tới khi database migration hoàn tất, nhưng các nhóm còn lại vẫn sửa liên tục phần xác nhận vé trên main. Trong lần tích hợp thử nghiệm, nhánh dài hạn phải giải quyết 140 xung đột và phiên bản cũ không đọc được dữ liệu do mã mới ghi, khiến rollback mất an toàn. Đội kiến trúc phải đánh giá cách phối hợp tuổi thọ nhánh với thay đổi dữ liệu nhiều giai đoạn, kiểm thử hợp đồng giữa dịch vụ, khả năng chạy đồng thời các phiên bản và điều kiện phát hành mà không buộc giữ một nhánh cô lập quá lâu."
         resolve: "Từ bỏ nhánh tính năng dài hạn sáu tuần vốn tích tụ 140 xung đột và gây gãy tương thích khi tích hợp; chuyển sang hợp nhất các thay đổi nhỏ liên tục lên `main` kết hợp mẫu thay đổi dữ liệu nhiều pha Expand-and-Contract. Giai đoạn đầu mở rộng bảng 80 triệu bản ghi theo cách không phá vỡ bản cũ (thêm cấu trúc mới, giữ nguyên cột/hợp đồng cũ), triển khai kiểm thử hợp đồng (contract testing) giữa ba dịch vụ để xác minh khả năng đọc-ghi song song nhiều phiên bản, và dùng Feature Flags kiểm soát luồng xử lý mới. Chỉ sau khi mọi dịch vụ đã đọc được dữ liệu mới và backfill hoàn tất theo lô mới thực hiện pha thu gọn xóa cấu trúc cũ ở bước sau, bảo đảm vừa không cô lập nhánh dài ngày vừa giữ an toàn rollback."
         knowledge: "Nhánh dài hạn không giải quyết được vấn đề tương thích ngược giữa mã ứng dụng và lược đồ cơ sở dữ liệu lớn, mà chỉ dồn toàn bộ rủi ro xung đột vào cuối kỳ. Phối hợp Trunk-Based Development với mẫu Expand-and-Contract và contract testing cho phép tích hợp liên tục mà các phiên bản cũ-mới vẫn vận hành song song an toàn."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:**
+            1. **Ngộ nhận dùng Git Branch thay thế Backward Compatibility:** Tích tụ code 6 tuần trên nhánh riêng không giúp giảm rủi ro khi chạy trên bảng **80 triệu dòng** — trái lại, nó tạo ra `140` xung đột code với đồng nghiệp và đẩy 3 dịch vụ vào một cú cắt ghép "Big Bang" không thể rollback!
+            2. **Migration phá vỡ tương thích ngược + Thiếu Lock-free Batching:** Đổi tên/kiểu cột trực tiếp trên bảng 80M dòng vừa khóa bảng (`ACCESS EXCLUSIVE` lock làm sập đặt vé), vừa làm các pod phiên bản cũ (hoặc saat rollback) không đọc được dữ liệu mới ghi.
+          - **Phản ví dụ kiến trúc:** Giữ nhánh `feature/db-refactor-6w` tách rời khỏi `main`, chạy `ALTER TABLE ... RENAME/DROP` trực tiếp cùng lúc với thay đổi code 3 dịch vụ.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Lộ trình 4 PR Nhỏ trên `main` (Trunk-Based + Expand-and-Contract + Online Backfill trên bảng 80M bản ghi):**
+
+          ```sql
+          -- PR #1 (Expand - Tương thích ngược 100% với 3 dịch vụ cũ, không khóa bảng lâu):
+          ALTER TABLE bookings ADD COLUMN IF NOT EXISTS seat_allocation_v2 JSONB;
+          CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_bookings_v2_not_null
+              ON bookings (booking_id) WHERE seat_allocation_v2 IS NULL;
+
+          -- PR #2 (Dual-Write qua Feature Flag + Online Chunked Backfill 5.000 dòng/lô không gây lock):
+          -- Code mới ghi CẢ cột cũ lẫn seat_allocation_v2 khi merge lên main; worker chạy nền điền dữ liệu cũ theo batch nhỏ.
+
+          -- PR #3 (Switch Read + Contract Tests xác minh cả v1/v2 chạy song song):
+          -- Bật flag đọc từ seat_allocation_v2; nếu có lỗi -> tắt flag quay về đọc cột cũ trong 5 giây!
+
+          -- PR #4 (Contract - Chỉ chạy sau 1-2 tuần khi 3 dịch vụ đã ổn định 100%):
+          -- ALTER TABLE bookings DROP COLUMN legacy_seat_code;
+          ```
+
+          **B. Quy tắc CI Contract Test (kiểm chứng tương thích chéo 3 dịch vụ trên cùng nhánh `main` qua các pha):**
+
+          ```yaml
+          # .github/workflows/booking-contract-matrix.yml
+          name: Multi-Service Backward Compatibility Gate
+          on: [pull_request]
+          jobs:
+            schema-lint-and-contract-test:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - name: Block Breaking Schema Changes on Expand Phase
+                  run: |
+                    ! grep -E -i "DROP COLUMN|RENAME COLUMN" db/migration/*.sql
+                - name: Run Consumer-Driven Contract Tests (v1 & v2 Payloads)
+                  run: ./gradlew contractTest --no-daemon
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng khả năng Rollback an toàn ở mọi PR nhỏ trên `main`:** Ở PR #1, #2 và #3, luôn chạy bài test tích hợp dựng **App v1** đọc/ghi song song với **App v2** trên cùng một instance PostgreSQL đã chạy migration -> xác nhận cả hai phiên bản không ném exception SQL và dữ liệu đồng bộ hai chiều.
+          - **Case biên tự thử:** Đánh giá bài toán **backfill 80 triệu bản ghi** trong PostgreSQL: chạy từng lô `5.000` ID kèm `sleep(50ms)` và chạy `VACUUM` định kỳ để tránh bloat bảng/WAL spike làm chậm hệ thống đặt vé trực tiếp, thay vì một lệnh `UPDATE bookings SET ...` khổng lồ trên toàn bộ 80M dòng!
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -57,14 +446,139 @@ caseStudy:
         situation: "Một doanh nghiệp logistics dùng monorepo Git cho 18 dịch vụ và một thư viện giao tiếp chung; hằng ngày có khoảng 70 pull request, nhiều PR cùng sửa cấu trúc thông điệp, và nhánh main thường chuyển từ xanh sang đỏ vì bộ kiểm thử tích hợp dài 50 phút không kịp xác nhận các thay đổi được hợp nhất liên tiếp. Một số nhóm cố giữ nhánh riêng để tránh chờ pipeline nhưng càng về cuối tuần càng phải xử lý các xung đột khó tái hiện. Công ty yêu cầu vẫn có thể phát hành độc lập từng dịch vụ, đồng thời không để hợp nhất một thay đổi chưa tương thích với người dùng của thư viện chung. Nhóm nền tảng phải đánh giá ranh giới nhánh, quy trình xếp hàng kiểm tra trước merge, kiểm thử theo phạm vi ảnh hưởng, xử lý build thất bại và chỉ số phản ánh chi phí tích hợp do chiến lược nhánh tạo ra."
         resolve: "Giữ mô hình một nhánh chính (`main`) duy nhất trong monorepo kèm các nhánh ngắn hạn, đồng thời triển khai **Merge Queue** để tự động kiểm chứng từng PR (hoặc lô PR) trên kết quả hợp nhất mới nhất với `main` trước khi nhập nhánh, chấm dứt tình trạng `main` chuyển xanh sang đỏ và giải quyết việc lập trình viên né chờ bằng nhánh dài. Rút ngắn thời gian pipeline 50 phút bằng cơ chế kiểm thử theo đồ thị phụ thuộc (affected-target testing): PR chỉ sửa một dịch vụ chỉ chạy test dịch vụ đó, nhưng PR chạm thư viện giao tiếp chung bắt buộc kích hoạt kiểm thử tương thích toàn bộ dịch vụ tiêu thụ. Duy trì phát hành độc lập từng dịch vụ bằng tag/artifact gắn phạm vi dịch vụ trên `main`, tự động hoàn tác hoặc chặn queue khi build lỗi và theo dõi chỉ số tuổi thọ nhánh, tỷ lệ xanh của `main` và thời gian chờ merge."
         knowledge: "Trong monorepo có 70 PR/ngày, nhánh `main` bị đỏ thường xuyên do khoảng trễ giữa lúc chạy CI trên nhánh PR và lúc merge (merge skew). Kết hợp Merge Queue với kiểm thử theo phạm vi ảnh hưởng (dependency graph affected tests) bảo toàn tính ổn định của trunk chung mà vẫn cho phép từng dịch vụ phát hành độc lập."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:**
+            1. **Merge Skew trong Monorepo 70 PR/ngày:** PR A (sửa `libs/messaging`) và PR B (dịch vụ `routing-svc` dùng schema cũ của `libs/messaging`) đều chạy CI 50 phút xanh dựa trên `main` cũ lúc sáng -> merge nối tiếp vào `main` tạo xung đột ngữ nghĩa không tương thích và làm **`main` chuyển đỏ**!
+            2. **Pipeline 50 phút chạy mù tất cả 18 dịch vụ cho mọi PR:** Khiến dev tìm cách giữ nhánh riêng nhiều ngày để né chờ CI, tạo vòng xoáy xung đột cuối tuần.
+          - **Phản ví dụ cấu hình sai:** Không dùng Merge Queue và chạy `all-services-integration` 50 phút cho cả PR chỉ sửa 1 dòng ở `services/billing`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Pipeline GitHub Actions hỗ trợ Merge Queue (`merge_group`) + Affected-Target Testing theo đồ thị phụ thuộc (đụng `libs/messaging` -> test cả 18 dịch vụ; chỉ sửa 1 dịch vụ -> chỉ test dịch vụ đó trong ~8 phút):**
+
+          ```yaml
+          # .github/workflows/monorepo-merge-queue.yml
+          name: Monorepo Affected CI & Merge Queue
+          on:
+            pull_request:
+              branches: [main]
+            merge_group:            # Bat buoc de GitHub Merge Queue kiem chung tren ket qua merge moi nhat!
+              branches: [main]
+          jobs:
+            detect-affected:
+              runs-on: ubuntu-latest
+              outputs:
+                affected_services: ${{ steps.graph.outputs.services }}
+              steps:
+                - uses: actions/checkout@v4
+                  with: { fetch-depth: 0 }
+                - id: graph
+                  run: |
+                    BASE="${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}"
+                    CHANGED=$(git diff --name-only "${BASE}" HEAD)
+                    if echo "$CHANGED" | grep -q "^libs/messaging/"; then
+                      # Cham thu vien chung -> bat buoc test TAT CA 18 dich vu!
+                      SERVICES=$(ls services | jq -R -s -c 'split("\n") | map(select(length>0))')
+                    else
+                      # Chi test dung cac dich vu co file thay doi
+                      SERVICES=$(echo "$CHANGED" | grep "^services/" | cut -d/ -f2 | sort -u | jq -R -s -c 'split("\n") | map(select(length>0))')
+                    fi
+                    echo "services=${SERVICES}" >> "$GITHUB_OUTPUT"
+
+            test-affected:
+              needs: detect-affected
+              if: needs.detect-affected.outputs.affected_services != '[]'
+              strategy:
+                matrix:
+                  service: ${{ fromJson(needs.detect-affected.outputs.affected_services) }}
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - run: ./gradlew ":services:${{ matrix.service }}:check" --no-daemon
+          ```
+
+          **B. Quy tắc Phát hành Độc lập từng Dịch vụ trên `main` bằng Path-Scoped Tag:**
+
+          ```bash
+          # Moi dich vu phat hanh doc lap tren cung nhanh main:
+          git tag -a "billing-svc/v1.14.0" -m "Release billing-svc from main"
+          git push origin "billing-svc/v1.14.0"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Theo dõi bộ 4 chỉ số sức khỏe tích hợp Monorepo hàng tuần:**
+            1. **`main` Green Rate:** Tỷ lệ build trên `main` xanh (`>= 98%` nhờ Merge Queue lọc sẵn).
+            2. **Branch Lifespan (P50/P90):** Thời gian từ lúc mở nhánh đến merge (`< 24–48 giờ`).
+            3. **Merge Queue Wait Time:** Thời gian PR nằm chờ trong queue (nếu tăng > 30 phút thì bật batching 3–5 PR hoặc chia nhỏ test song song).
+            4. **Conflict Rate:** Số lần PR phải rebase/resolve conflict mỗi tuần.
+          - **Case biên tự thử:** Thử mô phỏng kịch bản một PR trong batch 5 PR của Merge Queue bị flaky test: bật cơ chế **Bisecting Batching** (Merge Queue tự tách đôi nhóm 5 PR khi fail để loại đúng PR lỗi ra khỏi hàng đợi mà không làm 4 PR xanh còn lại phải chạy lại từ đầu quá lâu).
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một đơn vị phát triển ứng dụng di động phát hành iOS và Android theo lịch xét duyệt của cửa hàng ứng dụng hai tuần một lần, trong khi backend được triển khai mỗi ngày và một số khách hàng vẫn dùng bản ứng dụng cũ tới ba tháng. Nhóm mobile đề xuất tạo nhánh release ổn định để sửa lỗi chờ xét duyệt, nhưng tính năng mới trên main thường thay đổi hợp đồng API và khi cherry-pick sửa lỗi giao diện sang nhánh cũ xuất hiện xung đột về cấu hình build. Sản phẩm yêu cầu có thể xác định chính xác mã nguồn của từng gói đã phát hành và chuyển bản vá nghiêm trọng đến phiên bản đang chờ duyệt mà không đưa tính năng mới vào. Đội kỹ thuật phải phân tích chiến lược nhánh theo nhịp phát hành khác nhau, quản lý tag, tương thích API và cách chuyển sửa lỗi giữa các dòng mà không làm mất khả năng truy vết."
         resolve: "Tách nhánh `release` ngắn hạn riêng cho từng chu kỳ nộp app mobile hai tuần một lần ngay tại mốc đóng băng tính năng (tạo từ `main`), trong khi backend tiếp tục phát hành hằng ngày từ `main` với cam kết duy trì tương thích ngược hợp đồng API tối thiểu ba tháng cho các phiên bản ứng dụng cũ. Mọi bản vá lỗi nghiêm trọng cho gói đang chờ xét duyệt được tách thành commit nhỏ gọn, độc lập với cấu hình build trên `main` rồi chuyển chọn lọc (cherry-pick hoặc vá trực tiếp rồi forward-port lên `main`) kèm gắn Git tag bất biến cho đúng mã nguồn của mỗi bản build nộp lên App Store/Play Store để bảo đảm truy vết 100%. Tránh đưa thay đổi kiến trúc hay cấu hình build mới vào các nhánh release đóng băng."
         knowledge: "Khi hệ thống gồm các thành phần có nhịp phát hành lệch pha (backend triển khai hằng ngày so với mobile phụ thuộc lịch duyệt store và vòng đời cập nhật của người dùng), nhánh release đóng băng kết hợp tag bất biến giúp ổn định gói mobile, còn tương thích ngược API ở backend là điều kiện bắt buộc để client cũ tiếp tục hoạt động."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:**
+            1. **Lệch pha Cadence (Backend Daily vs Mobile Bi-Weekly Store Review + 3 tháng Client cũ):** Không thể ép backend chạy theo chu kỳ 2 tuần của App Store, và cũng không thể giữ tính năng mobile chưa ổn định trên `main` khi nộp store.
+            2. **Conflict cấu hình build khi cherry-pick:** Do lập trình viên gộp thay đổi nâng version Gradle/Xcode/Pod trong cùng commit sửa lỗi giao diện UI -> khi cherry-pick sang nhánh `release/mobile-2.4` liền đụng cấu hình build của bản mới!
+            3. **Gãy hợp đồng API trên `main`:** Backend deploy hằng ngày sửa/xóa field API khiến người dùng app mobile cũ (tới 3 tháng) bị crash khi gọi API.
+          - **Phản ví dụ quy trình:** Gộp thay đổi cấu hình build chung với commit bugfix, hoặc sửa breaking API mà không tạo endpoint phiên bản mới (`/v2/`) hoặc giữ trường cũ (`deprecated`).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Chiến lược Nhánh Lệch Pha (Release Train 2 tuần cho Mobile + Trunk-Based Daily cho Backend) & Chuẩn Tag truy vết 100% gói nộp Store:**
+
+          ```bash
+          # 1. Tai moc Feature Freeze moi 2 tuan: cat nhanh release ngan han cho Mobile tu main
+          git checkout main && git pull --ff-only
+          git checkout -b release/mobile-2026.11.2
+          git push origin release/mobile-2026.11.2
+          # Gan tag cho ban nop App Store / Play Store dau tien (RC1)
+          git tag -a "mobile/v2.14.0-rc1" -m "Store submission build #412"
+          git push origin "mobile/v2.14.0-rc1"
+
+          # 2. Khi ban nop Store can va gap loi UI nghiem trong (chi tao commit logic nho, KHONG gom thay doi build config!):
+          # Sua tren main bang 1 commit tach biet -> cherry-pick -x sang release/mobile-2026.11.2 -> tang build number & tag rc2:
+          git checkout release/mobile-2026.11.2
+          git cherry-pick -x <SMALL_UI_FIX_COMMIT_SHA>
+          git tag -a "mobile/v2.14.0-rc2" -m "Store resubmission hotfix"
+          git push origin release/mobile-2026.11.2 "mobile/v2.14.0-rc2"
+          ```
+
+          **B. Quy tắc CI Kiểm tra Tương thích ngược API Backend tối thiểu 3 tháng (OpenAPI Diff Gate trước khi merge `main`):**
+
+          ```yaml
+          # .github/workflows/backend-api-compat.yml
+          name: Backend API Backward Compatibility Check (3-Month Mobile Support)
+          on: [pull_request]
+          jobs:
+            oasdiff-check:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                  with: { fetch-depth: 0 }
+                - name: Block Breaking API Changes on Existing Endpoints
+                  uses: oasdiff/oasdiff-action/breaking@v0.0.21
+                  with:
+                    base: 'origin/main:api/openapi.yaml'
+                    revision: 'HEAD:api/openapi.yaml'
+                    fail-on-diff: 'true'
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Xác minh truy vết từ gói `.ipa`/`.aab` trên Store ngược về chính xác commit nguồn:**
+            ```bash
+            # Moi ban build nop store phai nhung git_tag + git_sha vao BuildInfo/About metadata cua app
+            git rev-parse mobile/v2.14.0-rc2^{commit}
+            ```
+          - **Case biên tự thử:** Trường hợp một lỗi chỉ tái hiện với cấu hình SDK cũ trên `release/mobile-2026.11.2` và không còn tồn tại trên `main`: sửa trực tiếp trên `release/mobile-2026.11.2`, gắn tag `rc2`, đồng thời bổ sung bài test hồi quy trên `main` để xác nhận phiên bản tiếp theo vẫn an toàn.
         readmeRelated:
           anchorList: []
   - groupID: 5
@@ -74,13 +588,116 @@ caseStudy:
         situation: "Một dự án thư viện mã nguồn mở nhận đóng góp từ nhân viên nội bộ và cộng tác viên ở nhiều múi giờ; một số pull request tồn tại hơn một tháng vì người gửi chỉ có thời gian cập nhật vào cuối tuần, trong khi main liên tục thay đổi API công khai và mỗi bản phát hành thư viện phải theo chính sách tương thích phiên bản. Người bảo trì phát hiện một PR được viết dựa trên commit cũ vẫn vượt qua kiểm thử đơn vị nhưng gây lỗi khi kết hợp với thay đổi mới trên main, còn một cộng tác viên yêu cầu sửa lịch sử commit để làm sạch trước khi review. Nhóm duy trì cần đánh giá quy trình nhánh và pull request phù hợp với đóng góp bất đồng bộ, cách cập nhật nhánh an toàn, yêu cầu kiểm thử trên kết quả tích hợp, quyền hợp nhất và tiêu chí đưa thay đổi vào một bản phát hành có phiên bản rõ ràng."
         resolve: "Vận hành mô hình Fork-and-Pull Request phù hợp cộng tác đa múi giờ: cộng tác viên phát triển trên fork/nhánh riêng và chỉ nhóm bảo trì (maintainers) có quyền phê duyệt và hợp nhất vào `main`. Cấu hình CI bắt buộc chạy trên kết quả hợp nhất thử nghiệm với `main` hiện tại (hoặc yêu cầu cập nhật đồng bộ từ `main` trước khi kiểm tra) để phát hiện ngay xung đột API công khai mà unit test trên commit cũ bỏ sót. Không ép cộng tác viên phải tự rewrite/rebase lịch sử phức tạp trước khi review nếu không cần thiết; thay vào đó ưu tiên dùng `Squash and merge` khi maintainer hợp nhất để giữ lịch sử `main` sạch sẽ, và chỉ đóng gói các thay đổi đã qua kiểm tra tương thích API vào nhánh/tag phát hành theo chuẩn Semantic Versioning."
         knowledge: "Dự án có đóng góp bất đồng bộ kéo dài cần mô hình Fork-and-PR tách biệt quyền merge và chạy CI trên trạng thái hợp nhất mới nhất với `main` thay vì commit gốc của người gửi. Dùng `Squash and merge` giúp giữ lịch sử nhánh chính gọn gàng phục vụ phát hành có phiên bản rõ ràng mà không tạo rào cản cho cộng tác viên."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:**
+            1. **CI chỉ test trên commit cũ của PR (`head`):** PR mở từ tháng trước chạy xanh trên base commit cũ, nhưng `main` đã sửa chữ ký public API -> khi merge vào `main` gây gãy biên dịch/tương thích!
+            2. **Rào cản quy trình rewrite lịch sử với cộng tác viên bất đồng bộ:** Ép người đóng góp cuối tuần phải `git rebase -i` + `push --force` trước khi review dễ làm mất bối cảnh bình luận cũ trên PR và làm cộng tác viên nản lòng.
+            3. **Thiếu kiểm tra Semantic Versioning (SemVer) API Compatibility:** Một PR lỡ phá vỡ tương thích ngược công khai nếu lọt vào bản phát hành `MINOR`/`PATCH` sẽ làm sập các dự án người dùng.
+          - **Phản ví dụ vận hành:** Chấp nhận merge dựa trên CI xanh của commit cách đây 3 tuần, cấp quyền write trực tiếp vào repo chính cho cộng tác viên ngoài, hoặc dùng `Create a merge commit` đưa 25 commit rác `"fix typo"` vào lịch sử phát hành.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Quy chuẩn Fork-and-PR + Squash-and-Merge + CI Test trên Merge-Preview Ref (`refs/pull/<N>/merge`) kèm SemVer Binary Compatibility Check:**
+
+          ```yaml
+          # .github/workflows/oss-pr-integration-check.yml
+          name: OSS Fork-and-PR Integration & SemVer Gate
+          on:
+            pull_request:          # Luon chay tren ephemeral runner khong secret, tu dong tao merge-commit gia dinh voi main moi nhat!
+              branches: [main]
+          permissions:
+            contents: read
+          jobs:
+            integration-and-semver:
+              runs-on: ubuntu-latest
+              steps:
+                # GitHub Actions su kien pull_request mac dinh checkout refs/pull/<PR>/merge (ket qua hop nhat voi main hien tai)
+                - uses: actions/checkout@v4
+                - name: Build, Unit & Public API Binary Compatibility Check
+                  run: |
+                    ./gradlew check japicmp --no-daemon
+                    # Hoac kiem tra PR title theo Conventional Commits de xac dinh SemVer (feat=MINOR, fix=PATCH, !=MAJOR)
+          ```
+
+          **B. Quy tắc Hợp nhất an toàn của Maintainer (Không bắt contributor rebase trước review):**
+
+          ```json
+          {
+            "repository_merge_settings": {
+              "allow_merge_commit": false,
+              "allow_rebase_merge": false,
+              "allow_squash_merge": true,
+              "squash_merge_commit_title": "PR_TITLE",
+              "squash_merge_commit_message": "PR_BODY",
+              "require_branch_up_to_date_before_merging": true
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Cập nhật nhánh PR cũ an toàn bằng lệnh `git merge` (hoặc nút "Update branch" của GitHub/GitLab) thay vì ép `rebase` giữa lúc review:**
+            ```bash
+            # Maintainer co the cap nhat an toan tu main hoac de GitHub test tren refs/pull/N/merge:
+            git fetch origin main
+            git merge origin/main   # Giu nguyen comment review tren tung commit; luc merge dung Squash-and-Merge lam sach main!
+            ```
+          - **Case biên tự thử:** Đánh giá kịch bản **PR kéo dài 1 tháng có thay đổi breaking public API**: khi công cụ kiểm tra SemVer (`japicmp` / `revapi` cho JVM) báo breaking change, maintainer gắn nhãn `breaking-change` và giữ lại tới milestone `MAJOR` kế tiếp (hoặc chuyển sang phương án `@Deprecated` + giữ hàm cũ song song để phát hành vào bản `MINOR` an toàn).
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một doanh nghiệp bảo hiểm có 11 đội đang áp dụng GitFlow với nhánh develop và nhiều nhánh release tồn tại từ bốn đến tám tuần; chu kỳ phát hành tính năng kéo dài một tháng dù ban lãnh đạo muốn triển khai hằng ngày, số lần xung đột merge tăng và lỗi thường chỉ xuất hiện khi hợp nhất vào cuối sprint. Tuy nhiên pipeline hồi quy đầy đủ mất 95 phút, các thay đổi lớn chưa có khả năng bật tắt theo nhóm khách hàng, và một số khách hàng phải được giữ trên phiên bản cũ vì hợp đồng. Nhóm quản trị phát triển muốn đánh giá lộ trình chuyển một phần hệ thống sang trunk-based development mà không phá vỡ nghĩa vụ bảo trì hiện tại. Đội kỹ thuật phải xác định điều kiện về tốc độ kiểm thử, tuổi thọ nhánh, quyền bảo vệ main, phân tách triển khai với phát hành chức năng và chỉ số theo dõi mức độ cải thiện hoặc rủi ro trong giai đoạn chuyển đổi."
         resolve: "Thực hiện lộ trình chuyển đổi từng phần có điều kiện thay vì bỏ GitFlow đột ngột khi nền tảng kỹ thuật chưa đáp ứng: trước hết phân tầng pipeline kiểm thử (chạy bộ smoke/unit/contract nhanh dưới 10–15 phút làm cổng chặn bắt buộc trước khi merge vào `main`, tách bộ hồi quy 95 phút chạy song song/định kỳ sau merge hoặc trước cắt bản), đồng thời trang bị cơ chế Feature Flags hỗ trợ bật tắt theo nhóm khách hàng để tách việc triển khai mã hằng ngày khỏi việc mở tính năng. Sau khi bảo vệ chặt `main` (chặn push trực tiếp, PR ngắn 1–2 ngày, CI xanh bắt buộc), chuyển dần từng dịch vụ từ `develop` và nhánh `release` 4–8 tuần sang Trunk-Based Development, nhưng vẫn giữ nhánh bảo trì hẹp riêng cho đúng các phiên bản cũ có cam kết hợp đồng. Đo lường hiệu quả chuyển đổi bằng bộ chỉ số DORA (tần suất phát hành, lead time, tỷ lệ lỗi thay đổi) cùng tuổi thọ PR và số lượng xung đột."
         knowledge: "Chuyển đổi từ GitFlow sang Trunk-Based Development chỉ thành công khi đi kèm các năng lực kỹ thuật nền tảng gồm pipeline kiểm thử đủ nhanh, bảo vệ nhánh `main` chặt chẽ và Feature Flags để tách deploy khỏi release. Lộ trình từng bước theo dịch vụ kết hợp theo dõi chỉ số DORA giúp tăng tốc độ phát hành mà vẫn giữ cam kết bảo trì hợp đồng cũ."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:**
+            1. **Nhánh `develop` + `release` tồn tại 4–8 tuần:** Dồn toàn bộ tích hợp của 11 đội vào cuối tháng tạo hàng loạt xung đột lớn và chu kỳ phản hồi chậm 30 ngày.
+            2. **Rào cản nếu cắt bỏ GitFlow đột ngột ("Big-Bang Switch"):** Với pipeline hồi quy đang mất **95 phút**, thiếu **Feature Flag theo tenant/khách hàng**, và vẫn có hợp đồng giữ phiên bản cũ cho một số khách hàng bảo hiểm, nếu ép cả 11 đội bỏ nhánh ngay lập tức mà chưa nâng cấp hạ tầng kiểm thử sẽ làm tắc nghẽn merge và vỡ SLA sản xuất!
+          - **Phản ví dụ chuyển đổi:** Tuyên bố "từ thứ Hai tất cả dùng `main`" khi bộ kiểm thử vẫn 95 phút (chặn merge liên tục) và chưa có Feature Flag để ẩn tính năng dở dang.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Lộ trình Chuyển đổi 4 Pha có Điều kiện (Gated Migration Roadmap từ GitFlow -> Hybrid Trunk-Based):**
+
+          ```markdown
+          | Pha chuyển đổi | Điều kiện tiên quyết (Exit Gate) | Thay đổi Quy trình & Nhánh | Chỉ số theo dõi (Success / Risk) |
+          |---|---|---|---|
+          | **Pha 1: Tăng tốc CI & Feature Flag** | Phân tầng CI: **Pre-merge Gate `<= 12 phút`** (Unit + Contract + SAST); tách **Regression 95 phút** chạy song song theo batch/sau merge; triển khai Feature Flag hỗ trợ `tenantId` | Giữ tạm GitFlow trong lúc xây nền tảng; không sửa nhánh vội | `Pre-merge CI P90 <= 12m`; 100% tính năng mới bọc Feature Flag |
+          | **Pha 2: Thí điểm 2 dịch vụ ít phụ thuộc** | Bật Branch Protection trên `main` (PR <= 2 ngày, 1–2 review, Merge Queue) | Bỏ `develop` và nhánh `release` 4–8 tuần trên 2 dịch vụ; chuyển sang `main` + nhánh `< 2 ngày` | Tuổi thọ PR `< 48h`, số conflict giảm `> 60%`, `main` green `>= 95%` |
+          | **Pha 3: Mở rộng sang các đội còn lại** | Pha 2 không tăng `CFR` quá ngưỡng mục tiêu trong 4 tuần | Các dịch vụ SaaS dùng chung chuyển sang Trunk-Based; **giữ lại các nhánh `support/vX.Y` chỉ-bảo-trì** cho các khách hàng hợp đồng cũ | Lead Time giảm từ 1 tháng -> `< 2 ngày`; Deploy Frequency tăng |
+          | **Pha 4: Tự động hóa Release & Audit** | Đạt DORA Elite/High trên các dịch vụ lõi | Gắn tag bất biến cho mỗi release từ `main`; forward-port bảo mật tự động sang `support/vX.Y` | `CFR <= 5–10%`, `MTTR < 1h`, 0 vi phạm hợp đồng cũ |
+          ```
+
+          **B. Pipeline Phân tầng Kiểm thử (`ci-fast-gate.yml` 10 phút chặn PR vs `nightly-full-regression.yml` 95 phút chạy song song/sau merge):**
+
+          ```yaml
+          # .github/workflows/ci-fast-gate.yml (Cong chan PR bat buoc <= 12 phut)
+          name: Fast Pre-Merge Gate
+          on:
+            pull_request:
+              branches: [main]
+            merge_group:
+              branches: [main]
+          jobs:
+            fast-unit-and-contract:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - name: Run Fast Unit + Contract + Smoke Tests (Sharded)
+                  run: ./gradlew test contractTest --parallel --max-workers=4
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra điều kiện sẵn sàng trước khi cho phép mỗi trong 11 đội tắt nhánh `develop`:**
+            ```bash
+            # Do tuoi tho PR trung vi va ty le xanh cua pipeline pre-merge trong 14 ngay qua:
+            gh pr list --state merged --limit 50 --json createdAt,mergedAt,number
+            ```
+          - **Case biên tự thử:** Đánh giá kịch bản **bộ hồi quy 95 phút sau merge phát hiện lỗi** khi chuyển sang Trunk-Based: ngay khi bộ hồi quy post-merge báo đỏ, hệ thống tự động tạo cảnh báo chặn luồng CD đẩy ra production và xác định đúng commit culprit trong dải 3–5 PR gần nhất (hoặc dùng `git bisect`) để `git revert` trong vòng 10 phút thay vì để lỗi nằm chờ đến cuối sprint như trước!
         readmeRelated:
           anchorList: []

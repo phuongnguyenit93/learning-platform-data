@@ -6,21 +6,350 @@ caseStudy:
         situation: "Một sàn thương mại điện tử lưu ba triệu ảnh sản phẩm gốc, mỗi ảnh trung bình 15 MB, và phục vụ hàng chục triệu lượt xem ảnh thu nhỏ mỗi ngày; 80% ảnh gốc gần như không được truy cập sau sáu tháng nhưng người bán vẫn có thể yêu cầu tải lại bất kỳ lúc nào. Ảnh gốc phải được bảo vệ khỏi truy cập trái phép, ảnh công khai cần phản hồi nhanh cho khách hàng ở nhiều quốc gia và chi phí lưu trữ lẫn truyền dữ liệu đang tăng mạnh. Nhóm kiến trúc cần lựa chọn mô hình lưu trữ, cách cấp quyền và chính sách vòng đời phù hợp với từng nhóm dữ liệu."
         resolve: "Lưu cả ảnh gốc và ảnh thu nhỏ trên Object Storage với các bucket hoặc tiền tố tách biệt theo mức độ truy cập. Ảnh gốc đặt ở không gian riêng tư, chặn hoàn toàn truy cập công khai, cấp quyền tải qua Pre-signed URL ngắn hạn sau khi xác thực người bán và áp dụng chính sách vòng đời chuyển ảnh trên 6 tháng sang tầng truy cập không thường xuyên (Infrequent Access) hoặc tự động phân tầng (Intelligent-Tiering) để giữ khả năng tải lại tức thì bất kỳ lúc nào. Ảnh thu nhỏ công khai kết hợp CDN ở lớp biên với cơ chế Origin Access Control để phản hồi nhanh trên toàn cầu và cắt giảm mạnh chi phí truyền dữ liệu ra (egress) từ kho gốc. Giải pháp này phù hợp khi ứng dụng giao tiếp qua API HTTP/S3 thay vì hệ thống tệp POSIX và chấp nhận phí truy xuất theo GB ở tầng ít truy cập."
         knowledge: "Object Storage lưu dữ liệu dạng đối tượng phẳng kèm metadata và khóa định danh, tối ưu cho tệp đa phương tiện quy mô lớn nhờ khả năng mở rộng gần như vô hạn và độ bền cao qua sao lưu đa vùng khả dụng. Bảo mật dựa trên IAM/Bucket Policy kết hợp chặn Public Access và Pre-signed URL để ủy quyền tạm thời mà không làm lộ khóa truy cập. Chính sách vòng đời (Lifecycle Policy) tự động phân tầng theo tuổi dữ liệu: tầng Standard tối ưu cho ảnh thu nhỏ đọc nhiều không tính phí truy xuất, còn tầng Infrequent Access giảm phí lưu trữ nhưng áp dụng thời gian lưu tối thiểu và phí truy xuất mỗi GB; kết hợp CDN giúp giảm tải origin và chi phí egress."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Với `3.000.000 × 15 MB ≈ 45 TB` ảnh gốc và hàng chục triệu lượt xem ảnh thu nhỏ mỗi ngày:
+          - **Phản ví dụ 1 (Sai mô hình lưu trữ):** Lưu ảnh trên Block Storage (`EBS`) hoặc Managed File Storage (`EFS`) làm chi phí lưu trữ tăng gấp 4–13 lần (`~45 TB`), đồng thời phải tự quản lý mở rộng ổ đĩa và không có tầng chuyển lạnh tự động hay cấp quyền theo đối tượng qua HTTP.
+          - **Phản ví dụ 2 (Sai phân tầng & bảo mật):** Đổ chung ảnh gốc và ảnh thu nhỏ vào một bucket bật Public Read ở tầng `Standard` -> lộ ảnh gốc chưa đóng watermark, mất kiểm soát truy cập người bán, trả phí `Standard` cho `80% (~36 TB)` ảnh gốc nằm im sau 6 tháng, và chịu trực tiếp phí **S3 egress (`~$0.09/GB`)** cho hàng chục triệu lượt tải trực tiếp từ S3.
+          - **Phản ví dụ 3 (Chuyển nhầm sang Glacier/Deep Archive):** Vì người bán có thể yêu cầu tải lại *bất kỳ lúc nào*, nếu chuyển ảnh gốc sang tầng Archive bất đồng bộ (chờ 3–12 giờ restore), tính năng tải ngay lập tức sẽ bị hỏng -> phải dùng **Standard-IA** hoặc **Intelligent-Tiering** (truy xuất tức thì trong mili-giây).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Terraform HCL thiết lập 2 Bucket tách biệt + Block Public Access + Lifecycle 180 ngày + CloudFront OAC cho ảnh thu nhỏ:**
+
+          ```hcl
+          # main.tf
+          terraform {
+            required_version = ">= 1.6.0"
+            required_providers {
+              aws = {
+                source  = "hashicorp/aws"
+                version = "~> 5.40"
+              }
+            }
+          }
+
+          # 1. Bucket ảnh gốc (Private tuyệt đối + Lifecycle sang STANDARD_IA sau 180 ngày)
+          resource "aws_s3_bucket" "product_originals" {
+            bucket = "ecom-product-originals-<EXAMPLE_ACCOUNT_ID>"
+          }
+
+          resource "aws_s3_bucket_public_access_block" "originals_block" {
+            bucket                  = aws_s3_bucket.product_originals.id
+            block_public_acls       = true
+            block_public_policy     = true
+            ignore_public_acls      = true
+            restrict_public_buckets = true
+          }
+
+          resource "aws_s3_bucket_server_side_encryption_configuration" "originals_sse" {
+            bucket = aws_s3_bucket.product_originals.id
+            rule {
+              apply_server_side_encryption_by_default {
+                sse_algorithm = "AES256"
+              }
+            }
+          }
+
+          resource "aws_s3_bucket_lifecycle_configuration" "originals_lifecycle" {
+            bucket = aws_s3_bucket.product_originals.id
+            rule {
+              id     = "tier-cold-originals-after-6m"
+              status = "Enabled"
+              filter {
+                prefix = "originals/"
+              }
+              transition {
+                days          = 180
+                storage_class = "STANDARD_IA" # Truy xuất tức thì, giảm ~45% chi phí lưu trữ cho 36 TB nguội
+              }
+            }
+          }
+
+          # 2. Bucket ảnh thu nhỏ (Private tại S3, CHỈ cho CloudFront đọc qua Origin Access Control)
+          resource "aws_s3_bucket" "product_thumbnails" {
+            bucket = "ecom-product-thumbnails-<EXAMPLE_ACCOUNT_ID>"
+          }
+
+          resource "aws_s3_bucket_public_access_block" "thumbnails_block" {
+            bucket                  = aws_s3_bucket.product_thumbnails.id
+            block_public_acls       = true
+            block_public_policy     = true
+            ignore_public_acls      = true
+            restrict_public_buckets = true
+          }
+
+          resource "aws_cloudfront_origin_access_control" "thumb_oac" {
+            name                              = "thumbnails-s3-oac"
+            origin_access_control_origin_type = "s3"
+            signing_behavior                  = "always"
+            signing_protocol                  = "sigv4"
+          }
+
+          resource "aws_cloudfront_distribution" "thumb_cdn" {
+            enabled = true
+            origin {
+              domain_name              = aws_s3_bucket.product_thumbnails.bucket_regional_domain_name
+              origin_id                = "s3-thumbnails"
+              origin_access_control_id = aws_cloudfront_origin_access_control.thumb_oac.id
+            }
+            default_cache_behavior {
+              target_origin_id       = "s3-thumbnails"
+              viewer_protocol_policy = "redirect-to-https"
+              allowed_methods        = ["GET", "HEAD"]
+              cached_methods         = ["GET", "HEAD"]
+              forwarded_values {
+                query_string = false
+                cookies { forward = "none" }
+              }
+              min_ttl     = 86400
+              default_ttl = 604800
+              max_ttl     = 31536000
+            }
+            restrictions {
+              geo_restriction { restriction_type = "none" }
+            }
+            viewer_certificate {
+              cloudfront_default_certificate = true
+            }
+          }
+
+          data "aws_iam_policy_document" "allow_cf_only" {
+            statement {
+              actions   = ["s3:GetObject"]
+              resources = ["${aws_s3_bucket.product_thumbnails.arn}/*"]
+              principals {
+                type        = "Service"
+                identifiers = ["cloudfront.amazonaws.com"]
+              }
+              condition {
+                test     = "StringEquals"
+                variable = "AWS:SourceArn"
+                values   = [aws_cloudfront_distribution.thumb_cdn.arn]
+              }
+            }
+          }
+
+          resource "aws_s3_bucket_policy" "thumbnails_policy" {
+            bucket = aws_s3_bucket.product_thumbnails.id
+            policy = data.aws_iam_policy_document.allow_cf_only.json
+          }
+          ```
+
+          **B. Script Python minh họa cấp Pre-signed URL ngắn hạn (15 phút) chỉ sau khi kiểm tra quyền sở hữu người bán:**
+
+          ```python
+          import boto3
+
+          s3 = boto3.client("s3", region_name="ap-southeast-1")
+
+          def issue_seller_download_url(seller_id: str, owner_id: str, object_key: str) -> str:
+              if seller_id != owner_id:
+                  raise PermissionError("Khong du quyen tai anh goc cua nguoi ban khac")
+              return s3.generate_presigned_url(
+                  ClientMethod="get_object",
+                  Params={
+                      "Bucket": "ecom-product-originals-<EXAMPLE_ACCOUNT_ID>",
+                      "Key": object_key,
+                  },
+                  ExpiresIn=900,  # Hết hạn sau 15 phút
+              )
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh cấu hình Terraform và cấu trúc Bucket Policy/Lifecycle:**
+            ```bash
+            terraform fmt -check && terraform validate
+            # Trên môi trường thực tế đã apply:
+            aws s3api get-public-access-block --bucket ecom-product-originals-<EXAMPLE_ACCOUNT_ID>
+            aws s3api get-bucket-lifecycle-configuration --bucket ecom-product-originals-<EXAMPLE_ACCOUNT_ID>
+            ```
+          - **Case biên thực hành 1:** Nếu một sản phẩm thường xuyên có ảnh mới tải lên và có tỷ lệ ảnh nhỏ (< 128 KB) cao, lưu ý `STANDARD_IA` tính phí tối thiểu **128 KB/object** và tối thiểu **30 ngày** lưu trữ — với ảnh gốc trung bình `15 MB` (> 128 KB rất nhiều) thì chuyển sang `STANDARD_IA` hoàn toàn tối ưu, nhưng với thumbnail nhỏ `< 128 KB` tuyệt đối giữ ở `Standard`.
+          - **Case biên thực hành 2:** Kiểm tra trường hợp người bán xóa nhầm ảnh gốc khi còn trong vòng đời -> cân nhắc bật `Versioning` kèm quy tắc `noncurrent_version_expiration = 30 days` để khôi phục nhanh mà không phình dung lượng lâu dài.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một ứng dụng thanh toán dùng cơ sở dữ liệu quan hệ trên máy ảo, xử lý 8.000 giao dịch/giây vào giờ cao điểm và có nhiều thao tác ghi ngẫu nhiên nhỏ; khi bộ nhớ đệm cạn, độ trễ ghi tăng khiến giao dịch bị quá hạn. Dữ liệu cần mã hóa khi lưu, dung lượng dự kiến tăng gấp đôi trong một năm và doanh nghiệp yêu cầu khôi phục cơ sở dữ liệu về thời điểm cách sự cố không quá năm phút. Đội vận hành phải đánh giá loại lưu trữ gắn với máy tính, mức IOPS, độ trễ, bản chụp nhất quán và giới hạn khi chuyển máy giữa các vùng sẵn sàng."
         resolve: "Sử dụng Network Block Storage hiệu năng cao với IOPS và thông lượng dự phòng cố định (Provisioned IOPS SSD) thay cho loại ổ dùng cơ chế tích lũy tín dụng burst, đặt ngưỡng IOPS cao hơn mức 8.000 giao dịch/giây (tính cả hệ số ghi log giao dịch và write amplification của CSDL) để loại bỏ hiện tượng tụt hiệu năng khi cạn đệm. Bật mã hóa dữ liệu tại chỗ (encryption at rest) bằng khóa quản lý qua KMS và cấu hình mở rộng dung lượng trực tuyến (online volume resize) để đáp ứng mức tăng gấp đôi trong năm mà không gián đoạn. Để đạt RPO tối đa 5 phút, kết hợp bản chụp nhất quán theo ứng dụng (application-consistent snapshot) định kỳ với việc đẩy liên tục nhật ký giao dịch (WAL/redo log) sang Object Storage nhằm phục hồi theo điểm thời gian (PITR). Vì ổ Block thông thường gắn chặt với một vùng sẵn sàng (AZ), nếu cần chuyển máy sang AZ khác phải khôi phục từ snapshot sang ổ mới hoặc dùng nhân bản CSDL đa AZ."
         knowledge: "Block Storage chia dữ liệu thành các khối kích thước cố định gắn vào máy ảo qua giao diện như ổ đĩa cục bộ, mang lại độ trễ rất thấp cho I/O ngẫu nhiên của cơ sở dữ liệu quan hệ. Các ổ lưu trữ dùng tín dụng I/O (burstable) sẽ suy giảm thông lượng và tăng vọt độ trễ về mức cơ bản ngay khi cạn burst balance, trong khi Provisioned IOPS đảm bảo mức hiệu năng ổn định. Snapshot của Block Storage thường là bản chụp gia tăng (incremental) lưu trên Object Storage và cần đồng bộ xả bộ nhớ đệm CSDL (application-consistent) để tránh lỗi dữ liệu khi khôi phục. Ngoài ra, Block Volume tiêu chuẩn bị giới hạn trong phạm vi một AZ nên không thể gắn trực tiếp xuyên AZ nếu không có lớp nhân bản đồng bộ chuyên dụng."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Phản ví dụ 1 (Dùng ổ Burstable `gp2` / Standard SSD thiếu IOPS dự phòng):** Ổ burstable chỉ có `3 IOPS/GB` cơ bản (ví dụ ổ 500 GB chỉ đạt `1.500 IOPS` bền vững) và mượn tạm `burst balance` lên `3.000 IOPS`. Khi hệ thống thanh toán chạy cao điểm `8.000 TPS` (kèm write amplification từ index, WAL/redo log, doublewrite buffer -> thực tế cần **`~20.000–24.000 IOPS`**), burst credits cạn sạch sau vài phút, hiệu năng tụt thẳng xuống baseline và độ trễ ghi vọt từ `< 1ms` lên hàng trăm ms gây timeout giao dịch!
+          - **Phản ví dụ 2 (Dùng Snapshot đơn thuần cho RPO 5 phút):** Chụp Block Snapshot mỗi 5 phút tạo I/O overhead liên tục và crash-consistent snapshot không đảm bảo an toàn nếu thiếu `fsfreeze`/flush đệm CSDL; muốn đạt RPO <= 5 phút chuẩn phải kết hợp **Base Snapshot + Continuous WAL Archiving (PITR)**.
+          - **Phản ví dụ 3 (Kỳ vọng gắn lại ổ Block sang AZ khác khi host AZ chết):** Block Volume chuẩn thuộc về **một AZ duy nhất (`ap-southeast-1a`)**; không thể attach trực tiếp sang VM ở `ap-southeast-1b` nếu không clone từ snapshot hoặc có standby replica.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Terraform HCL cấu hình Provisioned IOPS Block Volume (`io2`) mã hóa KMS CMK + chính sách Snapshot định kỳ:**
+
+          ```hcl
+          # storage-block.tf
+          resource "aws_kms_key" "payment_db_kms" {
+            description             = "CMK ma hoa Block Volume & WAL Archive cho Payment DB"
+            enable_key_rotation     = true
+            deletion_window_in_days = 30
+          }
+
+          # Dự toán IOPS: 8.000 TPS * ~2.5 IOPS/tx (data page + WAL + index) = 20.000 IOPS
+          resource "aws_ebs_volume" "payment_data" {
+            availability_zone = "ap-southeast-1a"
+            size              = 1000 # 1 TB ban đầu; hỗ trợ online resize lên 2000+ GB không downtime
+            type              = "io2" # Provisioned IOPS SSD, độ bền 99.999%, độ trễ sub-ms ổn định
+            iops              = 20000
+            encrypted         = true
+            kms_key_id        = aws_kms_key.payment_db_kms.arn
+
+            tags = {
+              Name        = "payment-db-data"
+              BackupGroup = "payment-critical"
+            }
+          }
+
+          # Snapshot gia tăng định kỳ mỗi 2 giờ lưu nền trên Object Storage
+          resource "aws_dlm_lifecycle_policy" "payment_snapshots" {
+            description        = "Application-consistent snapshot policy for Payment DB"
+            execution_role_arn = "arn:aws:iam::<EXAMPLE_ACCOUNT_ID>:role/DLMExecutionRole"
+            state              = "ENABLED"
+
+            policy_details {
+              resource_types = ["VOLUME"]
+              schedule {
+                name = "every-2h-keep-7d"
+                create_rule {
+                  interval      = 2
+                  interval_unit = "HOURS"
+                }
+                retain_rule { count = 84 }
+              }
+              target_tags = { BackupGroup = "payment-critical" }
+            }
+          }
+          ```
+
+          **B. Cấu hình PostgreSQL WAL Archiving liên tục (`archive_timeout = 180s`) đảm bảo RPO <= 5 phút + Script mở rộng dung lượng trực tuyến không downtime:**
+
+          ```ini
+          # postgresql.conf — Đẩy WAL lên S3 mỗi khi đầy 16MB hoặc tối đa mỗi 180 giây (RPO <= 3-5 phút)
+          wal_level = replica
+          archive_mode = on
+          archive_timeout = 180
+          archive_command = 'aws s3 cp %p s3://payment-wal-archive-<EXAMPLE_ACCOUNT_ID>/wal/%f --sse aws:kms --sse-kms-key-id <EXAMPLE_KMS_KEY_ID>'
+          ```
+
+          ```bash
+          # Quy trình Online Volume Resize từ 1 TB -> 2 TB không cần tắt DB VM:
+          # 1. Tăng dung lượng & IOPS trên Cloud API (từ 1000 GB -> 2000 GB)
+          aws ec2 modify-volume --volume-id vol-0123456789abcdef0 --size 2000 --iops 24000
+          # 2. Sau khi trạng thái volume chuyển sang optimizing/completed, mở rộng partition & filesystem bên trong Linux VM:
+          sudo growpart /dev/nvme1n1 1 || true
+          sudo xfs_growfs -d /var/lib/postgresql/data   # Hoặc: sudo resize2fs /dev/nvme1n1
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh cấu hình Terraform và kiểm chứng IOPS thực tế trước khi go-live bằng `fio` (trên staging):**
+            ```bash
+            terraform fmt -check && terraform validate
+            # Mô phỏng 8.000+ random write 8KB giống CSDL trên thiết bị staging (không chạy đè lên DB prod!)
+            fio --name=randwrite-db --filename=/mnt/staging-test/fio.dat --size=10G \
+                --rw=randwrite --bs=8k --ioengine=libaio --iodepth=64 --numjobs=4 --direct=1 --time_based --runtime=60
+            ```
+          - **Case biên thực hành 1:** Khi khôi phục một EBS Snapshot sang một **AZ khác** (`ap-southeast-1a` -> `ap-southeast-1b`) để cứu hộ, lưu ý cơ chế **Lazy Loading**: block dữ liệu được tải nền từ S3 về ổ mới khi có yêu cầu đọc lần đầu, làm độ trễ đọc 5–10 phút đầu cao bất thường (`volume initialization`). Phải thực hiện **pre-warming** (`fio` đọc tuần tự toàn ổ hoặc EBS Fast Snapshot Restore - FSR) trước khi nhận `8.000 TPS`!
+          - **Case biên thực hành 2:** Kiểm tra **EC2 Instance EBS Bandwidth limit**: dù ổ `io2` cấp `20.000 IOPS`, nếu VM thuộc dòng nhỏ chỉ có băng thông EBS tối đa `2.000 Mbps` hoặc `10.000 IOPS` thì chính VM sẽ là nút thắt cổ chai chứ không phải ổ đĩa.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Một công ty thiết kế cơ khí có 120 kỹ sư làm việc trên các máy ảo Windows và Linux, thường xuyên mở chung các bản vẽ CAD từ 2 đến 8 GB và yêu cầu cơ chế khóa tệp để tránh ghi đè chỉnh sửa của nhau. Phần mềm hiện tại sử dụng đường dẫn thư mục dùng chung, người dùng cần quyền truy cập theo nhóm dự án, còn bản sao dự phòng phải cho phép khôi phục một thư mục bị xóa nhầm trong vòng một giờ. Nhóm cần đánh giá cách cung cấp lưu trữ dùng chung, giao thức truy cập, hiệu năng qua mạng và chi phí khi nhiều người cùng làm việc."
         resolve: "Triển khai dịch vụ Managed File Storage (NAS đám mây) hỗ trợ đồng thời giao thức SMB (tích hợp Active Directory và Windows ACL theo nhóm dự án) và NFSv4 (có cơ chế khóa tệp trạng thái cho máy Linux), hoặc chuẩn hóa một giao thức chung nếu phần mềm CAD yêu cầu đồng bộ khóa chặt chẽ giữa hai hệ điều hành. Chọn cấu hình thông lượng dự phòng cao (provisioned throughput) vì 120 kỹ sư mở tệp 2–8 GB đồng thời tạo lưu lượng đọc/ghi tuần tự lớn dễ nghẽn băng thông mạng của máy ảo hoặc hạn mức thông lượng gắn theo dung lượng. Kích hoạt bản chụp hệ thống tệp định kỳ (mỗi 15–30 phút) kèm thư mục khôi phục nhanh để phục hồi thư mục bị xóa nhầm trong vòng dưới một giờ. Để kiểm soát chi phí do đơn giá Managed File Storage cao hơn Object Storage, định kỳ lưu trữ các dự án đã kết thúc sang Object Storage tầng lạnh."
         knowledge: "File Storage cung cấp hệ thống tệp phân cấp dùng chung qua mạng với ngữ nghĩa POSIX, cho phép nhiều máy khách gắn cùng một điểm mount, giữ nguyên đường dẫn thư mục truyền thống, phân quyền ACL và khóa tệp đồng thời (SMB oplocks/leases, NFSv4 stateful locking). Khác với Block Storage (gắn đơn máy) và Object Storage (không hỗ trợ khóa tệp và sửa cục bộ tại chỗ), File Storage tương thích trực tiếp với ứng dụng thiết kế cũ nhưng có đơn giá/GB cao hơn và hiệu năng phụ thuộc lớn vào băng thông mạng, thông lượng tối đa của volume và độ trễ xử lý metadata khi nhiều người dùng cùng thao tác."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Phản ví dụ 1 (Dùng Object Storage / S3 mount qua FUSE):** Không hỗ trợ byte-range locking (khóa tệp CAD khi 2 kỹ sư mở cùng lúc), không hỗ trợ sửa cục bộ một phần tệp `8 GB` (mỗi lần nhấn Save phải upload lại toàn bộ `8 GB`!), và làm hỏng cấu trúc đường dẫn/ACL truyền thống.
+          - **Phản ví dụ 2 (Dùng Block Storage gắn vào 1 VM chia sẻ Samba tự quản lý):** Single point of failure, không tự co giãn thông lượng khi `120` kỹ sư mở file `2–8 GB` đồng thời (nếu 30 người mở file 4 GB cùng lúc -> cần `> 1–2 GB/s` burst), và rủi ro NFSv3 stateless lock bị mất khóa khi server khởi động lại.
+          - **Phản ví dụ 3 (Phân tách khóa giữa SMB và NFSv3):** Nếu máy Windows dùng SMB còn máy Linux dùng NFSv3 trên hệ thống không đồng nhất lock table, khóa tệp không thông nhau dẫn tới **ghi đè im lặng bản vẽ CAD**! Phải dùng **Managed File Storage hỗ trợ đa giao thức chung lock manager (SMB + NFSv4.1)** hoặc thống nhất qua một giao thức.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Terraform HCL triển khai Managed Multi-Protocol File Storage (AWS FSx for NetApp ONTAP) hỗ trợ SMB (AD ACL) + NFSv4.1 + Snapshot 30 phút:**
+
+          ```hcl
+          # file-storage-cad.tf
+          resource "aws_fsx_ontap_file_system" "cad_nas" {
+            storage_capacity    = 10240 # 10 TiB SSD tier; tự động tier dữ liệu lạnh sang capacity pool
+            subnet_ids          = ["subnet-az1-private", "subnet-az2-private"]
+            preferred_subnet_id = "subnet-az1-private"
+            deployment_type     = "MULTI_AZ_1"
+            throughput_capacity = 1024 # 1024 MB/s (~8 Gbps) cho 120 kỹ sư tải tệp 2-8 GB đồng thời
+            security_group_ids  = [aws_security_group.cad_nas_sg.id]
+            kms_key_id          = "arn:aws:kms:ap-southeast-1:<EXAMPLE_ACCOUNT_ID>:key/<EXAMPLE_KMS_KEY_ID>"
+          }
+
+          resource "aws_fsx_ontap_storage_virtual_machine" "cad_svm" {
+            file_system_id = aws_fsx_ontap_file_system.cad_nas.id
+            name           = "cad-projects-svm"
+
+            active_directory_configuration {
+              netbios_name = "CADNAS"
+              self_managed_active_directory_configuration {
+                dns_ips                                = ["10.10.1.10", "10.10.2.10"]
+                domain_name                            = "corp.engineering.local"
+                username                               = "svc_fsx_join"
+                password                               = "<EXAMPLE_AD_JOIN_PASSWORD>"
+                organizational_unit_distinguished_name = "OU=Storage,DC=corp,DC=engineering,DC=local"
+              }
+            }
+          }
+
+          resource "aws_fsx_ontap_volume" "project_alpha" {
+            name                       = "proj_alpha"
+            junction_path              = "/proj_alpha"
+            size_in_megabytes          = 4194304 # 4 TiB
+            storage_efficiency_enabled = true    # Deduplication & Compression giảm chi phí bản vẽ lặp
+            security_style             = "MIXED" # Hỗ trợ ACL dùng chung Windows SMB & Linux NFSv4
+            storage_virtual_machine_id = aws_fsx_ontap_storage_virtual_machine.cad_svm.id
+
+            tiering_policy {
+              name           = "AUTO"
+              cooling_period = 31 # Tự chuyển block tệp cũ > 31 ngày sang Capacity Pool giá rẻ
+            }
+          }
+          ```
+
+          **B. Lệnh mount chuẩn cho máy trạm Linux (NFSv4.1 Stateful Locking) & Windows (SMB 3.1.1), kèm quy trình khôi phục thư mục trong < 15 phút:**
+
+          ```bash
+          # 1. Trên máy Linux VM: dùng bắt buộc NFSv4.1 (vers=4.1) để kích hoạt stateful file locking đồng bộ với SMB
+          sudo mount -t nfs -o vers=4.1,rsize=1048576,wsize=1048576,hard,timeo=600,retrans=2 \
+            svm-012345.fs-012345.fsx.ap-southeast-1.amazonaws.com:/proj_alpha /mnt/cad/proj_alpha
+
+          # 2. Khôi phục tức thì một thư mục bị kỹ sư xóa nhầm từ bản snapshot 30 phút trước (không cần restore cả 4 TiB!):
+          ls -la /mnt/cad/proj_alpha/.snapshot/
+          cp -a /mnt/cad/proj_alpha/.snapshot/30min.2026-11-30_1230/gearbox-v3 /mnt/cad/proj_alpha/gearbox-v3
+
+          # 3. Lưu trữ dài hạn dự án đã đóng sang Object Storage tầng lạnh để giảm chi phí NAS
+          aws s3 sync /mnt/cad/proj_alpha/archived-2024 s3://cad-longterm-archive/proj-alpha-2024/ --storage-class GLACIER_IR
+          ```
+
+          ```powershell
+          # Trên máy trạm Windows: ánh xạ ổ đĩa dùng chung bảo mật SMB 3.x qua Active Directory
+          net use Z: \\CADNAS.corp.engineering.local\proj_alpha /persistent:yes
+          # Hoặc khôi phục trực tiếp qua tab "Previous Versions" trên thư mục Windows Explorer!
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh Terraform & xác minh khóa tệp đa nền tảng (Cross-protocol Locking):**
+            ```bash
+            terraform fmt -check && terraform validate
+            # Kiểm tra phiên bản mount thực tế trên máy trạm Linux đã bật NFSv4.1 chưa
+            mount | grep /mnt/cad/proj_alpha
+            ```
+          - **Case biên thực hành 1:** Một kỹ sư mở file CAD `5 GB` trên Windows (tạo SMB oplock/lease), cùng lúc một script build trên Linux cố ghi đè vào chính file đó -> kiểm chứng trên staging rằng Linux nhận lỗi `EAGAIN`/`Resource temporarily unavailable` hoặc bị chặn ghi nhờ `security_style = MIXED` + cross-protocol locks thay vì làm hỏng file nhị phân.
+          - **Case biên thực hành 2:** Đừng quên kiểm tra **băng thông NIC của các máy trạm VM** (`120` máy nối qua VPN hay qua AWS Direct Connect / cùng VPC VDI): nếu 120 kỹ sư chạy phần mềm CAD trực tiếp trên máy cá nhân ở nhà nối qua VPN Internet để mở file `8 GB` trên cloud NAS, độ trễ WAN sẽ làm phần mềm CAD treo cứng — bắt buộc đặt máy trạm (WorkSpaces/VDI VM) trong **cùng Region/VPC** với File Storage.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -30,21 +359,369 @@ caseStudy:
         situation: "Một bệnh viện số hóa hồ sơ chẩn đoán hình ảnh và phải lưu giữ trong mười năm; hồ sơ phát sinh trong 30 ngày gần nhất thường được bác sĩ mở trong vài giây, còn hồ sơ trên ba năm chỉ được truy xuất vài lần mỗi tháng và có thể chấp nhận chờ nhiều giờ. Việc xóa hoặc sửa trái phép phải được ngăn chặn, từng lần truy cập cần có nhật ký và dữ liệu phải được mã hóa bằng khóa có quy trình quản lý rõ ràng. Đội thiết kế phải cân đối tầng lưu trữ, thời gian lấy lại dữ liệu, bảo vệ tính toàn vẹn và tổng chi phí lưu giữ dài hạn."
         resolve: "Lưu hồ sơ hình ảnh y tế trên Object Storage và thiết lập chính sách vòng đời ba chặng: 30 ngày đầu giữ ở tầng Standard để bác sĩ mở ảnh tức thì trong vài giây; từ ngày 31 đến hết năm thứ ba chuyển sang tầng Infrequent Access nhằm giảm chi phí mà vẫn truy xuất ngay; sau ba năm chuyển sang tầng Archive hoặc Deep Archive chấp nhận độ trễ khôi phục vài giờ để tối ưu tổng chi phí lưu giữ trong phần lớn chu kỳ 10 năm. Để bảo đảm tính toàn vẹn và chống sửa xóa trái phép, bật Object Lock ở chế độ Compliance (WORM) kết hợp Versioning với thời hạn giữ 10 năm nhằm chặn mọi hành vi ghi đè hoặc xóa kể cả từ tài khoản quản trị. Kích hoạt nhật ký kiểm toán ở mức đối tượng (Data Events) đẩy vào kho log tách biệt quyền xóa, đồng thời mã hóa dữ liệu bằng khóa KMS do tổ chức quản lý (CMK) có chính sách xoay vòng khóa và phân tách quyền giữa quản trị viên lưu trữ và quản trị viên khóa."
         knowledge: "Lưu trữ tuân thủ dài hạn (Compliance Archiving) kết hợp bốn cơ chế cốt lõi: phân tầng vòng đời (Lifecycle Tiering) cân bằng chi phí lưu giữ theo tần suất truy cập; tính bất biến WORM (Write-Once-Read-Many) qua Object Lock chế độ Compliance bảo vệ toàn vẹn dữ liệu khỏi xóa nhầm lẫn tấn công nội bộ; ghi nhật ký truy cập chi tiết phục vụ truy vết pháp lý; và mã hóa phong bì (Envelope Encryption) dùng CMK trên KMS để kiểm soát vòng đời khóa. Khi dùng các tầng Archive, cần tính đến thời gian lưu tối thiểu (ví dụ 90–180 ngày) và chi phí yêu cầu khôi phục (retrieval fee) nhằm tránh chuyển tầng sớm cho dữ liệu còn khả năng đọc lại."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Phản ví dụ 1 (Chỉ dùng `STANDARD` 10 năm):** Tốn chi phí lưu trữ gấp ~10–20 lần tầng `DEEP_ARCHIVE` trong suốt 7 năm cuối khi hồ sơ gần như không mở tới.
+          - **Phản ví dụ 2 (Dùng `Object Lock` chế độ `GOVERNANCE` hoặc chỉ chặn qua IAM Deny):** Một quản trị viên cấp cao (hoặc kẻ tấn công chiếm quyền `root`/admin) có thể gỡ cờ bypass `s3:BypassGovernanceRetention` hoặc sửa Bucket Policy để xóa toàn bộ hồ sơ bệnh án! Chỉ có chế độ **`COMPLIANCE`** mới khóa cứng không thể xóa kể cả bởi tài khoản `root` của AWS trong suốt 10 năm.
+          - **Phản ví dụ 3 (Không phân tách quyền KMS vs Storage):** Quản trị viên lưu trữ có cả quyền `kms:Decrypt` và quyền quản trị S3 -> có thể tự ý đọc trộm hoặc vô hiệu hóa khóa mã hóa (Crypto-shredding) phá hủy dữ liệu bất biến.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Terraform HCL thiết lập Medical Archive Bucket với Object Lock Compliance (10 năm), Lifecycle 3 tầng, KMS Separation of Duties và CloudTrail Data Events:**
+
+          ```hcl
+          # medical-compliance-storage.tf
+          data "aws_iam_policy_document" "medical_kms_policy" {
+            # Nhóm Security/KMS Admin chỉ quản lý khóa, KHÔNG tự cấp quyền Decrypt đọc hồ sơ bệnh án
+            statement {
+              sid       = "AllowKmsAdministration"
+              principals {
+                type        = "AWS"
+                identifiers = ["arn:aws:iam::<EXAMPLE_ACCOUNT_ID>:role/SecurityKmsAdminRole"]
+              }
+              actions = [
+                "kms:Create*", "kms:Describe*", "kms:Enable*", "kms:List*",
+                "kms:Put*", "kms:Update*", "kms:Revoke*", "kms:Disable*",
+                "kms:Get*", "kms:Delete*", "kms:ScheduleKeyDeletion"
+              ]
+              resources = ["*"]
+            }
+
+            # Chỉ ứng dụng PACS/EMR đã xác thực mới được mã hóa/giải mã thông qua S3
+            statement {
+              sid       = "AllowPacsAppUseOfKey"
+              principals {
+                type        = "AWS"
+                identifiers = ["arn:aws:iam::<EXAMPLE_ACCOUNT_ID>:role/PacsImagingServiceRole"]
+              }
+              actions   = ["kms:Encrypt", "kms:Decrypt", "kms:ReEncrypt*", "kms:GenerateDataKey*", "kms:DescribeKey"]
+              resources = ["*"]
+              condition {
+                test     = "StringEquals"
+                variable = "kms:ViaService"
+                values   = ["s3.ap-southeast-1.amazonaws.com"]
+              }
+            }
+          }
+
+          resource "aws_kms_key" "medical_cmk" {
+            description             = "CMK ma hoa ho so chan doan hinh anh 10 nam"
+            enable_key_rotation     = true
+            deletion_window_in_days = 30
+            policy                  = data.aws_iam_policy_document.medical_kms_policy.json
+          }
+
+          resource "aws_s3_bucket" "dicom_archive" {
+            bucket              = "hospital-dicom-archive-<EXAMPLE_ACCOUNT_ID>"
+            object_lock_enabled = true # Bắt buộc bật ngay lúc khởi tạo bucket
+          }
+
+          resource "aws_s3_bucket_versioning" "dicom_versioning" {
+            bucket = aws_s3_bucket.dicom_archive.id
+            versioning_configuration {
+              status = "Enabled"
+            }
+          }
+
+          resource "aws_s3_bucket_server_side_encryption_configuration" "dicom_sse" {
+            bucket = aws_s3_bucket.dicom_archive.id
+            rule {
+              apply_server_side_encryption_by_default {
+                sse_algorithm     = "aws:kms"
+                kms_master_key_id = aws_kms_key.medical_cmk.arn
+              }
+              bucket_key_enabled = true # Giảm tới 99% chi phí gọi API KMS cho hàng triệu file DICOM!
+            }
+          }
+
+          resource "aws_s3_bucket_object_lock_configuration" "dicom_worm" {
+            bucket = aws_s3_bucket.dicom_archive.id
+            rule {
+              default_retention {
+                mode = "COMPLIANCE" # Khóa cứng WORM 10 năm: không ai (kể cả root) xóa/sửa được trước hạn!
+                days = 3650
+              }
+            }
+          }
+
+          resource "aws_s3_bucket_lifecycle_configuration" "dicom_tiering" {
+            bucket = aws_s3_bucket.dicom_archive.id
+            rule {
+              id     = "dicom-10y-lifecycle"
+              status = "Enabled"
+              filter {}
+              transition {
+                days          = 30
+                storage_class = "STANDARD_IA" # Ngày 31 -> hết năm 3: mở tức thì khi tái khám
+              }
+              transition {
+                days          = 1095 # Sau 3 năm -> Deep Archive (chấp nhận 12h khôi phục, giá rẻ nhất)
+                storage_class = "DEEP_ARCHIVE"
+              }
+            }
+          }
+
+          # Ghi nhận mọi lần GetObject/PutObject (Data Events) sang Audit Log Bucket riêng
+          resource "aws_cloudtrail" "dicom_data_audit" {
+            name           = "hospital-dicom-access-audit"
+            s3_bucket_name = "hospital-security-audit-logs-<EXAMPLE_ACCOUNT_ID>"
+            event_selector {
+              read_write_type           = "All"
+              include_management_events = false
+              data_resource {
+                type   = "AWS::S3::Object"
+                values = ["${aws_s3_bucket.dicom_archive.arn}/"]
+              }
+            }
+          }
+          ```
+
+          **B. Quy trình khôi phục (Restore) hồ sơ trên 3 năm từ `DEEP_ARCHIVE` khi bác sĩ cần xem lại:**
+
+          ```bash
+          # Yêu cầu khôi phục bản sao tạm thời (Standard retrieval ~12 giờ, giữ bản đọc nóng 7 ngày)
+          aws s3api restore-object \
+            --bucket hospital-dicom-archive-<EXAMPLE_ACCOUNT_ID> \
+            --key studies/2022/patient-99812/ct-scan.dcm \
+            --restore-request '{"Days":7,"GlacierJobParameters":{"Tier":"Standard"}}'
+
+          # Kiểm tra trạng thái khôi phục (ongoing-request="false" là đã sẵn sàng mở)
+          aws s3api head-object \
+            --bucket hospital-dicom-archive-<EXAMPLE_ACCOUNT_ID> \
+            --key studies/2022/patient-99812/ct-scan.dcm \
+            --query 'Restore'
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh Terraform & diễn tập thử tính bất biến trên môi trường test (lưu ý dùng retention `1 day` khi test!):**
+            ```bash
+            terraform fmt -check && terraform validate
+            # Trên bucket test có COMPLIANCE retention, thử xóa phiên bản cụ thể phải bị từ chối:
+            aws s3api delete-object --bucket <TEST_WORM_BUCKET> --key test.dcm --version-id <VERSION_ID>
+            # Kỳ vọng: AccessDenied (Object Lock Compliance mode prevents deletion)
+            ```
+          - **Case biên thực hành 1:** Với `DEEP_ARCHIVE`, thời gian lưu tối thiểu là **180 ngày**; nếu một bệnh nhân quay lại khám nhiều lần sau năm thứ 3, chi phí `restore-object` + phí lưu song song bản tạm (7–14 ngày ở `Standard`) cần được tính vào mô hình TCO (hoặc chọn `GLACIER` Flexible Retrieval với `minimum_storage_duration = 90 days` nếu cần lấy lại trong 3–5 giờ thay vì 12 giờ).
+          - **Case biên thực hành 2:** Luôn bật `bucket_key_enabled = true` trên S3 SSE-KMS; nếu bệnh viện có 50 triệu file DICOM nhỏ và không bật `S3 Bucket Key`, mỗi file upload/transition sẽ gọi `kms:GenerateDataKey` làm hóa đơn API KMS tăng hàng chục nghìn USD!
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một hãng sản xuất phim nhận 25 TB cảnh quay 4K mỗi tuần; nhóm dựng phim tại văn phòng cần nhiều máy trạm cùng truy cập tệp lớn với tốc độ đọc ổn định, trong khi bộ phận hậu kỳ ở địa điểm khác chỉ trao đổi bản xuất cuối và cảnh quay cũ sau một năm rất ít khi được dùng. Đường truyền giữa hai địa điểm có băng thông giới hạn và việc sao chép toàn bộ dữ liệu mỗi ngày khiến chi phí tăng nhanh. Kiến trúc sư phải phân tích nơi đặt dữ liệu đang biên tập, phương thức chia sẻ và đồng bộ từ xa, cùng chính sách lưu trữ lâu dài."
         resolve: "Đặt dữ liệu đang biên tập tại hệ thống lưu trữ tệp hiệu năng cao cục bộ ở văn phòng chính hoặc triển khai kiến trúc lưu trữ lai dùng bộ nhớ đệm biên (Edge File Cache Gateway) gắn mạng LAN tốc độ cao để nhiều máy trạm dựng phim 4K đọc tuần tự ổn định mà không phụ thuộc đường truyền WAN. Ngừng sao chép toàn bộ 25 TB/tuần sang chi nhánh hậu kỳ; thay vào đó chỉ đồng bộ có chọn lọc các bản proxy dung lượng nhẹ hoặc bản xuất cuối lên Object Storage đám mây để bộ phận hậu kỳ tải về qua kết nối bảo mật. Với cảnh quay thô sau khi hoàn tất dựng phim hoặc trên một năm ít sử dụng, đẩy lên Object Storage tầng Archive/Deep Archive bằng truyền tải đa luồng vào khung giờ thấp điểm, giúp cắt giảm đáng kể chi phí băng thông WAN và dung lượng lưu trữ nóng."
         knowledge: "Khối lượng công việc dựng phim 4K yêu cầu thông lượng đọc tuần tự lớn và độ trễ ổn định giữa nhiều máy trạm, khiến việc đồng bộ thô toàn phần qua mạng WAN hạn chế băng thông vừa chậm vừa tốn kém. Mô hình Hybrid Storage kết hợp lớp cache cục bộ (đạt hiệu năng LAN cho dữ liệu nóng) với Object Storage đám mây làm kho trung tâm và lưu trữ dài hạn. Đồng bộ có chọn lọc (selective sync) dựa trên proxy và sản phẩm đầu ra giúp giảm mạnh lưu lượng truyền tải liên vùng, trong khi các tầng Archive giải quyết bài toán tăng trưởng dữ liệu lên tới hàng petabyte mỗi năm với chi phí trên mỗi TB thấp hơn nhiều so với NAS tại chỗ."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Với lượng ingest **`25 TB/tuần ≈ 1.300 TB (1,3 PB)/năm`**:
+          - **Phản ví dụ 1 (Dựng phim trực tiếp trên Cloud Object/NAS qua WAN):** Dựng phim 4K RAW nhiều luồng đòi hỏi băng thông đọc `500 MB/s – 2 GB/s` (4–16 Gbps) liên tục và độ trễ dưới 2ms. Chạy qua đường truyền WAN liên văn phòng sẽ giật khung hình liên tục và nghẽn toàn bộ đường truyền.
+          - **Phản ví dụ 2 (Replicate toàn bộ 25 TB/tuần sang văn phòng hậu kỳ):** `25 TB/tuần ≈ 3,6 TB/ngày`. Đẩy đủ `3,6 TB/ngày` qua WAN tiêu tốn tối thiểu đường truyền chuyên dụng > 350 Mbps chạy 24/24 và nhân đôi chi phí lưu trữ cục bộ ở chi nhánh hậu kỳ, dù hậu kỳ chỉ thực sự cần **bản proxy (~5–10% dung lượng) và bản master xuất cuối**.
+          - **Phản ví dụ 3 (Giữ toàn bộ 1,3 PB/năm trên NAS tại chỗ):** Mở rộng NAS vật lý lên vài Petabyte cực đắt đỏ và khó bảo trì phần cứng so với đẩy cảnh quay thô cũ lên tầng Archive trên Cloud.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Terraform HCL cho Kho trung tâm Cloud Hybrid (S3 + Storage Gateway File Share + Lifecycle chuyển lạnh sau dựng & sau 1 năm):**
+
+          ```hcl
+          # hybrid-media-pipeline.tf
+          resource "aws_s3_bucket" "studio_media_lake" {
+            bucket = "film-studio-media-<EXAMPLE_ACCOUNT_ID>"
+          }
+
+          resource "aws_s3_bucket_lifecycle_configuration" "media_lifecycle" {
+            bucket = aws_s3_bucket.studio_media_lake.id
+
+            # Luồng 1: Cảnh quay thô (raw-4k/) hoàn tất dựng -> chuyển Instant Retrieval sau 30 ngày, Deep Archive sau 365 ngày
+            rule {
+              id     = "raw-4k-archiving"
+              status = "Enabled"
+              filter {
+                prefix = "raw-4k/"
+              }
+              transition {
+                days          = 30
+                storage_class = "GLACIER_IR" # Vẫn truy xuất tức thì nếu cần dựng lại cảnh quay trong năm đầu
+              }
+              transition {
+                days          = 365
+                storage_class = "DEEP_ARCHIVE" # Lưu dài hạn chi phí tối thiểu (~$0.00099/GB/tháng)
+              }
+            }
+
+            # Luồng 2: Bản proxy & bản xuất cuối (handoff/) dùng để trao đổi liên chi nhánh -> giữ ở Standard-IA sau 90 ngày
+            rule {
+              id     = "handoff-proxies-tiering"
+              status = "Enabled"
+              filter {
+                prefix = "handoff/"
+              }
+              transition {
+                days          = 90
+                storage_class = "STANDARD_IA"
+              }
+            }
+          }
+
+          # Edge Cache Gateway đặt tại văn phòng chính (gắn LAN 10/25GbE cho máy trạm dựng phim, tự sync nền lên S3)
+          resource "aws_storagegateway_smb_file_share" "editing_cache_share" {
+            client_list       = ["10.20.0.0/16"]
+            gateway_arn       = "arn:aws:storagegateway:ap-southeast-1:<EXAMPLE_ACCOUNT_ID>:gateway/sgw-01234567"
+            location_arn      = aws_s3_bucket.studio_media_lake.arn
+            role_arn          = "arn:aws:iam::<EXAMPLE_ACCOUNT_ID>:role/StorageGatewayS3Role"
+            default_storage_class = "S3_STANDARD"
+            authentication    = "ActiveDirectory"
+          }
+          ```
+
+          **B. Script Selective Sync & Off-peak Multipart Upload (giảm > 90% lưu lượng WAN tới hậu kỳ):**
+
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          # 1. Tại văn phòng chính (chạy vào khung giờ thấp điểm 23:00-05:00):
+          # Đẩy cảnh quay thô đã đóng gói lên S3 bằng multipart song song, giới hạn băng thông để không nghẽn giờ làm việc
+          aws configure set default.s3.max_concurrent_requests 16
+          aws configure set default.s3.multipart_chunksize 128MB
+          aws s3 sync /nas/projects/film-01/raw-4k/ s3://film-studio-media-<EXAMPLE_ACCOUNT_ID>/raw-4k/film-01/ \
+            --storage-class GLACIER_IR
+
+          # 2. Đồng bộ CÓ CHỌN LỌC chỉ bản proxy nhẹ & bản master xuất cuối lên tiền tố handoff/
+          aws s3 sync /nas/projects/film-01/handoff/ s3://film-studio-media-<EXAMPLE_ACCOUNT_ID>/handoff/film-01/ \
+            --exclude "*" --include "*.mov" --include "proxies/*" --include "final-exports/*"
+
+          # 3. Tại chi nhánh hậu kỳ: CHỈ tải về thư mục handoff/ (giảm từ 25 TB/tuần xuống ~1.5 TB/tuần!)
+          # aws s3 sync s3://film-studio-media-<EXAMPLE_ACCOUNT_ID>/handoff/film-01/ /postprod/handoff/film-01/
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh cấu hình Terraform và test thử bộ lọc đồng bộ chọn lọc bằng `--dryrun`:**
+            ```bash
+            terraform fmt -check && terraform validate
+            aws s3 sync /nas/projects/film-01/handoff/ s3://film-studio-media-<EXAMPLE_ACCOUNT_ID>/handoff/film-01/ \
+              --exclude "*" --include "proxies/*" --include "final-exports/*" --dryrun
+            ```
+          - **Case biên thực hành 1:** Khi dùng **File Gateway cache cục bộ**, kích thước ổ đĩa cache NVMe/SSD gắn vào gateway tại văn phòng phải đủ chứa ít nhất **working set nóng của 1–2 tuần dự án đang dựng** (ví dụ `30–50 TB` RAID NVMe); nếu cache nhỏ hơn working set đang mở, cache miss sẽ buộc đọc trực tiếp qua WAN làm giật timeline dựng phim.
+          - **Case biên thực hành 2:** Với các file phim lớn `100–500 GB/file`, cấu hình `multipart_chunksize = 128MB` (nhớ quy tắc S3: tối đa `10.000 parts/object` — nếu chunk chỉ `5MB` thì không thể upload file > `50 GB`!).
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Một doanh nghiệp bị mã độc xóa nhiều máy ảo và cả các bản sao dữ liệu mà tài khoản quản trị sản xuất có quyền truy cập; hiện hệ thống có 60 ổ đĩa chứa tổng cộng 45 TB dữ liệu và dự phòng mỗi đêm. Ban điều hành yêu cầu mất tối đa 30 phút dữ liệu, phục hồi các dịch vụ cốt lõi trong hai giờ và có thể chứng minh khả năng phục hồi qua diễn tập hàng quý, với ngân sách dự phòng tăng tối đa 40%. Nhóm cần đánh giá bản chụp, sao lưu độc lập, quyền xóa, nhân bản và quy trình kiểm tra khôi phục trước các dạng lỗi khác nhau."
         resolve: "Tách biệt miền tin cậy bằng cách chuyển toàn bộ bản sao lưu sang một tài khoản quản trị độc lập (Isolated Backup Account) không dùng chung thông tin đăng nhập với môi trường sản xuất, áp dụng khóa bất biến kho sao lưu (Backup Vault Lock) để ngăn mọi lệnh xóa bản sao lưu trước hạn, kể cả khi tài khoản quản trị sản xuất bị chiếm quyền. Để đáp ứng RPO <= 30 phút và RTO <= 2 giờ trong mức trần tăng ngân sách 40%, phân tầng 60 ổ đĩa theo mức độ quan trọng: chỉ áp dụng sao lưu gia tăng liên tục hoặc snapshot mỗi 15–30 phút kết hợp nhân bản sẵn sang vùng dự phòng (warm standby) cho các dịch vụ cốt lõi, trong khi khối dữ liệu ít quan trọng hơn giữ chu kỳ sao lưu dài hơn. Thực hiện diễn tập khôi phục định kỳ hàng quý vào môi trường sandbox cô lập để đo thực tế RPO/RTO, xác minh dữ liệu không còn mã độc trước khi đưa vào vận hành và cập nhật quy trình ứng phó."
         knowledge: "Khả năng phục hồi dữ liệu (Data Resilience) đòi hỏi tách bạch giữa lỗi hạ tầng (xử lý bằng HA/nhân bản) và tấn công phá hoại từ bên trong hoặc mã độc (xử lý bằng cô lập quyền và tính bất biến). Snapshot nằm trong cùng tài khoản sản xuất vẫn có thể bị xóa hàng loạt nếu lộ quyền admin, do đó kiến trúc hiện đại áp dụng nguyên tắc 3-2-1-1-0 với một bản sao cách ly hoặc bất biến (Air-gapped/WORM). RPO được quyết định bởi tần suất đồng bộ/snapshot, còn RTO phụ thuộc thời gian khởi tạo ổ đĩa từ snapshot (pre-warming so với lazy loading), khôi phục cấu hình máy ảo và kiểm tra tính toàn vẹn dữ liệu qua diễn tập thực tế."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Phản ví dụ 1 (Chung miền tin cậy — Single Account Backup):** Lưu Snapshot và Backup Vault ngay trong cùng tài khoản AWS Production -> khi ransomware chiếm quyền Admin sản xuất, nó chỉ cần 1 vòng lặp API `ec2 delete-snapshot` / `backup delete-recovery-point` là xóa sạch cả hệ thống lẫn bản sao lưu!
+          - **Phản ví dụ 2 (Đánh đồng toàn bộ 60 ổ / 45 TB vào cùng mức RPO 30 phút):** Nếu ép cả 45 TB chạy continuous backup + nhân bản warm-standby liên vùng + pre-warmed FSR cho mọi ổ đĩa, chi phí dự phòng có thể tăng gấp 2–3 lần (vượt xa trần **+40%** ngân sách). Phải phân tầng theo độ quan trọng (**Tier 1 Core ~25–30% dung lượng** chạy RPO 15–30p / RTO <= 2h; **Tier 2 Non-Core ~70% dung lượng** chạy nightly/4h).
+          - **Phản ví dụ 3 (Không diễn tập & bỏ qua Clean-room Validation):** Khôi phục thẳng bản chụp bị nhiễm mã độc ngủ đông quay lại production, hoặc không tính thời gian *lazy loading* khi đọc ổ từ snapshot khiến RTO thực tế kéo dài thành 8 giờ thay vì 2 giờ.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Terraform HCL thiết lập Isolated Backup Vault + Backup Vault Lock (Compliance WORM) trong tài khoản Backup độc lập:**
+
+          ```hcl
+          # isolated-backup-vault.tf (Triển khai trong Isolated Security/Backup Account!)
+          resource "aws_kms_key" "backup_vault_kms" {
+            description             = "CMK doc lap cua Isolated Backup Account"
+            enable_key_rotation     = true
+            deletion_window_in_days = 30
+          }
+
+          resource "aws_backup_vault" "immutable_vault" {
+            name        = "prod-immutable-airgap-vault"
+            kms_key_arn = aws_kms_key.backup_vault_kms.arn
+          }
+
+          # Khóa bất biến COMPLIANCE: Sau khi hết grace period (changeable_for_days),
+          # KHÔNG AI (kể cả Admin tài khoản Backup hay Production) có thể xóa recovery point trước hạn!
+          resource "aws_backup_vault_lock_configuration" "immutable_lock" {
+            backup_vault_name   = aws_backup_vault.immutable_vault.name
+            min_retention_days  = 14
+            max_retention_days  = 365
+            changeable_for_days = 3 # Sau 3 ngày khóa vĩnh viễn chế độ Compliance
+          }
+
+          # Chặn tuyệt đối lệnh xóa từ mọi tài khoản ngoài (gồm tài khoản Production)
+          resource "aws_backup_vault_policy" "deny_external_delete" {
+            backup_vault_name = aws_backup_vault.immutable_vault.name
+            policy = jsonencode({
+              Version = "2012-10-17"
+              Statement = [
+                {
+                  Sid       = "AllowCopyInFromProdAccountOnly"
+                  Effect    = "Allow"
+                  Principal = { AWS = "arn:aws:iam::<EXAMPLE_PROD_ACCOUNT_ID>:root" }
+                  Action    = ["backup:CopyIntoBackupVault"]
+                  Resource  = "*"
+                },
+                {
+                  Sid       = "DenyAllDeleteActions"
+                  Effect    = "Deny"
+                  Principal = "*"
+                  Action    = ["backup:DeleteRecoveryPoint", "backup:UpdateRecoveryPointLifecycle", "backup:DeleteBackupVault"]
+                  Resource  = "*"
+                }
+              ]
+            })
+          }
+          ```
+
+          **B. Kế hoạch Backup phân tầng 60 ổ đĩa (giữ tổng chi phí tăng <= +40%) & Runbook Diễn tập Khôi phục Hàng quý:**
+
+          ```hcl
+          # tiered-backup-plan.tf (Chạy tại Prod Account và copy tự động sang Isolated Vault)
+          resource "aws_backup_plan" "tiered_resilience" {
+            name = "enterprise-tiered-45tb-plan"
+
+            # Tier 1 (~12 TB - Dịch vụ cốt lõi): Snapshot mỗi 30 phút (RPO <= 30m) + copy sang Isolated Vault
+            rule {
+              rule_name         = "tier1-core-30min"
+              target_vault_name = "prod-local-staging-vault"
+              schedule          = "cron(0,30 * * * ? *)"
+              start_window      = 15
+              completion_window = 60
+              lifecycle { delete_after = 14 }
+              copy_action {
+                destination_vault_arn = aws_backup_vault.immutable_vault.arn
+                lifecycle { delete_after = 30 }
+              }
+            }
+
+            # Tier 2 (~33 TB - Dữ liệu phụ trợ): Duy trì hàng đêm để tối ưu ngân sách (tổng tăng < 40%)
+            rule {
+              rule_name         = "tier2-standard-nightly"
+              target_vault_name = "prod-local-staging-vault"
+              schedule          = "cron(0 19 * * ? *)"
+              lifecycle { delete_after = 30 }
+              copy_action {
+                destination_vault_arn = aws_backup_vault.immutable_vault.arn
+                lifecycle { delete_after = 90 }
+              }
+            }
+          }
+          ```
+
+          ```markdown
+          ### Runbook Diễn tập Khôi phục Hàng quý (Quarterly DR & Clean-Room Drill)
+          1. **T+00m (Cô lập):** Khởi tạo VPC Sandbox hoàn toàn không có đường ra Internet/Production.
+          2. **T+10m (Khôi phục):** Restore các volume Tier 1 từ `prod-immutable-airgap-vault` tại mốc thời gian sạch trước sự cố giả định; chạy pre-warming đọc khối song song để tránh lazy-load chậm.
+          3. **T+45m (Quét mã độc & Kiểm tra toàn vẹn):** Gắn volume vào Clean-Room Scanner VM chạy kiểm tra chữ ký ransomware, toàn vẹn CSDL (`pg_checksums` / `DBCC CHECKDB`).
+          4. **T+75m (Khởi chạy & Smoke Test):** Boot VM cốt lõi trong sandbox, chạy kịch bản smoke test giao dịch và ghi biên bản đo **Actual RPO / Actual RTO** (mục tiêu <= 30m / <= 120m).
+          5. **T+105m (Dọn dẹp & Audit):** Hủy môi trường sandbox, lưu báo cáo diễn tập ký xác nhận cho Ban điều hành.
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh Terraform & xác nhận trạng thái Vault Lock trước khi hết cửa sổ `changeable_for_days`:**
+            ```bash
+            terraform fmt -check && terraform validate
+            aws backup describe-backup-vault --backup-vault-name prod-immutable-airgap-vault \
+              --query '{Locked:Locked,MinRetentionDays:MinRetentionDays,LockDate:LockDate}'
+            ```
+          - **Case biên thực hành 1:** Lưu ý với **AWS Backup cho EBS**: tần suất snapshot dày `30 phút` hoàn toàn khả thi nhưng chi phí copy liên vùng + tăng tần suất snapshot cần tập trung vào các volume có tỷ lệ thay đổi block (delta churn) cao; với CSDL cốt lõi yêu cầu **RPO ~5–30 phút và RTO nhanh nhất**, kết hợp **continuous WAL/binlog streaming sang S3 có Object Lock** thường rẻ hơn và nhanh hơn chụp EBS snapshot toàn VM mỗi 15 phút.
+          - **Case biên thực hành 2:** Đừng quên sao lưu cả **Infrastructure-as-Code (Terraform state), KMS metadata, và IAM/Secret cấu hình** sang cùng Isolated Account — nếu còn nguyên 45 TB ổ đĩa nhưng mất cấu hình mạng/VPC và mật khẩu kết nối thì RTO sẽ vượt 2 giờ.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -54,27 +731,417 @@ caseStudy:
         situation: "Một nhóm nghiên cứu AI huấn luyện mô hình bằng 90 TB ảnh và nhãn, gồm hàng chục triệu tệp nhỏ; mỗi đợt huấn luyện có thể huy động 100 máy tính GPU cùng đọc dữ liệu, đồng thời ghi các điểm kiểm tra mô hình vài chục GB mỗi mười phút. Khi các máy dùng chung một nơi lưu trữ, thời gian chờ dữ liệu lớn hơn thời gian tính toán, nhưng ngoài đợt huấn luyện dữ liệu ít được truy cập. Nhóm hạ tầng phải lựa chọn cách lưu dữ liệu nguồn, cung cấp truy cập song song, lưu điểm kiểm tra và giảm chi phí tài nguyên nhàn rỗi."
         resolve: "Lưu trữ vĩnh viễn 90 TB tập dữ liệu nguồn trên Object Storage tầng Standard hoặc Infrequent Access (chi phí thấp khi không huấn luyện) và đóng gói hàng chục triệu tệp nhỏ thành các tệp định dạng gộp lớn (như WebDataset, TFRecord hoặc Parquet) để giảm tải tra cứu metadata. Khi khởi chạy đợt huấn luyện với 100 máy GPU, cấp phát tạm thời một hệ thống tệp song song (Parallel File System như Lustre trên đám mây) liên kết đồng bộ với Object Storage để nạp trước dữ liệu và cung cấp thông lượng đọc song song hàng chục GB/s; hoặc kết hợp ổ NVMe cục bộ trên từng máy GPU làm bộ nhớ đệm đọc nếu tập con dữ liệu phù hợp. Các điểm kiểm tra mô hình vài chục GB mỗi 10 phút được ghi nhanh vào Parallel File System rồi đồng bộ bất đồng bộ ra Object Storage, và hủy cụm tệp song song ngay khi đợt huấn luyện kết thúc để loại bỏ chi phí lưu trữ hiệu năng cao lúc nhàn rỗi."
         knowledge: "Quá trình huấn luyện AI phân tán thường gặp hai điểm nghẽn: chi phí thao tác metadata (open/stat) trên hàng chục triệu tệp nhỏ và tranh chấp băng thông đọc khi hàng trăm node GPU truy cập đồng thời. Hệ thống tệp song song (Parallel File System) phân mảnh dữ liệu (striping) qua nhiều máy chủ lưu trữ và tách riêng cụm máy chủ metadata nhằm mở rộng tuyến tính thông lượng I/O theo số lượng máy khách. Tuy nhiên, do đơn giá vận hành của lưu trữ song song cao, mô hình dùng Object Storage làm nguồn lưu trữ gốc kết hợp gom tệp nhỏ (sharding) và khởi tạo lưu trữ tạm thời theo chu kỳ huấn luyện (ephemeral scratch storage) giúp tối ưu cả hiệu suất GPU lẫn chi phí."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Phản ví dụ 1 (Giữ hàng chục triệu ảnh rời rạc trên NFS/EFS truyền thống cho 100 GPU nodes):** Khi 100 node GPU đồng thời mở hàng chục triệu tệp nhỏ (mỗi tệp vài KB–MB), **metadata server đơn lẻ bị bão hòa bởi các lệnh `open()`/`stat()`** và thông lượng mạng NAS chạm trần -> GPU chờ dữ liệu (GPU utilization tụt xuống 15–20% trong khi tiền thuê 100 GPU cực đắt!).
+          - **Phản ví dụ 2 (Giữ cụm Parallel File System 100 TB chạy 24/7):** Cụm FSx for Lustre 100 TB hiệu năng cao tốn hàng chục nghìn USD/tháng ngay cả trong những tuần nhóm AI không chạy đợt huấn luyện nào!
+          - **Phản ví dụ 3 (Ghi checkpoint 30 GB mỗi 10 phút đồng bộ trực tiếp lên Object Storage từ rank-0):** Làm dừng luồng tính toán GPU suốt nhiều phút chờ upload qua HTTP nếu không đệm xuống scratch storage nhanh.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Terraform HCL kiến trúc 2 tầng: Object Storage (`STANDARD_IA` bền vững) + Ephemeral FSx for Lustre (`SCRATCH_2`) gắn Data Repository Association (tạo khi train, hủy khi xong):**
+
+          ```hcl
+          # ai-training-storage.tf
+          # 1. Kho dữ liệu nguồn dài hạn 90 TB (rẻ khi nhàn rỗi, lưu các shard đã đóng gói)
+          resource "aws_s3_bucket" "ai_dataset_lake" {
+            bucket = "ai-vision-datasets-<EXAMPLE_ACCOUNT_ID>"
+          }
+
+          resource "aws_s3_bucket_lifecycle_configuration" "dataset_ia" {
+            bucket = aws_s3_bucket.ai_dataset_lake.id
+            rule {
+              id     = "raw-shards-to-ia"
+              status = "Enabled"
+              filter { prefix = "datasets/" }
+              transition {
+                days          = 30
+                storage_class = "STANDARD_IA"
+              }
+            }
+          }
+
+          # 2. Ephemeral Parallel File System (chỉ cấp phát khi chạy đợt training 100 GPU, hủy ngay sau đó!)
+          resource "aws_fsx_lustre_file_system" "gpu_scratch" {
+            storage_capacity            = 100800 # ~100 TiB (bội số của 2.4 TiB cho SCRATCH_2)
+            subnet_id                   = "subnet-gpu-az1"
+            deployment_type             = "SCRATCH_2" # Thông lượng cực cao (~200 MB/s per TiB -> ~20 GB/s!)
+            per_unit_storage_throughput = 200
+            security_group_ids          = ["sg-gpu-lustre"]
+          }
+
+          # Liên kết tự động nạp từ S3 (AUTO_IMPORT) và tự động đẩy checkpoint mới ra S3 (AUTO_EXPORT)
+          resource "aws_fsx_data_repository_association" "s3_link" {
+            file_system_id       = aws_fsx_lustre_file_system.gpu_scratch.id
+            data_repository_path = "s3://${aws_s3_bucket.ai_dataset_lake.bucket}/datasets/imagenet-shards/"
+            file_system_path     = "/datasets"
+            batch_import_meta_data_on_create = true
+
+            s3 {
+              auto_import_policy { events = ["NEW", "CHANGED", "DELETED"] }
+              auto_export_policy { events = ["NEW", "CHANGED", "DELETED"] }
+            }
+          }
+          ```
+
+          **B. Script Python gom hàng chục triệu tệp nhỏ thành các Shard lớn (~500 MB/shard dạng WebDataset `.tar`) + Lệnh mount Lustre & giải phóng cụm sau huấn luyện:**
+
+          ```python
+          import io
+          import os
+          import tarfile
+          from pathlib import Path
+
+          def pack_small_files_to_shards(src_dir: Path, out_dir: Path, max_shard_bytes: int = 500 * 1024 * 1024):
+              out_dir.mkdir(parents=True, exist_ok=True)
+              shard_idx, cur_bytes = 0, 0
+              tar = tarfile.open(out_dir / f"shard-{shard_idx:05d}.tar", "w")
+              try:
+                  for img_path in sorted(src_dir.rglob("*.jpg")):
+                      size = img_path.stat().st_size
+                      if cur_bytes > 0 and cur_bytes + size > max_shard_bytes:
+                          tar.close()
+                          shard_idx += 1
+                          cur_bytes = 0
+                          tar = tarfile.open(out_dir / f"shard-{shard_idx:05d}.tar", "w")
+                      tar.add(img_path, arcname=img_path.name)
+                      cur_bytes += size
+              finally:
+                  tar.close()
+          ```
+
+          ```bash
+          # Trên 100 GPU nodes: mount Lustre bằng client song song + đặt striping cho thư mục checkpoint
+          sudo mount -t lustre -o noatime,flock fs-012345.fsx.ap-southeast-1.amazonaws.com@tcp:/fsx /mnt/fsx
+          # Tối ưu ghi song song file checkpoint 30 GB qua 16 OSTs (Object Storage Targets)
+          mkdir -p /mnt/fsx/checkpoints && lfs setstripe -c 16 -S 4M /mnt/fsx/checkpoints
+
+          # Sau khi training xong và kiểm tra checkpoint cuối đã export về S3: hủy ngay FSx để cắt chi phí nhàn rỗi!
+          terraform destroy -target=aws_fsx_data_repository_association.s3_link -target=aws_fsx_lustre_file_system.gpu_scratch -auto-approve
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh Terraform & xác nhận đồng bộ dữ liệu trước khi hủy cụm Lustre:**
+            ```bash
+            terraform fmt -check && terraform validate
+            # Trên cluster training trước khi destroy: xác minh checkpoint cuối đã nằm an toàn trên S3
+            aws s3 ls s3://ai-vision-datasets-<EXAMPLE_ACCOUNT_ID>/datasets/imagenet-shards/checkpoints/ --recursive | tail -n 10
+            ```
+          - **Case biên thực hành 1:** `SCRATCH_2` không nhân bản dữ liệu nội bộ bên trong Lustre nên nếu một storage server phần cứng của Lustre lỗi trong lúc train 1 tuần, dữ liệu trên scratch mất (dữ liệu gốc vẫn an toàn trên S3). Do đó **bắt buộc** dùng `AUTO_EXPORT` (hoặc script đẩy nền mỗi 10 phút) cho thư mục `/checkpoints` về S3 để không mất quá 10 phút tiến độ huấn luyện.
+          - **Case biên thực hành 2:** Với 90 TB tệp đã gom thành shard `500 MB` (~180.000 shard thay vì 50 triệu file lẻ), thậm chí nhiều framework như PyTorch `WebDataset` có thể stream tuần tự trực tiếp từ **S3 Express One Zone** hoặc S3 chuẩn qua `mountpoint-s3` / NVMe local cache mà không cần Lustre nếu thông lượng cần thiết dưới ngưỡng NVMe cục bộ.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một dịch vụ SaaS quản lý hồ sơ doanh nghiệp có khách hàng tại Việt Nam và Singapore, mỗi khách hàng lưu hàng trăm nghìn tài liệu và một số khách hàng yêu cầu dữ liệu không rời quốc gia của mình. Nhân viên chỉ được tải tài liệu thuộc doanh nghiệp và vai trò của họ, khách hàng cần khả năng khôi phục riêng một phiên bản tài liệu bị ghi đè, còn một sự cố tại vùng triển khai không được làm mất hồ sơ mới hơn 15 phút. Đội kiến trúc phải đánh giá cách phân vùng dữ liệu, cấp quyền, quản lý phiên bản, nhân bản theo địa lý và chi phí truyền dữ liệu."
         resolve: "Triển khai hạ tầng Object Storage tách biệt theo từng khu vực (Việt Nam và Singapore) để đáp ứng yêu cầu cư trú dữ liệu (data residency), định tuyến yêu cầu theo cấu hình vùng của từng doanh nghiệp (tenant) và vô hiệu hóa mọi chính sách sao chép ra ngoài biên giới đối với các tenant có ràng buộc quốc gia. Phân vùng dữ liệu theo tenant_id (qua tiền tố hoặc bucket riêng cho nhóm khách hàng nhạy cảm), kết hợp kiểm soát truy cập đa lớp: ứng dụng xác thực doanh nghiệp và vai trò trước khi cấp Pre-signed URL thời hạn ngắn hoặc dùng IAM Session Policy gắn điều kiện tenant_id nhằm ngăn truy cập chéo. Bật Object Versioning để khôi phục chính xác từng phiên bản tài liệu bị ghi đè kèm quy tắc dọn phiên bản cũ để kiểm soát dung lượng. Để đảm bảo RPO <= 15 phút khi vùng gặp sự cố, áp dụng nhân bản bất đồng bộ liên vùng (Cross-Region Replication có SLA thời gian nhân bản dưới 15 phút) cho nhóm khách hàng cho phép lưu đa quốc gia, còn với nhóm bắt buộc giữ dữ liệu trong nước thì dùng kiến trúc Multi-AZ trong cùng quốc gia kết hợp sao lưu sang vùng thứ cấp nội địa nếu có và tính trước chi phí truyền dữ liệu xuyên vùng."
         knowledge: "Kiến trúc lưu trữ cho SaaS đa người thuê (Multi-tenant) phải đồng thời giải quyết cách ly dữ liệu (Tenant Isolation), phân quyền động (ABAC/Session Policy thay vì tạo vai trò IAM tĩnh cho từng người dùng) và tuân thủ chủ quyền dữ liệu (Data Sovereignty). Object Versioning lưu từng bản ghi đè với một Version ID riêng biệt và dùng Delete Marker khi xóa logic, cho phép khôi phục ở mức đối tượng đơn lẻ. Nhân bản xuyên vùng (CRR) bảo vệ trước thảm họa toàn vùng nhưng làm phát sinh chi phí truyền dữ liệu ra giữa các vùng (inter-region transfer) và có thể vi phạm quy định lưu trữ nội địa nếu không tách chính sách nhân bản theo từng tenant."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Phản ví dụ 1 (Bật Cross-Region Replication toàn bucket từ Việt Nam sang Singapore):** Vi phạm trực tiếp luật cư trú dữ liệu (Data Residency / Nghị định 53/2022/NĐ-CP) đối với các khách hàng Việt Nam yêu cầu hồ sơ không rời khỏi biên giới quốc gia! Phải tách bucket/endpoint theo vùng (`vn-storage` vs `sg-storage`), chỉ bật CRR cho tenant cho phép sao chép đa quốc gia hoặc chỉ nhân bản sang vùng thứ cấp *nội địa*.
+          - **Phản ví dụ 2 (Tạo IAM User/Role riêng cho từng doanh nghiệp/nhân viên):** Chạm ngưỡng giới hạn số lượng IAM Role trên một tài khoản AWS (mặc định 1.000–5.000 roles) khi SaaS tăng trưởng lên hàng nghìn khách hàng! Phải dùng **ABAC / IAM Session Policy** (gắn tag/prefix `tenant_id`) hoặc cấp **Pre-signed URL** sau khi app kiểm tra phân quyền RBAC.
+          - **Phản ví dụ 3 (Bật `Versioning` nhưng không giới hạn vòng đời phiên bản cũ):** File bị sửa nhiều lần tạo hàng trăm noncurrent versions phình gấp 10x chi phí lưu trữ.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Terraform HCL thiết kế 2 phân vùng lưu trữ (Data Residency + Versioning + Noncurrent Expiration + CRR có SLA 15 phút cho tenant cho phép đa vùng):**
+
+          ```hcl
+          # saas-multitenant-storage.tf
+          # 1. Bucket Singapore (Primary) + Versioning + Noncurrent version retention 90 ngày
+          resource "aws_s3_bucket" "sg_docs" {
+            bucket = "saas-docs-sg-<EXAMPLE_ACCOUNT_ID>"
+          }
+
+          resource "aws_s3_bucket_versioning" "sg_ver" {
+            bucket = aws_s3_bucket.sg_docs.id
+            versioning_configuration { status = "Enabled" }
+          }
+
+          resource "aws_s3_bucket_lifecycle_configuration" "sg_ver_cleanup" {
+            bucket = aws_s3_bucket.sg_docs.id
+            rule {
+              id     = "expire-old-doc-versions"
+              status = "Enabled"
+              filter {}
+              noncurrent_version_transition {
+                noncurrent_days = 30
+                storage_class   = "STANDARD_IA"
+              }
+              noncurrent_version_expiration {
+                noncurrent_days = 90 # Giữ bản ghi đè trong 90 ngày để khôi phục
+              }
+            }
+          }
+
+          # 2. Replication Configuration với RTC (Replication Time Control) đảm bảo RPO <= 15 phút
+          # CHỈ áp dụng cho tiền tố `global-dr/` của các tenant cho phép nhân bản liên vùng!
+          resource "aws_s3_bucket_replication_configuration" "sg_crr_rtc" {
+            depends_on = [aws_s3_bucket_versioning.sg_ver]
+            role       = "arn:aws:iam::<EXAMPLE_ACCOUNT_ID>:role/S3CrrReplicationRole"
+            bucket     = aws_s3_bucket.sg_docs.id
+
+            rule {
+              id     = "crr-15m-sla-for-multi-region-tenants"
+              status = "Enabled"
+              filter {
+                prefix = "global-dr/" # Các tenant `vn-resident/` KHÔNG khớp prefix này -> không bao giờ rời quốc gia!
+              }
+              destination {
+                bucket        = "arn:aws:s3:::saas-docs-dr-ap-northeast-1-<EXAMPLE_ACCOUNT_ID>"
+                storage_class = "STANDARD_IA"
+                replication_time {
+                  status = "Enabled"
+                  time { minutes = 15 } # Cam kết SLA 99.99% đối tượng nhân bản trong <= 15 phút
+                }
+                metrics {
+                  status = "Enabled"
+                  event_threshold { minutes = 15 }
+                }
+              }
+              delete_marker_replication { status = "Enabled" }
+            }
+          }
+          ```
+
+          **B. Mẫu IAM Session Policy (STS `AssumeRole` dynamic policy) khóa cứng cô lập theo `tenant_id` chống truy cập chéo + Lệnh khôi phục phiên bản bị ghi đè:**
+
+          ```json
+          {
+            "Version": "2012-10-17",
+            "Statement": [
+              {
+                "Sid": "TenantPrefixIsolationOnly",
+                "Effect": "Allow",
+                "Action": ["s3:GetObject", "s3:PutObject"],
+                "Resource": "arn:aws:s3:::saas-docs-sg-<EXAMPLE_ACCOUNT_ID>/tenants/${aws:PrincipalTag/tenant_id}/departments/${aws:PrincipalTag/role_scope}/*"
+              },
+              {
+                "Sid": "ListOnlyOwnTenantPrefix",
+                "Effect": "Allow",
+                "Action": "s3:ListBucket",
+                "Resource": "arn:aws:s3:::saas-docs-sg-<EXAMPLE_ACCOUNT_ID>",
+                "Condition": {
+                  "StringLike": {
+                    "s3:prefix": ["tenants/${aws:PrincipalTag/tenant_id}/*"]
+                  }
+                }
+              }
+            ]
+          }
+          ```
+
+          ```bash
+          # Khôi phục chính xác một phiên bản tài liệu bị nhân viên ghi đè nhầm bằng VersionId:
+          aws s3api list-object-versions --bucket saas-docs-sg-<EXAMPLE_ACCOUNT_ID> \
+            --prefix "tenants/t-acme/contracts/msa-2026.pdf"
+          aws s3api copy-object --bucket saas-docs-sg-<EXAMPLE_ACCOUNT_ID> \
+            --copy-source "saas-docs-sg-<EXAMPLE_ACCOUNT_ID>/tenants/t-acme/contracts/msa-2026.pdf?versionId=<OLD_VERSION_ID>" \
+            --key "tenants/t-acme/contracts/msa-2026.pdf"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh Terraform & xác minh cô lập Data Residency qua S3 Replication Metrics:**
+            ```bash
+            terraform fmt -check && terraform validate
+            # Kiểm tra trạng thái nhân bản từng object thuộc global-dr/ (COMPLETED vs FAILED/PENDING)
+            aws s3api head-object --bucket saas-docs-sg-<EXAMPLE_ACCOUNT_ID> --key global-dr/tenants/t-01/doc.pdf --query 'ReplicationStatus'
+            ```
+          - **Case biên thực hành 1:** Khi bật **S3 RTC (`replication_time`)**, ngoài chi phí truyền dữ liệu liên vùng (`inter-region data transfer ~$0.02–0.09/GB`) và phí `PUT` bên vùng đích, S3 tính thêm một khoản phí dịch vụ RTC trên mỗi GB nhân bản — chỉ áp dụng filter cho những tenant thực sự mua gói DR `RPO <= 15m`, còn tenant thường dùng CRR chuẩn không RTC để tiết kiệm.
+          - **Case biên thực hành 2:** Với tenant yêu cầu dữ liệu không rời Việt Nam (khi nhà cung cấp cloud quốc tế không có Region tại VN), sử dụng **Local/Dedicated Cloud Provider hoặc On-prem/S3-compatible Object Storage đặt tại DC Việt Nam (Hà Nội + TP.HCM)** để nhân bản liên vùng nội địa trong nước.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Một hệ thống giám sát trang trại thu nhận 500.000 ảnh từ camera mỗi ngày, phải cho phép xem ảnh của 48 giờ gần nhất trong vài giây nhưng ảnh cũ chủ yếu phục vụ điều tra sự cố theo yêu cầu và được giữ hai năm. Thiết bị thường gửi lại ảnh sau khi mất mạng, khiến một số ảnh trùng lặp; chủ trang trại muốn hạn chế chi phí tăng trưởng dữ liệu, vẫn truy xuất được ảnh cần thiết và kiểm soát quyền tải về của nhà thầu bên ngoài. Nhóm cần phân tích cách tổ chức khóa định danh dữ liệu, truy cập, vòng đời, độ bền và khả năng phục hồi khi người dùng xóa nhầm."
         resolve: "Thiết kế khóa đối tượng (Object Key) trên Object Storage theo cấu trúc thời gian và định danh tất định từ nguồn camera (ví dụ farm_id/camera_id/YYYY/MM/DD/timestamp_camera.jpg hoặc kèm mã băm khung hình) để khi camera gửi lại ảnh sau lúc mất mạng sẽ ghi đè lũy đẳng (idempotent overwrite) hoặc bị loại bỏ ở lớp tiếp nhận dựa trên kiểm tra tồn tại/ETag, tránh phình dung lượng do trùng lặp. Áp dụng chính sách vòng đời giữ ảnh trong 48 giờ (hoặc tối thiểu 7–30 ngày tùy quy định chuyển tầng tối thiểu của nhà cung cấp) ở tầng Standard để xem ngay trong vài giây, sau đó chuyển sang tầng Infrequent Access hoặc Archive cho nhu cầu điều tra sự cố theo yêu cầu và tự động xóa hết hạn sau đúng 2 năm. Cấp quyền cho nhà thầu bên ngoài theo nguyên tắc đặc quyền tối thiểu bằng Pre-signed URL ngắn hạn hoặc vai trò chỉ đọc giới hạn đúng tiền tố farm_id được phân công, không cấp quyền xóa. Để bảo vệ ảnh khỏi người dùng nội bộ xóa nhầm trong suốt 2 năm, bật Soft Delete hoặc Object Versioning kết hợp quyền xóa cứng tách biệt."
         knowledge: "Cấu trúc Object Key quyết định trực tiếp khả năng chống trùng lặp (idempotency khi thiết bị IoT retry), hiệu năng liệt kê theo tiền tố thời gian và cơ chế phân mảnh tự động của Object Storage. Với khối lượng 500.000 ảnh/ngày (~182,5 triệu đối tượng/năm), ngoài chi phí dung lượng cần tính cả chi phí yêu cầu PUT và phí chuyển tầng vòng đời (transition fee) tính trên mỗi nghìn đối tượng, cũng như thời gian lưu tối thiểu ở tầng nóng trước khi chuyển sang tầng lạnh. Soft Delete hoặc Versioning tạo lưới an toàn phục hồi đối tượng bị xóa nhầm với độ bền gốc của Object Storage mà không cần nhân bản toàn bộ kho dữ liệu."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Với **`500.000 ảnh/ngày` (`182,5 triệu ảnh/năm`, `~365 triệu ảnh/2 năm`)**:
+          - **Phản ví dụ 1 (Đặt Object Key bằng UUID ngẫu nhiên hoặc server receive timestamp):** Khi camera mất mạng rồi retry gửi lại ảnh cũ, mỗi lần retry tạo ra **một object mới hoàn toàn** -> phình dung lượng và tăng gấp đôi chi phí `PUT` / transition! Phải dùng **Deterministic Object Key** gắn trực tiếp timestamp chụp tại camera (`capture_epoch_ms`).
+          - **Phản ví dụ 2 (Chuyển thẳng sang `STANDARD_IA` / `GLACIER_IR` cho hàng trăm triệu ảnh nhỏ):**
+            1. Tầng `STANDARD_IA` / `GLACIER_IR` tính **phí chuyển tầng (Lifecycle Transition Fee) theo mỗi 1.000 objects** (ví dụ `~$0.01–0.02 / 1.000 objects` -> `182,5M / 1.000 × $0.02 = ~$3.650/năm` chỉ riêng tiền chuyển tầng!) VÀ tính **kích thước tối thiểu `128 KB`/object**. Nếu mỗi ảnh camera chỉ `80 KB`, chi phí chuyển tầng + phụ phí 128 KB có thể đắt ngang hoặc đắt hơn giữ hoặc gom lô!
+            2. Thời gian lưu tối thiểu ở tầng nóng (`30 ngày` trước khi sang IA hoặc chuyển sang `GLACIER` dạng gộp batch/tar theo ngày cho ảnh điều tra sự cố) cần được tính toán kỹ.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Thiết kế Deterministic Object Key + Upload Idempotent (sử dụng `If-None-Match: *` tránh ghi đè tốn phí phiên bản khi camera retry):**
+
+          ```python
+          import boto3
+          from botocore.exceptions import ClientError
+
+          s3 = boto3.client("s3", region_name="ap-southeast-1")
+          BUCKET = "farm-cctv-frames-<EXAMPLE_ACCOUNT_ID>"
+
+          def build_deterministic_key(farm_id: str, cam_id: str, yyyy: str, mm: str, dd: str, hh: str, capture_ms: int) -> str:
+              # Khóa tất định theo vị trí + thời điểm chụp gốc trên camera
+              return f"farms/{farm_id}/cams/{cam_id}/dt={yyyy}-{mm}-{dd}/hr={hh}/{capture_ms}_{cam_id}.jpg"
+
+          def upload_frame_idempotent(farm_id: str, cam_id: str, yyyy: str, mm: str, dd: str, hh: str, capture_ms: int, jpeg_bytes: bytes) -> str:
+              key = build_deterministic_key(farm_id, cam_id, yyyy, mm, dd, hh, capture_ms)
+              try:
+                  # Conditional Write (IfNoneMatch="*"): chỉ ghi nếu chưa tồn tại -> chống trùng và không đẻ Version thừa!
+                  s3.put_object(Bucket=BUCKET, Key=key, Body=jpeg_bytes, ContentType="image/jpeg", IfNoneMatch="*")
+                  return "UPLOADED"
+              except ClientError as e:
+                  if e.response["Error"]["Code"] == "PreconditionFailed":
+                      return "DUPLICATE_IGNORED"
+                  raise
+          ```
+
+          **B. Terraform HCL cấu hình Lifecycle 2 năm + Versioning chống xóa nhầm + IAM Policy chỉ đọc theo `farm_id` cho nhà thầu ngoài:**
+
+          ```hcl
+          # farm-cctv-storage.tf
+          resource "aws_s3_bucket" "farm_frames" {
+            bucket = "farm-cctv-frames-<EXAMPLE_ACCOUNT_ID>"
+          }
+
+          resource "aws_s3_bucket_versioning" "farm_frames_ver" {
+            bucket = aws_s3_bucket.farm_frames.id
+            versioning_configuration { status = "Enabled" } # Nếu user xóa nhầm chỉ tạo DeleteMarker, khôi phục tức thì
+          }
+
+          resource "aws_s3_bucket_lifecycle_configuration" "farm_frames_lifecycle" {
+            bucket = aws_s3_bucket.farm_frames.id
+            rule {
+              id     = "farm-2y-retention-and-tiering"
+              status = "Enabled"
+              filter { prefix = "farms/" }
+
+              # Sau 30 ngày giữ Standard (bao phủ dư 48h nóng và tránh phạt min-duration), chuyển Archive cho điều tra
+              transition {
+                days          = 30
+                storage_class = "GLACIER" # Lưu ý: nếu ảnh < 128KB, cân nhắc job gộp tar theo ngày trước khi chuyển!
+              }
+              expiration {
+                days = 730 # Tự động hết hạn sau đúng 2 năm
+              }
+              noncurrent_version_expiration {
+                noncurrent_days = 30 # Giữ bản xóa nhầm/ghi đè 30 ngày để phục hồi
+              }
+            }
+          }
+
+          # Chính sách tối thiểu cho nhà thầu bên ngoài: CHỈ đọc ảnh thuộc farm-07, CẤM tuyệt đối mọi lệnh xóa
+          data "aws_iam_policy_document" "contractor_farm07_readonly" {
+            statement {
+              actions   = ["s3:ListBucket"]
+              resources = [aws_s3_bucket.farm_frames.arn]
+              condition {
+                test     = "StringLike"
+                variable = "s3:prefix"
+                values   = ["farms/farm-07/*"]
+              }
+            }
+            statement {
+              actions   = ["s3:GetObject"]
+              resources = ["${aws_s3_bucket.farm_frames.arn}/farms/farm-07/*"]
+            }
+            statement {
+              effect    = "Deny"
+              actions   = ["s3:DeleteObject", "s3:DeleteObjectVersion", "s3:PutObject"]
+              resources = ["${aws_s3_bucket.farm_frames.arn}/*"]
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh Terraform & diễn tập phục hồi ảnh bị xóa nhầm (gỡ DeleteMarker):**
+            ```bash
+            terraform fmt -check && terraform validate
+            # Liệt kê DeleteMarker trên một thư mục và xóa DeleteMarker để khôi phục ảnh ngay lập tức:
+            aws s3api list-object-versions --bucket farm-cctv-frames-<EXAMPLE_ACCOUNT_ID> \
+              --prefix "farms/farm-07/" --query 'DeleteMarkers[].[Key,VersionId]'
+            ```
+          - **Case biên thực hành 1:** Tính bài toán **Small Object Transition Cost (`500.000 ảnh/ngày`)**: nếu mỗi ảnh `50 KB`, chuyển `182,5 triệu` file lẻ sang Glacier tốn hàng nghìn USD phí chuyển tầng (`transition fee`) và `40 KB` metadata overhead mỗi file ở Glacier! Giải pháp tối ưu thực tế là sau `48 giờ` (hoặc `7 ngày`), chạy batch job nén toàn bộ ảnh của từng ngày/camera thành một file `.tar` lớn (`~25 GB/ngày`) đẩy sang `GLACIER` rồi xóa file lẻ ở `Standard` -> giảm **500.000x** số lượng object và cắt triệt để transition fee!
+          - **Case biên thực hành 2:** Với nhà thầu bên ngoài không có tài khoản AWS IAM, cấp quyền qua **Pre-signed URL** thời hạn 15 phút được sinh bởi backend sau khi xác thực `contractor_id` thuộc `farm_id` nào.
         readmeRelated:
           anchorList: []
       - index: 3
         situation: "Một doanh nghiệp muốn chuyển hệ thống quản lý tài liệu nội bộ 20 năm tuổi từ máy chủ tệp tại chỗ lên đám mây; ứng dụng dùng hàng nghìn đường dẫn tệp cố định và các thao tác đổi tên, khóa và ghi nối vào tệp, trong khi toàn bộ kho dữ liệu đã đạt 35 TB. Hoạt động chỉ được ngừng tối đa 45 phút khi cắt chuyển, một số chi nhánh có kết nối mạng chập chờn và nhân viên cần khôi phục phiên bản tài liệu đã chỉnh sửa sai. Nhóm triển khai phải đánh giá mức tương thích giữa các kiểu lưu trữ, chiến lược di chuyển và đồng bộ, cơ chế dự phòng cũng như đường quay lui nếu quá trình cắt chuyển thất bại."
         resolve: "Do ứng dụng kế thừa phụ thuộc hàng nghìn đường dẫn tệp cố định cùng các thao tác POSIX gốc (khóa tệp, đổi tên nguyên tử, ghi nối tiếp vào tệp), phải chọn Managed File Storage (hỗ trợ SMB/NFS) trên đám mây thay vì Object Storage để giữ nguyên cấu trúc thư mục và phân quyền ACL mà không phải viết lại phần mềm. Để đạt thời gian ngừng cắt chuyển dưới 45 phút với 35 TB, áp dụng chiến lược di chuyển nhiều pha: nạp dữ liệu nền trước qua đồng bộ gia tăng liên tục (hoặc thiết bị truyền dữ liệu vật lý cho lần nạp đầu nếu đường truyền tại chỗ hẹp), sau đó đóng quyền ghi ở máy chủ cũ trong cửa sổ bảo trì 45 phút và chỉ đồng bộ phần thay đổi cuối (final delta sync) trước khi trỏ đường dẫn sang đám mây. Đối với chi nhánh mạng chập chờn, đặt bộ nhớ đệm tệp cục bộ (Edge File Cache) hoặc cho người dùng chạy ứng dụng qua môi trường máy chủ ảo đặt cùng vùng với File Storage để tránh chạy giao thức SMB qua đường truyền WAN kém ổn định. Bật snapshot tự động thường xuyên kết hợp tính năng khôi phục phiên bản trước (Previous Versions) cho nhân viên, đồng thời giữ nguyên máy chủ tại chỗ ở chế độ chỉ đọc và thiết lập đồng bộ ngược dữ liệu mới trong giai đoạn đầu sau cắt chuyển làm đường quay lui an toàn."
         knowledge: "Chuyển đổi hệ thống tệp lâu đời lên đám mây đòi hỏi đánh giá tính tương thích ngữ nghĩa lưu trữ: Object Storage chỉ hỗ trợ ghi đè toàn bộ đối tượng (immutable object PUT), không hỗ trợ khóa tệp, ghi nối (append) hay đổi tên thư mục tức thì như File Storage. Các giao thức tệp truyền thống như SMB rất nhạy cảm với độ trễ cao và mất gói trên mạng WAN (chatty protocol), dễ gây treo ứng dụng nếu kết nối trực tiếp từ chi nhánh yếu mạng. Chiến lược di chuyển ít gián đoạn (Seeding + Incremental Delta Sync) tách khối lượng truyền 35 TB ra khỏi thời điểm cắt chuyển, còn kế hoạch quay lui (Rollback) chỉ khả thi khi dữ liệu cũ được giữ nguyên trạng và mọi thay đổi sau cutover được đồng bộ ngược trước khi chuyển lại lưu lượng."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Phản ví dụ 1 (Chuyển sang Object Storage / S3):** Ứng dụng 20 năm tuổi gọi các syscall ghi nối (append), byte-range lock và `rename()` thư mục chứa 50.000 file tức thì (atomic rename). Trên S3, không có append/lock và đổi tên một thư mục là hàng chục nghìn lệnh `CopyObject + DeleteObject` chậm và không nguyên tử -> **lỗi ứng dụng hàng loạt**.
+          - **Phản ví dụ 2 (Big-bang copy `35 TB` trong giờ bảo trì):** Với đường truyền 1 Gbps (hiệu dụng ~100 MB/s), copy `35 TB` mất tối thiểu **~97 giờ (~4 ngày)** -> bất khả thi với giới hạn downtime **45 phút**.
+          - **Phản ví dụ 3 (Mount SMB qua đường truyền WAN chập chờn của chi nhánh):** Giao thức SMB mang tính tuần tự nhiều lượt hỏi-đáp (chatty); khi độ trễ WAN > 50–100ms và mất gói, thao tác mở thư mục/tìm tệp chậm đi hàng chục lần và rớt lock gây hỏng tài liệu.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Terraform HCL cho Managed File Storage đích (FSx for Windows File Server Multi-AZ với Shadow Copies) + AWS DataSync Task giữ nguyên NTFS ACL/timestamps:**
+
+          ```hcl
+          # legacy-dms-migration.tf
+          resource "aws_fsx_windows_file_system" "dms_target" {
+            storage_capacity    = 40960 # 40 TiB (35 TB dữ liệu + 5 TB dư địa tăng trưởng)
+            throughput_capacity = 512   # 512 MB/s
+            subnet_ids          = ["subnet-app-az1", "subnet-app-az2"]
+            preferred_subnet_id = "subnet-app-az1"
+            deployment_type     = "MULTI_AZ_1"
+            active_directory_id = "d-0123456789"
+            kms_key_id          = "arn:aws:kms:ap-southeast-1:<EXAMPLE_ACCOUNT_ID>:key/<EXAMPLE_KMS_KEY_ID>"
+
+            # Hỗ trợ nhân viên tự khôi phục phiên bản cũ ("Previous Versions" trong Windows Explorer)
+            automatic_backup_retention_days   = 30
+            daily_automatic_backup_start_time = "18:00"
+            copy_tags_to_backups              = true
+          }
+
+          # Task đồng bộ bảo toàn 100% đường dẫn, NTFS ACL, owner, timestamps giữa On-prem SMB <-> Cloud FSx
+          resource "aws_datasync_task" "onprem_to_fsx" {
+            name                     = "dms-35tb-incremental-sync"
+            source_location_arn      = "arn:aws:datasync:ap-southeast-1:<EXAMPLE_ACCOUNT_ID>:location/loc-onprem-smb"
+            destination_location_arn = "arn:aws:datasync:ap-southeast-1:<EXAMPLE_ACCOUNT_ID>:location/loc-cloud-fsx"
+
+            options {
+              preserve_deleted_files = "REMOVE"
+              preserve_devices       = "NONE"
+              verify_mode            = "ONLY_FILES_TRANSFERRED"
+              transfer_mode          = "CHANGED"
+              security_descriptor_copy_flags = "OWNER_DACL" # Giữ nguyên toàn bộ ACL phân quyền 20 năm!
+              bytes_per_second       = 104857600            # Giới hạn 100 MB/s lúc pre-seed ban ngày
+            }
+          }
+          ```
+
+          **B. Runbook Di chuyển 3 Pha (Seeding -> Cutover <= 45 phút -> Rollback Safety Net) & Giải pháp cho chi nhánh yếu mạng:**
+
+          ```markdown
+          ### Pha 1: Pre-Seeding & Incremental Sync (T-14 ngày -> T-1 giờ, ZERO downtime)
+          - Nếu WAN < 200 Mbps: Dùng thiết bị Snowball Edge nạp `35 TB` lần đầu rồi chuyển sang DataSync đồng bộ delta hàng đêm; nếu WAN >= 500 Mbps: chạy `DataSync` nền nhiều ngày với giới hạn băng thông ban ngày.
+          - Bật Volume Shadow Copy (VSS) trên FSx theo lịch mỗi 2–4 giờ để nhân viên tự dùng tính năng **Previous Versions**.
+          - Triển khai **VDI / AppStream / RemoteApp** đặt trong cùng VPC với FSx cho các chi nhánh mạng yếu (chỉ truyền hình ảnh màn hình qua WAN thay vì chạy SMB chatty qua WAN!).
+
+          ### Pha 2: Cửa sổ Cutover 45 Phút (T+00m -> T+45m)
+          1. **T+00m:** Chuyển file server tại chỗ sang **Read-Only** (đóng phiên SMB đang ghi để bảo toàn tính nhất quán).
+          2. **T+05m:** Chạy DataSync **Final Delta Sync** (chỉ truyền vài GB thay đổi cuối cùng từ đêm qua -> hoàn tất trong ~10–15 phút).
+          3. **T+22m:** Cập nhật DNS CNAME / DFS Namespace `\\files.corp.local\dms` trỏ sang endpoint FSx mới (`amznfsx...corp.local`).
+          4. **T+30m:** Chạy smoke test mở, đổi tên, khóa và ghi nối tệp trên đường dẫn cũ; kiểm tra NTFS ACL khớp 100%.
+          5. **T+40m:** Mở lại quyền ghi cho người dùng -> Tổng downtime <= 45 phút!
+
+          ### Pha 3: Kế hoạch Rollback An toàn (7 ngày đầu sau Cutover)
+          - Giữ nguyên máy chủ tại chỗ ở trạng thái **Read-Only** (không xóa dữ liệu trong 14 ngày).
+          - Thiết lập **Reverse Sync Job** (từ Cloud FSx -> On-prem standby mỗi 30 phút) trong tuần đầu: nếu phát sinh lỗi tương thích nghiêm trọng sau cutover, đóng ghi trên Cloud FSx -> chạy reverse delta cuối -> trỏ lại DFS Namespace về On-prem mà không mất dữ liệu vừa tạo trên Cloud!
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh Terraform & diễn tập thử DataSync + kiểm chứng ACL trước cutover:**
+            ```bash
+            terraform fmt -check && terraform validate
+            # Chạy thử Final Delta Sync trên staging/pre-cutover để đo chính xác thời gian truyền phần chênh lệch (phải < 20 phút)
+            aws datasync start-task-execution --task-arn arn:aws:datasync:ap-southeast-1:<EXAMPLE_ACCOUNT_ID>:task/task-012345
+            ```
+          - **Case biên thực hành 1:** Khi dùng **DFS Namespace (`\\corp.local\dms`)** làm lớp trừu tượng phía trước, kiểm tra **DNS / DFS Referral TTL** (hạ xuống `60–300 giây` từ 2 ngày trước cutover) để mọi máy trạm Windows chuyển hướng sang FSx ngay trong cửa sổ 45 phút thay vì cache IP máy chủ cũ hàng giờ.
+          - **Case biên thực hành 2:** Kiểm tra đường dẫn tệp kế thừa quá dài (`> 260 ký tự` trên Windows cũ) và ký tự đặc biệt trong tên file 20 năm tuổi trong lần pre-seed đầu bằng report của DataSync để xử lý trước ngày cutover.
         readmeRelated:
           anchorList: []

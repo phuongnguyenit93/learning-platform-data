@@ -6,14 +6,129 @@ caseStudy:
         situation: "Một kỹ sư sửa cùng một tệp Java để bổ sung kiểm tra quyền truy cập, đồng thời thêm các dòng ghi log tạm thời phục vụ chẩn đoán; trước đó anh đã đưa một phần thay đổi cũ vào staging area nhưng chưa commit, còn một tệp cấu hình chứa thông tin nhạy cảm đang ở trạng thái untracked. Khi chuẩn bị tạo commit cho bản sửa bảo mật, phần thay đổi được chọn trong giao diện IDE không trùng với nội dung đã stage và bản xem trước commit chứa cả log tạm thời; nhóm cần đánh giá quan hệ giữa working tree, index và nội dung commit dự kiến trước khi chia sẻ thay đổi."
         resolve: "Dừng tạo commit và chạy kiểm tra tách biệt hai chiều: so sánh giữa `HEAD` và staging area (`git diff --staged`) để xem chính xác những gì sắp được đưa vào commit, và so sánh giữa staging area và working tree (`git diff`) để tách phần thay đổi chưa stage. Thực hiện gỡ bỏ trạng thái stage cũ (unstage tệp), sau đó dùng chế độ stage từng đoạn (`git add -p`) để chỉ đưa đúng phần kiểm tra quyền truy cập sạch sẽ vào index, giữ lại phần nhật ký chẩn đoán tạm thời ở working tree hoặc loại bỏ hẳn. Tuyệt đối không dùng tùy chọn stage toàn bộ tự động (`git commit -a`) hay `git add .`, đồng thời bổ sung tệp cấu hình nhạy cảm vào `.gitignore` để không bao giờ vô tình đưa bí mật vào lịch sử commit."
         knowledge: "Git quản lý ba vùng tách biệt: Working Tree (bộ tệp đang chỉnh sửa trên đĩa), Index / Staging Area (ảnh chụp chuẩn bị cho commit kế tiếp) và Repository / HEAD (lịch sử đã commit). Lệnh `git commit` chỉ đóng gói đúng trạng thái đang nằm trong staging area chứ không tự lấy các thay đổi ở working tree (trừ khi truyền cờ tự động stage), nên cùng một tệp có thể vừa tồn tại phiên bản đã stage lẫn phiên bản sửa tiếp trong working tree. Sử dụng patch staging (`git add -p`) kết hợp kiểm tra `git diff --staged` và `.gitignore` bảo đảm mỗi commit nguyên tử, sạch sẽ và không rò rỉ dữ liệu nhạy cảm."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc (Lệch pha giữa 3 cây: `Working Tree` ↔ `Index` ↔ `HEAD`):**
+            1. Tệp `AuthController.java` tồn tại **hai phiên bản khác nhau** cùng lúc: phần sửa cũ nằm trong **Index (Staging Area)**, còn phần kiểm tra quyền truy cập mới + log chẩn đoán tạm thời nằm trong **Working Tree**.
+            2. Giao diện IDE hiển thị diff của Working Tree (`HEAD..WorkingTree`) hoặc tự động commit sai phần đang nằm trong Index (`HEAD..Index`), khiến commit dự kiến lẫn log tạm thời và thiếu phần sửa mới nhất.
+            3. Tệp cấu hình nhạy cảm (`config/local-secrets.env`) đang là `untracked`: nếu dùng `git add .` hoặc `git add -A`, tệp bí mật lập tức đi vào lịch sử Git!
+          - **Phản ví dụ (lệnh nguy hiểm làm lẫn log tạm và rò rỉ secret):**
+            ```bash
+            # SAI: git add . đưa luôn tệp untracked chứa secret vào Index; git commit -a bỏ qua bước kiểm tra patch!
+            git add .
+            git commit -a -m "fix auth"
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **1) Quy trình 5 bước tách sạch Staging Area bằng `git diff` hai chiều & `git add -p`:**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          # Bước 1: Kiểm tra cả 3 trạng thái: staged, unstaged và untracked
+          git status --short
+          # Quan sát ký tự 2 cột: "MM AuthController.java" nghĩa là có CẢ thay đổi staged (cột 1) VÀ unstaged (cột 2)!
+
+          # Bước 2: Xem riêng phần đang nằm trong Index (sắp commit) vs phần trong Working Tree
+          git diff --staged -- src/main/java/com/example/AuthController.java
+          git diff -- src/main/java/com/example/AuthController.java
+
+          # Bước 3: Bảo vệ tệp nhạy cảm bằng .gitignore TRƯỚC khi stage bất kỳ thứ gì
+          cat <<'EOF' >> .gitignore
+          # Local secrets & diagnostic dumps
+          config/local-secrets.env
+          *.local.properties
+          EOF
+
+          # Bước 4: Unstage trạng thái cũ bị lẫn rồi stage tương tác từng hunk (chọn 'y' cho auth check, 'n' cho debug log, 's' để tách hunk nhỏ hơn!)
+          git restore --staged src/main/java/com/example/AuthController.java
+          git add -p src/main/java/com/example/AuthController.java
+
+          # Bước 5: Kiểm tra lại chính xác 100% nội dung Index trước khi commit (chỉ còn kiểm tra quyền sạch sẽ)
+          git diff --staged
+          git add .gitignore
+          git commit -m "security(auth): enforce role check in AuthController"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng nội dung commit vừa tạo sạch log tạm và không chứa tệp bí mật:**
+            ```bash
+            # 1. Xem lại đúng diff của commit vừa tạo trên HEAD
+            git show --stat HEAD && git show HEAD
+            # 2. Xác nhận log chẩn đoán tạm vẫn còn an toàn ở working tree (hoặc dọn bằng `git restore --worktree` nếu không cần nữa)
+            git diff
+            # 3. Xác nhận tệp bí mật đã bị ignore và không nằm trong bất kỳ commit nào
+            git status --ignored -s | grep "local-secrets.env"
+            ```
+          - **Case biên thực hành:**
+            1. Dùng phím **`s` (split)** hoặc **`e` (edit)** bên trong `git add -p` khi dòng log chẩn đoán nằm sát ngay bên dưới dòng code sửa quyền (cùng một hunk liền kề).
+            2. Nhớ rằng `.gitignore` **không** có tác dụng nếu tệp đó đã từng được `git add` vào Index trước đó — lúc đó phải chạy `git rm --cached <file>` để gỡ khỏi Index mà vẫn giữ tệp trên đĩa.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Hai lập trình viên cùng làm việc trên một nhánh Git đã đẩy lên remote; người thứ nhất sửa lại nội dung của commit đã công bố rồi cập nhật lịch sử remote bằng thao tác ghi đè, trong khi người thứ hai tiếp tục tạo ba commit mới dựa trên lịch sử cũ. Sau khi tải thông tin từ remote, nhánh cục bộ và remote-tracking branch không còn cùng chuỗi commit, còn pipeline CI đang tham chiếu một commit cũ; nhóm phải phân tích lịch sử phân nhánh, nguy cơ mất công việc của đồng đội và yêu cầu giữ khả năng truy vết các bản đã phát hành."
         resolve: "Ngưng ngay việc ép đẩy tiếp (`push --force`) để tránh xóa mất công việc của nhau. Kiểm tra đồ thị phân nhánh giữa nhánh cục bộ, remote-tracking branch (`origin/<branch>`) và bản ghi `git reflog` trên máy đã thực hiện ghi đè (nếu cần đối chiếu nội dung commit cũ mà CI đang tham chiếu); người thứ hai tách riêng 3 commit mới của mình bằng cách tạo nhánh sao lưu từ HEAD hiện tại, rồi áp dụng lại đúng 3 commit đó (`git rebase --onto` hoặc `cherry-pick`) lên đầu nhánh mới nhất vừa đồng bộ từ `origin/<branch>`. Thiết lập quy ước nhóm cấm tuyệt đối viết lại lịch sử (`rebase`/`amend` kèm ghi đè) trên các nhánh cộng tác chung hoặc nhánh có pipeline CI phát hành tham chiếu, và nếu bắt buộc sửa lịch sử nhánh cá nhân thì dùng `--force-with-lease` thay cho `--force` để phát hiện kịp thời nếu đồng đội vừa đẩy thêm commit."
         knowledge: "Thao tác sửa lịch sử (`amend`, `rebase`) tạo ra các commit SHA hoàn toàn mới; khi đẩy đè lên remote (`push --force`), remote-tracking branch bị nhảy sang nhánh lịch sử mới khiến các commit cũ không còn nằm trong chuỗi tổ tiên của nhánh trên server và dễ phá hỏng liên kết tới commit SHA trong CI hoặc công việc đồng đội đang xây dựng chồng lên. Khác với `--force` ghi đè mù quáng, `--force-with-lease` kiểm tra xem remote-tracking branch có khớp với trạng thái kỳ vọng trước khi ghi đè. Nguyên tắc vàng trong Git cộng tác là không viết lại lịch sử đã công bố trên nhánh dùng chung."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc (Rewriting Shared History & Diverged Branches):**
+            1. Người 1 chạy `git commit --amend` (hoặc `rebase`) tạo ra SHA `B'` mới thay thế SHA `B` đã đẩy lên `origin/feature-pay`, rồi dùng `git push --force` ép server bỏ `B`.
+            2. Người 2 trước đó đã kéo `B` về và tạo 3 commit mới `C -> D -> E` trên nền `B`. Khi `git fetch`, lịch sử rẽ đôi tại `A`: `origin/feature-pay` là `A -> B'`, còn nhánh cục bộ của Người 2 là `A -> B -> C -> D -> E`.
+            3. Hậu quả: nếu Người 2 chạy `git pull` (merge) sẽ kéo lẫn cả `B` cũ lẫn `B'` mới vào trùng lặp lịch sử; nếu chạy `git push --force` sẽ xóa sạch `B'` của Người 1; còn pipeline CI tham chiếu SHA `B` cũ trở thành dangling commit không thuộc nhánh!
+          - **Phản ví dụ (lệnh gây mất công việc đồng đội):**
+            ```bash
+            # SAI: --force ghi đè mù quáng lên remote bất chấp đồng đội vừa push thêm commit mới!
+            git push --force origin feature-pay
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **1) Quy trình khôi phục & đồng bộ sạch cho Người thứ hai (tách 3 commit `C, D, E` ghép lên `B'` mới mà không kéo theo `B` cũ bị ghi đè):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          BRANCH="feature-pay"
+
+          # 1. Cập nhật remote-tracking branch trước và tạo nhánh backup từ HEAD hiện tại (chống mất 3 commit)
+          git fetch origin
+          git branch "backup/${BRANCH}-local" HEAD
+
+          # 2. Quan sát đồ thị phân nhánh giữa HEAD cục bộ và origin/feature-pay để xác định điểm phân kỳ (B_OLD)
+          git log --oneline --graph --decorate "${BRANCH}" "origin/${BRANCH}" -n 15
+
+          # 3. Dùng rebase --onto chỉ bưng đúng 3 commit mới (sau commit B_OLD của người 1) ghép lên origin/feature-pay mới (B'):
+          # Giả sử `git log -n 4 --oneline` cho thấy HEAD~3 là commit cũ B_OLD:
+          B_OLD=$(git rev-parse HEAD~3)
+          git rebase --onto "origin/${BRANCH}" "${B_OLD}" "${BRANCH}"
+
+          # 4. Đẩy lên remote an toàn với --force-with-lease (từ chối nếu có ai khác vừa push thêm!)
+          git push --force-with-lease origin "${BRANCH}"
+          ```
+
+          **2) Khôi phục truy vết cho Pipeline CI trên nhánh/commit cũ & Cấu hình bảo vệ nhánh chung trên GitHub/GitLab:**
+          ```bash
+          # Trên máy Người 1: tìm lại SHA B_OLD trước khi bị amend để đối chiếu với CI log:
+          git reflog show "${BRANCH}" -n 10
+          ```
+          ```yaml
+          # Quy tắc Branch Protection (GitHub Ruleset / GitLab Protected Branch) cho mọi nhánh dùng chung (main, release/*, shared-*):
+          branch_protection:
+            patterns: ["main", "release/*", "shared/*"]
+            allow_force_pushes: false     # Cấm tuyệt đối push --force / --force-with-lease trên nhánh cộng tác!
+            allow_deletions: false
+            require_linear_history: false # Hoặc dùng Squash/Merge commit từ PR để bảo toàn audit trail
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng đồ thị lịch sử sau khi ghép lại đúng 3 commit:**
+            ```bash
+            # 1. Xác nhận lịch sử thẳng hàng trên nền origin/feature-pay mới và không bị lặp commit B cũ:
+            git log --oneline --graph --decorate -n 10
+            # 2. Kiểm tra cơ chế bảo vệ của --force-with-lease khi có người đẩy trước:
+            #    Git sẽ báo: "! [rejected] ... (stale info)" thay vì ghi đè mất commit của đồng đội!
+            ```
+          - **Case biên thực hành:**
+            1. **Cẩn thận bẫy khi chạy `git fetch` trước `--force-with-lease`:** Nếu bạn chạy `git fetch` làm cập nhật `origin/feature-pay` lên đầu mới mà *không kiểm tra* nội dung mới vừa fetch, `--force-with-lease` sẽ coi đó là trạng thái kỳ vọng và cho phép ghi đè! Luôn inspect `git log HEAD..origin/<branch>` sau `fetch` (hoặc dùng `--force-if-includes` trong Git 2.30+ để đảm bảo commit trên remote thực sự đã được tích hợp vào nhánh cục bộ).
+            2. Với bản đã phát hành qua CI, luôn gắn **annotated tag** hoặc lưu CI build artifact theo commit SHA bất biến để không phụ thuộc vào nhánh di động.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -23,21 +138,178 @@ caseStudy:
         situation: "Trong một dự án thanh toán, nhánh tính năng đổi tên tệp AuthService.java thành AccessService.java và cập nhật các nơi sử dụng, còn nhánh chính xóa AuthService.java vì đã chuyển một phần chức năng sang dịch vụ riêng. Khi hợp nhất hai nhánh, Git báo xung đột liên quan đến thao tác đổi tên và xóa, đồng thời các bài kiểm thử tích hợp vẫn tham chiếu lớp cũ; đội phát triển cần đánh giá ý định của từng nhánh, trạng thái các tệp sau hợp nhất và tính nhất quán của mã nguồn mà không làm mất thay đổi hợp lệ."
         resolve: "Không tự động chấp nhận một phía một cách cơ học vì đây là xung đột ngữ nghĩa giữa hai quyết định kiến trúc khác nhau (xung đột đổi tên/xóa – rename/delete conflict). Rà soát mục đích của cả hai nhánh thông qua commit log và trao đổi liên nhóm: xác định xem chức năng trong `AccessService.java` đã thực sự bị loại bỏ sang dịch vụ mới ở nhánh chính hay vẫn cần tồn tại ở một phần phạm vi kiểm soát quyền. Nếu chức năng đó đã chuyển hoàn toàn sang dịch vụ mới, gỡ bỏ `AccessService.java` và các lời gọi dư thừa từ nhánh tính năng nhưng giữ lại các phần cải tiến nghiệp vụ còn giá trị (nếu có) để đưa sang dịch vụ mới; ngược lại nếu dịch vụ vẫn cần lớp cục bộ, giữ `AccessService.java`, cập nhật toàn bộ các điểm tham chiếu còn trỏ tới `AuthService` (kể cả các bài kiểm thử tích hợp), chạy biên dịch và toàn bộ bộ kiểm thử trước khi `git add` đánh dấu giải quyết xung đột và hoàn tất merge commit."
         knowledge: "Git phát hiện thao tác đổi tên dựa trên thuật toán so sánh độ tương đồng nội dung giữa tệp bị xóa và tệp mới tạo ở mức cây trạng thái, chứ không lưu siêu dữ liệu 'rename' riêng. Khi một nhánh xóa tệp gốc còn nhánh kia đổi tên và sửa tệp đó, Git dừng ở trạng thái `rename/delete conflict` và giữ tệp đổi tên trong working tree để lập trình viên quyết định theo logic nghiệp vụ. Giải quyết xung đột Git không chỉ dừng ở việc làm sạch dấu hiệu xung đột văn bản mà đòi hỏi kiểm tra toàn bộ phụ thuộc biên dịch và kiểm thử tích hợp để bảo đảm tính nhất quán hành vi của toàn mã nguồn."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc (Rename/Delete Semantic Conflict):**
+            1. Git dùng heuristic phát hiện rename giữa `HEAD` (`main`) và `MERGE_HEAD` (`feature`): thấy `main` xóa `AuthService.java`, còn `feature` đổi tên `AuthService.java` → `AccessService.java` và sửa nhiều nơi gọi.
+            2. Git không có dấu `<<<<<<<` bên trong file nhưng dừng merge ở trạng thái **`CONFLICT (rename/delete)`**, để lại `AccessService.java` trong working tree chờ quyết định kiến trúc.
+            3. Trong khi đó các file test tích hợp mới trên `main` hoặc nhánh khác vẫn còn tham chiếu `AuthService` -> chỉ dùng `git rm` hoặc `git add` mù quáng mà không chạy compile & test sẽ gây vỡ build!
+          - **Phản ví dụ (chọn mù một phía mà không kiểm tra commit log & test tích hợp):**
+            ```bash
+            # SAI: Chấp nhận cứng --ours hoặc chạy git add bừa không đối chiếu ý định 2 nhánh và test
+            git checkout --ours -- . && git commit --no-verify
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **Quy trình điều tra ý định 2 nhánh và xử lý dứt điểm Rename/Delete Conflict:**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          # 1. Xem chi tiết trạng thái xung đột (sẽ thấy: "deleted by us: AuthService.java / added by them: AccessService.java" hoặc rename/delete)
+          git status --short
+
+          # 2. Truy vết lịch sử để hiểu TẠI SAO main xóa AuthService.java và feature đã sửa gì trong AccessService.java:
+          git log --oneline -n 5 HEAD -- src/main/java/com/pay/AuthService.java
+          git log --oneline -p -n 3 MERGE_HEAD -- src/main/java/com/pay/AccessService.java
+
+          # 3. Tìm toàn bộ tham chiếu sót lại tới lớp cũ `AuthService` trong cả src/main lẫn src/test:
+          git grep -n "AuthService" || true
+
+          # --- Kịch bản A: Chức năng đã tách hoàn toàn sang dịch vụ mới ở main ---
+          # Trích xuất các cải tiến hợp lệ trong AccessService.java (nếu có) đưa sang repo dịch vụ mới, sau đó:
+          # git rm -f src/main/java/com/pay/AccessService.java
+          # (Và sửa/xóa các lời gọi thừa trong feature mà git grep vừa tìm thấy)
+
+          # --- Kịch bản B: Dịch vụ vẫn cần kiểm soát quyền cục bộ trong AccessService.java ---
+          git add src/main/java/com/pay/AccessService.java
+          # Cập nhật các test tích hợp còn tham chiếu `AuthService` sang `AccessService` (hoặc client dịch vụ mới)
+          # git add src/test/...
+
+          # 4. Bắt buộc biên dịch + chạy toàn bộ test tích hợp TRƯỚC khi kết thúc merge commit!
+          mvn -B clean verify
+          git commit -m "merge: resolve rename/delete conflict for AuthService -> AccessService"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng không còn ký tự/file xung đột, không còn tham chiếu lớp chết và pass toàn bộ test:**
+            ```bash
+            # 1. Kiểm tra không còn unmerged path hay dấu conflict marker sót lại trong repo
+            git diff --check
+            # 2. Xác nhận không còn tham chiếu mồ côi tới AuthService
+            git grep -n "AuthService" || echo "Clean: no stale references"
+            # 3. Xác nhận merge commit có đủ 2 parent và pass build
+            git show --no-patch --format="%H %P %s" HEAD
+            ```
+          - **Case biên thực hành:**
+            1. Trong quá trình xử lý xung đột phức tạp nếu muốn làm lại từ đầu, chạy `git merge --abort` để trả toàn bộ repo về nguyên trạng sạch trước khi merge.
+            2. Lưu ý thiết lập `git config diff.renameLimit 5000` trên các repo lớn (> 1.000 file thay đổi trong 1 lần merge) để Git không bỏ qua bước phát hiện rename do vượt giới hạn ma trận so sánh mặc định.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một nhóm phát triển có nhánh tính năng gồm 14 commit, trong đó nhiều commit điều chỉnh cùng một tập migration cơ sở dữ liệu; nhánh chính vừa nhận thêm thay đổi về lược đồ và các thành viên khác đã tạo nhánh mới từ các commit tính năng được chia sẻ. Trước khi hợp nhất, trưởng nhóm muốn sắp xếp lại lịch sử bằng rebase, nhưng quá trình thực hiện gặp xung đột lặp lại ở nhiều commit và thay đổi mã định danh commit; nhóm cần cân nhắc ảnh hưởng lên lịch sử chung, thứ tự migration, việc kiểm chứng kết quả và khả năng hủy thao tác khi chưa hoàn tất."
         resolve: "Dừng quy trình `rebase` nếu chưa hoàn tất bằng `git rebase --abort` để trả nhánh về nguyên trạng an toàn, rồi đánh giá lại lựa chọn chiến lược hợp nhất: vì các commit trên nhánh tính năng đã được chia sẻ cho người khác tách nhánh phụ thuộc, việc chạy `rebase` sẽ thay đổi toàn bộ SHA và gây đứt gãy lịch sử cho các nhánh con; trong bối cảnh này nên ưu tiên dùng `git merge` (hoặc giữ nhánh tính năng ổn định, hợp nhất nhánh chính vào nhánh tính năng một lần rồi merge vào nhánh chính). Nếu chỉ cần làm gọn cục bộ trên nhánh riêng chưa chia sẻ, nên gộp (squash) các commit sửa lặp trên cùng tệp migration trước hoặc bật `rerere` để tránh giải quyết cùng một đoạn xung đột lặp lại qua 14 commit. Đặc biệt với các tệp DB migration, luôn kiểm tra lại thứ tự phiên bản migration sau khi kết hợp với thay đổi lược đồ mới nhất của nhánh chính và chạy thử migration từ đầu đến cuối trên cơ sở dữ liệu sạch trước khi hợp nhất."
         knowledge: "Lệnh `git rebase` phát lại (replay) từng commit lần lượt lên đầu nhánh đích mới, nên nếu một tệp bị sửa qua nhiều commit liên tiếp và xung đột với nhánh đích, người dùng có thể phải xử lý xung đột lặp lại ở từng bước phát lại và mọi commit được phát lại đều nhận SHA mới. Khi nhánh đã có người khác tách nhánh phụ thuộc, thực hiện `merge` bảo toàn nguyên vẹn chuỗi commit cũ (không viết lại SHA) và chỉ đòi hỏi giải quyết xung đột một lần ở điểm hợp nhất cuối. Lệnh `git rebase --abort` cho phép hủy bỏ hoàn toàn phiên rebase đang dở dang để quay lại đúng trạng thái trước khi bắt đầu."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc (Rebasing Shared Branch + Repeated Conflict Replay + Migration Order Collision):**
+            1. **Phá vỡ nhánh con của đồng đội:** Vì đã có thành viên khác tách nhánh mới từ các commit trên nhánh tính năng, `git rebase` sẽ tạo ra 14 SHA mới hoàn toàn, khiến nhánh con của họ mang tổ tiên cũ đã bị bỏ rơi -> đứt gãy lịch sử khi hợp nhất.
+            2. **Xung đột lặp lại qua 14 commit:** `rebase` áp lại từng commit một từ 1 → 14 lên đầu `main`; nếu cả 14 commit đều chỉnh sửa cùng tệp migration, bạn phải giải quyết cùng một xung đột nhiều lần liên tiếp!
+            3. **Va chạm thứ tự DB Migration (Flyway/Liquibase):** Nhánh chính vừa thêm `V12__add_audit.sql`; nhánh tính năng cũng tạo `V12__add_payment_idx.sql` -> sau khi gộp sẽ trùng số phiên bản `V12` hoặc sai thứ tự phụ thuộc bảng!
+          - **Phản ví dụ (cố chạy `rebase` trên nhánh đã chia sẻ):**
+            ```bash
+            # SAI: Chạy rebase trên nhánh đã có người khác checkout làm base -> đổi toàn bộ SHA và lặp conflict 14 lần!
+            git rebase origin/main
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **1) Hủy an toàn phiên `rebase` đang kẹt và chuyển sang chiến lược `merge` bảo toàn SHA cho các nhánh con:**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          # Bước 1: Hủy bỏ phiên rebase dở dang, khôi phục 100% SHA gốc ban đầu (không mất công sức)
+          git rebase --abort
+
+          # Bước 2: Cập nhật main mới nhất và hợp nhất main VÀO nhánh tính năng (chỉ giải quyết xung đột ĐÚNG 1 LẦN, giữ nguyên SHA cũ!)
+          git fetch origin
+          git merge origin/main
+          ```
+
+          **2) Xử lý xung đột thứ tự DB Migration (Flyway/Liquibase) & kiểm chứng trên DB sạch:**
+          ```bash
+          # Kiểm tra các tệp migration xem có bị trùng version prefix (vd V12__*) với thay đổi mới từ main không:
+          ls -1 src/main/resources/db/migration/ | sort
+          # Nếu trùng V12__*, đổi tên tệp migration mới của nhánh tính năng thành V13__* (cộng `git mv`):
+          git mv src/main/resources/db/migration/V12__add_payment_idx.sql \
+                 src/main/resources/db/migration/V13__add_payment_idx.sql
+
+          # Chạy kiểm chứng toàn bộ chuỗi migration từ V1 -> V13 trên một Postgres container/DB sạch trước khi hoàn tất merge:
+          mvn -B flyway:clean flyway:migrate -Dflyway.cleanDisabled=false
+          git add src/main/resources/db/migration/
+          git commit -m "merge: sync main and renumber migration V13"
+          ```
+          *(Ghi chú: Nếu là nhánh **cá nhân chưa chia sẻ cho ai**, trước khi rebase nên chạy `git rebase -i` gộp 14 commit sửa lặp thành 1–2 commit gọn hoặc bật `git config --global rerere.enabled true` để Git tự nhớ cách giải quyết xung đột lặp lại).*
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng SHA cũ của nhánh con vẫn còn nguyên vẹn và chuỗi migration không trùng số:**
+            ```bash
+            # 1. Xác nhận không có prefix phiên bản migration nào bị trùng trong thư mục migration:
+            ls -1 src/main/resources/db/migration/ | cut -d'_' -f1 | sort | uniq -d
+            # Kỳ vọng: output rỗng (0 bản trùng!)
+
+            # 2. Xác nhận toàn bộ 14 commit gốc (tổ tiên của nhánh con đồng đội) vẫn nằm trong lịch sử nhánh tính năng:
+            git merge-base --is-ancestor <SHARED_FEATURE_COMMIT_SHA> HEAD && echo "OK: Shared history preserved"
+            ```
+          - **Case biên thực hành:**
+            1. Thử trường hợp muốn làm gọn lịch sử trên `main` nhưng vẫn tôn trọng nhánh con đang chạy: dùng **Squash Merge tại bước PR cuối cùng** vào `main` sau khi tất cả các nhánh con đã hợp nhất xong vào nhánh tính năng (thay vì rebase giữa chừng).
+            2. Bật `git config rerere.enabled true` (Reuse Recorded Resolution) giúp tự động ghi nhớ các cặp xung đột đã giải quyết khi cần thử nghiệm merge/rebase nhiều lần.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Một sản phẩm đã phát hành phiên bản gắn annotated tag v2.3.0, và một kỹ sư checkout trực tiếp tag này để điều tra lỗi rồi tạo thêm hai commit sửa mã trong trạng thái detached HEAD. Khi chuyển về nhánh phát triển, các commit vừa tạo không còn được nhánh nào trỏ tới, trong khi quy trình phát hành vẫn coi tag đã công bố là mốc bất biến và khách hàng cần bản vá cho nhánh bảo trì; nhóm phải xác định trạng thái tham chiếu của những commit đó, rủi ro thất lạc công việc và cách bảo toàn nguồn gốc bản vá trong lịch sử phát hành."
         resolve: "Xác định ngay vị trí 2 commit vừa tạo trong trạng thái `detached HEAD` bằng cách tra `git reflog` (chúng vẫn tồn tại trong kho đối tượng Git miễn chưa bị bộ thu gom rác `gc` xóa) và lập tức tạo một nhánh bảo trì mới tại chính commit mới nhất đó (hoặc tạo nhánh bảo trì xuất phát từ mốc `v2.3.0` rồi `cherry-pick` 2 commit vào nhánh đó). Tuyệt đối không di chuyển hay xóa annotated tag `v2.3.0` vì mốc phát hành đã công bố là bất biến; sau khi kiểm thử bản vá trên nhánh bảo trì mới, phát hành một annotated tag mới cho bản vá như `v2.3.1` để giữ nguyên chuỗi truy vết từ `v2.3.0` lên `v2.3.1`, đồng thời cherry-pick bản sửa lỗi tương ứng lên nhánh phát triển chính nếu lỗi vẫn tồn tại ở đó."
         knowledge: "Trong Git, khi thực hiện `checkout` trực tiếp vào một tag hoặc commit SHA thay vì tên nhánh, con trỏ `HEAD` trỏ thẳng tới commit đó gọi là trạng thái `detached HEAD`. Các commit mới tạo ra trong trạng thái này vẫn hợp lệ trong cơ sở dữ liệu đối tượng nhưng không thuộc về nhánh nào; khi chuyển `HEAD` sang nhánh khác, chúng trở thành các commit mồ côi (dangling commits) không còn nhánh tham chiếu và có nguy cơ bị dọn dẹp sau thời hạn hết hạn của `reflog`. Tạo nhánh mới hoặc gắn tag vá mới (`v2.3.1`) vừa cứu toàn bộ công việc vừa tôn trọng tính bất biến của annotated tag đã phát hành."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc (Detached HEAD Orphan Commits & Tag Immutability):**
+            1. Lệnh `git checkout v2.3.0` đưa `HEAD` trỏ thẳng tới commit của tag `v2.3.0` thay vì một nhánh (gọi là `detached HEAD`). Hai commit mới tạo (`C1`, `C2`) là commit hợp lệ trong `.git/objects`, nhưng không có tên nhánh nào trỏ tới `C2`.
+            2. Khi kỹ sư `git switch main`, `HEAD` nhảy sang `main` -> `C1` và `C2` trở thành **unreachable / dangling commits** không xuất hiện trên `git log --all` và sẽ bị `git gc` xóa vĩnh viễn khi `reflog` hết hạn (mặc định 30 ngày cho unreachable entries).
+            3. Đồng thời, **không được phép** di chuyển annotated tag `v2.3.0` tới `C2` (`tag -f`), vì `v2.3.0` là mốc phát hành đã giao cho khách hàng và cache trên máy/CI khác.
+          - **Phản ví dụ (làm mất commit hoặc di chuyển tag đã công bố):**
+            ```bash
+            # SAI: Xóa và gắn lại tag v2.3.0 lên commit mới -> phá vỡ tính bất biến bản phát hành!
+            git tag -f v2.3.0 <C2_SHA> && git push -f origin v2.3.0
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **Quy trình cứu 2 commit từ `detached HEAD`, lập nhánh bảo trì và phát hành tag vá `v2.3.1`:**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          # Bước 1: Dùng git reflog tìm lại SHA của commit C2 (ngay trước dòng `checkout: moving from <C2_SHA> to main`)
+          git reflog -n 15
+          # Giả sử SHA của C2 là a1b2c3d (kiểm tra lại nội dung 2 commit bằng `git log -n 2 -p a1b2c3d`)
+
+          # Bước 2: Tạo ngay nhánh bảo trì `support/v2.3` trỏ thẳng vào C2 (hoặc từ v2.3.0 nếu C1/C2 là con trực tiếp của v2.3.0)
+          git switch -c support/v2.3 a1b2c3d
+          # Xác minh chuỗi lịch sử xuất phát đúng từ tag v2.3.0 -> C1 -> C2:
+          git log --oneline --decorate v2.3.0~1..support/v2.3
+
+          # Bước 3: Chạy kiểm thử đầy đủ trên nhánh bảo trì rồi gắn Annotated Tag mới `v2.3.1` (KHÔNG sửa v2.3.0!)
+          mvn -B clean verify
+          git tag -a v2.3.1 -m "Hotfix release v2.3.1 based on v2.3.0"
+          git push origin support/v2.3 v2.3.1
+
+          # Bước 4: Đưa 2 commit vá lỗi lên nhánh phát triển chính (`main`) bằng cherry-pick -x để giữ truy vết:
+          git switch main
+          git cherry-pick -x v2.3.0..support/v2.3
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng tính bất biến của `v2.3.0` và chuỗi truy vết `v2.3.0` → `v2.3.1`:**
+            ```bash
+            # 1. Xác nhận v2.3.0 vẫn là annotated tag nguyên vẹn trỏ đúng commit gốc cũ:
+            git show v2.3.0 --no-patch
+            # 2. Xác nhận v2.3.1 chứa v2.3.0 làm tổ tiên và cộng thêm đúng 2 commit sửa lỗi:
+            git log --oneline v2.3.0..v2.3.1
+            # 3. Nếu quên C2 SHA và reflog đã trôi sâu, quét toàn bộ dangling commits trong kho đối tượng:
+            git fsck --unreachable --no-reflogs | grep "commit"
+            ```
+          - **Case biên thực hành:**
+            1. So sánh **Annotated Tag (`git tag -a`)** vs **Lightweight Tag (`git tag`)**: bản phát hành production bắt buộc dùng **Annotated Tag** vì nó là một object Git hoàn chỉnh lưu người tạo, ngày giờ, thông điệp phát hành và hỗ trợ ký số GPG/SSH (`git tag -s`), được `git describe` nhận diện mặc định.
+            2. Để tránh rơi vào `detached HEAD` khi điều tra lỗi một bản phát hành cũ, luôn tạo luôn nhánh tạm ngay lúc checkout: `git switch -c hotfix/v2.3.1 v2.3.0`.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -47,21 +319,179 @@ caseStudy:
         situation: "Một thay đổi hiệu năng được đưa vào nhánh chính thông qua merge commit và đã phát hành cho khách hàng, nhưng sau đó gây ra lỗi tính phí trong một số giao dịch; nhiều commit hợp lệ khác cũng đã được thêm lên nhánh chính và các nhóm tiếp tục làm việc dựa trên lịch sử hiện tại. Bộ phận vận hành yêu cầu loại bỏ tác động của thay đổi lỗi mà không viết lại lịch sử nhánh được bảo vệ, trong khi bản merge gộp nhiều commit và có hai parent; nhóm phải đánh giá tác động của việc đảo ngược thay đổi đã hợp nhất, phụ thuộc của các commit mới hơn và khả năng tích hợp bản sửa sau này."
         resolve: "Sử dụng thao tác tạo commit đảo ngược dành riêng cho merge commit (`git revert -m 1 <merge_commit_sha>` với mainline `1` trỏ vào nhánh chính trước khi merge) để tạo một commit mới triệt tiêu toàn bộ thay đổi của nhánh tính năng lỗi mà vẫn giữ nguyên 100% lịch sử nhánh được bảo vệ. Trước khi đẩy commit revert, kiểm tra xem các commit hợp lệ được thêm sau đó trên nhánh chính có phụ thuộc vào hàm hoặc cấu trúc do merge commit lỗi đưa vào hay không để giải quyết xung đột hoặc điều chỉnh kịp thời và chạy kiểm thử hồi quy đầy đủ. Lưu ý quan trọng cho lần sửa lại sau này: vì lịch sử nhánh chính vẫn chứa merge commit ban đầu nên Git sẽ coi các commit cũ trong nhánh tính năng là đã được merge; khi đội phát triển sửa lỗi tính phí xong và muốn đưa lại vào nhánh chính, phải thực hiện revert chính commit đảo ngược đó (hoặc tạo lại nhánh mới với commit mới) trước khi merge lại để không bị mất mã thay đổi."
         knowledge: "Khác với commit thường chỉ có một cha, một merge commit có hai (hoặc nhiều) commit cha (`parent 1` là nhánh nhận hợp nhất, `parent 2` là nhánh được hợp nhất vào), nên lệnh `git revert` yêu cầu tham số `-m <parent-number>` để xác định hướng lịch sử chính cần giữ lại. Phương pháp revert bảo toàn tính bất biến của lịch sử công khai (không cần `reset` hay `force push`), phù hợp cho các nhánh được bảo vệ. Tuy nhiên, `git revert` chỉ đảo ngược nội dung ở mức cây mã nguồn bằng một commit mới tiến về phía trước chứ không xóa bỏ lịch sử hợp nhất cũ, nên khi tích hợp lại tính năng đã sửa về sau phải lưu ý cơ chế 'revert the revert'."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc (Merge Commit Multi-Parent Revert & "Revert the Revert" Trap):**
+            1. Merge commit `M` có 2 parent: `P1` (nhánh `main` trước khi merge) và `P2` (đầu nhánh tính năng hiệu năng). Gõ `git revert <M>` trần sẽ bị Git từ chối ngay (`error: commit <M> is a merge but no -m option was given`).
+            2. Không được phép dùng `git reset --hard <P1>` rồi `push --force` trên `main` vì nhánh `main` đang được bảo vệ và có nhiều commit hợp lệ của các nhóm khác đã xếp chồng lên sau `M`!
+            3. **Bẫy khi tích hợp lại sau này:** Khi `R = revert(M)` nằm trên `main`, các commit gốc của nhánh tính năng vẫn nằm trong tổ tiên của `main` (qua `M`). Nếu nhóm sửa thêm 1 commit fix `F` vào chính nhánh tính năng cũ rồi merge lại vào `main`, Git chỉ lấy mỗi `F` và **bỏ qua toàn bộ code tính năng ban đầu**!
+          - **Phản ví dụ (lệnh sai khi revert merge commit hoặc dùng reset trên nhánh chung):**
+            ```bash
+            # SAI 1: Thiếu -m 1 -> Git từ chối thực thi
+            git revert <MERGE_SHA>
+            # SAI 2: Chọn nhầm -m 2 -> Đảo ngược mất luôn toàn bộ lịch sử nhánh main, giữ lại nhánh tính năng lỗi!
+            git revert -m 2 <MERGE_SHA>
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **Quy trình 2 pha: (A) Đảo ngược khẩn cấp không viết lại lịch sử, và (B) Đưa lại bản đã sửa ("Revert the Revert"):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          MERGE_SHA="${1:?Usage: $0 <merge_commit_sha>}"
+
+          # PHA A: Kiểm tra hai parent của merge commit trước khi revert (Parent #1 luôn là main tại thời điểm merge)
+          git show --no-patch --format="Merge=%H%nParent1(main)=%P" "$MERGE_SHA"
+          # Kiểm tra các commit thêm sau MERGE_SHA có chạm vào cùng tệp tính phí / hiệu năng không:
+          git log --oneline "${MERGE_SHA}..main" --stat
+
+          # Tạo nhánh PR khẩn cấp thực hiện revert với mainline 1 (-m 1):
+          git switch -c hotfix/revert-perf-merge main
+          git revert -m 1 "$MERGE_SHA" # Nếu có xung đột với commit mới hơn trên main -> xử lý giữ code hợp lệ mới!
+          mvn -B clean verify
+          # Push mở PR vào main -> CI xanh -> Merge (lịch sử main giữ nguyên 100%, không force push!)
+          ```
+          ```bash
+          # PHA B (Sau khi tìm ra nguyên nhân lỗi tính phí và sẵn sàng đưa lại thay đổi hiệu năng vào main):
+          # Giả sử REVERT_SHA là commit R do Pha A tạo ra trên main:
+          git switch -c feat/perf-reapply main
+          git revert --no-edit "$REVERT_SHA"   # "Revert the revert" để khôi phục lại toàn bộ nền code gốc
+          # Áp dụng thêm commit sửa lỗi tính phí lên trên rồi chạy test đầy đủ trước khi merge lại vào main!
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng hướng mainline `1` và kiểm tra tác động sau khi revert:**
+            ```bash
+            # 1. Đối chiếu nội dung của commit revert sinh ra phải khớp chính xác đối xứng ngược của merge diff:
+            git diff "${MERGE_SHA}^1" "${MERGE_SHA}" # Diff gốc đã đưa vào
+            git show HEAD                            # Phải là dấu trừ/cộng đảo ngược tương ứng!
+            # 2. Xác nhận các commit hợp lệ của nhóm khác sau MERGE_SHA vẫn còn nguyên vẹn trên main:
+            git log --oneline -n 10
+            ```
+          - **Case biên thực hành:**
+            1. Trong kịch bản `git revert -m 1` phát hiện một commit mới `C_new` của nhóm khác có gọi vào hàm mới do `MERGE_SHA` tạo ra: bạn phải chỉnh sửa `C_new` (hoặc tạm thời tắt phần gọi phụ thuộc đó) ngay trong bước giải quyết xung đột của commit revert để `main` vẫn biên dịch được.
+            2. Nếu thay vì merge commit, nhóm cấu hình `Squash Merge` trên PR vào `main` thì mỗi PR chỉ thành 1 commit đơn lẻ (1 parent) -> `git revert <SHA>` không cần `-m 1`.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một lỗ hổng xác thực vừa được sửa trên nhánh phát triển chính, nhưng khách hàng lớn vẫn đang sử dụng nhánh bảo trì của phiên bản cũ và không thể nâng cấp toàn bộ tính năng mới. Nhóm muốn mang một commit vá lỗi sang nhánh bảo trì, song commit đó dùng một hàm tiện ích chỉ xuất hiện trong các commit mới hơn và thay đổi các dòng mã có cấu trúc khác trên nhánh cũ; đội bảo trì cần phân tích quan hệ phụ thuộc giữa các commit, nguy cơ đưa theo thay đổi không mong muốn và tiêu chí kiểm thử, truy vết cho bản vá riêng."
         resolve: "Khi thực hiện `git cherry-pick -x <commit_sha>` sang nhánh bảo trì, không tự động kéo cả chuỗi commit tính năng mới chỉ để lấy hàm tiện ích vì điều đó có thể mang theo thay đổi hành vi ngoài phạm vi và làm mất ổn định phiên bản bảo trì. Thay vào đó, xử lý xung đột và viết phần logic vá lỗ hổng phù hợp với cấu trúc hàm/API hiện có trên nhánh bảo trì (hoặc tách phần mã cốt lõi tối thiểu cần thiết nếu hàm tiện ích quá nhỏ và độc lập), đồng thời giữ lại tham chiếu commit gốc trong thông điệp commit (`-x` ghi dấu commit nguồn) để bảo đảm khả năng truy vết. Chạy riêng bộ kiểm thử hồi quy và kiểm thử an ninh trực tiếp trên nhánh bảo trì trước khi gắn tag phát hành vá lỗi, vì bản vá đã được điều chỉnh cho ngữ cảnh mã cũ cần được xác minh độc lập với bản sửa trên nhánh chính."
         knowledge: "Lệnh `git cherry-pick` áp dụng phần chênh lệch (diff) của một commit cụ thể từ nhánh khác thành một commit mới có SHA khác trên nhánh hiện tại; nó không tự động mang theo các commit tiền đề mà commit đó phụ thuộc vào. Khi cấu trúc mã nguồn giữa nhánh phát triển chính và nhánh bảo trì đã trôi xa nhau, cherry-pick dễ phát sinh xung đột cú pháp hoặc lỗi thiếu hàm phụ thuộc lúc biên dịch/chạy. Dùng cờ `-x` để lưu dấu vết commit gốc và viết lại tối thiểu theo ngữ cảnh nhánh đích giúp cân bằng giữa tính truy vết kiểm toán và kiểm soát phạm vi rủi ro trên bản phát hành cũ."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc (Cherry-Pick Dependency Drift & Scope Creep):**
+            1. `git cherry-pick <SHA>` chỉ trích xuất bản vá diff cục bộ của đúng commit `<SHA>` (từ cha trực tiếp của nó), **không** kéo theo các commit trước đó đã tạo ra hàm tiện ích `SecurityUtils.constantTimeEquals()`.
+            2. Nếu kỹ sư thấy thiếu hàm rồi `cherry-pick` dây chuyền thêm 5–10 commit tính năng mới vào nhánh bảo trì `release/v1.x`, bản vá khẩn cấp sẽ mang theo tính năng chưa kiểm thử, thay đổi hành vi API và phá vỡ cam kết ổn định cho khách hàng lớn!
+          - **Phản ví dụ (lôi cả chuỗi commit tính năng về nhánh bảo trì chỉ vì thiếu 1 helper):**
+            ```bash
+            # SAI: Kéo nguyên dải 12 commit tính năng sang nhánh bảo trì ổn định -> mang theo breaking changes!
+            git cherry-pick main~12..main
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **Quy trình Backport an toàn bằng `git cherry-pick -x` thích nghi theo API nhánh bảo trì:**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          FIX_SHA="${1:?Usage: $0 <main_fix_commit_sha>}"
+          MAINT_BRANCH="release/v1.8"
+
+          # 1. Xem đầy đủ diff và các phụ thuộc của bản vá gốc trên main trước khi bưng sang nhánh cũ
+          git show "$FIX_SHA"
+
+          # 2. Tách nhánh hotfix từ nhánh bảo trì, giữ nguyên mã nguồn bản cũ (không kéo feature commits)
+          git switch -c hotfix/v1.8-auth-backport "$MAINT_BRANCH"
+
+          # 3. Cherry-pick với cờ `-x` để tự động chèn "(cherry picked from commit <FIX_SHA>)" vào commit message
+          #    Nếu có xung đột hoặc thiếu hàm tiện ích mới -> dừng lại chỉnh tối thiểu cho khớp API nhánh v1.8!
+          git cherry-pick -x --no-commit "$FIX_SHA" || true
+
+          # 4. Kiểm tra và thích nghi code cho ngữ cảnh nhánh v1.8 (vd dùng MessageDigest.isEqual() chuẩn JDK thay cho helper mới)
+          # Sau khi chỉnh sửa sạch và bổ sung unit test tái hiện lỗ hổng xác thực trên nhánh v1.8:
+          git add -A
+          # Mở trình soạn thảo giữ nguyên dòng "(cherry picked from commit ...)" và ghi chú rõ phần điều chỉnh cho v1.8:
+          git commit -c "$FIX_SHA" -m "security(auth): backport auth bypass fix to v1.8
+
+          Adapted helper call to JDK MessageDigest.isEqual for v1.8 compatibility.
+          (cherry picked from commit ${FIX_SHA})"
+
+          # 5. Bắt buộc chạy test hồi quy + security test ĐỘC LẬP trên nhánh bảo trì!
+          mvn -B clean verify
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng truy vết backport và phạm vi thay đổi tối thiểu trên nhánh bảo trì:**
+            ```bash
+            # 1. Kiểm tra commit mới tạo có chứa dấu vết `(cherry picked from commit ...)` phục vụ kiểm toán:
+            git log -n 1 --format=fuller HEAD
+            # 2. Kiểm tra phạm vi file thay đổi cực gọn, không lọt file tính năng mới của main:
+            git diff --stat "${MAINT_BRANCH}..HEAD"
+            # 3. Xác nhận bản build biên dịch sạch và test an ninh pass trên ngữ cảnh v1.8
+            ```
+          - **Case biên thực hành:**
+            1. Trường hợp bạn cherry-pick một commit đã sửa đổi hàm tiện ích ở `main` nhưng `cherry-pick` không báo conflict cú pháp (vì khác dòng) mà lại báo `cannot find symbol` lúc biên dịch: luôn luôn **compile + run full test** sau `cherry-pick`, không bao giờ tin vào việc `git cherry-pick` không có conflict văn bản là đã an toàn!
+            2. Nếu có 2 commit liên tiếp trên `main` và commit sau sửa lại commit trước, có thể dùng `git cherry-pick -x -n <sha1> <sha2>` (gộp trước khi commit) để tạo 1 bản vá sạch trên nhánh bảo trì.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Một kỹ sư đang sửa lỗi trên nhánh tính năng với nhiều thay đổi chưa commit trong các tệp được Git theo dõi, một tệp dữ liệu thử nghiệm mới chưa được thêm vào index và một tệp cấu hình cục bộ nằm trong danh sách bị ignore. Khi nhận yêu cầu sửa sự cố khẩn cấp trên nhánh bảo trì, anh cất tạm phần thay đổi đang theo dõi rồi chuyển nhánh nhưng Git cảnh báo tệp chưa được theo dõi sẽ bị ghi đè bởi tệp trùng tên ở nhánh đích; nhóm cần phân biệt các loại tệp trong working tree, phạm vi của thao tác cất tạm và rủi ro bảo toàn dữ liệu khi đổi ngữ cảnh làm việc."
         resolve: "Hiểu rõ nguyên nhân Git cảnh báo: lệnh `git stash` mặc định chỉ cất tạm các tệp đang được theo dõi (tracked files ở staging area và working tree), bỏ qua hoàn toàn tệp untracked (tệp dữ liệu thử nghiệm mới) và tệp ignored (tệp cấu hình cục bộ); khi chuyển sang nhánh bảo trì có sẵn một tệp cùng tên đã được theo dõi, Git dừng thao tác để bảo vệ tệp untracked khỏi bị ghi đè mất dữ liệu. Để chuyển ngữ cảnh an toàn mà không làm mất tệp dữ liệu thử nghiệm, sử dụng `git stash push -u` (chỉ cất thêm các tệp untracked, giữ nguyên tệp ignored—tránh dùng `-a`/`--all` nếu không muốn cất và xóa tạm cả tệp cấu hình cục bộ đang cần giữ lại), hoặc tạo một working tree tách biệt bằng `git worktree add` cho nhánh bảo trì để làm việc hotfix song song mà không phải xáo trộn không gian làm việc hiện tại."
         knowledge: "Working tree của Git gồm ba trạng thái tệp khác nhau: tracked (đã từng commit hoặc đã stage), untracked (tệp mới chưa từng đưa vào index) và ignored (khớp quy tắc trong `.gitignore`). Lệnh `git stash` mặc định chỉ lưu trạng thái tracked; cờ `-u` (`--include-untracked`) bổ sung thêm các tệp untracked vào stash, còn cờ `-a` (`--all`) gom cả tệp bị ignore nên có thể vô tình dọn sạch các cấu hình cục bộ hoặc thư mục build đang dùng. Đối với các tình huống sửa sự cố khẩn cấp thường xuyên, `git worktree` cho phép mở cùng lúc nhiều nhánh ở các thư mục riêng biệt mà không cần stash hoặc làm gián đoạn công việc đang dở."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc (Phân loại tệp Working Tree & Phạm vi `git stash`):**
+            | Loại tệp trong Working Tree | `git stash` mặc định | `git stash push -u` | `git stash push -a` |
+            |---|---|---|---|
+            | **Tracked** (đã sửa hoặc đã stage) | Cất & dọn sạch | Cất & dọn sạch | Cất & dọn sạch |
+            | **Untracked** (tệp thử nghiệm mới) | **Bỏ qua (ở lại đĩa)** -> va chạm khi `switch`! | **Cất & dọn sạch** | Cất & dọn sạch |
+            | **Ignored** (cấu hình cục bộ `.env`/IDE) | Giữ nguyên an toàn | **Giữ nguyên an toàn** | **Cất & xóa khỏi đĩa!** (nguy hiểm) |
+          - **Phản ví dụ (dùng `-a` làm bay mất cấu hình cục bộ / thư mục build, hoặc ép `switch -f` làm mất tệp untracked):**
+            ```bash
+            # SAI 1: Dùng -f ép chuyển nhánh -> GHI ĐÈ MẤT VĨNH VIỄN tệp dữ liệu thử nghiệm untracked!
+            git switch -f release/v1.8
+            # SAI 2: Dùng `git stash -a` -> Xóa luôn cả file cấu hình local + thư mục target/node_modules đang ignore!
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **Phương án 1 (An toàn trên cùng thư mục): Cất cả Tracked + Untracked nhưng giữ nguyên Ignored bằng `git stash push -u`:**
+          ```bash
+          # 1. Đặt tên thông điệp rõ ràng cho stash để không nhầm khi làm nhiều việc:
+          git stash push -u -m "wip: feature-x + sample-test-data"
+          # Kiểm tra nội dung stash vừa cất (xác nhận có tệp untracked, không có tệp ignored):
+          git stash show --include-untracked -p stash@{0}
+
+          # 2. Chuyển sang nhánh bảo trì sạch sẽ để xử lý hotfix:
+          git switch release/v1.8
+          # ... sửa & commit & push hotfix ...
+
+          # 3. Quay lại nhánh tính năng và khôi phục nguyên trạng (dùng `apply` trước khi `drop` nếu sợ xung đột):
+          git switch feature-x
+          git stash pop
+          ```
+
+          **Phương án 2 (Khuyến nghị tối ưu cho Hotfix song song): Dùng `git worktree` — KHÔNG cần stash, giữ nguyên 100% Working Tree & IDE build cache hiện tại!**
+          ```bash
+          # Tạo một thư mục làm việc song song trỏ vào nhánh bảo trì (dùng chung kho .git, mất < 1 giây):
+          git worktree add ../repo-hotfix release/v1.8
+
+          # Sửa sự cố và chạy test ngay bên ../repo-hotfix mà không đụng bất kỳ tệp nào ở thư mục feature-x!
+          (cd ../repo-hotfix && mvn -B clean test)
+
+          # Xử lý xong hotfix -> dọn thư mục worktree gọn gàng:
+          git worktree remove ../repo-hotfix
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng trạng thái các loại tệp và danh sách worktree/stash:**
+            ```bash
+            # 1. Liệt kê tách bạch Tracked, Untracked và Ignored trước khi chuyển ngữ cảnh:
+            git status --ignored
+            # 2. Liệt kê các worktree đang mở (cùng 1 nhánh không thể checkout ở 2 worktree cùng lúc):
+            git worktree list
+            ```
+          - **Case biên thực hành:**
+            1. Trường hợp file cấu hình bị ignore trên nhánh `feature` nhưng trên nhánh `release/v1.8` tệp cùng tên đó lại **đã từng bị commit (tracked)**: khi chuyển sang `release/v1.8`, Git có thể cảnh báo hoặc ghi đè file ignore đó! Dùng `git worktree` ở thư mục riêng tránh hoàn toàn rủi ro ghi đè chéo này.
+            2. Khi `git stash pop` gặp xung đột, Git sẽ dừng lại và **không** tự xóa stash khỏi danh sách `git stash list` — sau khi xử lý xong conflict và kiểm tra kỹ, nhớ dọn thủ công bằng `git stash drop stash@{0}`.
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -71,13 +501,121 @@ caseStudy:
         situation: "Một API trước đây trả kết quả đúng nhưng gần đây phát sinh lỗi ngắt quãng sau khoảng 150 commit, trong đó có nhiều merge commit và các lần thay đổi thư viện kiểm thử. Nhóm dự định dùng lịch sử Git để thu hẹp commit đầu tiên gây hồi quy, nhưng bài kiểm thử chỉ thất bại khoảng một phần ba số lần chạy ngay cả trên cùng mã nguồn, còn một số commit cũ không xây dựng được với môi trường CI hiện tại; nhóm phải đánh giá độ tin cậy của kết quả thử nghiệm, cách diễn giải các mốc kiểm tra không xác định và bằng chứng cần có trước khi quy trách nhiệm cho một thay đổi cụ thể."
         resolve: "Xử lý tính bất ổn (flaky) của bài kiểm thử trước khi tin vào kết quả tìm kiếm nhị phân: tại mỗi bước kiểm tra của `git bisect`, chạy lặp lại bài kiểm thử nhiều lần (chỉ đánh dấu `good` khi cả chuỗi lần chạy đều đạt, và đánh dấu `bad` ngay khi tái hiện đúng lỗi) để giảm thiểu xác suất gán nhầm một commit `bad` thành `good` và làm thuật toán nhị phân rẽ sai nhánh lịch sử. Đối với những commit cũ không thể biên dịch hoặc xây dựng trên môi trường hiện tại, tuyệt đối không đoán mò `good`/`bad` mà phải đánh dấu `git bisect skip` để Git bỏ qua và chọn commit lân cận kiểm tra; lưu ý nếu nhiều commit liên tiếp bị skip quanh điểm chuyển đổi, `git bisect` sẽ trả về tập ứng viên nghi ngờ thay vì một commit đơn lẻ. Trước khi kết luận nguyên nhân gốc trên một commit nghi ngờ, phải xem trực tiếp nội dung thay đổi (`git show`), kiểm chứng nguyên nhân kỹ thuật gây lỗi (chẳng hạn điều kiện tranh chấp) và xác nhận bản sửa thực sự khắc phục được vấn đề."
         knowledge: "Thuật toán `git bisect` tìm kiếm nhị phân trên đồ thị DAG lịch sử commit (kể cả qua các nhánh merge) với giả định tiên quyết là hàm kiểm tra tại mỗi commit phải nhất quán (tính đơn điệu từ `good` sang `bad`). Nếu bài kiểm thử bị flaky (nhiễu ngẫu nhiên) và trả về `good` nhầm trên một commit đã chứa lỗi, quá trình tìm kiếm nhị phân sẽ loại bỏ đúng đoạn lịch sử chứa thủ phạm và dẫn tới kết luận sai hoàn toàn. Cờ `git bisect skip` cho phép xử lý các commit không build được (broken builds) một cách trung thực về mặt toán học bằng cách thu hẹp về dải các commit khả nghi thay vì ép đưa ra một kết quả sai lệch."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc (Bisect Misdirection do Flaky Test & Unbuildable Commits):**
+            1. Với bài kiểm thử thất bại ngắt quãng (`p = 1/3`), nếu chỉ chạy 1 lần ở mỗi bước `git bisect`: xác suất đánh dấu nhầm một commit `bad` thành `good` là `2/3` (`66,7%`!). Chỉ cần 1 bước rẽ nhầm nửa cây tìm kiếm nhị phân trên 150 commit (~8 bước), `git bisect` sẽ chỉ đích danh nhầm hoàn toàn một commit vô tội!
+            2. Với commit không build được do thiếu tool/dependency cũ, nếu trả về exit code != 0 bình thường cho `git bisect run`, Git tưởng commit đó là `bad` và đi sai hướng! (Chuẩn của `git bisect run` quy định exit code **`125`** là `skip`, `0` là `good`, `1..127` trừ `125` là `bad`).
+          - **Phản ví dụ (chạy `git bisect run` một lần duy nhất cho bài test flaky & không xử lý lỗi biên dịch):**
+            ```bash
+            # SAI: Chạy 1 lần -> 66.7% khả năng gán nhầm bad thành good; lỗi compile lại trả về 1 bị coi nhầm là bad!
+            git bisect run mvn test -Dtest=FlakyApiTest
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **Script tự động hóa `bisect-runner.sh` dùng với `git bisect run` (xử lý Exit Code `125` cho lỗi build + lặp lại `N = 10` lần hạ tỷ lệ âm tính giả từ `66,7%` xuống `(2/3)^10 ≈ 1,7%`):**
+          ```bash
+          #!/usr/bin/env bash
+          # Lưu ngoài repo (vd /tmp/bisect-runner.sh) để không bị xóa khi git bisect chuyển commit!
+          set -u
+
+          # 1. Pha biên dịch: nếu commit cũ không build được -> trả 125 (git bisect skip!)
+          if ! mvn -B test-compile -q; then
+            echo "[BISECT] Build failed at $(git rev-parse --short HEAD) -> SKIP (exit 125)"
+            exit 125
+          fi
+
+          # 2. Pha kiểm thử lặp N=10 lần để khử tính flaky (thất bại 1 lần -> báo BAD ngay; pass đủ 10/10 -> mới báo GOOD!)
+          RUNS=10
+          for i in $(seq 1 "$RUNS"); do
+            if ! mvn -B test -Dtest=ApiRegressionTest -q; then
+              echo "[BISECT] Reproduced failure on run #${i} at $(git rev-parse --short HEAD) -> BAD (exit 1)"
+              exit 1
+            fi
+          done
+
+          echo "[BISECT] Passed ${RUNS}/${RUNS} runs at $(git rev-parse --short HEAD) -> GOOD (exit 0)"
+          exit 0
+          ```
+          Chạy tự động trên dải 150 commit (mất khoảng `log2(150) ≈ 8` bước):
+          ```bash
+          git bisect start HEAD HEAD~150
+          # Hoặc nếu có merge commit lớn chỉ muốn kiểm tra các PR/merge trên nhánh chính trước: dùng --first-parent
+          # git bisect start --first-parent HEAD HEAD~150
+          git bisect run /tmp/bisect-runner.sh
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng bằng chứng kỹ thuật trên commit nghi ngờ trước khi kết luận:**
+            ```bash
+            # 1. Xem log quá trình bisect xem có bị skip nhiều tạo vùng nghi ngờ rộng hay chỉ đích danh 1 commit:
+            git bisect log
+            # 2. Soi nội dung thay đổi của commit ứng viên xem có logic thực sự liên quan tới lỗi (race/state/dependency) không:
+            git show <SUSPECT_SHA>
+            # 3. Nếu nghi ngờ vẫn còn do flaky, tăng RUNS=20 rồi kiểm tra riêng trên <SUSPECT_SHA> và <SUSPECT_SHA>^ (cha trực tiếp):
+            git checkout <SUSPECT_SHA>^ && /tmp/bisect-runner.sh
+            # 4. Kết thúc phiên bisect trả HEAD về nhánh ban đầu:
+            git bisect reset
+            ```
+          - **Case biên thực hành:**
+            1. **Lưu ý `--first-parent`:** Khi lịch sử có nhiều merge commit và một số nhánh tính năng nhỏ chưa vượt qua test độc lập ở commit lẻ giữa chừng, chạy `git bisect start --first-parent` giúp chỉ nhảy trên các **merge commit trên `main`** trước (thu hẹp xuống đúng PR gây lỗi), rồi mới bisect sâu vào các commit con của riêng PR đó!
+            2. Luôn đặt script `bisect-runner.sh` ở `/tmp/` (ngoài Working Tree) để tránh bị `git bisect` báo lỗi dirty tree hoặc làm mất script khi nhảy về commit cũ trước lúc script được tạo.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một lập trình viên nhầm nhánh khi dọn lịch sử và thực hiện thao tác reset hủy bỏ các commit cục bộ chưa đẩy lên remote, đồng thời làm mất một số chỉnh sửa chưa được commit trong working tree. Sau đó anh xóa nhánh tính năng, tạo nhánh mới cùng tên từ remote và nhận ra bản sửa quan trọng của tuần trước không còn trong lịch sử nhìn thấy; nhóm cần phân biệt khả năng khôi phục đối tượng commit còn tồn tại với dữ liệu chưa từng được commit, xem xét các tham chiếu lịch sử có thể còn hiệu lực và tránh làm tình hình xấu thêm khi tiếp tục thao tác trên repository."
         resolve: "Ngưng ngay các thao tác ghi đè, dọn rác (`git gc`, `prune`) hoặc đóng mở IDE tự động chạy lệnh làm xáo trộn lịch sử cục bộ, và sao lưu nhanh thư mục `.git` trước khi tiến hành khôi phục. Phân biệt rạch ròi hai loại dữ liệu đã mất: đối với các commit cục bộ đã từng được tạo (kể cả bản sửa tuần trước bị `reset` hay bị mất khi xóa nhánh), dùng `git reflog` (tra nhật ký tham chiếu theo thời gian trên `HEAD` và các bước di chuyển nhánh trước khi xóa, kết hợp `git fsck --lost-found` nếu reflog nhánh bị xóa) để tìm lại SHA của các commit đó rồi tạo một nhánh cứu hộ mới trỏ tới SHA cần khôi phục. Ngược lại, đối với các chỉnh sửa trong working tree chưa từng được `commit` hay `stash` trước khi chạy `git reset --hard`, Git không lưu ảnh chụp của chúng dưới dạng commit; chỉ có thể thử cứu phần nào từng được đưa qua `git add` (dangling blobs) hoặc khôi phục từ lịch sử cục bộ của IDE hay bản sao lưu hệ điều hành."
         knowledge: "Trong Git, mọi dữ liệu đã từng được tạo thành commit (hoặc từng được `git add` vào staging area tạo thành đối tượng blob) đều vẫn nằm trong kho đối tượng `.git/objects` cho tới khi bộ thu gom rác chạy sau thời hạn giữ lại mặc định (thường nhiều tuần), ngay cả khi nhánh trỏ tới chúng bị `reset` hoặc xóa. Công cụ `git reflog` lưu lịch sử di chuyển của `HEAD` và các đầu nhánh tại máy cục bộ, là tuyến phòng thủ đầu tiên để lấy lại SHA commit bị thất lạc; còn `git fsck --unreachable` giúp quét các đối tượng mồ côi khi nhánh bị xóa. Tuy nhiên, thay đổi thuần túy trong working tree chưa từng qua `add`/`commit`/`stash` không tồn tại trong cơ sở dữ liệu đối tượng của Git nên không thể khôi phục bằng lệnh lịch sử Git."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc (Object Persistence vs. Uncommitted Working Tree Loss):**
+            1. **Khi xóa nhánh hoặc `git reset --hard`:** Các commit tuần trước và các commit cục bộ đã tạo vẫn nằm nguyên trong `.git/objects/` (vì Git không xóa vật lý cho tới khi `gc` chạy sau hạn reflog 30–90 ngày). Tuy nhiên, việc **xóa nhánh** đồng thời xóa mất tệp reflog riêng của nhánh đó (`.git/logs/refs/heads/<branch>`), nhưng **`HEAD` reflog** (`.git/logs/HEAD`) và kho đối tượng unreachable vẫn còn lưu!
+            2. **Đối với chỉnh sửa trong Working Tree chưa `commit`/`stash`:** `git reset --hard` ghi đè thẳng lên đĩa. Chỉ những phần đã từng chạy `git add` vào Index mới còn tồn tại dạng **dangling blob** trong `.git/objects`; còn phần gõ ở editor chưa từng `git add` thì Git **không** lưu.
+          - **Phản ví dụ (làm tình hình tệ hơn khi hoảng loạn):**
+            ```bash
+            # SAI: Chạy gc/prune hoặc tạo tiếp nhiều thao tác ghi đè khiến khó truy vết trong reflog & xóa đối tượng mồ côi!
+            git gc --prune=now
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **Quy trình Triage & Cứu hộ dữ liệu Git từng bước (`git-rescue.sh`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          # BƯỚC 0 (BẮT BUỘC): Dừng mọi thao tác ghi/IDE auto-fetch & Sao lưu nguyên trạng thư mục .git trước khi chạm vào!
+          cp -a .git "../git-backup-$(date +%Y%m%d%H%M%S).git"
+
+          # BƯỚC 1: Tìm lại các COMMIT đã từng tạo (tuần trước & cục bộ) qua HEAD reflog theo thời gian
+          git reflog show HEAD --date=iso -n 50
+          # Lọc nhanh các bước reset/branch trước thời điểm xảy ra nhầm lẫn:
+          # git reflog show HEAD --grep-reflog="reset" --date=iso
+
+          # BƯỚC 2: Nếu HEAD reflog trôi quá xa hoặc không thấy commit sau khi xóa nhánh -> quét toàn bộ dangling commits trong kho đối tượng!
+          git fsck --unreachable --no-reflogs | awk '/unreachable commit/ {print $3}' | while read -r sha; do
+            git show --no-patch --format="%H | %ai | %s" "$sha"
+          done | sort -k2 -r | head -n 30
+
+          # BƯỚC 3: Tạo nhánh cứu hộ ngay tại SHA commit vừa tìm thấy (KHÔNG dùng reset đè lên nhánh hiện tại)
+          # git branch rescue/lost-work <FOUND_COMMIT_SHA>
+          # git log --stat rescue/lost-work -n 5
+
+          # BƯỚC 4: Cứu phần chỉnh sửa từng chạy `git add` (nhưng chưa kịp commit) trước lúc `git reset --hard`:
+          git fsck --lost-found
+          # Mọi dangling blob sẽ được xuất ra `.git/lost-found/other/<blob_sha>` -> grep tìm chuỗi code của bạn bên trong:
+          # grep -rn "keyword_code_cua_ban" .git/lost-found/other/
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng phân tách rạch ròi khả năng khôi phục và kiểm tra cây cứu hộ:**
+            ```bash
+            # 1. Xác nhận nhánh cứu hộ chứa đầy đủ commit tuần trước và các thay đổi đúng kỳ vọng:
+            git diff origin/main...rescue/lost-work --stat
+            # 2. Với phần code chưa từng `git add` (thuần working tree): kiểm tra Local History của IntelliJ IDEA / VS Code Timeline
+            #    (IDE lưu snapshot mỗi lần save file trên đĩa độc lập hoàn toàn với Git!)
+            ```
+          - **Case biên thực hành:**
+            1. Luôn nhớ tạo **nhánh cứu hộ mới** (`git branch rescue/lost-work <SHA>`) thay vì gõ ngay `git reset --hard <SHA>` lên nhánh đang đứng — vì nếu gõ nhầm SHA lần nữa lại gây thêm xáo trộn.
+            2. Khuyến nghị đội nhóm ưu tiên dùng **`git reset --keep <target>`** hoặc **`git reset --soft <target>`** khi dọn commit thay vì `--hard`, và dùng `git switch -c` để tránh ghi đè lịch sử khi chuyển nhánh.
         readmeRelated:
           anchorList: []

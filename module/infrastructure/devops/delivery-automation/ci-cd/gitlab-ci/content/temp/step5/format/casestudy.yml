@@ -6,28 +6,376 @@ caseStudy:
         situation: "Một nhóm dùng `.gitlab-ci.yml` để kiểm thử trên merge request và triển khai lên môi trường tích hợp sau mỗi lần cập nhật nhánh; khi tác giả đẩy commit vào nhánh đã mở merge request, GitLab tạo cả pipeline cho nhánh và pipeline cho merge request. Hai pipeline cùng vượt qua bước kiểm thử nhưng lần lượt triển khai các bản build khác nhau lên một môi trường, khiến nhóm QA ghi nhận lỗi không khớp với commit đang được đánh giá; nhóm cần phân tích sự tương tác giữa `workflow:rules`, `rules`, loại pipeline và điều kiện kích hoạt công việc."
         resolve: "Bổ sung khối workflow:rules ở cấp toàn cục trong .gitlab-ci.yml để khử pipeline trùng lặp: kích hoạt pipeline cho sự kiện merge_request_event và bỏ qua branch pipeline khi nhánh đó đã có merge request đang mở (kiểm tra biến $CI_OPEN_MERGE_REQUESTS), chỉ giữ branch pipeline trên nhánh mặc định hoặc nhánh chưa mở MR. Đồng thời rà soát rules trên job triển khai môi trường tích hợp để chỉ cho phép chạy từ luồng đã chỉ định (nhánh tích hợp chính hoặc MR hợp lệ), gắn thêm resource_group lên job triển khai nhằm tránh hai pipeline đè lên cùng môi trường và bật tính năng tự động hủy pipeline dư thừa (interruptible: true) cho các job kiểm thử khi có commit mới."
         knowledge: "Trong GitLab CI, nếu các job sử dụng lẫn điều kiện cho nhánh và merge request mà thiếu workflow:rules điều phối ở cấp pipeline, mỗi lần đẩy commit lên nhánh đang mở MR sẽ sinh đồng thời cả branch pipeline và merge request pipeline. Khối workflow:rules đánh giá trước để quyết định có khởi tạo pipeline hay không, còn rules trong từng job chỉ quyết định việc đưa job nào vào pipeline đã tạo; kết hợp resource_group giúp bảo vệ môi trường dùng chung khỏi hiện tượng đua ghi."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Nguyên nhân gốc đến từ việc trộn lẫn `rules` cấp job (có job kiểm tra `$CI_PIPELINE_SOURCE == "merge_request_event"`, có job lại dùng `rules`/`only` mặc định cho branch) mà **không có khối `workflow:rules` điều phối ở cấp pipeline**:
+          - **Phản ví dụ cấu hình sinh pipeline kép:**
+            ```yaml
+            # PHẢN VÍ DỤ (KHÔNG LÀM): Thiếu workflow:rules ở root!
+            test_mr:
+              rules:
+                - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+              script: ./gradlew test
+            deploy_integration:
+              rules:
+                - if: '$CI_COMMIT_BRANCH' # Chạy trên branch pipeline
+              script: ./deploy.sh integration
+            ```
+          - **Hậu quả:** Mỗi lần `git push` lên nhánh đã mở Merge Request, GitLab tạo **2 pipeline song song** (`branch` và `merge_request_event`). Nếu cả hai đều có job triển khai hoặc bản deploy mới/cũ chạy xen kẽ không có khóa `resource_group`, môi trường tích hợp bị ghi đè lẫn lộn khiến QA kiểm thử sai commit.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```yaml
+          # .gitlab-ci.yml — Khử pipeline trùng lặp bằng workflow:rules, khóa triển khai tuần tự & hủy job lỗi thời
+          stages:
+            - test
+            - deploy
+
+          default:
+            interruptible: true # Cho phép tự hủy pipeline cũ khi có commit mới đẩy lên cùng nhánh/MR
+
+          workflow:
+            rules:
+              # 1. Luôn chạy pipeline cho Merge Request
+              - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+              # 2. Chặn branch pipeline nếu nhánh này ĐÃ có Merge Request đang mở (tránh sinh 2 pipeline!)
+              - if: '$CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS'
+                when: never
+              # 3. Cho phép chạy branch pipeline trên nhánh mặc định hoặc nhánh thường chưa mở MR, và tag
+              - if: '$CI_COMMIT_BRANCH || $CI_COMMIT_TAG'
+
+          unit_test:
+            stage: test
+            image: eclipse-temurin:21-jdk
+            script:
+              - ./gradlew test --no-daemon
+
+          deploy_integration:
+            stage: deploy
+            image: alpine/helm:3.16.2
+            interruptible: false           # KHÔNG tự hủy giữa chừng lúc đang chạy lệnh deploy!
+            resource_group: integration-env # Khóa toàn cục: không bao giờ có 2 job deploy cùng lúc vào integration
+            environment:
+              name: integration
+            rules:
+              # Chỉ cho phép deploy integration từ nhánh tích hợp chính sau khi đã merge MR (hoặc quy ước rõ ràng 1 nguồn)
+              - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+              - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+                when: manual
+                allow_failure: true
+            script:
+              - echo "Deploying commit $CI_COMMIT_SHA from pipeline $CI_PIPELINE_ID ($CI_PIPELINE_SOURCE)"
+              - ./scripts/deploy.sh integration "$CI_COMMIT_SHA"
+          ```
+          *(Ngoài ra, bật **Project Settings -> CI/CD -> Auto-cancel redundant pipelines** để `interruptible: true` tự hủy ngay các job test của commit cũ ngay khi developer push commit mới).*
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng tĩnh trước khi push (GitLab CI Lint API):**
+            ```bash
+            # Kiểm tra cú pháp và kết quả hợp nhất YAML qua GitLab CI Lint API (hoặc glab ci lint)
+            glab ci lint .gitlab-ci.yml
+            # Hoặc dùng curl tới GitLab API với Personal/Project Token an toàn từ biến môi trường:
+            curl --silent --header "PRIVATE-TOKEN: $GITLAB_TOKEN" \
+              --header "Content-Type: application/json" \
+              --data "{\"content\": $(jq -Rs . < .gitlab-ci.yml)}" \
+              "https://gitlab.example.com/api/v4/projects/<PROJECT_ID>/ci/lint" | jq '.valid, .errors'
+            ```
+          - **Bài thực hành mở rộng (Edge Cases):**
+            1. **Trường hợp đẩy nhánh mới trước rồi mới bấm tạo MR trên UI:** Commit đầu sinh branch pipeline; khi bấm Create MR sẽ sinh MR pipeline; các commit tiếp theo đẩy lên nhánh đó đều có `$CI_OPEN_MERGE_REQUESTS` khác rỗng nên branch pipeline bị chặn hoàn toàn, chỉ còn đúng **1 MR pipeline**.
+            2. **Trường hợp muốn cho phép QA chạy tay trên môi trường tích hợp cho 1 MR cụ thể:** Nhờ `when: manual` ở MR và `resource_group: integration-env`, bản deploy trên `main` và bản deploy thử từ MR không bao giờ chạy đè lên nhau cùng thời điểm.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một dự án có các stage kiểm tra, build, kiểm thử tích hợp và đóng gói; để giảm thời gian chạy, nhóm thêm quan hệ `needs` cho phép job kiểm thử tích hợp bắt đầu sớm, nhưng job này thỉnh thoảng không tìm thấy file JAR mà job build đã tạo. Trên pipeline khác, một job đóng gói bị bỏ qua theo `rules` làm pipeline không thể khởi tạo vì một job vẫn khai báo phụ thuộc vào nó; nhóm cần xem xét thứ tự thực thi, việc tải artifact giữa các job và sự tồn tại có điều kiện của job trong GitLab CI."
         resolve: "Kiểm tra lại danh sách needs của job kiểm thử tích hợp để bảo đảm khai báo chính xác tên job build kèm artifacts: true (và kiểm tra job build đã liệt kê đúng đường dẫn file JAR trong artifacts:paths), vì khi dùng needs thì job chạy sớm chỉ tải artifact từ các job nằm trong danh sách needs chứ không tự tải toàn bộ stage trước. Đối với lỗi không khởi tạo được pipeline khi job đóng gói bị rules bỏ qua, bổ sung cờ optional: true vào mục needs trỏ tới job đóng gói trên job phía sau, hoặc đồng bộ điều kiện rules giữa hai job để job phụ thuộc cũng không được tạo khi job nguồn bị loại."
         knowledge: "Từ khóa needs chuyển pipeline từ mô hình tuần tự theo stage sang đồ thị có hướng không chu trình (DAG), cho phép job khởi chạy ngay khi các tiền nhiệm chỉ định hoàn tất và chỉ tải artifact từ đúng tập job khai báo trong needs. Do đồ thị phụ thuộc được kiểm tra hợp lệ ngay lúc khởi tạo pipeline, mọi tham chiếu needs trỏ tới một job có thể bị rules loại bỏ bắt buộc phải gắn optional: true để tránh lỗi cấu hình làm sập toàn bộ pipeline."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Cả hai sự cố đều xuất phát từ việc hiểu nhầm hành vi của DAG **`needs`** trong GitLab CI:
+          - **Lỗi 1 — Mất file JAR khi chạy sớm với `needs`:** Khác với mô hình stage truyền thống (tự tải artifact của **tất cả** job ở các stage trước), một job có `needs: [...]` **chỉ tải artifact của đúng các job nằm trong `needs`** (và chỉ khi `artifacts: true`, mặc định là `true`). Nếu `integration_test` ghi `needs: [lint_job]` (quên `build_app`) hoặc ghi `artifacts: false`, file JAR sẽ biến mất!
+          - **Lỗi 2 — Pipeline báo lỗi `yaml invalid` (`need is not in pipeline`) không thể khởi tạo:**
+            ```yaml
+            # PHẢN VÍ DỤ (KHÔNG LÀM): package_app bị rules bỏ qua trên MR, nhưng publish_notes vẫn needs cứng!
+            package_app:
+              rules:
+                - if: '$CI_COMMIT_TAG'
+            publish_notes:
+              needs:
+                - job: package_app # Khi mở MR, package_app không tồn tại -> Pipeline KHÔNG thể khởi tạo!
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```yaml
+          # .gitlab-ci.yml — DAG needs chuẩn với artifacts: true, optional: true và tách rõ đường dẫn JAR
+          stages:
+            - verify
+            - build
+            - test
+            - package
+            - release
+
+          lint_code:
+            stage: verify
+            image: maven:3.9-eclipse-temurin-21
+            script:
+              - mvn -B checkstyle:check
+
+          build_app:
+            stage: build
+            image: maven:3.9-eclipse-temurin-21
+            needs: [] # Bắt đầu song song ngay cùng verify, không cần chờ lint_code!
+            script:
+              - mvn -B package -DskipTests
+              - ls -la target/*.jar
+            artifacts:
+              expire_in: 2 hours
+              paths:
+                - target/*.jar
+
+          integration_test:
+            stage: test
+            image: maven:3.9-eclipse-temurin-21
+            needs:
+              - job: build_app
+                artifacts: true  # Bắt buộc tường minh: chỉ tải target/*.jar từ build_app
+              - job: lint_code
+                artifacts: false # Không cần tải artifact thừa từ lint_code
+            script:
+              - test -f target/app.jar || (echo "Missing JAR artifact!" && exit 1)
+              - mvn -B verify -DskipUnitTests
+
+          package_container:
+            stage: package
+            image: gcr.io/kaniko-project/executor:debug
+            needs:
+              - job: build_app
+                artifacts: true
+              - job: integration_test
+                artifacts: false
+            rules:
+              - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_TAG'
+            script:
+              - echo "Building container from target/*.jar for $CI_COMMIT_SHA"
+
+          publish_release:
+            stage: release
+            image: registry.gitlab.com/gitlab-org/release-cli:latest
+            needs:
+              - job: integration_test
+                artifacts: false
+              - job: package_container
+                optional: true   # QUAN TRỌNG: Nếu package_container bị rules bỏ qua, pipeline vẫn khởi tạo hợp lệ!
+            rules:
+              - if: '$CI_COMMIT_TAG'
+            script:
+              - echo "Publishing release $CI_COMMIT_TAG"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng đồ thị DAG & quy tắc `optional: true`:**
+            ```bash
+            # Kiểm tra cấu trúc DAG và hợp lệ của toàn bộ rules/needs bằng GitLab CI Lint (simulate với từng nhánh/MR):
+            curl --silent --header "PRIVATE-TOKEN: $GITLAB_TOKEN" \
+              --header "Content-Type: application/json" \
+              --data "{\"content\": $(jq -Rs . < .gitlab-ci.yml), \"dry_run\": true, \"ref\": \"feature/test-mr\"}" \
+              "https://gitlab.example.com/api/v4/projects/<PROJECT_ID>/ci/lint" | jq '{valid, errors, jobs: [.jobs[].name]}'
+            ```
+          - **Bài thực hành mở rộng (Edge Cases):**
+            1. **Kiểm tra `optional: true` khi `publish_release` vẫn giữ quy tắc khác:** Thử bỏ `rules` trên `publish_release` (cho phép chạy trên MR trong khi `package_container` chỉ chạy trên `main`), quan sát pipeline khởi tạo thành công mà không bị lỗi `needs` tham chiếu job không tồn tại.
+            2. **Kiểm tra `dependencies` vs `needs`:** Nhớ rằng nếu dùng `needs` để chạy sớm trong cùng pipeline thì **không** kết hợp thêm `dependencies` trỏ tới job ngoài danh sách `needs` — GitLab sẽ báo lỗi cú pháp ngay lúc lint.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Ứng dụng cần build bằng runner Linux có Docker executor, nhưng một số job bị treo ở trạng thái chờ dù nhóm vận hành nhìn thấy nhiều runner đang trực tuyến. Sau khi bỏ tag chọn runner, job chạy được trên runner dùng shell executor chung với dự án khác và sinh ra kết quả kiểm thử khác môi trường tiêu chuẩn; trong khi đó job triển khai từ nhánh được bảo vệ lại không nhận runner như mong đợi. Nhóm cần đánh giá cách runner được gắn tag, giới hạn quyền nhận job và ảnh hưởng của executor đến tính nhất quán và an toàn của pipeline."
         resolve: "Khôi phục việc gắn tag bắt buộc cho cả job và nhóm runner Linux Docker (ví dụ tags: [linux-docker]) để bảo đảm mỗi job luôn chạy trong container sạch chuẩn hóa thay vì rơi sang shell executor dùng chung với dự án khác; đồng thời cấu hình run_untagged = false cho các shell runner chuyên biệt và kiểm tra năng lực/hạn mức concurrent trên cụm Docker runner để giải quyết tình trạng chờ treo. Với job triển khai từ nhánh được bảo vệ không nhận runner, kiểm tra thiết lập Protected trên runner đích (runner đánh dấu Protected chỉ nhận job từ protected branches/tags) và bảo đảm cả nhánh triển khai lẫn runner triển khai được gán đúng quyền truy cập dự án."
         knowledge: "Trong GitLab Runner, tag định tuyến job tới đúng hạ tầng thực thi, còn loại executor quyết định mức cô lập: Docker executor tạo môi trường container mới sạch cho từng job nên bảo đảm tính tái lập và an toàn, trong khi Shell executor chạy trực tiếp trên hệ điều hành dùng chung dễ gây nhiễm trạng thái chéo và rò rỉ tệp giữa các dự án. Ngoài ra, thuộc tính Protected trên runner là ranh giới bảo mật chỉ cho phép runner nhạy cảm phục vụ các nhánh hoặc tag đã được bảo vệ."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Chuỗi thao tác xử lý sự cố trước đó đã tạo ra **3 vấn đề nghiêm trọng về định tuyến, cô lập và bảo mật Runner**:
+          - **Job treo ở `Pending` dù có nhiều runner online:** Các runner online không khớp đúng tập `tags` yêu cầu, hoặc cụm Docker runner đang chạm trần `concurrent`, hoặc runner bị đánh dấu `Protected = true` trong khi job chạy trên **nhánh không được bảo vệ** (`feature/*`).
+          - **Xóa `tags` để chạy tạm trên Shell Executor dùng chung:** Shell executor chạy trực tiếp dưới user `gitlab-runner` trên cùng hệ điều hành host -> cài đặt công cụ, biến môi trường, file tạm và quyền truy cập giữa dự án A và dự án B **nhiễm chéo lẫn nhau**, làm kết quả test sai lệch và có nguy cơ lộ bí mật giữa các repo!
+          - **Job deploy trên protected branch không nhận runner:** Nhánh triển khai chưa được cấu hình trong *Protected Branches* (hoặc runner deploy bật `run_untagged = false` nhưng job thiếu tag, hoặc runner thuộc project khác chưa chia sẻ/lock sai).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### (a) Cấu hình chuẩn `/etc/gitlab-runner/config.toml` phân tách Docker Build Runner và Protected Deploy Runner
+          ```toml
+          # /etc/gitlab-runner/config.toml
+          concurrent = 8 # Tổng số job đồng thời tối đa trên host runner (tăng từ mức thấp gây treo pending)
+          check_interval = 3
+
+          # 1. Runner Build/Test dùng Docker Executor: chạy container sạch cho mọi job gắn tag `linux-docker`
+          [[runners]]
+            name = "docker-builder-01"
+            url = "https://gitlab.example.com/"
+            token = "<EXAMPLE_RUNNER_AUTH_TOKEN>"
+            executor = "docker"
+            limit = 6
+            # Trên GitLab UI/API đặt: tag_list = ["linux-docker"], run_untagged = false, access_level = "not_protected"
+            [runners.docker]
+              image = "alpine:3.20"
+              privileged = false # Tắt privileged nếu không cần DinD (hoặc dùng Kaniko rootless)
+              pull_policy = ["if-not-present"]
+              disable_cache = false
+              volumes = ["/cache"]
+
+          # 2. Runner Deploy nhạy cảm: CHỈ phục vụ Protected Branches/Tags & đúng tag `prod-deployer`
+          [[runners]]
+            name = "prod-deploy-runner-01"
+            url = "https://gitlab.example.com/"
+            token = "<EXAMPLE_DEPLOY_RUNNER_TOKEN>"
+            executor = "docker"
+            limit = 2
+            # Trên GitLab UI/API đặt: tag_list = ["prod-deployer"], run_untagged = false, access_level = "ref_protected"
+            [runners.docker]
+              image = "alpine/helm:3.16.2"
+              privileged = false
+          ```
+
+          #### (b) `.gitlab-ci.yml` + GitLab API cập nhật chuẩn `tag_list`, `run_untagged=false`, `access_level=ref_protected`
+          ```yaml
+          # .gitlab-ci.yml — Định tuyến rạch ròi Build Runner vs Protected Deploy Runner
+          test_app:
+            stage: test
+            tags:
+              - linux-docker # Bắt buộc chạy trong Docker container sạch, KHÔNG rơi sang Shell runner
+            image: node:20-alpine
+            script:
+              - npm ci
+              - npm test
+
+          deploy_prod:
+            stage: deploy
+            tags:
+              - prod-deployer # Khớp runner được đánh dấu Protected
+            rules:
+              - if: '$CI_COMMIT_BRANCH == "main" || $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/'
+            script:
+              - ./scripts/deploy.sh production
+          ```
+          ```bash
+          # Khóa Shell runner cũ không cho nhận job không gắn tag (run_untagged=false) và thiết lập Protected cho Deploy Runner
+          curl --request PUT --header "PRIVATE-TOKEN: $GITLAB_ADMIN_TOKEN" \
+            --form "run_untagged=false" --form "tag_list=legacy-shell" \
+            "https://gitlab.example.com/api/v4/runners/<SHELL_RUNNER_ID>"
+
+          curl --request PUT --header "PRIVATE-TOKEN: $GITLAB_ADMIN_TOKEN" \
+            --form "run_untagged=false" --form "access_level=ref_protected" --form "tag_list=prod-deployer" \
+            "https://gitlab.example.com/api/v4/runners/<DEPLOY_RUNNER_ID>"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng cấu hình Runner & trạng thái khớp tag:**
+            ```bash
+            # Kiểm tra cú pháp config.toml và kết nối của gitlab-runner (không sửa hệ thống chạy)
+            gitlab-runner verify --config /etc/gitlab-runner/config.toml
+
+            # Kiểm tra thuộc tính access_level, run_untagged và tag_list qua GitLab API
+            curl --silent --header "PRIVATE-TOKEN: $GITLAB_TOKEN" \
+              "https://gitlab.example.com/api/v4/runners/<DEPLOY_RUNNER_ID>" | jq '{id, description, online, is_shared, run_untagged, access_level, tag_list}'
+            ```
+          - **Bài thực hành mở rộng (Edge Cases):**
+            1. **Kiểm tra cơ chế `ref_protected`:** Chạy thử pipeline từ một nhánh mới tạo `hotfix/test` (chưa thêm vào *Settings -> Repository -> Protected branches*) với tag `prod-deployer` -> xác nhận job báo *stuck/pending* ("This job is stuck because you don't have any active runners online or available with any of these tags") thay vì rò rỉ quyền deploy ra nhánh thường!
+            2. **Kiểm tra khả năng mở rộng Docker Runner khi kẹt hàng đợi:** Nếu job gắn `linux-docker` vẫn phải đợi lâu lúc giờ cao điểm, theo dõi số lượng `concurrent` và thời gian CPU/RAM trên host runner để cân nhắc autoscaling runner trên Kubernetes Executor hoặc Docker Autoscaler.
         readmeRelated:
           anchorList: []
       - index: 3
         situation: "Một pipeline tải thư viện từ kho phụ thuộc và tạo báo cáo kiểm thử để job cuối tổng hợp; trên runner dùng lại thường xuyên, thời gian build giảm đáng kể, nhưng trên runner mới, job tổng hợp không tìm thấy báo cáo dù các bài kiểm thử đều thành công. Nhóm đang dùng cùng một đường dẫn cho cấu hình `cache` và `artifacts`, đồng thời artifact của vài job hết hạn trước khi pipeline báo cáo được chạy lại sau kỳ nghỉ; người phụ trách cần phân tích vai trò và vòng đời của dữ liệu dùng lại so với kết quả cần chuyển giữa các job."
         resolve: "Tách biệt hoàn toàn đường dẫn và mục đích sử dụng: chỉ dùng cache (kèm cache:key theo tệp khóa phụ thuộc) cho thư mục tải thư viện bên ngoài nhằm tăng tốc giữa các lần chạy mà không phụ thuộc vào nó cho tính đúng đắn, còn toàn bộ báo cáo kiểm thử và tệp biên dịch bắt buộc chuyển sang job tổng hợp phải dùng artifacts:paths (với when: always để giữ cả báo cáo khi có test lỗi). Gỡ bỏ việc cấu hình trùng cùng một đường dẫn vào cả cache và artifacts để tránh ghi đè ngược khi khôi phục, và kéo dài thời gian lưu giữ artifacts:expire_in cho các báo cáo quan trọng hoặc bản dựng phát hành để job chạy lại sau kỳ nghỉ vẫn truy xuất được."
         knowledge: "Trong GitLab CI, cache là bộ nhớ đệm dùng chung giữa các pipeline mang tính chất tối ưu tốc độ (best-effort) nên có thể vắng mặt trên runner mới hoặc bị dọn bất cứ lúc nào, còn artifacts là đầu ra bắt buộc được tải lên máy chủ GitLab để truyền tin cậy giữa các job trong cùng pipeline. Khi một job bắt đầu, runner khôi phục cache trước rồi giải nén artifacts sau; việc khai báo trùng đường dẫn giữa hai cơ chế không chỉ lãng phí băng thông lưu trữ mà còn dễ gây mất hoặc sai lệch dữ liệu giữa các runner."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Cấu hình của nhóm đang vi phạm nguyên tắc tách biệt **tối ưu tốc độ (`cache`)** và **truyền dữ liệu bắt buộc (`artifacts`)**:
+          - **Phản ví dụ cấu hình trùng đường dẫn:**
+            ```yaml
+            # PHẢN VÍ DỤ (KHÔNG LÀM): Nhét báo cáo vào cache hoặc dùng trùng thư mục target/ cho cả cache & artifacts!
+            test_job:
+              cache:
+                paths: [target/, .m2/repository/] # Chứa cả kết quả test lẫn thư viện!
+              artifacts:
+                paths: [target/]
+                expire_in: 1 day # Hết hạn ngay qua cuối tuần/kỳ nghỉ!
+            ```
+          - **3 hậu quả trực tiếp:**
+            1. Trên runner mới chưa có cache cục bộ (hoặc không có distributed cache S3/GCS), `cache` trống rỗng -> mất báo cáo hoặc phải tải lại toàn bộ thư viện.
+            2. Khi job bắt đầu, runner **giải nén `cache` trước rồi giải nén `artifacts` sau** — đặt trùng đường dẫn dễ gây đè file cũ/mới lộn xộn và nhân đôi dung lượng lưu trữ.
+            3. Đặt `expire_in` quá ngắn (`1 day` hoặc `1 hour`) khiến khi chạy lại (*retry*) job tổng hợp sau kỳ nghỉ 3–4 ngày, server GitLab đã xóa sạch artifact từ job test!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```yaml
+          # .gitlab-ci.yml — Tách biệt tuyệt đối đường dẫn Cache (thư viện) và Artifacts (báo cáo/build output)
+          stages:
+            - test
+            - report
+
+          variables:
+            # Ép Maven/Gradle/npm lưu thư mục cache thư viện bên trong $CI_PROJECT_DIR để GitLab Runner cache được!
+            MAVEN_OPTS: "-Dmaven.repo.local=$CI_PROJECT_DIR/.m2/repository"
+
+          # Cache chỉ dùng cho kho phụ thuộc ngoài (best-effort), khóa theo pom.xml / lockfile
+          default:
+            cache:
+              key:
+                files:
+                  - pom.xml
+              fallback_keys:
+                - maven-default-cache
+              paths:
+                - .m2/repository/
+              policy: pull-push
+
+          run_unit_and_integration_tests:
+            stage: test
+            image: maven:3.9-eclipse-temurin-21
+            script:
+              - mvn -B test
+            artifacts:
+              when: always              # Giữ cả báo cáo XML/HTML ngay cả khi test FAIL để dev/QA điều tra!
+              expire_in: 30 days        # Đủ dài qua các kỳ nghỉ để retry job tổng hợp bất cứ lúc nào
+              paths:
+                - target/surefire-reports/
+                - target/site/jacoco/
+              reports:
+                junit: target/surefire-reports/TEST-*.xml # Hiển thị trực tiếp tab Tests trên Merge Request UI!
+
+          aggregate_qa_report:
+            stage: report
+            image: python:3.12-alpine
+            cache: []                   # Job tổng hợp KHÔNG cần tải lại kho thư viện .m2/repository -> chạy cực nhanh!
+            needs:
+              - job: run_unit_and_integration_tests
+                artifacts: true         # Tin cậy 100%: luôn tải từ GitLab Server dù chạy trên bất kỳ runner mới nào
+            script:
+              - ls -la target/surefire-reports/
+              - python3 scripts/merge_reports.py target/surefire-reports/ > summary-report.html
+            artifacts:
+              expire_in: 90 days
+              paths:
+                - summary-report.html
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng tính độc lập với `cache` (Cache-Miss Resilience Test):**
+            ```bash
+            # 1. Kiểm tra file YAML hợp lệ
+            glab ci lint .gitlab-ci.yml
+
+            # 2. Giả lập "runner mới tinh chưa từng chạy pipeline" bằng cách đặt `cache: []` tạm hoặc bấm "Clear runner caches" trên UI
+            #    -> Chạy lại pipeline và xác nhận `aggregate_qa_report` vẫn tải đủ 100% báo cáo từ `artifacts`!
+            ```
+          - **Bài thực hành mở rộng (Edge Cases):**
+            1. **Tối ưu tốc độ với `cache:policy: pull`:** Trên các pipeline nhánh feature hoặc job chỉ đọc (như `lint` / `test`), cân nhắc đặt `policy: pull` để không tốn thời gian nén và upload ngược hàng trăm MB `.m2/repository` sau mỗi job; chỉ giữ `policy: pull-push` ở nhánh `main` (hoặc job cập nhật dependency).
+            2. **Bảo vệ artifact của bản phát hành cuối (Latest Artifacts):** Lưu ý thiết lập *Project Settings -> CI/CD -> Artifacts -> Keep artifacts from most recent successful jobs* để báo cáo/artifact mới nhất trên nhánh chính không bị xóa kể cả khi quá hạn `expire_in`.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -37,14 +385,174 @@ caseStudy:
         situation: "Một dự án mở nhận merge request từ fork bên ngoài nhưng cũng có job triển khai dùng biến CI/CD chứa token truy cập registry và thông tin đăng nhập môi trường staging. Trong lần người duy trì chạy pipeline của merge request trong dự án gốc, một script kiểm thử mới ghi dữ liệu nhạy cảm vào log dù một số biến được đánh dấu masked; nhóm phát hiện token được dùng ở cả job kiểm thử lẫn job triển khai và chưa xác định được người nào có thể kích hoạt từng job. Nhóm bảo mật cần phân tích ranh giới tin cậy của pipeline, phạm vi biến protected và quyền sử dụng bí mật."
         resolve: "Thiết lập ranh giới tin cậy nghiêm ngặt cho merge request từ fork ngoài: không chạy tự động pipeline của mã nguồn chưa kiểm duyệt trên ngữ cảnh dự án gốc chứa bí mật, yêu cầu người duy trì rà soát mã nguồn trước khi kích hoạt kiểm thử trên runner cô lập không gắn biến nhạy cảm. Thu hồi ngay các token và thông tin đăng nhập staging vừa xuất hiện trong log, đánh dấu toàn bộ biến bí mật sản xuất/staging là Protected và gắn đúng scope Environment triển khai (hoặc chuyển sang cấp chứng thực tạm thời OIDC id_tokens) để các job kiểm thử trên MR hoàn toàn không thể đọc được bí mật của job deploy; đồng thời phân tách rõ vai trò được phép kích hoạt job triển khai thông qua Protected Environments."
         knowledge: "Cơ chế Masked chỉ ẩn chuỗi giá trị nguyên vẹn khỏi nhật ký với điều kiện đáp ứng quy chuẩn định dạng và dễ bị qua mặt nếu mã kiểm thử độc hại mã hóa hoặc tách chuỗi trước khi in; trong khi đó, biến Protected chỉ được cấp cho pipeline chạy trên nhánh hoặc tag được bảo vệ. Kết hợp cô lập bí mật theo Environment scope, dùng OIDC id_tokens ngắn hạn và kiểm duyệt mã nguồn từ fork trước khi chạy trên dự án gốc là nguyên tắc bảo vệ bí mật trong quy trình merge request."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Sự cố lộ bí mật xảy ra do **3 lỗ hổng thiết kế ranh giới tin cậy** trong GitLab CI:
+          - **Chạy mã chưa kiểm duyệt từ Fork trên ngữ cảnh dự án gốc có chứa secret:** Khi Maintainer bấm *"Run pipeline"* cho MR từ fork bên ngoài, job chạy trên runner và ngữ cảnh dự án gốc — tức là script test do người ngoài sửa trong MR có thể đọc **mọi biến CI/CD** không gắn `Protected` hoặc gắn scope `*`!
+          - **Hiểu nhầm cơ chế `Masked` biến là bảo mật tuyệt đối:** `Masked` chỉ lọc chuỗi nguyên văn trong stdout; chỉ cần kẻ tấn công chạy lệnh sau trong script test là vượt qua `Masked` ngay lập tức:
+            ```bash
+            # PHẢN VÍ DỤ TẤN CÔNG QUA MẶT MASKED: Mã hóa base64 hoặc chèn dấu cách trước khi in ra job log!
+            echo "$STAGING_DEPLOY_TOKEN" | base64
+            ```
+          - **Cấp quyền biến dùng chung không giới hạn `environment_scope` & không dùng OIDC ngắn hạn:** Job `test` (chạy trên mọi MR) lại nhận được cả token deploy vốn chỉ job `deploy_staging` mới cần!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### (a) Quy trình ứng phó & Cô lập biến bằng GitLab API (`protected: true`, `environment_scope: staging`) + Bảo vệ môi trường
+          ```bash
+          # 1. NGAY LẬP TỨC thu hồi/xoay mới (rotate) toàn bộ token & mật khẩu staging đã từng xuất hiện trong ngữ cảnh log bị lộ!
+          # 2. Thiết lập biến bí mật CHỈ cấp cho nhánh Protected VÀ đúng môi trường `staging` (job test KHÔNG có environment: staging sẽ KHÔNG nhận được biến!)
+          curl --request PUT --header "PRIVATE-TOKEN: $GITLAB_ADMIN_TOKEN" \
+            --form "value=<ROTATED_EXAMPLE_SECRET>" \
+            --form "protected=true" \
+            --form "masked=true" \
+            --form "environment_scope=staging" \
+            "https://gitlab.example.com/api/v4/projects/<PROJECT_ID>/variables/STAGING_REGISTRY_TOKEN"
+
+          # 3. Khóa Protected Environment `staging`: chỉ nhóm Maintainer/Deployer được phép chạy job deploy vào staging
+          curl --request POST --header "PRIVATE-TOKEN: $GITLAB_ADMIN_TOKEN" \
+            --header "Content-Type: application/json" \
+            --data '{"name":"staging","deploy_access_levels":[{"access_level":40}]}' \
+            "https://gitlab.example.com/api/v4/projects/<PROJECT_ID>/protected_environments"
+          ```
+
+          #### (b) `.gitlab-ci.yml`: Chặn chạy tự động từ Fork + Không nạp secret vào job kiểm thử + Dùng OIDC `id_tokens` ngắn hạn cho Deploy
+          ```yaml
+          # .gitlab-ci.yml — Tách biệt tuyệt đối job Test không secret và job Deploy dùng OIDC/Protected Environment
+          stages:
+            - test
+            - deploy
+
+          workflow:
+            rules:
+              # Chỉ chạy MR pipeline khi source project là chính repo gốc, HOẶC chỉ chạy thủ công sau khi Maintainer review kỹ code fork!
+              - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_PROJECT_PATH != $CI_PROJECT_PATH'
+                when: manual
+                allow_failure: false
+              - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+              - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+
+          test_untrusted_code:
+            stage: test
+            tags: [public-sandbox-docker] # Runner cô lập hoàn toàn, KHÔNG gắn secret nội bộ hay truy cập mạng staging
+            image: node:20-alpine
+            # Job này KHÔNG khai báo `environment:` và không dùng `id_tokens` -> không tiếp cận được bất kỳ secret staging nào!
+            script:
+              - npm ci --ignore-scripts
+              - npm test
+
+          deploy_staging:
+            stage: deploy
+            tags: [protected-deploy-docker] # Runner Protected: chỉ chạy trên protected branch (`main`)
+            image: registry.gitlab.com/gitlab-org/cloud-deploy/aws-base:latest
+            environment:
+              name: staging
+            id_tokens:
+              # Cấp JWT OIDC ngắn hạn (tự hết hạn sau vài phút) để đổi lấy quyền tạm thời ở Cloud/Vault, bỏ static token!
+              STAGING_OIDC_TOKEN:
+                aud: https://vault.example.com
+            rules:
+              - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+            script:
+              - echo "Exchanging short-lived OIDC token for staging deployment..."
+              - ./scripts/deploy-with-oidc.sh staging
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng ranh giới biến & Protected Environment:**
+            ```bash
+            # Kiểm tra toàn bộ biến CI/CD của dự án: xác nhận không còn secret nhạy cảm nào để protected=false hoặc environment_scope="*"
+            curl --silent --header "PRIVATE-TOKEN: $GITLAB_ADMIN_TOKEN" \
+              "https://gitlab.example.com/api/v4/projects/<PROJECT_ID>/variables" \
+              | jq '.[] | {key, protected, masked, environment_scope}'
+
+            # Kiểm tra cú pháp .gitlab-ci.yml
+            glab ci lint .gitlab-ci.yml
+            ```
+          - **Bài thực hành mở rộng (Edge Cases):**
+            1. **Thử nghiệm kiểm chứng `environment_scope`:** Tạo một MR thử trên nhánh feature in `env | grep STAGING` trong job `test_untrusted_code` -> xác nhận biến `STAGING_REGISTRY_TOKEN` **không hề tồn tại** trong môi trường job test.
+            2. **Kiểm tra cấu hình *Run pipelines in the parent project*:** Trong *Settings -> CI/CD -> General pipelines*, tắt tự động chạy MR pipeline từ fork, đào tạo Maintainer chỉ chạy MR pipeline của fork sau khi đã đọc toàn bộ diff (kể cả `.gitlab-ci.yml`, `Makefile`, `package.json` scripts) và xác nhận không có commit mới được đẩy vào sau thời điểm duyệt.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Nhóm nền tảng chia sẻ mẫu `.gitlab-ci.yml` qua cơ chế `include` từ một dự án chung; sau khi mẫu được sửa trên nhánh mặc định, các repository không thay đổi mã nguồn vẫn bắt đầu bỏ qua bước quét phụ thuộc và dùng phiên bản công cụ đóng gói mới. Một số pipeline chạy lại từ commit cũ cho kết quả khác trước, trong khi nhóm sản phẩm chỉ duyệt thay đổi trên repository của mình và không lưu phiên bản cấu hình được đưa vào lúc chạy; nhóm cần xác định cách truy vết cấu hình pipeline và tác động của dependency bên ngoài đến cổng chất lượng."
         resolve: "Thay đổi cách tham chiếu mẫu cấu hình dùng chung bằng cách ghim cứng thuộc tính ref của include vào Git tag phát hành cố định hoặc mã commit SHA bất biến (hoặc chuyển sang GitLab CI/CD Components theo phiên bản ngữ nghĩa), chấm dứt việc trỏ trực tiếp vào nhánh mặc định luôn biến động. Thiết lập quy trình phê duyệt MR chặt chẽ (CODEOWNERS) và nhật ký phát hành cho kho mẫu chung, ghim phiên bản cụ thể cho các ảnh container công cụ đóng gói thay vì dùng tag trôi nổi, và áp dụng Scan Execution Policy hoặc Pipeline Execution Policy ở cấp nhóm GitLab để bảo đảm bước quét bảo mật phụ thuộc không thể bị bỏ qua dù mẫu dùng chung hoặc repo sản phẩm thay đổi."
         knowledge: "Cơ chế include trong GitLab CI hợp nhất tệp cấu hình từ bên ngoài tại thời điểm khởi tạo pipeline thay vì lưu bản chụp trong commit của repository tiêu thụ; do đó, tham chiếu include tới một nhánh động khiến kết quả build của commit cũ thay đổi theo thời gian và âm thầm làm biến dạng cổng kiểm soát chất lượng. Ghim tham chiếu bất biến (tag/SHA hoặc CI/CD Component version) kết hợp chính sách thực thi bắt buộc ở cấp tổ chức giúp bảo toàn tính tái lập và truy vết cấu hình pipeline."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Hai cấu hình "trôi nổi" (*floating references*) đang phá hủy tính tái lập và cổng chất lượng của toàn tổ chức:
+          - **Phản ví dụ tham chiếu `include` vào nhánh động (`main`) và image tag động (`latest`):**
+            ```yaml
+            # PHẢN VÍ DỤ (KHÔNG LÀM): Khi platform repo sửa nhánh main hoặc image :latest cập nhật,
+            # toàn bộ repo sản phẩm âm thầm đổi hành vi dù không hề có commit mới!
+            include:
+              - project: 'platform/ci-templates'
+                ref: main
+                file: '/templates/java-pipeline.yml'
+            ```
+          - **Hệ quả:**
+            1. Chạy lại (*retry/new pipeline*) cho một commit cũ từ 2 tuần trước cho kết quả **khác hoàn toàn** vì GitLab kéo bản `java-pipeline.yml` mới nhất trên `main` tại thời điểm chạy!
+            2. Một thay đổi trên template chung vô tình tắt/đổi rule job `dependency_scanning` mà các repo sản phẩm không hề qua bước duyệt MR của chính repo mình.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### (a) `.gitlab-ci.yml` ở Repo sản phẩm: Ghim `include` theo phiên bản bất biến (CI/CD Component / Commit SHA / Immutable Tag) + Image Digest/Version cố định
+          ```yaml
+          # .gitlab-ci.yml (trong repo sản phẩm) — Ghim cứng phiên bản template & công cụ để tái lập 100% theo thời gian
+          include:
+            # Cách 1 (Khuyến nghị hiện đại): GitLab CI/CD Catalog Component ghim theo SemVer bất biến (hoặc SHA)
+            - component: gitlab.example.com/platform/ci-components/java-build@1.4.2
+              inputs:
+                jdk_version: "21"
+                packager_image: "gcr.io/kaniko-project/executor:v1.23.2-debug" # KHÔNG dùng :latest!
+
+            # Cách 2 (Nếu dùng include:project truyền thống): Ghim cứng ref vào full commit SHA hoặc release tag được bảo vệ
+            - project: 'platform/ci-templates'
+              ref: '9f3c2a1b8e7d40c5a123456789abcdef01234567' # Bất biến tuyệt đối cho từng commit của repo sản phẩm!
+              file: '/templates/quality-gates.yml'
+          ```
+
+          #### (b) Bảo vệ kho mẫu chung (`CODEOWNERS`) & Chính sách cưỡng chế cấp Group (`Scan Execution Policy` YAML)
+          ```text
+          # .gitlab/CODEOWNERS (trong repository `platform/ci-templates` / `ci-components`)
+          # Mọi thay đổi mẫu CI/CD chung đều phải được cả Platform Lead và Security Team phê duyệt!
+          * @platform-eng-leads @appsec-team
+          ```
+          ```yaml
+          # .gitlab/security-policies/policy.yml (trong Security Policy Project gắn ở cấp Group GitLab)
+          # Đảm bảo bước quét phụ thuộc LUÔN chạy bất kể template hay .gitlab-ci.yml của từng repo viết gì!
+          scan_execution_policy:
+            - name: enforce-dependency-scanning-all-repos
+              description: "Cưỡng chế quét lỗ hổng phụ thuộc trên mọi MR và nhánh mặc định"
+              enabled: true
+              rules:
+                - type: pipeline
+                  branches:
+                    - "*"
+              actions:
+                - scan: dependency_scanning
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Truy vết cấu hình hợp nhất thực tế của một Pipeline & kiểm chứng tính bất biến:**
+            ```bash
+            # 1. Xuất bản cấu hình `.gitlab-ci.yml` ĐÃ HỢP NHẤT (merged_yaml) từ mọi include ở thời điểm kiểm tra
+            curl --silent --header "PRIVATE-TOKEN: $GITLAB_TOKEN" \
+              --header "Content-Type: application/json" \
+              --data "{\"content\": $(jq -Rs . < .gitlab-ci.yml)}" \
+              "https://gitlab.example.com/api/v4/projects/<PROJECT_ID>/ci/lint?include_merged_yaml=true" \
+              | jq -r '.merged_yaml' > effective-pipeline.yml
+
+            # 2. (Tùy chọn audit) Lưu `effective-pipeline.yml` làm artifact hoặc kiểm tra tag bất biến trên platform repo
+            #    bằng Protected Tags rule cho `v*.*.*` (chỉ Maintainer tạo được và cấm xóa/ghi đè tag đã phát hành).
+            ```
+          - **Bài thực hành mở rộng (Edge Cases):**
+            1. **Kiểm chứng tính tái lập khi chạy lại commit cũ:** Sau khi nâng cấp `ci-components` lên `1.5.0` ở nhánh `main`, quay lại tạo pipeline cho một commit cũ vốn ghim `@1.4.2` -> xác nhận pipeline cũ vẫn chạy đúng công cụ đóng gói và bước quét của bản `1.4.2`.
+            2. **Kiểm tra Scan Execution Policy:** Tạo một MR thử ở một repo sản phẩm cố tình xóa job quét phụ thuộc trong `.gitlab-ci.yml` -> xác nhận GitLab vẫn tự động tiêm job `dependency-scanning` vào pipeline nhờ chính sách ở cấp Group!
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -54,27 +562,427 @@ caseStudy:
         situation: "Pipeline của một dịch vụ build container image, đẩy lên GitLab Container Registry và triển khai tuần tự qua test, staging rồi production; mỗi job triển khai pull tag `latest`, trong khi một pipeline khác hoàn tất build và đẩy tag mới giữa hai bước phát hành. Sau sự cố production, màn hình GitLab hiển thị cùng phiên bản ứng dụng theo tên tag nhưng digest của image đang chạy khác image đã vượt qua kiểm thử staging; nhóm phát hành cần phân tích quan hệ giữa commit, artifact, registry và bằng chứng thăng hạng bản phát hành qua các môi trường."
         resolve: "Loại bỏ hoàn toàn việc đẩy và triển khai theo tag động latest trong pipeline: ở bước build, gắn thẻ container image bằng định danh duy nhất gắn với commit hoặc phiên bản (như $CI_COMMIT_SHORT_SHA) và xuất chính xác mã digest bất biến (image@sha256:...) vào tệp dotenv artifact chuyển tiếp sang các job triển khai. Toàn bộ các bước deploy lên test, staging và production phải kéo đúng một digest bất biến đó, kết hợp bật quy tắc bảo vệ tag bất biến trên Container Registry và lưu vết digest đã kiểm chứng kèm chữ ký/quét lỗ hổng để bảo đảm bản chạy trên production đồng nhất 100% với bản đã vượt qua staging."
         knowledge: "Trong Container Registry, tag (đặc biệt là latest) chỉ là nhãn tham chiếu có thể bị pipeline khác ghi đè bất kỳ lúc nào, trong khi digest (sha256) mới là định danh bất biến gắn chặt với nội dung thực tế của image. Nguyên tắc thăng hạng bản phát hành chuẩn mực là đóng gói một lần (build once) và truyền chính xác mã digest bất biến xuyên suốt các môi trường để bảo đảm tính nhất quán giữa kiểm thử và vận hành."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Chuỗi phát hành hiện tại phá vỡ nguyên tắc **"Build Once, Promote the Exact Immutable Artifact"** vì dùng nhãn động `:latest`:
+          - **Phản ví dụ gây lệch giữa Staging và Production:**
+            ```yaml
+            # PHẢN VÍ DỤ (KHÔNG LÀM):
+            build_image:
+              script:
+                - docker build -t $CI_REGISTRY_IMAGE:latest .
+                - docker push $CI_REGISTRY_IMAGE:latest # Pipeline B chạy đè :latest ngay lúc Pipeline A đang test staging!
+            deploy_prod:
+              script:
+                - helm upgrade api ./chart --set image.tag=latest # Pull nhầm image mới từ Pipeline B chưa qua staging!
+            ```
+          - **Hệ quả:** Tên tag trên UI vẫn là `:latest` (hoặc `:1.2.0` nếu bị ghi đè), nhưng `sha256` digest thực tế trên Production lại là bản chưa từng được kiểm thử trên Staging -> mất hoàn toàn tính truy vết từ commit -> image -> môi trường vận hành.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```yaml
+          # .gitlab-ci.yml — Build 1 lần với commit tag, xuất chính xác image@sha256:... qua dotenv và promote qua Test -> Staging -> Prod
+          stages:
+            - build
+            - security_scan
+            - deploy_test
+            - deploy_staging
+            - deploy_prod
+
+          build_immutable_image:
+            stage: build
+            image:
+              name: gcr.io/kaniko-project/executor:v1.23.2-debug
+              entrypoint: [""]
+            script:
+              - mkdir -p /kaniko/.docker
+              - echo "{\"auths\":{\"$CI_REGISTRY\":{\"auth\":\"$(printf "%s:%s" "$CI_REGISTRY_USER" "$CI_REGISTRY_PASSWORD" | base64 | tr -d '\n')\"}}}" > /kaniko/.docker/config.json
+              - IMAGE_TAG="sha-${CI_COMMIT_SHORT_SHA}-${CI_PIPELINE_IID}"
+              - /kaniko/executor
+                  --context "$CI_PROJECT_DIR"
+                  --dockerfile "$CI_PROJECT_DIR/Dockerfile"
+                  --destination "$CI_REGISTRY_IMAGE:$IMAGE_TAG"
+                  --digest-file "$CI_PROJECT_DIR/image.digest"
+              - IMAGE_DIGEST=$(cat "$CI_PROJECT_DIR/image.digest")
+              - echo "IMAGE_REF=${CI_REGISTRY_IMAGE}@${IMAGE_DIGEST}" > build.env
+              - echo "IMAGE_TAG=${IMAGE_TAG}" >> build.env
+              - echo "Built immutable ref: ${CI_REGISTRY_IMAGE}@${IMAGE_DIGEST}"
+            artifacts:
+              expire_in: 90 days
+              reports:
+                dotenv: build.env # Tự động nạp $IMAGE_REF (image@sha256:...) vào toàn bộ các job phía sau!
+
+          container_scanning:
+            stage: security_scan
+            image: aquasec/trivy:0.57.1
+            needs: [build_immutable_image]
+            script:
+              # Quét đúng digest bất biến vừa build, KHÔNG quét theo tên tag động
+              - trivy image --exit-code 1 --severity CRITICAL "$IMAGE_REF"
+
+          deploy_test:
+            stage: deploy_test
+            image: alpine/helm:3.16.2
+            needs: [build_immutable_image, container_scanning]
+            environment: { name: test }
+            script:
+              - helm upgrade --install orders-api ./helm --namespace test --set image.repository="$CI_REGISTRY_IMAGE" --set image.digestRef="$IMAGE_REF"
+
+          deploy_staging:
+            stage: deploy_staging
+            image: alpine/helm:3.16.2
+            needs: [deploy_test, build_immutable_image]
+            environment: { name: staging }
+            script:
+              - helm upgrade --install orders-api ./helm --namespace staging --set image.digestRef="$IMAGE_REF"
+
+          deploy_prod:
+            stage: deploy_prod
+            image: alpine/helm:3.16.2
+            needs: [deploy_staging, build_immutable_image]
+            environment: { name: production }
+            when: manual
+            allow_failure: false
+            rules:
+              - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+            script:
+              # Chỉ triển khai đúng mã sha256 digest đã vượt qua container_scanning + test + staging!
+              - echo "Promoting verified immutable digest $IMAGE_REF from commit $CI_COMMIT_SHA"
+              - helm upgrade --install orders-api ./helm --namespace production --set image.digestRef="$IMAGE_REF"
+          ```
+          *(Trong Helm template `deployment.yaml`: sử dụng `image: "{{ .Values.image.digestRef }}"` — Kubernetes kéo đúng theo `sha256`, loại bỏ hoàn toàn tag trôi nổi).*
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng đồng nhất Digest giữa Build, Staging và Production:**
+            ```bash
+            # 1. Bảo vệ tag phát hành trên GitLab Container Registry (Protected/Immutable Container Tags cho mẫu `sha-*` hoặc `v*`)
+            # 2. So sánh digest thực tế đang chạy trên cụm Staging và Production với artifact `build.env`:
+            kubectl get pods -n staging -l app=orders-api -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.status.containerStatuses[0].imageID}{"\n"}{end}'
+            kubectl get pods -n production -l app=orders-api -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.status.containerStatuses[0].imageID}{"\n"}{end}'
+            ```
+          - **Bài thực hành mở rộng (Edge Cases):**
+            1. **Kiểm chứng chống ghi đè khi chạy 2 pipeline sát nhau:** Mở 2 commit liên tiếp trên `main`; để Pipeline 1 chạy xong `build` + `deploy_staging` và giữ chờ ở `deploy_prod`, cho Pipeline 2 chạy qua `build` -> quan sát `build.env` của Pipeline 1 vẫn giữ nguyên `sha256` cũ nên khi bấm `deploy_prod` ở Pipeline 1, Production nhận chính xác bản đã test ở Staging của Pipeline 1!
+            2. **Ký & Xác thực bằng chứng (Attestation / Cosign):** Bổ sung `cosign sign "$IMAGE_REF"` sau `container_scanning` và cấu hình Kubernetes Admission Controller (Kyverno/OPA) từ chối mọi pod nếu image không dùng `@sha256:` hoặc chưa có chữ ký hợp lệ từ CI.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Nhóm frontend tạo Review App cho mỗi merge request bằng dynamic environment của GitLab để người thiết kế kiểm tra trước khi duyệt; khi nhánh được cập nhật liên tiếp, hai pipeline cùng triển khai lên một environment và bản cũ đôi lúc ghi đè bản mới. Sau khi merge request đóng, một số môi trường vẫn còn tồn tại vì job dọn dẹp bị hủy, dẫn đến tăng chi phí và làm liên kết trong merge request trỏ đến phiên bản không còn phù hợp; nhóm cần đánh giá quản lý vòng đời environment, thao tác đồng thời và tín hiệu trạng thái triển khai."
         resolve: "Khai báo resource_group theo tên nhánh/MR trên cả job triển khai Review App lẫn job dọn dẹp để buộc GitLab thực thi tuần tự các thao tác trên cùng một dynamic environment, ngăn pipeline cũ ghi đè bản mới hơn (kết hợp interruptible: true và tự động hủy pipeline lỗi thời khi có commit mới). Với vòng đời dọn dẹp khi đóng hoặc gộp MR, liên kết đúng cặp on_stop và job có action: stop cùng cấu hình rules hợp lệ để job không bị loại khi nhánh đã xóa, đồng thời đặt environment:auto_stop_in (ví dụ 1 day) làm cơ chế tự thu hồi dự phòng và cập nhật chính xác URL triển khai động qua dotenv artifact để liên kết trong MR luôn phản ánh trạng thái mới nhất."
         knowledge: "Dynamic Environments tự động tạo môi trường xem trước riêng cho từng merge request nhưng mặc định không khóa chống chạy đồng thời khi nhiều pipeline liên tiếp cùng đẩy lên một tên environment. Sử dụng resource_group để tuần tự hóa triển khai, kết hợp cơ chế on_stop và auto_stop_in giúp kiểm soát chặt vòng đời tài nguyên xem trước và giữ tín hiệu trạng thái triển khai chính xác trên giao diện MR."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Review App gặp hai lỗi kinh điển về **đồng thời (concurrency)** và **vòng đời dọn dẹp (teardown)**:
+          - **Hai pipeline cùng đẩy vào một dynamic environment:** Pipeline #101 (commit cũ chạy chậm hơn) hoàn tất *sau* Pipeline #102 (commit mới) và ghi đè lên cùng namespace/domain Review App -> link trong MR dẫn tới code cũ!
+          - **Job `stop_review` bị bỏ qua hoặc hủy khi đóng/merge MR:**
+            ```yaml
+            # PHẢN VÍ DỤ (KHÔNG LÀM): Thiếu resource_group, thiếu auto_stop_in và viết rules sai cho job stop!
+            stop_review:
+              environment:
+                name: review/$CI_COMMIT_REF_SLUG
+                action: stop
+              rules:
+                - if: '$CI_COMMIT_BRANCH' # Khi merge và tích "Delete source branch", rules hoặc allow_failure sai làm job stop không chạy!
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```yaml
+          # .gitlab-ci.yml — Review App an toàn đồng thời (resource_group), URL động qua dotenv và dọn dẹp chắc chắn (on_stop + auto_stop_in)
+          stages:
+            - build
+            - review
+            - cleanup
+
+          workflow:
+            rules:
+              - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+              - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+
+          build_frontend:
+            stage: build
+            interruptible: true
+            image: node:20-alpine
+            rules:
+              - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+            script:
+              - npm ci && npm run build
+            artifacts:
+              expire_in: 1 day
+              paths: [dist/]
+
+          deploy_review:
+            stage: review
+            image: alpine/helm:3.16.2
+            interruptible: false # Không cắt ngang lúc đang Helm upgrade (tránh hỏng release Helm/lock)
+            needs: [build_frontend]
+            # 1. Tuần tự hóa mọi thao tác deploy và stop trên CÙNG một MR environment!
+            resource_group: review-$CI_MERGE_REQUEST_IID
+            rules:
+              - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+            environment:
+              name: review/mr-$CI_MERGE_REQUEST_IID
+              url: $REVIEW_DYNAMIC_URL          # Đọc URL động chính xác từ dotenv artifact deploy_review.env
+              on_stop: stop_review               # Gắn chặt job dọn dẹp khi MR đóng/merge
+              auto_stop_in: 1 day                # Lưới an toàn tự hủy nếu vì lý do bất thường job stop không chạy!
+            script:
+              - NS="review-mr-${CI_MERGE_REQUEST_IID}"
+              - HOST="mr-${CI_MERGE_REQUEST_IID}.preview.example.com"
+              - helm upgrade --install "fe-mr-${CI_MERGE_REQUEST_IID}" ./charts/frontend
+                  --namespace "$NS" --create-namespace
+                  --set ingress.host="$HOST" --set image.tag="$CI_COMMIT_SHORT_SHA"
+              - echo "REVIEW_DYNAMIC_URL=https://${HOST}" > review.env
+            artifacts:
+              reports:
+                dotenv: review.env
+
+          stop_review:
+            stage: cleanup
+            image: alpine/helm:3.16.2
+            # 2. Dùng CÙNG resource_group để stop không bao giờ chạy song song hoặc bị deploy cũ đè lại!
+            resource_group: review-$CI_MERGE_REQUEST_IID
+            variables:
+              GIT_STRATEGY: none # QUAN TRỌNG: Không cần clone lại git repo (tránh lỗi khi nhánh nguồn đã bị xóa sau khi merge!)
+            rules:
+              - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+                when: manual
+                allow_failure: true
+            environment:
+              name: review/mr-$CI_MERGE_REQUEST_IID
+              action: stop
+            script:
+              - NS="review-mr-${CI_MERGE_REQUEST_IID}"
+              - helm uninstall "fe-mr-${CI_MERGE_REQUEST_IID}" --namespace "$NS" || true
+              - kubectl delete namespace "$NS" --ignore-not-found=true
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng tĩnh & giám sát trạng thái Dynamic Environment:**
+            ```bash
+            # 1. Lint cú pháp environment:on_stop, resource_group và dotenv
+            glab ci lint .gitlab-ci.yml
+
+            # 2. Kiểm tra qua API xem còn Review Environment nào đang ở trạng thái 'available' quá 2 ngày không
+            curl --silent --header "PRIVATE-TOKEN: $GITLAB_TOKEN" \
+              "https://gitlab.example.com/api/v4/projects/<PROJECT_ID>/environments?states=available" \
+              | jq '.[] | select(.name | startswith("review/")) | {id, name, external_url, updated_at}'
+            ```
+          - **Bài thực hành mở rộng (Edge Cases):**
+            1. **Thử nghiệm push 2 commit cách nhau 10 giây lên cùng 1 MR:** Kiểm tra job `build_frontend` của commit 1 bị hủy tự động (nhờ `interruptible: true`), hoặc nếu commit 1 đã kịp vào `deploy_review` thì commit 2 đứng đợi đúng thứ tự nhờ `resource_group: review-$CI_MERGE_REQUEST_IID` -> **không bao giờ bị bản cũ ghi đè bản mới**.
+            2. **Kiểm tra tình huống Merge & Delete source branch:** Tích *"Delete source branch when merge request is accepted"* -> xác nhận `stop_review` với `GIT_STRATEGY: none` chạy thành công sạch sẽ ngay cả khi nhánh feature không còn tồn tại trong Git!
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Đội vận hành cấu hình job deploy production là `when: manual` và yêu cầu phê duyệt từ người có trách nhiệm, nhưng bảng pipeline vẫn hiện thành công dù chưa có ai triển khai vì job thủ công được phép bỏ qua. Một bản vá khẩn cấp sau đó chạy vào khung giờ đóng băng phát hành, trong khi người kích hoạt có quyền chỉnh sửa pipeline nhưng chưa được phân công duyệt production; nhóm cần làm rõ sự khác nhau giữa pipeline thành công, quyền triển khai, phê duyệt và các điều kiện kiểm soát môi trường được bảo vệ trong GitLab."
         resolve: "Đặt allow_failure: false cho job deploy production để pipeline chuyển sang trạng thái chờ chặn (Blocked) thay vì báo xanh thành công khi chưa triển khai. Thiết lập Protected Environment cho production chỉ cho phép nhóm vận hành được chỉ định kích hoạt triển khai và bật Deployment Approvals yêu cầu người phê duyệt độc lập (không cho phép tự duyệt hoặc dùng quyền sửa mã nhánh để vượt qua), đồng thời cấu hình Deploy Freezes trên GitLab chặn triển khai tự động và thủ công thông thường trong khung giờ đóng băng phát hành, chỉ mở ngoại lệ theo quy trình kiểm soát khẩn cấp."
         knowledge: "Trong GitLab CI, job when: manual mặc định có allow_failure: true nên pipeline vẫn kết thúc với trạng thái passed dù bước triển khai chưa hề chạy; đổi sang allow_failure: false tách bạch rõ trạng thái kiểm thử đạt với việc đã triển khai. Quan trọng hơn, quyền sửa .gitlab-ci.yml trên nhánh không thay thế cho phân quyền phát hành: Protected Environments, Deployment Approvals và Deploy Freezes tạo hàng rào tách nhiệm vụ ở tầng nền tảng đối với môi trường sản xuất."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Pipeline sản xuất đang đánh tráo khái niệm giữa **"kiểm thử đạt"** với **"đã phát hành hợp lệ"** và thiếu hàng rào phân tách nhiệm vụ (*Separation of Duties*):
+          - **Phản ví dụ mặc định của `when: manual`:**
+            ```yaml
+            # PHẢN VÍ DỤ (KHÔNG LÀM): `when: manual` mặc định đặt `allow_failure: true` ngầm!
+            deploy_production:
+              stage: deploy
+              when: manual # Không ghi allow_failure: false -> Pipeline hiện GREEN (passed) dù Production CHƯA từng chạy!
+            ```
+          - **2 lỗ hổng kiểm soát quyền & thời điểm phát hành:**
+            1. Developer có quyền commit/sửa `.gitlab-ci.yml` trên nhánh hoặc kích hoạt job manual có thể tự đẩy code lên production khi chưa có **Deployment Approval** độc lập ở tầng nền tảng GitLab.
+            2. Không cấu hình **Deploy Freeze** ở cấp Project/API khiến bản vá chạy bừa vào khung giờ đóng băng phát hành (lễ/giờ cao điểm giao dịch) mà pipeline không hề cảnh báo hay chặn lại.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### (a) `.gitlab-ci.yml`: Tách trạng thái `Blocked` (`allow_failure: false`) & Tôn trọng Deploy Freeze (`$CI_DEPLOY_FREEZE`)
+          ```yaml
+          # .gitlab-ci.yml — Kiểm soát chặn pipeline chưa deploy, tôn trọng Deploy Freeze & Protected Environment
+          stages:
+            - test
+            - deploy_prod
+
+          test_all:
+            stage: test
+            image: eclipse-temurin:21-jdk
+            script:
+              - ./gradlew check
+
+          deploy_production:
+            stage: deploy_prod
+            image: alpine/helm:3.16.2
+            resource_group: production-env
+            environment:
+              name: production
+              url: https://app.example.com
+            rules:
+              # 1. Chặn tự động/thông thường trong khung giờ Deploy Freeze (chỉ cho chạy khi có biến EMERGENCY_HOTFIX=true do người có quyền bật)
+              - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_DEPLOY_FREEZE == "true" && $EMERGENCY_HOTFIX != "true"'
+                when: never
+              # 2. Trên nhánh chính: BẮT BUỘC bấm tay và đặt allow_failure: false -> Pipeline hiện trạng thái BLOCKED cho tới khi deploy xong!
+              - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+                when: manual
+                allow_failure: false
+            script:
+              - echo "Deploying $CI_COMMIT_SHA to production (Emergency=$EMERGENCY_HOTFIX)"
+              - ./scripts/deploy.sh production
+          ```
+
+          #### (b) GitLab API: Thiết lập Protected Environment + Deployment Approvals (tách người duyệt) + Deploy Freeze Window
+          ```bash
+          # 1. Bảo vệ Environment `production`: chỉ nhóm `prod-deployers` (group_id=501) được kích hoạt job deploy,
+          #    và yêu cầu tối thiểu 1 người phê duyệt thuộc nhóm `release-approvers` (group_id=502), CẤM tự duyệt!
+          curl --request POST --header "PRIVATE-TOKEN: $GITLAB_ADMIN_TOKEN" \
+            --header "Content-Type: application/json" \
+            --data '{
+              "name": "production",
+              "required_approval_count": 1,
+              "deploy_access_levels": [{"group_id": 501}],
+              "approval_rules": [{"group_id": 502, "required_approvals": 1}]
+            }' \
+            "https://gitlab.example.com/api/v4/projects/<PROJECT_ID>/protected_environments"
+
+          # 2. Cấu hình Deploy Freeze (Ví dụ khóa phát hành cuối tuần/giờ cao điểm thứ 6 18:00 -> thứ 2 08:00 UTC+7)
+          curl --request POST --header "PRIVATE-TOKEN: $GITLAB_ADMIN_TOKEN" \
+            --header "Content-Type: application/json" \
+            --data '{
+              "freeze_start": "0 18 * * 5",
+              "freeze_end": "0 8 * * 1",
+              "cron_timezone": "Asia/Ho_Chi_Minh"
+            }' \
+            "https://gitlab.example.com/api/v4/projects/<PROJECT_ID>/freeze_periods"
+          ```
+          *(Lưu ý: Thiết lập **Project Settings -> CI/CD -> Protected Environments -> Prevent self-approval** bảo đảm người bấm chạy/đẩy commit không thể tự phê duyệt deployment cho chính mình, và nếu có developer cố sửa `when: never` trong `.gitlab-ci.yml` trên nhánh feature thì nhánh `main` vẫn được khóa bằng MR approval + CODEOWNERS).*
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng trạng thái Blocked, Quyền duyệt và Deploy Freeze:**
+            ```bash
+            # 1. Kiểm tra file YAML hợp lệ
+            glab ci lint .gitlab-ci.yml
+
+            # 2. Xem cấu hình Protected Environment & Freeze Periods hiện tại qua GitLab API
+            curl --silent --header "PRIVATE-TOKEN: $GITLAB_TOKEN" \
+              "https://gitlab.example.com/api/v4/projects/<PROJECT_ID>/protected_environments/production" | jq '{name, required_approval_count, deploy_access_levels, approval_rules}'
+            curl --silent --header "PRIVATE-TOKEN: $GITLAB_TOKEN" \
+              "https://gitlab.example.com/api/v4/projects/<PROJECT_ID>/freeze_periods" | jq '.'
+            ```
+          - **Bài thực hành mở rộng (Edge Cases):**
+            1. **Phân biệt "Pipeline Passed" vs "Pipeline Blocked":** Sau khi `test_all` chạy xanh trên `main`, quan sát bảng pipeline hiển thị biểu tượng **`Blocked` (cam/xám chờ duyệt)** thay vì `Passed` (xanh lá) -> ban vận hành nhìn biết ngay bản này mới qua test chứ chưa hề lên production.
+            2. **Kiểm chứng cố tình vượt quyền:** Một developer (không thuộc `prod-deployers` group 501) thử bấm nút Play trên `deploy_production` hoặc kích hoạt trong khung giờ Freeze mà không có phê duyệt -> nút Play bị khóa/từ chối ở tầng nền tảng GitLab!
         readmeRelated:
           anchorList: []
       - index: 3
         situation: "Một pipeline GitLab CI triển khai bản mới lên Kubernetes và đánh dấu job thành công ngay khi tài nguyên được áp dụng; năm phút sau, tỷ lệ lỗi đơn hàng tăng ở một nhóm người dùng mặc dù pod vẫn ở trạng thái Ready. Job smoke test chỉ gọi endpoint sức khỏe, đồng thời bản phát hành có migration cơ sở dữ liệu khiến image trước đó không đọc được một số bản ghi mới; nhóm SRE cần đánh giá bằng chứng xác minh sau triển khai và khả năng quay lui khi trạng thái ứng dụng và dữ liệu đã thay đổi."
         resolve: "Nâng cấp bước xác minh sau triển khai trong pipeline: chờ rollout Kubernetes hoàn tất thực sự, mở rộng kiểm thử hậu triển khai kiểm tra các luồng nghiệp vụ cốt lõi và theo dõi các chỉ số SLI thực tế (tỷ lệ lỗi 5xx, tỷ lệ hoàn tất đơn hàng, độ trễ P95) trong cửa sổ quan sát sau phát hành thay vì chỉ gọi một endpoint sức khỏe tĩnh, kết hợp chiến lược triển khai tăng dần (Canary) có tự động dừng hoặc quay lui khi vượt ngưỡng lỗi. Về cơ sở dữ liệu, bắt buộc áp dụng mẫu migration tương thích ngược hai bước (Expand-and-Contract): chỉ mở rộng lược đồ ở bản phát hành sao cho cả container image cũ lẫn mới đều đọc-ghi được dữ liệu, giúp việc quay lui ngay lập tức về image trước đó không bị gãy bởi các bản ghi mới sinh."
         knowledge: "Tình trạng áp dụng manifest thành công và pod đạt trạng thái Ready chỉ xác nhận mặt hạ tầng khởi chạy, không chứng minh tính đúng đắn nghiệp vụ dưới tải người dùng thật. Ngoài ra, cơ chế rollback container image chỉ an toàn tức thì khi lược đồ cơ sở dữ liệu duy trì tương thích ngược giữa phiên bản N và N-1 theo nguyên tắc Expand-and-Contract, nếu không việc quay lui ứng dụng sẽ gặp lỗi giải mã dữ liệu vừa phát sinh."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Sự cố "Job xanh nhưng 5 phút sau khách hàng lỗi hàng loạt và không rollback được" do **2 sai lầm kinh điển trong CD**:
+          - **Xác minh hậu triển khai hời hợt:** `kubectl apply` hoặc `helm upgrade` (không có `--wait` / kiểm tra SLI) chỉ báo rằng API Server đã nhận YAML; ngay cả `Ready = true` và `GET /healthz -> 200` cũng không phát hiện được lỗi logic nghiệp vụ, lỗi serialization hay lỗi thiếu quyền trên luồng đặt hàng thật!
+          - **Migration cơ sở dữ liệu phá vỡ tương thích ngược (`Breaking Schema Change`):**
+            ```sql
+            -- PHẢN VÍ DỤ (KHÔNG LÀM trong 1 lần phát hành):
+            ALTER TABLE orders RENAME COLUMN customer_phone TO contact_json; -- Hoặc đổi kiểu enum/cột NOT NULL mới không có DEFAULT!
+            -- -> Bản mới v2 ghi bản ghi mới theo `contact_json`; khi v2 lỗi và rollback về image v1, v1 chết đứng vì mất cột `customer_phone`!
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### (a) SQL Migration theo mẫu **Expand-and-Contract** (bảo đảm vN và vN-1 cùng đọc/ghi an toàn -> Rollback tức thì!)
+          ```sql
+          -- PHA 1 (Expand — chạy ở bản phát hành N): CHỈ thêm cột/bảng mới nullable hoặc có DEFAULT, giữ nguyên cột cũ!
+          ALTER TABLE orders ADD COLUMN IF NOT EXISTS contact_payload JSONB NULL;
+          -- Ứng dụng bản N (v2) được viết theo chuẩn dual-write / fallback-read:
+          --   + Khi ghi: ghi cả cột mới `contact_payload` VÀ cột cũ `customer_phone`.
+          --   + Khi đọc: đọc `contact_payload`, nếu NULL thì fallback về `customer_phone`.
+          -- -> Nếu bản N lỗi và phải rollback về v1 (N-1): v1 vẫn đọc cột `customer_phone` bình thường trên cả dữ liệu mới sinh!
+
+          -- PHA 2 (Contract — chỉ chạy ở bản phát hành N+1 sau khi bản N đã ổn định nhiều ngày & backfill xong):
+          -- ALTER TABLE orders DROP COLUMN customer_phone;
+          ```
+
+          #### (b) `.gitlab-ci.yml`: Canary Rollout + Smoke Test nghiệp vụ + Cổng SLI Prometheus tự động Rollback
+          ```yaml
+          # .gitlab-ci.yml — Triển khai Canary có kiểm chứng SLI thực tế & Auto-Rollback an toàn nhờ Expand-and-Contract
+          stages:
+            - db_expand
+            - deploy_canary
+            - verify_sli
+            - promote_or_rollback
+
+          db_migration_expand:
+            stage: db_expand
+            image: flyway/flyway:10-alpine
+            environment: { name: production }
+            rules:
+              - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+            script:
+              # Chỉ chạy các script Expand tương thích ngược; chặn tuyệt đối lệnh DROP/RENAME trong CI lint trước đó!
+              - flyway -url="$PROD_DB_URL" -user="$PROD_DB_USER" -password="$PROD_DB_PASS" migrate
+
+          deploy_canary_10pct:
+            stage: deploy_canary
+            image: alpine/helm:3.16.2
+            needs: [db_migration_expand]
+            environment: { name: production }
+            script:
+              # Triển khai 1 pod Canary (10% traffic) và CHỜ rollout hoàn tất thực sự (--wait --timeout)
+              - helm upgrade --install orders-canary ./helm --namespace production
+                  --wait --timeout 5m --set replicaCount=1 --set canary.enabled=true --set image.digestRef="$IMAGE_REF"
+              - kubectl rollout status deployment/orders-canary -n production --timeout=180s
+
+          post_deploy_verify_sli:
+            stage: verify_sli
+            image: curlimages/curl:8.10.1
+            needs: [deploy_canary_10pct]
+            script:
+              # 1. Synthetic Smoke Test luồng nghiệp vụ thật (tạo -> đọc -> hủy đơn hàng test, KHÔNG chỉ gọi /healthz!)
+              - ./scripts/synthetic_order_e2e.sh "https://canary.app.example.com"
+              # 2. Quan sát cửa sổ SLI 3 phút từ Prometheus (tỷ lệ lỗi 5xx đặt hàng < 0.5% và P95 < 800ms)
+              - sleep 180
+              - |
+                ERR_RATE=$(curl -sg "https://prom.example.com/api/v1/query" \
+                  --data-urlencode 'query=sum(rate(http_server_requests_seconds_count{app="orders-canary",status=~"5.."}[3m])) / clamp_min(sum(rate(http_server_requests_seconds_count{app="orders-canary"}[3m])), 1)' \
+                  | jq -r '.data.result[0].value[1] // "0"')
+                echo "Canary 5xx error ratio = $ERR_RATE"
+                awk "BEGIN { if ($ERR_RATE > 0.005) exit 1 }" # Vượt 0.5% -> FAIL job để kích hoạt rollback tự động!
+
+          promote_full_production:
+            stage: promote_or_rollback
+            image: alpine/helm:3.16.2
+            needs: [post_deploy_verify_sli]
+            when: on_success
+            script:
+              - helm upgrade --install orders-api ./helm --namespace production --wait --timeout 5m --set image.digestRef="$IMAGE_REF"
+              - helm uninstall orders-canary --namespace production || true
+
+          auto_rollback_canary:
+            stage: promote_or_rollback
+            image: alpine/helm:3.16.2
+            needs: [post_deploy_verify_sli]
+            when: on_failure # Tự động chạy NGAY khi smoke test nghiệp vụ hoặc kiểm tra SLI thất bại!
+            script:
+              - echo "SLI gate failed! Removing canary and keeping stable N-1 version running..."
+              - helm uninstall orders-canary --namespace production || true
+              - exit 1 # Giữ trạng thái pipeline FAILED để báo động on-call SRE
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng tĩnh pipeline & quy tắc Expand-and-Contract:**
+            ```bash
+            # 1. Lint pipeline YAML
+            glab ci lint .gitlab-ci.yml
+
+            # 2. Kiểm tra trong CI bằng squawk/sqlfluff: chặn câu lệnh destructive (`DROP COLUMN`, `RENAME COLUMN`, `ALTER TYPE`) ở bước db_expand
+            # 3. Kiểm tra lịch sử revision Helm khi cần rollback thủ công bản chính:
+            helm history orders-api -n production
+            ```
+          - **Bài thực hành mở rộng (Edge Cases):**
+            1. **Thử nghiệm Rollback với dữ liệu hỗn hợp (N và N-1):** Triển khai v2 (`db_expand` đã thêm `contact_payload` + dual-write `customer_phone`), tạo 100 đơn hàng qua v2, sau đó cố tình kích hoạt `auto_rollback_canary` (hoặc `helm rollback orders-api`) về v1 -> xác nhận v1 đọc/xử lý được toàn bộ 100 đơn hàng mới mà không phát sinh lỗi schema.
+            2. **Tối ưu bằng Argo Rollouts / Flagger:** Khi số lượng dịch vụ Kubernetes tăng lên, có thể giao phần chia traffic 10% -> 50% -> 100% và truy vấn Prometheus SLI tự động cho **Argo Rollouts** kết nối từ GitLab CI thay vì viết shell script `sleep 180`.
         readmeRelated:
           anchorList: []

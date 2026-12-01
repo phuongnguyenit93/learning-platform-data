@@ -6,28 +6,311 @@ caseStudy:
         situation: "Nhóm thương mại điện tử báo cáo tần suất triển khai tăng từ 8 lên 45 lần mỗi tuần sau khi chia nhỏ pipeline, nhưng số phiên bản thực sự đưa lên production gần như không đổi. Hệ thống thống kê đang cộng cả lần triển khai staging, job chạy lại sau lỗi mạng và các đợt cập nhật cùng một image tới nhiều vùng; trong khi đó một số thay đổi production được kích hoạt thủ công ngoài pipeline. Người phụ trách cần đánh giá đơn vị đo và ranh giới sự kiện để chỉ số deployment frequency phản ánh đúng hoạt động phân phối phần mềm."
         resolve: "Chuẩn hóa định nghĩa và nguồn thu thập cho Deployment Frequency: chỉ đếm các sự kiện thay đổi thực tế đã hoàn tất thành công trên môi trường production (hoặc bản phát hành đến tay người dùng cuối), loại bỏ hoàn toàn các lần triển khai lên staging/QA và các job pipeline chạy lại do lỗi hạ tầng mạng không mang mã/cấu hình mới. Với một bản phát hành đẩy cùng một artifact digest ra nhiều vùng (multi-region rollout), gom thành một đơn vị phát hành logic gắn với mã thay đổi/phiên bản duy nhất thay vì nhân số vùng lên thành nhiều lần deploy. Đồng thời thu thập sự kiện trực tiếp từ trạng thái đích trên production (như webhook từ Kubernetes/Argo CD hoặc audit log hạ tầng production) thay vì chỉ nghe từ CI pipeline để bắt được cả các đợt triển khai thủ công ngoài luồng chuẩn."
         knowledge: "Theo định nghĩa DORA, Deployment Frequency đo tần suất tổ chức đưa thành công một thay đổi mới lên môi trường production (hoặc phát hành cho người dùng), không đo số lần chạy job CI hay số môi trường thử nghiệm. Việc tính cả retry, môi trường phi sản xuất hoặc tách một đợt rollout đa vùng thành nhiều lần đếm sẽ thổi phồng chỉ số ảo (vanity metric). Do đó nguồn sự kiện chuẩn nên lấy tại ranh giới production với khóa khử trùng lặp (deduplication key) theo phiên bản artifact hoặc mã phát hành."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:**
+            1. **Đếm từ CI job thay vì trạng thái đích Production:** Pipeline chia nhỏ thành 5 job con (`staging-eu`, `staging-us`, `prod-ap`, `prod-eu`, `prod-us`) khiến **1** lần phát hành được tính thành **5** lần deploy, cộng thêm job bị lỗi mạng bấm retry lại tiếp tục được đếm thêm!
+            2. **Thiếu Deduplication Key theo Artifact Digest:** Khi cùng một phiên bản `sha256:abc...` được rollout ra 3 region production, hệ thống cộng dồn thành 3 lần thay đổi dù giá trị phần mềm đưa ra không đổi.
+            3. **Điểm mù triển khai thủ công:** Một số bản vá chạy bằng `kubectl set image` hoặc `helm upgrade` trực tiếp trên cluster không đi qua CI nên hoàn toàn vắng mặt trên bảng đo.
+          - **Phản ví dụ đo lường sai:** Query `COUNT(*) FROM ci_pipeline_runs WHERE status = 'SUCCESS'` không lọc `environment = 'production'` và không `DISTINCT` theo `release_unit` / `artifact_digest`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Schema & SQL chuẩn hóa Four Keys `deployments` (chỉ thu từ ranh giới Production + Khử trùng lặp Multi-Region & Retry):**
+
+          ```sql
+          CREATE TABLE dora_deployments (
+              deployment_event_id TEXT PRIMARY KEY,
+              service_name        TEXT NOT NULL,
+              environment         TEXT NOT NULL,       -- prod | staging | qa
+              region              TEXT NOT NULL,
+              artifact_digest     TEXT NOT NULL,       -- sha256:... bat bien
+              release_version     TEXT NOT NULL,       -- Ma phat hanh logic hoac git commit SHA
+              source_channel      TEXT NOT NULL,       -- argocd_sync | k8s_audit_manual
+              status              TEXT NOT NULL,       -- succeeded | failed
+              deployed_at         TIMESTAMPTZ NOT NULL
+          );
+
+          -- Truy van chuan Deployment Frequency: chi dem Production, thanh cong, DISTINCT theo (service_name, artifact_digest)
+          SELECT
+              date_trunc('week', MIN(deployed_at)) AS deploy_week,
+              service_name,
+              COUNT(DISTINCT artifact_digest) AS true_deployment_frequency,
+              COUNT(*) AS raw_region_rollout_events,
+              COUNT(DISTINCT CASE WHEN source_channel = 'k8s_audit_manual' THEN artifact_digest END) AS manual_bypass_count
+          FROM dora_deployments
+          WHERE environment = 'prod'
+            AND status = 'succeeded'
+          GROUP BY service_name, date_trunc('week', deployed_at)
+          ORDER BY deploy_week DESC, service_name;
+          ```
+
+          **B. Cấu hình Argo CD Notifications + Kubernetes Audit Webhook thu trực tiếp tại đích Production (bắt cả manual deploy):**
+
+          ```yaml
+          # argocd-notifications-cm (phat su kien chi khi sync thanh cong tren production cluster)
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: argocd-notifications-cm
+            namespace: argocd
+          data:
+            trigger.on-prod-deployed: |
+              - when: app.status.operationState.phase in ['Succeeded'] and app.metadata.labels['env'] == 'prod'
+                send: [dora-webhook]
+            template.dora-deploy-event: |
+              webhook:
+                dora-collector:
+                  method: POST
+                  path: /events/deployment
+                  body: |
+                    {
+                      "service": "{{.app.metadata.name}}",
+                      "environment": "prod",
+                      "region": "{{.app.metadata.labels.region}}",
+                      "artifact_digest": "{{index .app.status.summary.images 0}}",
+                      "revision": "{{.app.status.sync.revision}}",
+                      "deployed_at": "{{.app.status.operationState.finishedAt}}"
+                    }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng chéo giữa số đếm DORA và lịch sử thực tế trên Production:**
+            ```bash
+            # Lay danh sach ReplicaSet thuc te da chay tren prod trong 7 ngay qua (bat ca manual kubectl apply):
+            kubectl get rs -n ecommerce-prod -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.metadata.creationTimestamp}{"\t"}{.spec.template.spec.containers[0].image}{"\n"}{end}'
+            ```
+          - **Case biên tự thử:**
+            1. Trường hợp **rollback về lại digest cũ (`v1 -> v2 -> v1`)**: `v1` quay lại production là một *lần triển khai khắc phục mới*, nên không nên dùng `COUNT(DISTINCT artifact_digest)` trải dài vĩnh viễn cả tháng nếu có quay lui; thay vào đó dùng **khóa phiên bản phát hành hoặc khoảng thay đổi trạng thái** (chỉ khử trùng lặp khi cùng `artifact_digest` và cùng `commit_sha` đang được đẩy sang nhiều region trong cùng 1 rollout wave hoặc retry!).
+            2. Nếu thay đổi chỉ sửa ConfigMap/Env không đổi container image digest, đưa thêm `config_hash` vào khóa khử trùng lặp (`artifact_digest + ":" + config_hash`).
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một nhóm dịch vụ JVM đo lead time for changes từ lúc merge pull request đến khi job deploy production hoàn tất và tuyên bố thời gian trung vị chỉ còn hai giờ; tuy nhiên nhiều thay đổi nằm chờ review bốn ngày, một số commit được squash khi merge, còn bản vá khẩn cấp được cherry-pick sang nhánh phát hành. Nhật ký Git, merge request và deployment dùng các mã định danh khác nhau; nhóm cần phân tích cách nối từng thay đổi với lần triển khai thực tế và ảnh hưởng của việc chọn mốc bắt đầu lên kết quả đo."
         resolve: "Xác định lại mốc bắt đầu chuẩn của Lead Time for Changes theo DORA là thời điểm commit được tạo (hoặc thời điểm tạo PR/commit cuối sẵn sàng cho review nếu muốn phản ánh cả thời gian chờ đánh giá mã bốn ngày), đồng thời tách biệt rõ hai phân đoạn trên dashboard: Coding/Review Wait Time (commit đến lúc merge) và Delivery Pipeline Time (merge đến lúc chạy trên production) để không che giấu nút thắt review bốn ngày. Để nối dữ liệu qua các trường hợp squash merge và cherry-pick hotfix khi SHA thay đổi, cấu hình hệ thống thu thập dữ liệu đọc metadata liên kết (PR ID, trailer `Cherry-picked-from`, hoặc danh sách commit gốc trong PR trước khi squash) gắn với artifact digest được deploy ra production, và sử dụng giá trị trung vị (median/P50) kèm P90 thay cho trung bình cộng."
         knowledge: "Lead Time for Changes theo DORA đo khoảng thời gian từ khi một commit mã nguồn được hoàn tất đến khi thay đổi đó chạy thành công trên production. Chọn mốc bắt đầu tại lúc merge PR sẽ làm biến mất toàn bộ thời gian chờ code review khỏi chỉ số và tạo cảm giác nhanh giả tạo. Khi nhóm sử dụng squash merge hoặc cherry-pick, commit SHA ban đầu không xuất hiện trực tiếp trong lịch sử nhánh phát hành; bộ thu thập DORA phải liên kết qua mã PR/issue hoặc đối chiếu danh sách commit gốc gắn với artifact đã triển khai."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:**
+            1. **Chọn sai mốc `T_start` (`merged_at` thay vì `committed_at` / `pr_ready_at`):** Cắt bỏ toàn bộ `4 ngày (96 giờ)` chờ code review khỏi Lead Time -> chỉ số báo `2 giờ` đẹp mắt nhưng khách hàng vẫn phải chờ `98 giờ` mới nhận được bản sửa lỗi!
+            2. **Mất liên kết khi Squash Merge & Cherry-Pick:**
+               - Khi PR có 5 commit (`c1..c5`) được squash thành 1 commit mới `c_squash` trên `main`, thuật toán `git log prev_deploy..curr_deploy` chỉ thấy `c_squash` (tạo lúc bấm nút Merge -> lại mất tiếp 4 ngày tuổi của `c1`!).
+               - Khi cherry-pick hotfix sang nhánh `release/1.2`, commit nhận SHA mới hoàn toàn nếu không gắn trailer `-x` (`cherry picked from commit <orig_sha>`).
+          - **Phản ví dụ đo lường sai:** Dùng `AVG(deployed_at - pr_merged_at)` làm Lead Time for Changes — vừa thiếu Review Time, vừa mất gốc commit khi squash, vừa bị nhiễu bởi trung bình cộng.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Mô hình Dữ liệu & Truy vấn SQL nối `Original Commits <-> PR (trước Squash) <-> Cherry-Pick <-> Deployed Digest`, tách 2 phân đoạn Review vs Delivery và tính `P50` / `P90`:**
+
+          ```sql
+          CREATE TABLE dora_changes (
+              source_commit_sha  TEXT PRIMARY KEY,
+              pr_id              TEXT,
+              merged_commit_sha  TEXT,       -- SHA sau khi squash merge len main (hoac cherry-pick SHA)
+              committed_at       TIMESTAMPTZ NOT NULL,
+              pr_ready_at        TIMESTAMPTZ,
+              merged_at          TIMESTAMPTZ
+          );
+
+          CREATE TABLE dora_release_commits (
+              deployment_id      TEXT NOT NULL,
+              deployed_sha       TEXT NOT NULL, -- SHA gan voi artifact digest tren prod
+              deployed_at        TIMESTAMPTZ NOT NULL
+          );
+
+          -- Tinh Lead Time chuan theo DORA (dung P50 median & P90, tach ro Review Time vs Pipeline Time)
+          WITH linked_changes AS (
+              SELECT
+                  c.source_commit_sha,
+                  c.committed_at,
+                  c.merged_at,
+                  r.deployed_at,
+                  EXTRACT(EPOCH FROM (c.merged_at - c.committed_at)) / 3600.0 AS coding_review_hours,
+                  EXTRACT(EPOCH FROM (r.deployed_at - c.merged_at)) / 3600.0 AS delivery_pipeline_hours,
+                  EXTRACT(EPOCH FROM (r.deployed_at - c.committed_at)) / 3600.0 AS total_lead_time_hours
+              FROM dora_changes c
+              JOIN dora_release_commits r
+                ON r.deployed_sha = COALESCE(c.merged_commit_sha, c.source_commit_sha)
+              WHERE r.deployed_at >= c.committed_at
+          )
+          SELECT
+              PERCENTILE_CONT(0.50) WITHIN GROUP (ORDER BY coding_review_hours) AS p50_review_hours,
+              PERCENTILE_CONT(0.50) WITHIN GROUP (ORDER BY delivery_pipeline_hours) AS p50_pipeline_hours,
+              PERCENTILE_CONT(0.50) WITHIN GROUP (ORDER BY total_lead_time_hours) AS p50_total_lead_hours,
+              PERCENTILE_CONT(0.90) WITHIN GROUP (ORDER BY total_lead_time_hours) AS p90_total_lead_hours
+          FROM linked_changes;
+          ```
+
+          **B. Quy chuẩn Git & Script thu thập Lineage cho Squash Merge và Cherry-Pick (`git cherry-pick -x` + GitHub/GitLab PR Commit API):**
+
+          ```bash
+          # 1. Luon dung co -x khi cherry-pick hotfix de giu trailer truy vet ve SHA goc:
+          git cherry-pick -x <ORIGINAL_COMMIT_SHA>
+          # Commit message tu dong co dong: "(cherry picked from commit <ORIGINAL_COMMIT_SHA>)"
+
+          # 2. Khi thu thap PR da squash merge: lay danh sach commit goc cua PR truoc khi squash:
+          # GitHub API: GET /repos/{owner}/{repo}/pulls/{pull_number}/commits
+          # GitLab API: GET /api/v4/projects/{id}/merge_requests/{iid}/commits
+          # Gan tat ca source_commit_sha trong PR voi merge_commit_sha cua main!
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng không bị mất 4 ngày Review Time:** Chạy truy vấn SQL trên một tập mẫu PR đã squash merge: xác nhận `p50_review_hours` hiển thị đúng `~96 giờ` (4 ngày) tách bạch với `p50_pipeline_hours` (`~2 giờ`), nâng `p50_total_lead_hours` lên `~98 giờ` đúng thực tế khách hàng chờ đợi.
+          - **Case biên tự thử:** Với PR nháp (Draft PR) mở từ 2 tuần trước trong khi lập trình viên vẫn đang viết code dở: kiểm tra sự khác biệt khi chọn mốc `last_commit_before_ready` / `pr_ready_for_review_at` (đo thời gian chờ từ lúc code xong sẵn sàng giao) so với `first_commit_at` (đo toàn bộ chu kỳ từ dòng code đầu tiên).
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Hệ thống triển khai canary tự động đưa phiên bản mới tới 5% người dùng rồi rollback khi tỷ lệ lỗi vượt ngưỡng; trong một tháng có sáu lần rollback sớm nhưng bảng change failure rate chỉ ghi hai sự cố đã được tạo ticket mức nghiêm trọng cao. Một lỗi khác xuất hiện sau ba ngày và được sửa bằng bản vá tiếp theo, không gắn với lần triển khai gây lỗi; nhóm chất lượng cần xác định cách nhận diện thay đổi thất bại và liên kết dữ liệu rollback, cảnh báo, sự cố với mẫu số là các lần triển khai production."
         resolve: "Mở rộng định nghĩa thay đổi thất bại (Change Failure) để tính đủ mọi lần triển khai production dẫn đến suy giảm chất lượng dịch vụ hoặc cần khắc phục khẩn cấp: bao gồm cả 6 lần canary phải rollback tự động (dù mới ảnh hưởng 5% người dùng và chưa kịp mở ticket lớn), các lần hotfix/roll-forward sửa lỗi và các sự cố sản xuất truy vết được về bản phát hành 3 ngày trước. Gắn trực tiếp siêu dữ liệu bản phát hành (deployment ID/digest) vào hệ thống cảnh báo, sự kiện rollback của công cụ CD và mẫu ticket sự cố (bắt buộc điền trường `caused_by_deployment_id` trong postmortem). Khi tính Change Failure Rate (CFR), sử dụng đúng mẫu số là tổng số lần triển khai production trong kỳ đó (bao gồm cả 6 lần canary bị rollback) để tránh sai lệch tỷ lệ."
         knowledge: "Change Failure Rate (CFR) đo tỷ lệ phần trăm các lần triển khai lên production gây ra suy giảm dịch vụ hoặc đòi hỏi phải khắc phục ngay (rollback, hotfix, patch). Chỉ đếm các ticket sự cố mức độ nghiêm trọng cao sẽ bỏ sót các lần rollback canary sớm hoặc lỗi âm ỉ được vá âm thầm bằng bản phát hành kế tiếp, làm thấp giả tạo CFR. Liên kết khép kín giữa Deployment ID, sự kiện Auto-Rollback và Incident Ticket giúp phản ánh trung thực độ ổn định của từng thay đổi."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:**
+            1. **Thiếu 6 lần Canary Auto-Rollback khỏi cả tử số lẫn mẫu số:** Vì Argo Rollouts / Flagger tự động quay lui khi mới đưa ra 5% traffic nên không ai mở Jira/PagerDuty ticket `SEV-1`. Kết quả: bảng CFR chỉ đếm `2` sự cố thay vì `2 + 6 + 1 (lỗi sau 3 ngày) = 9` thay đổi thất bại!
+            2. **Thiếu khóa ngoại liên kết ngược (`caused_by_deployment_id`):** Lỗi xuất hiện trễ sau 3 ngày được vá bằng một bản deploy bình thường tiếp theo mà không đánh dấu là hotfix hay liên kết về deployment gây lỗi ban đầu.
+          - **Phản ví dụ tính toán sai:** `CFR = (SEV1_Incidents) / (Successful_Full_Rollouts)` -> giấu nhẹm toàn bộ canary rollback và các bản vá sửa lỗi âm thầm!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Schema Liên kết Khép kín (`Deployments <-> Canary Rollbacks <-> Incidents/Hotfixes`) & Truy vấn SQL tính CFR trung thực:**
+
+          ```sql
+          CREATE TABLE dora_prod_deployments (
+              deployment_id    TEXT PRIMARY KEY,
+              service_name     TEXT NOT NULL,
+              artifact_digest  TEXT NOT NULL,
+              deploy_outcome   TEXT NOT NULL,    -- promoted | canary_aborted_rollback | manual_rollback
+              is_hotfix_for_id TEXT,             -- Tham chieu deployment_id truoc do neu day la ban va loi
+              deployed_at      TIMESTAMPTZ NOT NULL
+          );
+
+          CREATE TABLE dora_incidents (
+              incident_id              TEXT PRIMARY KEY,
+              severity                 TEXT NOT NULL,
+              caused_by_deployment_id  TEXT REFERENCES dora_prod_deployments(deployment_id),
+              started_at               TIMESTAMPTZ NOT NULL
+          );
+
+          -- Tinh Change Failure Rate (CFR) bao gom: (1) canary auto-rollback, (2) incident gan deployment, (3) hotfix sua loi cho deployment cu
+          WITH deployment_status AS (
+              SELECT
+                  d.deployment_id,
+                  d.service_name,
+                  CASE
+                      WHEN d.deploy_outcome IN ('canary_aborted_rollback', 'manual_rollback') THEN 1
+                      WHEN EXISTS (SELECT 1 FROM dora_incidents i WHERE i.caused_by_deployment_id = d.deployment_id) THEN 1
+                      WHEN EXISTS (SELECT 1 FROM dora_prod_deployments h WHERE h.is_hotfix_for_id = d.deployment_id) THEN 1
+                      ELSE 0
+                  END AS is_failed_change
+              FROM dora_prod_deployments d
+              WHERE d.deployed_at >= now() - INTERVAL '30 days'
+          )
+          SELECT
+              service_name,
+              COUNT(*) AS total_prod_deployments_incl_canary,
+              SUM(is_failed_change) AS failed_changes_count,
+              ROUND((SUM(is_failed_change) * 100.0) / NULLIF(COUNT(*), 0), 2) AS change_failure_rate_pct
+          FROM deployment_status
+          GROUP BY service_name;
+          ```
+
+          **B. Cấu hình Argo Rollouts Notification ghi tự động sự kiện Canary Rollback vào bộ thu thập DORA (`Aborted`):**
+
+          ```yaml
+          # Khi AnalysisRun that bai va Canary tu dong rollback -> tu dong danh dau deployment la FAILED_CHANGE
+          apiVersion: argoproj.io/v1alpha1
+          kind: AnalysisTemplate
+          metadata:
+            name: canary-error-rate-gate
+          spec:
+            metrics:
+              - name: http-5xx-rate
+                interval: 1m
+                failureLimit: 2
+                successCondition: result[0] <= 0.01
+                provider:
+                  prometheus:
+                    address: http://prometheus.monitoring:9090
+                    query: |
+                      sum(rate(http_requests_total{status=~"5..", canary="true"}[2m]))
+                      / clamp_min(sum(rate(http_requests_total{canary="true"}[2m])), 1)
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng chéo tử số và mẫu số:** Giả sử tháng vừa qua có `50` lần deploy thành công hoàn toàn + `6` lần canary auto-rollback = **`56` tổng lần triển khai production (mẫu số)**. Tử số gồm `6` canary rollback + `2` sự cố lớn + `1` lỗi trễ 3 ngày = **`9` thay đổi thất bại** -> `CFR thật = 9 / 56 = 16.07%` (thay vì `2 / 50 = 4%` sai lệch!).
+          - **Case biên tự thử:** Tách riêng trên dashboard hai lớp hiển thị: **`Total CFR` (`16.07%`)** và **`Customer-Impacting Severe CFR` (`3 / 56 = 5.36%`)** để ghi nhận giá trị bảo vệ của Canary (chỉ ảnh hưởng 5% traffic rồi tự hồi phục) mà vẫn không che giấu vấn đề chất lượng ở tầng kiểm thử trước deploy (tại sao 6 bản build vẫn lọt qua CI để vào canary rồi lỗi!).
         readmeRelated:
           anchorList: []
       - index: 3
         situation: "Một đợt phát hành gây gián đoạn thanh toán lúc 09:10, hệ thống cảnh báo lúc 09:18 và đội trực ca nhận biết lúc 09:23; traffic được chuyển sang phiên bản ổn định lúc 09:41, nhưng chỉ đến 10:05 các giao dịch tồn đọng mới xử lý xong và ticket sự cố được đóng lúc 15:00 sau khi hoàn tất điều tra. Các nhóm đang sử dụng những mốc này để tính thời gian phục hồi khác nhau; SRE cần phân tích ý nghĩa của thời điểm bắt đầu, thời điểm khôi phục dịch vụ và độ tin cậy của dữ liệu khi đánh giá tốc độ phục hồi sau triển khai lỗi."
         resolve: "Chuẩn hóa công thức tính Failed Deployment Recovery Time (hoặc MTTR) cho toàn tổ chức dựa trên tác động thực tế tới người dùng thay vì vòng đời hành chính của ticket: chọn mốc bắt đầu sự cố là thời điểm dịch vụ thực sự suy giảm (09:10 từ dữ liệu telemetry/log lỗi, hoặc tối thiểu ghi nhận thêm MTTD từ 09:10 đến 09:18/09:23 để đo độ trễ phát hiện), và chọn mốc khôi phục là khi dịch vụ trở lại trạng thái hoạt động bình thường cho người dùng (09:41 nếu thanh toán thời gian thực hồi phục ngay, hoặc 10:05 nếu người dùng chỉ nhận kết quả sau khi hàng đợi tồn đọng được xử lý xong; tuyệt đối không dùng 15:00 là giờ đóng ticket sau viết postmortem). Tự động trích xuất hai mốc này từ hệ thống giám sát SLI và thay đổi trạng thái sự cố thay vì để kỹ sư nhập tay thời gian ước lượng, đảm bảo tính nhất quán giữa các nhóm."
         knowledge: "Chỉ số thời gian phục hồi của DORA (Time to Restore Service / Failed Deployment Recovery Time) đo tốc độ khôi phục khả năng phục vụ bình thường sau một sự cố hoặc triển khai lỗi. Nếu tính từ lúc đóng ticket (15:00) sẽ bị lẫn thời gian viết báo cáo hậu kiểm, còn nếu tính từ lúc kỹ sư xác nhận cảnh báo (09:23) sẽ che mất khoảng thời gian mù (MTTD) từ 09:10 khi khách hàng đã bị ảnh hưởng. Phân tách rõ các mốc T_impact, T_detect, T_mitigate và T_backlog_clear giúp SRE tối ưu cả hệ thống cảnh báo lẫn cơ chế quay lui."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Khi mỗi nhóm chọn một cặp mốc khác nhau trên cùng một sự cố, số liệu MTTR lệch tới **19 lần**:
+            - Nhóm A lấy `09:41 - 09:23 = 18 phút` (bỏ quên 13 phút mù từ `09:10` đến lúc trực ca nhận biết `09:23`!).
+            - Nhóm B lấy `15:00 - 09:18 = 342 phút (5.7 giờ)` (trộn cả 5 giờ viết postmortem và ăn trưa vào thời gian sự cố!).
+            - Chuẩn thực tế theo trải nghiệm khách hàng:
+              - **Bắt đầu (`T_impact`):** `09:10` (thời điểm SLI thanh toán vi phạm ngưỡng lỗi trong telemetry).
+              - **Kết thúc (`T_restore`):** `09:41` (`31 phút`) cho luồng thanh toán đồng bộ mới, hoặc `10:05` (`55 phút`) nếu toàn bộ giao dịch tồn đọng mới trả kết quả hoàn tất cho người dùng.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Bảng Phân rã Chuẩn 4 Phân đoạn Thời gian Phục hồi (SRE Incident Timeline) & Tự động hóa Trích xuất:**
+
+          ```markdown
+          | Phân đoạn thời gian | Mốc chuẩn hóa (Ví dụ thực tế) | Thời lượng | Mục đích cải tiến SRE |
+          |---|---|---:|---|
+          | **1. Detection Delay (MTTD)** | `T_impact (09:10)` -> `T_alert (09:18)` | 8 phút | Tối ưu cửa sổ alert / burn-rate SLI |
+          | **2. Ack / Mobilize Delay** | `T_alert (09:18)` -> `T_ack (09:23)` | 5 phút | Tối ưu routing on-call PagerDuty |
+          | **3. Mitigation Time** | `T_ack (09:23)` -> `T_mitigate (09:41)` | 18 phút | Tối ưu tốc độ rollback / feature flag off |
+          | **4. Backlog Drain Time** | `T_mitigate (09:41)` -> `T_backlog_clear (10:05)` | 24 phút | Tối ưu consumer queue / DLQ replay |
+          | **DORA Time to Restore** | **`T_impact (09:10)` -> `T_restore (09:41 hoặc 10:05)`** | **31–55 phút** | *Tuyệt đối loại bỏ `15:00` (ticket closed)* |
+          ```
+
+          **B. Truy vấn PromQL tự động xác định `T_impact` và `T_restore` từ SLI Burn Rate (không phụ thuộc kỹ sư nhập tay thời gian):**
+
+          ```promql
+          # Moc T_impact va T_restore chinh xac theo tung phut dua tren ty le loi thanh toan > 1%:
+          (
+            sum(rate(payment_requests_total{status=~"5..|failed"}[1m]))
+            /
+            clamp_min(sum(rate(payment_requests_total[1m])), 1)
+          ) > 0.01
+          ```
+
+          **C. Schema PostgreSQL tách rõ các trường mốc thời gian trong Incident Record (cấm lấy `closed_at` tính MTTR):**
+
+          ```sql
+          CREATE TABLE sre_incidents (
+              incident_id          TEXT PRIMARY KEY,
+              deployment_id        TEXT,
+              impact_started_at    TIMESTAMPTZ NOT NULL, -- Tu SLI telemetry (vd 09:10)
+              alert_fired_at       TIMESTAMPTZ,          -- Tu Alertmanager/PagerDuty (09:18)
+              acknowledged_at      TIMESTAMPTZ,          -- Khi truc ca ACK (09:23)
+              service_restored_at  TIMESTAMPTZ NOT NULL, -- Khi SLI xanh tro lai / backlog xong (09:41 hoac 10:05)
+              ticket_closed_at     TIMESTAMPTZ           -- Chi dung theo doi quy trinh postmortem (15:00)
+          );
+
+          SELECT
+              incident_id,
+              ROUND(EXTRACT(EPOCH FROM (alert_fired_at - impact_started_at)) / 60.0, 1) AS mttd_min,
+              ROUND(EXTRACT(EPOCH FROM (service_restored_at - impact_started_at)) / 60.0, 1) AS dora_restore_min
+          FROM sre_incidents
+          WHERE service_restored_at >= impact_started_at;
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra độ tin cậy dữ liệu lịch sử (Data Quality Audit):** Chạy truy vấn tìm các sự cố có `impact_started_at == acknowledged_at` hoặc `impact_started_at == alert_fired_at` — dấu hiệu kỹ sư đang để mặc định giờ mở ticket thay vì rà ngược `T_impact` thực tế trên biểu đồ SLI!
+          - **Case biên tự thử:** Với sự cố **lỗi ngầm từ từ** (deployment chạy lúc `09:00` nhưng lỗi chỉ bùng phát lúc `14:00` khi chạm batch job hoặc đỉnh tải), cần phân biệt rõ trong DORA 2023+ giữa **Failed Deployment Recovery Time** (từ lúc deployment hoặc lúc lỗi bùng phát tới khi khôi phục) với **Mean Time to Recovery** của hệ thống giám sát, luôn lấy `T_impact` theo thời điểm người dùng/SLI thực sự bắt đầu suy giảm (`14:00`) chứ không phải `09:00` nếu từ `09:00–14:00` dịch vụ vẫn hoạt động 100% bình thường.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -37,21 +320,208 @@ caseStudy:
         situation: "Doanh nghiệp dùng GitLab lưu commit và merge request, Jenkins build container, registry lưu image digest và Argo CD đồng bộ Kubernetes; dashboard DORA lại tổng hợp bằng tên nhánh và thời gian chạy pipeline. Sau khi hai pipeline chạy song song, một môi trường pull tag đã bị cập nhật nên bản thực thi không còn khớp commit được báo cáo, còn một số triển khai thủ công không xuất hiện trên dashboard. Nhóm kỹ thuật dữ liệu cần xem xét khả năng truy vết từ thay đổi nguồn tới artifact và trạng thái production để cải thiện độ đầy đủ của bộ chỉ số."
         resolve: "Thiết kế đường ống dữ liệu DORA dựa trên chuỗi khóa bất biến (immutable lineage) thay cho tên nhánh và thời gian ước lượng: Jenkins khi build từ GitLab commit SHA phải gắn commit SHA và URL build vào metadata/annotation hoặc nhãn OCI của image, rồi đẩy và ghi nhận chính xác `image digest` (`sha256:...`). Argo CD đồng bộ manifest ghim theo `image digest` và phát sự kiện đồng bộ thành công kèm digest thực tế đang chạy trên cụm Kubernetes về kho dữ liệu DORA (hoặc bộ thu thập đọc trực tiếp trạng thái pod/ReplicaSet và lịch sử revision của Argo CD). Nhờ liên kết `Git Commit SHA <-> Build ID <-> Image Digest <-> Argo CD Sync/Cluster Revision`, dashboard vẫn truy vết đúng commit dù hai pipeline chạy song song, đồng thời thu thập được cả các thao tác chỉnh sửa/triển khai thủ công trực tiếp trên cluster để tránh bỏ sót sự kiện."
         knowledge: "Để đo chính xác bốn chỉ số DORA trong chuỗi công cụ phân tán (GitLab + Jenkins + Registry + Argo CD), dữ liệu phải được ghép nối qua các định danh bất biến chứ không phải tên nhánh hay khung giờ gần đúng (vốn sai lệch khi build song song hoặc ghi đè tag). Việc lấy tín hiệu triển khai từ trạng thái đồng bộ thực tế trên production (như Argo CD sync event hoặc Kubernetes controller) giúp đảm bảo tính đầy đủ (completeness), phát hiện được cả thay đổi ngoài luồng (drift/manual deploy) và nối chính xác tập commit nằm giữa hai lần phát hành liên tiếp."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:**
+            1. **Dùng khóa biến đổi (`branch` + mutable tag `:main` / `:latest` + timestamp):** Khi 2 pipeline Jenkins chạy song song, pipeline chạy sau ghi đè tag `:main` trên registry; Argo CD pull về bản mới nhưng dashboard DORA khớp theo thời gian lại gắn nhầm với commit của pipeline trước.
+            2. **Thiếu tín hiệu từ Runtime Production:** Dashboard chỉ nghe webhook từ Jenkins nên mọi thao tác `kubectl apply` / `helm upgrade` thủ công trực tiếp lên cluster đều tàng hình.
+          - **Phản ví dụ kiến trúc dữ liệu:** `JOIN builds ON builds.branch = git.branch AND ABS(deploy.ts - build.ts) < 5m` -> sai lệch ngay lập tức khi chạy song song hoặc rollback!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Jenkinsfile gắn nhãn OCI bất biến (`org.opencontainers.image.revision`) + Xuất cặp `(commit_sha, image_digest)` + Argo CD ghim theo `@sha256:`:**
+
+          ```groovy
+          // Jenkinsfile (Pipeline truy vet bat bien)
+          pipeline {
+            agent any
+            environment {
+              IMAGE_REPO = "registry.internal/payments/checkout-api"
+            }
+            stages {
+              stage('Build & Push Immutable Digest') {
+                steps {
+                  script {
+                    def gitSha = sh(script: 'git rev-parse HEAD', returnStdout: true).trim()
+                    sh """
+                      docker build \
+                        --label org.opencontainers.image.revision=${gitSha} \
+                        --label com.company.ci.build_id=${BUILD_TAG} \
+                        -t ${IMAGE_REPO}:${gitSha} .
+                      docker push ${IMAGE_REPO}:${gitSha}
+                    """
+                    def digest = sh(
+                      script: "docker inspect --format='{{index .RepoDigests 0}}' ${IMAGE_REPO}:${gitSha}",
+                      returnStdout: true
+                    ).trim()
+                    // Ghi su kien artifact lineage ve DORA collector
+                    sh """
+                      curl -fsS -X POST https://dora-collector.internal/v1/artifacts \
+                        -H 'Content-Type: application/json' \
+                        -d '{"commit_sha":"${gitSha}","build_id":"${BUILD_TAG}","image_digest":"${digest}"}'
+                    """
+                  }
+                }
+              }
+            }
+          }
+          ```
+
+          **B. Truy vấn SQL ghép chuỗi khóa bất biến (`GitLab Commit <-> Jenkins Build <-> Image Digest <-> Production Argo CD/K8s Event`) & phát hiện Manual Drift:**
+
+          ```sql
+          SELECT
+              p.deployment_id,
+              p.service_name,
+              p.running_image_digest,
+              COALESCE(a.commit_sha, 'UNTRACKED_MANUAL_OR_EXTERNAL_IMAGE') AS traced_commit_sha,
+              p.sync_actor,
+              p.deployed_at
+          FROM k8s_prod_deployments p
+          LEFT JOIN ci_artifact_lineage a
+            ON p.running_image_digest = a.image_digest
+          ORDER BY p.deployed_at DESC;
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra nhãn OCI và digest thực tế đang chạy trên Production cluster:**
+            ```bash
+            kubectl get pods -n prod -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.status.containerStatuses[0].imageID}{"\n"}{end}'
+            # Kiem tra nhan commit SHA tu digest:
+            # crane config registry.internal/payments/checkout-api@sha256:... | jq '.config.Labels'
+            ```
+          - **Case biên tự thử:** Thử triển khai thủ công một image đã build sẵn (hoặc rollback bằng `argocd app rollback`) rồi kiểm tra truy vấn SQL ở trên: nhờ đọc trực tiếp `k8s_prod_deployments` (từ Kubernetes Watch / Argo CD sync event), sự kiện vẫn xuất hiện đầy đủ trên dashboard thay vì bị bỏ sót như khi chỉ nghe Jenkins.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một đội phát triển tăng số lần merge mỗi ngày nhưng lead time từ commit tới production vẫn kéo dài hơn một tuần; nhật ký cho thấy thời gian build và kiểm thử chỉ chiếm 25 phút, trong khi thay đổi đợi review, phê duyệt bảo mật và cửa sổ phát hành theo lô vào cuối tuần. Quản lý đề xuất mua runner mạnh hơn để tăng tốc CI, còn nhóm phát triển muốn giảm kích thước mỗi đợt phát hành; họ cần phân tích thời gian chờ và thời gian xử lý trong luồng giá trị trước khi lựa chọn cải tiến có tác động thực tế."
         resolve: "Vẽ sơ đồ luồng giá trị (Value Stream Mapping) phân tách thời gian xử lý chủ động (process time = 25 phút build và kiểm thử) khỏi thời gian chờ đợi (wait time > 6 ngày ở bước code review, phê duyệt bảo mật và chờ cửa sổ phát hành cuối tuần). Từ dữ liệu này bác bỏ đề xuất mua thêm runner vì tối ưu 25 phút CI xuống còn 10 phút hầu như không cải thiện tổng lead time hơn một tuần (hiệu quả thấp so với chi phí). Thay vào đó tập trung giải quyết đúng điểm nghẽn chờ đợi: chia nhỏ kích thước PR/batch để rút ngắn thời gian review và đặt SLA phản hồi review trong ngày; chuyển kiểm tra bảo mật từ cổng phê duyệt thủ công cuối kỳ thành quét tự động sớm ngay trong PR (shift-left); và từng bước xóa bỏ cửa sổ phát hành theo lô cuối tuần bằng cách triển khai tự động các thay đổi nhỏ có bảo vệ qua kiểm thử tự động và feature flag."
         knowledge: "Phân tích luồng giá trị (Value Stream Mapping - VSM) dựa trên hai thông số: Process Time (thời gian công cụ hoặc con người thực sự làm việc trên thay đổi) và Wait Time (thời gian thay đổi nằm chờ trong hàng đợi giữa các bước). Theo Lý thuyết điểm nghẽn (Theory of Constraints), cải tiến bất kỳ công đoạn nào không phải nút thắt cổ chai (như tăng tốc runner CI khi wait time chiếm hơn 95% lead time) đều không mang lại cải thiện tổng thể. Giảm kích thước lô (batch size) giúp giảm thời gian chờ review, giảm rủi ro phát hành theo lô lớn và hạ tỷ lệ lỗi."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Áp dụng công thức hiệu suất luồng (`Flow Efficiency = Process Time / Total Lead Time`): tổng thời gian là `7 ngày = 10.080 phút`, trong khi thời gian CI + review thực sự xử lý chỉ tốn khoảng `~65 phút` -> **`Flow Efficiency ≈ 0.64%`**, còn **`99.3%` thời gian là Wait Time** nằm ở 3 hàng đợi: chờ code review (2 ngày), chờ phê duyệt bảo mật thủ công (2 ngày) và chờ cửa sổ release cuối tuần (3 ngày).
+          - **Phản ví dụ đầu tư sai hướng:** Chi tiền mua CI runner gấp 4 lần CPU để cắt thời gian build từ `25 phút -> 10 phút`: tổng Lead Time chỉ giảm từ `10.080 phút` xuống `10.065 phút` (`0.15%`) — gần như bằng 0!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Bảng Value Stream Mapping (VSM) định lượng Process Time vs Wait Time & Tính ROI các phương án cải tiến:**
+
+          ```markdown
+          | Công đoạn trong Value Stream | Process Time (Làm thật) | Wait Time (Nằm chờ) | Tỷ trọng trên Lead Time | Đòn bẩy cải tiến |
+          |---|---:|---:|---:|---|
+          | 1. Build & Automated Tests (CI) | 25 phút | ~5 phút | **0.3%** | *(Không phải nút thắt -> Hoãn mua runner)* |
+          | 2. Code Review | ~30 phút | 2,880 phút (2 ngày) | **28.9%** | Chia nhỏ PR (`<= 200 LOC`), đặt SLA review `< 4h`, auto-assign reviewer |
+          | 3. Security Approval Gate | ~15 phút | 2,880 phút (2 ngày) | **28.7%** | Shift-left SAST/SCA tự động trên PR; chỉ review thủ công khi chạm policy nhạy cảm |
+          | 4. Release Window (Cuối tuần) | 10 phút | 4,320 phút (3 ngày) | **42.9%** | Bỏ batch cuối tuần -> CD tự động từng thay đổi nhỏ sau xanh test + Feature Flag |
+          | **Tổng cộng** | **80 phút** | **10,085 phút** | **100% (~7 ngày)** | **Mục tiêu sau cải tiến: < 4–6 giờ** |
+          ```
+
+          **B. GitHub Actions / GitLab CI Policy kiểm soát Batch Size (PR Size Gate) + Shift-Left Security Gate thay cổng duyệt thủ công cuối tuần:**
+
+          ```yaml
+          # .github/workflows/vsm-pr-flow-gate.yml
+          name: PR Flow & Shift-Left Security Gate
+          on:
+            pull_request:
+              types: [opened, synchronize]
+          jobs:
+            pr-batch-size-advisory:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                  with: { fetch-depth: 0 }
+                - name: Check PR Diff Size (Encourage Small Batches <= 300 lines)
+                  run: |
+                    CHANGED=$(git diff --numstat origin/${{ github.base_ref }}...HEAD | awk '{add+=$1; del+=$2} END {print add+del}')
+                    echo "Total changed lines: ${CHANGED:-0}"
+                    if [ "${CHANGED:-0}" -gt 400 ]; then
+                      echo "::warning::PR > 400 lines se keo dai review wait time. Can tach nho theo feature flag."
+                    fi
+            shift-left-security-scan:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - name: Run Automated SAST/Dependency Check Early on PR
+                  run: |
+                    echo "Chay SAST/SCA tu dong ngay tren PR; chi chan merge neu phat hien Critical CVE moi."
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Truy vấn đo hiệu quả sau khi bỏ Release Window & chia nhỏ PR:** Theo dõi lại `p50_review_wait_hours`, `p50_release_wait_hours` và `Flow Efficiency` sau 4 tuần áp dụng; kỳ vọng `Flow Efficiency` tăng từ `< 1%` lên `> 15–25%` và Lead Time giảm từ `7 ngày` xuống `< 1 ngày`.
+          - **Case biên tự thử:** Đánh giá kịch bản **PR nhỏ làm tăng tần suất chạy CI**: chỉ sau khi rút được Wait Time từ 7 ngày xuống còn vài giờ mà lúc đó queue chờ CI runner thực sự chiếm > 30% Lead Time mới chuyển sang đầu tư mở rộng CI runner hoặc caching/test splitting.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Ban điều hành muốn xếp hạng các nhóm theo bốn chỉ số DORA trên cùng một bảng: dịch vụ API có hàng chục lần triển khai production mỗi ngày, ứng dụng di động phải chờ phê duyệt từ cửa hàng ứng dụng, còn hệ thống thanh toán cũ gom thay đổi vào một đợt phát hành hàng tháng. Quy mô thay đổi, cách ghi nhận sự cố và thời gian hoạt động cũng khác nhau, nhưng bảng hiện chỉ dùng trung bình cộng và một ngưỡng chung để thưởng nhóm đứng đầu; các trưởng nhóm cần đánh giá tính so sánh của dữ liệu và nguy cơ đưa ra quyết định sai từ bảng xếp hạng."
         resolve: "Ngừng dùng một bảng xếp hạng cộng trung bình và cơ chế thưởng trực tiếp trên số tuyệt đối của DORA giữa các loại hệ thống có ràng buộc phân phối khác biệt. Phân nhóm so sánh theo bối cảnh kiến trúc và kênh phát hành (ví dụ nhóm dịch vụ web/API cloud-native, nhóm mobile chịu độ trễ App Store/Play Store, nhóm hệ thống thanh toán kế thừa đang chuyển đổi), và đánh giá từng nhóm dựa trên xu hướng tự cải thiện của chính họ theo thời gian (trend/baseline improvement) thay vì so sánh ngang hàng bất công. Thay thế trung bình cộng dễ bị nhiễu bởi giá trị ngoại lai bằng phân vị (trung vị P50 và P90), chuẩn hóa định nghĩa sự cố giữa các nhóm và dùng chỉ số DORA làm công cụ chẩn đoán điểm nghẽn kỹ thuật chứ không làm KPI thưởng phạt."
         knowledge: "Các chỉ số DORA bị chi phối mạnh bởi đặc thù kiến trúc (monolith hay microservice), ràng buộc bên ngoài (cổng duyệt App Store, quy định kiểm toán ngành tài chính) và kích thước lô phát hành. Sử dụng trung bình cộng và bảng xếp hạng chung dễ tạo hiệu ứng Goodhart (nhóm tìm cách đối phó số liệu hoặc né cải tiến khó) và dẫn đến quyết định thưởng phạt sai lệch. Thực hành DORA chuẩn mực coi chỉ số là thước đo hệ thống để từng đội tự đối chiếu tiến bộ theo thời gian (longitudinal comparison) kết hợp phân vị P50/P90 và ngữ cảnh vận hành."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:**
+            1. **So sánh táo với cam (Apples-to-Oranges Comparison):** Một dịch vụ microservice API có thể deploy 30 lần/ngày mà không qua bên thứ ba; ứng dụng mobile bị khóa cứng ít nhất 24–72 giờ bởi cổng kiểm duyệt Apple App Store / Google Play; hệ thống core thanh toán cũ có kiến trúc monolith và ràng buộc đối soát ngân hàng. Xếp chung trên 1 bảng điểm tuyệt đối chắc chắn luôn thưởng cho đội API và phạt oan đội Mobile/Core!
+            2. **Dùng trung bình cộng (`AVG`) và định nghĩa không đồng nhất:** Một sự cố kéo dài 12 giờ do bảo trì mạng kéo `AVG(MTTR)` của cả tháng lên cao hơn hẳn, và các nhóm có quy mô thay đổi/định nghĩa sự cố khác nhau dẫn tới số liệu không so sánh được.
+            3. **Gắn thưởng/phạt trực tiếp:** Gây hiệu ứng Goodhart (né nhận việc khó ở hệ thống cũ, chia nhỏ deploy giả tạo hoặc ngại ghi nhận sự cố).
+          - **Phản ví dụ báo cáo:** Bảng Leaderboard xếp hạng #1–#10 toàn công ty dựa trên `AVG(Deployment_Frequency)` + gắn KPI thưởng quý.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Khung Phân nhóm Bối cảnh (Archetype Cohorting) & Đánh giá Tiến bộ Dọc theo Thời gian (Longitudinal Trend thay cho Leaderboard):**
+
+          ```yaml
+          dora_benchmarking_framework:
+            anti_patterns_prohibited:
+              - "Cross-archetype absolute leaderboard"
+              - "Individual or team bonus tied directly to raw DORA numbers"
+              - "Arithmetic mean (AVG) instead of P50/P90 percentiles"
+            cohorts:
+              - archetype: "cloud_native_api"
+                constraints: "Tự chủ CI/CD hoàn toàn, rollout trực tiếp K8s/Serverless"
+                focus_metrics: ["P50/P90 Lead Time", "Automated Canary CFR", "Deployment Frequency"]
+              - archetype: "mobile_app_store"
+                constraints: "Bị giới hạn bởi App Store / Play Store review SLA (24-72h)"
+                focus_metrics: ["Commit-to-Submission Lead Time (nội bộ)", "Crash-Free Sessions", "OTA/Remote-Config Recovery Time"]
+              - archetype: "legacy_regulated_core"
+                constraints: "Monolith / cửa sổ kiểm toán tài chính, chi phí thay đổi cao"
+                focus_metrics: ["Giảm dần Batch Size theo quý", "Automated Regression Coverage", "Trend cải thiện Lead Time 6 tháng"]
+          ```
+
+          **B. Truy vấn SQL báo cáo So sánh Tiến bộ Nội bộ theo Cohort (`Current Quarter P50/P90` vs `Previous Quarter Baseline`):**
+
+          ```sql
+          WITH team_metrics AS (
+              SELECT
+                  team_name,
+                  service_archetype, -- cloud_native_api | mobile_app_store | legacy_regulated_core
+                  date_trunc('quarter', deployed_at) AS quarter,
+                  PERCENTILE_CONT(0.50) WITHIN GROUP (ORDER BY lead_time_hours) AS p50_lead_hours,
+                  PERCENTILE_CONT(0.90) WITHIN GROUP (ORDER BY lead_time_hours) AS p90_lead_hours,
+                  ROUND(AVG(is_failed::int) * 100, 2) AS cfr_pct
+              FROM dora_fact_deployments
+              GROUP BY 1, 2, 3
+          )
+          SELECT
+              curr.service_archetype,
+              curr.team_name,
+              ROUND(prev.p50_lead_hours, 1) AS prev_q_p50_h,
+              ROUND(curr.p50_lead_hours, 1) AS curr_q_p50_h,
+              ROUND(((curr.p50_lead_hours - prev.p50_lead_hours) / NULLIF(prev.p50_lead_hours, 0)) * 100, 1) AS self_improvement_pct,
+              curr.cfr_pct
+          FROM team_metrics curr
+          JOIN team_metrics prev
+            ON curr.team_name = prev.team_name
+           AND curr.quarter = prev.quarter + INTERVAL '3 months'
+          ORDER BY curr.service_archetype, self_improvement_pct ASC;
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng định nghĩa chuẩn hóa (Metric Contract):** Trước khi tổng hợp báo cáo cấp ban điều hành, kiểm tra toàn bộ các nhóm có đang dùng chung một định nghĩa cho **Change Failure** (mọi rollback/hotfix/suy giảm SLI) và tách **Mobile App Store Review Time** thành một phân đoạn riêng khỏi **Internal Commit-to-Release-Candidate Lead Time**.
+          - **Case biên tự thử:** Thử thuyết phục ban điều hành chuyển câu hỏi từ *"Nhóm nào đứng đầu bảng DORA?"* thành *"Với nhóm thanh toán cũ, nút thắt nào đang chiếm 80% Lead Time của họ và khoản đầu tư kỹ thuật nào giúp nhóm đó cải thiện 30% so với chính họ quý trước?"*.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -61,20 +531,206 @@ caseStudy:
         situation: "Sau khi áp dụng mục tiêu tăng deployment frequency, một nhóm tách mỗi lần cập nhật cấu hình nhỏ thành nhiều job deploy để đạt chỉ tiêu, đồng thời chuyển các lần khôi phục lỗi sang loại tác vụ bảo trì nên change failure rate trên báo cáo giảm mạnh. Khách hàng vẫn gặp các đợt gián đoạn ngắn và số lần trực ca xử lý khẩn cấp tăng lên, nhưng nguồn dữ liệu hiện chỉ đọc trạng thái pipeline thành công; người quản lý cần nhận diện tác động của cách đặt mục tiêu đo lường đến hành vi và kiểm tra xem các chỉ số còn phản ánh kết quả thực tế hay không."
         resolve: "Nhận diện ngay hiện tượng thao túng chỉ số (metric gaming) phát sinh từ việc gắn chỉ tiêu cứng vào Deployment Frequency và CFR: gỡ bỏ ngay chỉ tiêu ép số lượng deploy và cơ chế đánh giá cá nhân/nhóm theo số tuyệt đối. Để khôi phục tính trung thực của dữ liệu, ngừng chỉ đọc trạng thái pipeline thành công; thay vào đó đối chiếu chéo dữ liệu DORA với nguồn tín hiệu độc lập từ phía vận hành và khách hàng gồm cảnh báo SLI/SLO (tỷ lệ lỗi 5xx, gián đoạn ngắn), lịch sử chuyển ca/paging của đội trực và mọi lệnh rollback/hotfix thực tế (bất kể được gắn nhãn bảo trì hay triển khai). Quy định rõ mọi thay đổi khôi phục dịch vụ hoặc khắc phục suy giảm phát sinh sau triển khai đều tự động tính vào Change Failure, đồng thời theo dõi song song cặp chỉ số đối trọng (tốc độ đi kèm độ ổn định và sức khỏe trực ca)."
         knowledge: "Định luật Goodhart cảnh báo rằng khi một thước đo trở thành mục tiêu ép buộc (target/KPI), nó không còn là thước đo tốt vì con người sẽ vô thức hoặc cố ý tối ưu con số thay vì giá trị thực (chia nhỏ giả tạo để tăng tần suất, gắn nhãn lại sự cố để giảm tỷ lệ lỗi). Bốn chỉ số DORA được thiết kế theo cặp cân bằng giữa tốc độ (Deployment Frequency, Lead Time) và độ ổn định (Change Failure Rate, Recovery Time), phải được kiểm chứng chéo bằng dữ liệu trải nghiệm người dùng (SLI/SLO) và tình trạng kiệt sức trực ca (operational health)."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Vi phạm kinh điển **Định luật Goodhart** (*"When a measure becomes a target, it ceases to be a good measure"*):
+            1. **Chia nhỏ giả tạo để bơm `Deployment Frequency`:** Một thay đổi cấu hình tách thành 5 job deploy riêng lẻ không tạo thêm giá trị kinh doanh nhưng nhân 5 chỉ số.
+            2. **Tái phân loại sự cố sang "bảo trì" để giấu `CFR`:** Vì nguồn đo DORA chỉ đọc trạng thái pipeline và tag ticket do nhóm tự chọn, các đợt rollback/hotfix gắn nhãn `maintenance` biến mất khỏi CFR — trong khi thực tế **SLI khách hàng (5xx spikes)** và **số lần paging đội trực ca** tăng vọt!
+          - **Phản ví dụ quản trị:** Đặt KPI thưởng/phạt theo `Deployment Frequency >= 20/tuần` và `CFR <= 5%`, đồng thời chỉ lấy nguồn sự kiện từ nhãn pipeline tự khai báo.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Truy vấn Đối chiếu Chéo (Cross-Verification Audit): Phát hiện sai lệch giữa Báo cáo DORA nội bộ với Telemetry Khách hàng (SLI) & PagerDuty On-Call:**
+
+          ```sql
+          -- Doi chieu tung ngay giua: (1) Bao cao deploy/incident tu pipeline vs (2) Paging thuc te & SLI Error Budget Burn
+          WITH pipeline_report AS (
+              SELECT
+                  date_trunc('day', deployed_at) AS day,
+                  COUNT(*) AS reported_deploys,
+                  COUNT(DISTINCT commit_sha) AS distinct_code_changes,
+                  SUM(CASE WHEN deploy_type = 'maintenance' THEN 1 ELSE 0 END) AS masked_maintenance_deploys
+              FROM ci_cd_events
+              GROUP BY 1
+          ),
+          independent_ops_signals AS (
+              SELECT
+                  date_trunc('day', fired_at) AS day,
+                  COUNT(*) AS paging_alerts_count,
+                  SUM(CASE WHEN sli_breach_pct > 0 THEN 1 ELSE 0 END) AS customer_5xx_spikes
+              FROM pagerduty_and_sli_events
+              GROUP BY 1
+          )
+          SELECT
+              p.day,
+              p.reported_deploys,
+              p.distinct_code_changes,
+              p.masked_maintenance_deploys,
+              COALESCE(o.paging_alerts_count, 0) AS true_oncall_pages,
+              COALESCE(o.customer_5xx_spikes, 0) AS true_customer_dips
+          FROM pipeline_report p
+          LEFT JOIN independent_ops_signals o ON p.day = o.day
+          ORDER BY p.day DESC;
+          ```
+
+          **B. Bộ Chỉ số Đối trọng (Balanced Guardrail Scorecard) thay thế KPI ép số tuyệt đối:**
+
+          ```yaml
+          # PromQL Guardrail: Ket hop SLI khach hang + Health truc ca lam tin hieu kiem chung doc lap cho DORA
+          groups:
+            - name: dora-integrity-guardrails
+              rules:
+                - record: slo:service_error_budget_burn:ratio
+                  expr: |
+                    sum(rate(http_requests_total{status=~"5.."}[1h]))
+                    /
+                    clamp_min(sum(rate(http_requests_total[1h])), 1)
+                - alert: DoraMetricIntegrityMismatch
+                  expr: |
+                    (slo:service_error_budget_burn:ratio > 0.01)
+                    and
+                    (rate(dora_reported_failures_total[1h]) == 0)
+                  for: 15m
+                  labels:
+                    severity: warning
+                  annotations:
+                    summary: "SLI khach hang suy giam nhung khong ghi nhan su co/thay doi that bai nao (nghi bo sot hoac sai phan loai)"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra dấu hiệu thao túng số liệu trên dữ liệu hiện có:**
+            - Nếu `reported_deploys / distinct_code_changes > 2.0`: dấu hiệu chia nhỏ job deploy giả tạo.
+            - Nếu `true_oncall_pages` và `true_customer_dips` tăng trong ngày triển khai mà `reported_cfr` giảm về gần 0 và `masked_maintenance_deploys` tăng: dấu hiệu phân loại sai sự cố sang bảo trì!
+          - **Case biên tự thử:** Đổi cách đặt mục tiêu cho đội từ *"Tăng deploy lên 30 lần/tuần"* sang **Outcome + Counter-Metric** (*"Giảm Lead Time chờ review xuống < 4h trong khi giữ nguyên Error Budget SLO 99.95% và số lần gọi trực ca ban đêm <= 2 lần/tháng"*).
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một nền tảng chuyển từ phát hành toàn bộ tính năng cùng lúc sang triển khai mã lên production nhiều lần mỗi ngày rồi mở tính năng bằng feature flag cho từng nhóm khách hàng. Dashboard ghi nhận thời điểm image được triển khai, trong khi lỗi nghiêm trọng chỉ xuất hiện ba ngày sau khi bật cờ cho toàn bộ người dùng; đội sản phẩm gọi đây là lỗi phát hành hôm bật cờ, còn nhóm vận hành gắn nó với deploy cũ. Hai bên cần phân tích ranh giới giữa triển khai kỹ thuật, thời điểm thay đổi được người dùng tiếp xúc và cách gán sự cố để các chỉ số không bị diễn giải sai."
         resolve: "Tách biệt rõ hai lớp sự kiện trong mô hình dữ liệu DORA: Deployment (đưa mã/image mới lên hạ tầng production) và Release / Feature Exposure (thay đổi cấu hình feature flag để kích hoạt tính năng cho người dùng). Coi thao tác bật hoặc đổi tỷ lệ feature flag trên production là một sự kiện thay đổi trạng thái (runtime configuration change) có nhật ký kiểm toán, gắn được với commit/tính năng gốc và tham gia theo dõi Change Failure Rate cũng như thời gian khôi phục (tắt cờ để hồi phục trong vài giây). Khi lỗi bùng phát ba ngày sau lúc bật cờ toàn bộ, hệ thống ghi nhận sự cố gắn với sự kiện thay đổi feature flag ở thời điểm kích hoạt cho mục tiêu phản ứng vận hành và MTTR, đồng thời lưu tham chiếu ngược về deploy mã gốc để phân tích chất lượng kiểm thử trước phát hành nhằm tránh hai đội đổ lỗi qua lại."
         knowledge: "Kỹ thuật tách Deploy khỏi Release (Decoupling Deployment from Release) bằng Feature Flag cho phép đưa mã an toàn lên production thường xuyên (dark launch) mà chưa kích hoạt cho người dùng cuối. Tuy nhiên, nếu hệ thống đo lường chỉ theo dõi sự kiện deploy container/binary mà bỏ qua nhật ký thay đổi feature flag (release events), sẽ xuất hiện khoảng trống truy vết khi sự cố xảy ra lúc bật cờ muộn. Coi thay đổi cấu hình runtime/feature flag là một thực thể thay đổi có kiểm toán giúp đo chính xác cả tốc độ đưa mã lẫn tỷ lệ lỗi và tốc độ phục hồi khi tắt cờ."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Khi dùng **Feature Flag (Dark Launch)**, mã được đưa lên container production từ Thứ Hai (`Deployment`), nhưng mãi tới Thứ Năm sản phẩm mới gạt công tắc mở 100% traffic cho người dùng (`Release / Exposure`) và sự cố lập tức nổ ra.
+            - Nếu gắn lỗi cho **Deployment Thứ Hai**: `T_restore` bị hiểu nhầm thành `3 ngày + 5 phút` (sai lệch hoàn toàn!).
+            - Nếu **không ghi nhận sự kiện Feature Flag vào mô hình thay đổi**: Dashboard DORA báo không có deploy nào lúc lỗi xảy ra, khiến nhóm vận hành và sản phẩm đổ lỗi cho nhau.
+          - **Phản ví dụ kiến trúc đo lường:** Chỉ lưu `deployments` (Kubernetes/CI) mà bỏ qua webhook audit của hệ thống Feature Flag (LaunchDarkly / Unleash / Flagsmith).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Mô hình Dữ liệu Hợp nhất 2 Lớp (`code_deployments` + `feature_release_events`) & Truy vấn SQL gắn Đúng Trách nhiệm Kép:**
+
+          ```sql
+          CREATE TABLE dora_change_events (
+              change_event_id   TEXT PRIMARY KEY,
+              event_kind        TEXT NOT NULL,     -- 'CODE_DEPLOYMENT' | 'FEATURE_FLAG_TOGGLE'
+              service_name      TEXT NOT NULL,
+              flag_key          TEXT,
+              rollout_pct       INT,
+              origin_commit_sha TEXT NOT NULL,     -- Lien ket nguoc ve commit/deploy goc cua tinh nang
+              occurred_at       TIMESTAMPTZ NOT NULL
+          );
+
+          CREATE TABLE dora_incident_links (
+              incident_id              TEXT PRIMARY KEY,
+              trigger_change_event_id  TEXT NOT NULL REFERENCES dora_change_events(change_event_id), -- Su kien kich hoat loi (vd bat co Thu Nam)
+              origin_commit_sha        TEXT NOT NULL,                                                -- Ma nguon goc gay bug (Thu Hai)
+              impact_started_at        TIMESTAMPTZ NOT NULL,
+              mitigated_at             TIMESTAMPTZ NOT NULL  -- Tat flag ve 0% trong vai giay!
+          );
+
+          -- Tinh MTTR theo su kien kich hoat (Thứ Năm) va truy vet chat luong kiem thu ve commit goc (Thứ Hai)
+          SELECT
+              l.incident_id,
+              e.event_kind AS immediate_trigger,
+              e.flag_key,
+              l.origin_commit_sha,
+              ROUND(EXTRACT(EPOCH FROM (l.mitigated_at - l.impact_started_at)) / 60.0, 2) AS flag_kill_switch_mttr_min
+          FROM dora_incident_links l
+          JOIN dora_change_events e ON l.trigger_change_event_id = e.change_event_id;
+          ```
+
+          **B. Hợp đồng Webhook Audit Event từ Feature Flag Engine (Unleash / LaunchDarkly) đẩy vào DORA Collector:**
+
+          ```json
+          {
+            "change_event_id": "ff-evt-20261130-0945",
+            "event_kind": "FEATURE_FLAG_TOGGLE",
+            "service_name": "checkout-web",
+            "flag_key": "enable-new-promo-engine",
+            "previous_rollout_pct": 5,
+            "rollout_pct": 100,
+            "origin_commit_sha": "a1b2c3d4e5f6",
+            "actor": "pm-lead@company.internal",
+            "occurred_at": "2026-11-30T09:45:00Z"
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng giá trị thực của Feature Flag Kill-Switch:** Khi tách đúng `CODE_DEPLOYMENT` và `FEATURE_FLAG_TOGGLE`, đội kỹ thuật thấy rõ đồng thời:
+            1. `MTTR` thực tế khi sự cố bật cờ chỉ mất **vài chục giây – vài phút** (chỉ cần tắt cờ `rollout_pct -> 0` mà không phải chờ build/rollback container!).
+            2. `Postmortem Action Item` vẫn truy ngược về `origin_commit_sha` để bổ sung integration test / canary verification ở mức `5%` trước khi cho phép bật `100%`.
+          - **Case biên tự thử:** Xử lý trường hợp **stale feature flag (nợ kỹ thuật)**: nếu cờ không được dọn dẹp sau khi mở 100% ổn định, số tổ hợp nhánh `if/else` tăng theo cấp số nhân gây rủi ro tương tác ẩn; đặt `ttl_days` trên cờ và cảnh báo tự động tạo PR xóa cờ sau 14 ngày ổn định ở 100%.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Trong quý vừa qua, một nhóm giảm lead time đáng kể nhờ triển khai theo lô nhỏ, nhưng tỷ lệ lỗi thay đổi tăng từ 6% lên 11% và thời gian khôi phục cũng kéo dài ở các sự cố liên quan đến migration dữ liệu. Thông tin được tổng hợp theo tháng với số lượng deploy khác nhau, không có phân tách theo loại thay đổi hay mức ảnh hưởng khách hàng; ban kỹ thuật phải quyết định ưu tiên cải thiện kiểm thử, quy trình dữ liệu hay khả năng rollback. Nhóm cần đánh giá sự tương quan giữa các chỉ số DORA, chất lượng phân nhóm dữ liệu và bằng chứng cần thiết trước khi chọn hướng can thiệp."
         resolve: "Không rút ra kết luận vội vàng từ số liệu gộp theo tháng vì số lượng deploy thay đổi (mẫu số khác nhau) và chưa phân tách mức độ ảnh hưởng: đầu tiên phải phân rã (drill down) các sự cố trong nhóm 11% CFR theo loại thay đổi (mã ứng dụng, cấu hình, schema/migration dữ liệu), mức độ tác động khách hàng và xem phân bố thời gian khôi phục theo từng nguyên nhân. Nếu dữ liệu phân tách chứng minh phần lớn sự cố kéo dài MTTR tập trung ở các đợt migration dữ liệu (do thay đổi schema không tương thích ngược làm rollback ứng dụng thất bại), ưu tiên can thiệp trước vào quy trình dữ liệu: áp dụng mẫu Expand-and-Contract cho migration, bổ sung kiểm thử migration trên dữ liệu tương tự production và tách bước thay đổi schema khỏi bước cập nhật logic. Song song rà soát lại các lô nhỏ gây lỗi ở tầng ứng dụng để gia cố kiểm thử tự động và canary auto-rollback nhằm kéo CFR từ 11% xuống dưới ngưỡng mục tiêu mà không quay lại phát hành lô lớn."
         knowledge: "Trong phương pháp DORA, tốc độ và độ ổn định không nhất thiết đánh đổi nhau về dài hạn, nhưng khi đẩy nhanh tốc độ triển khai (giảm lead time) mà thiếu năng lực kiểm thử tự động, kiểm soát thay đổi dữ liệu và cơ chế phục hồi nhanh, CFR và MTTR sẽ bộc lộ ngay điểm yếu của hệ thống. Dữ liệu tổng hợp thô theo tháng dễ che khuất nguyên nhân gốc; phân tầng dữ liệu (segmentation) theo loại thay đổi, mức độ nghiêm trọng sự cố và so sánh khoảng tin cậy/mẫu số giúp xác định đúng đòn bẩy cải tiến có lợi tức cao nhất."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:**
+            1. **Nhìn số gộp (`CFR 6% -> 11%`) dẫn tới kết luận quay lại phát hành lô lớn:** Khi tách nhỏ lô, tổng số deploy mỗi tháng tăng (ví dụ từ 30 lên 100), chỉ cần vài thay đổi thiếu kiểm soát là CFR nhảy từ 6% lên 11%. Quay lại gom lô lớn sẽ làm Lead Time và bán kính nổ (blast radius) mỗi sự cố tăng vọt!
+            2. **Không phân tầng (Segmentation) theo `change_category`:** Gộp chung thay đổi code, thay đổi config và thay đổi **DB Schema Migration** che khuất sự thật rằng ứng dụng rollback mất 3 phút, còn sự cố **migration phá vỡ tương thích ngược** (như `DROP COLUMN` / `RENAME` khi bản cũ còn chạy) khiến rollback code thất bại và kéo MTTR lên hàng giờ!
+          - **Phản ví dụ quyết định sai:** Đóng băng triển khai, buộc mọi nhóm quay lại release 2 tuần/lần thay vì xử lý quy trình migration dữ liệu và kiểm thử tự động.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Truy vấn SQL Phân rã (Drill-Down Segmentation) CFR & P90 MTTR theo Loại Thay đổi (`app_code`, `config`, `db_migration`) trước khi chọn đòn bẩy cải tiến:**
+
+          ```sql
+          SELECT
+              change_category, -- app_code | config | db_migration
+              COUNT(*) AS deploys_in_category,
+              SUM(is_failed::int) AS failures_count,
+              ROUND(SUM(is_failed::int) * 100.0 / NULLIF(COUNT(*), 0), 2) AS category_cfr_pct,
+              ROUND(PERCENTILE_CONT(0.50) WITHIN GROUP (ORDER BY restore_minutes)
+                  FILTER (WHERE is_failed), 1) AS p50_mttr_min,
+              ROUND(PERCENTILE_CONT(0.90) WITHIN GROUP (ORDER BY restore_minutes)
+                  FILTER (WHERE is_failed), 1) AS p90_mttr_min
+          FROM dora_segmented_deployments
+          WHERE deployed_at >= now() - INTERVAL '90 days'
+          GROUP BY change_category
+          ORDER BY p90_mttr_min DESC NULLS LAST, category_cfr_pct DESC;
+          ```
+
+          **B. Hiện vật khắc phục điểm nghẽn số #1 (`db_migration`): Quy trình Expand-and-Contract (Backward-Compatible Zero-Downtime Migration) bảo đảm rollback code luôn an toàn:**
+
+          ```sql
+          -- PHA 1 (EXPAND): Chi THEM cot moi (nullable), KHONG xoa/doi ten cot cu!
+          -- Ca app v1 (dang rollback) va v2 deu hoat dong an toan.
+          ALTER TABLE orders ADD COLUMN customer_tier VARCHAR(32);
+
+          -- PHA 2 (DUAL-WRITE + BACKFILL + SWITCH READ):
+          -- Deploy code ghi ca cot cu & cot moi -> backfill du lieu cu -> chuyen doc sang customer_tier.
+          -- (Neu v2 loi -> rollback ngay ve v1 trong 2 phut ma khong hong schema!)
+
+          -- PHA 3 (CONTRACT - chi chay o ban deploy rieng SAU KHI v1 da ngung hoan toan):
+          -- ALTER TABLE orders DROP COLUMN legacy_tier;
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Gate kiểm tra CI tự động cho DB Migration (chặn breaking change trước khi merge):**
+            ```bash
+            # Kiem tra migration SQL bang rule static (hoac Squawk / Flyway dry-run) cam DROP/RENAME truc tiep cung PR voi code:
+            grep -E -i "DROP COLUMN|RENAME COLUMN|ALTER COLUMN .* TYPE" db/migration/*.sql && echo "BLOCK: Phai tach Expand-and-Contract!"
+            ```
+          - **Xác minh ưu tiên đầu tư dựa trên bằng chứng phân tầng:** Sau khi áp dụng `Expand-and-Contract` + tách deploy migration khỏi deploy logic + test rollback trên staging snapshot, đo lại bảng `dora_segmented_deployments` sau 4 tuần: kỳ vọng `p90_mttr_min` của `db_migration` giảm về ngang bằng `app_code` (< 10 phút) trước khi tiếp tục đầu tư mở rộng thêm test suite ở tầng ứng dụng để hạ CFR từ 11% xuống < 5%.
+          - **Case biên tự thử:** Đánh giá khoảng tin cậy khi mẫu số nhỏ (ví dụ một tháng chỉ có `10` lần `db_migration`, 2 lần lỗi đã ra `20%` CFR trong khi tháng trước `0/8 = 0%`): luôn hiển thị **cả số tuyệt đối (`2/10`) lẫn tỷ lệ `%`** và gom cửa sổ 90 ngày khi phân nhóm nhỏ để tránh phản ứng thái quá trước nhiễu thống kê!
         readmeRelated:
           anchorList: []

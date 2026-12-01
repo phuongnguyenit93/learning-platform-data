@@ -6,13 +6,222 @@ caseStudy:
         situation: "Một doanh nghiệp đưa hơn 200 microservice vào Backstage Software Catalog qua các tệp catalog-info.yaml, nhưng sau khi tái cơ cấu tổ chức, nhiều Component vẫn khai báo spec.owner là tên nhóm cũ hoặc tên nhóm không khớp với entity Group đã đăng ký. Trang sở hữu dịch vụ hiển thị đội phụ trách không chính xác, khiến cảnh báo bảo mật không tìm được đầu mối xử lý; nhóm platform phải đánh giá cách chuẩn hóa định danh entity, kiểm tra quan hệ sở hữu và duy trì metadata khi nhóm phát triển thay đổi."
         resolve: "Chuẩn hóa tham chiếu `spec.owner` trong toàn bộ `catalog-info.yaml` theo định dạng entity ref đầy đủ (`group:<namespace>/<name>`, ví dụ `group:default/checkout-team`) khớp chính xác với thực thể `Group` được đồng bộ từ hệ thống định danh doanh nghiệp (như Okta, Microsoft Entra ID hoặc GitHub Teams). Bổ sung bước kiểm tra `catalog-info.yaml` trên CI bằng bộ kiểm chứng schema và đối chiếu `spec.owner` với danh sách `Group` hợp lệ trong Catalog, từ chối hợp nhất các thay đổi trỏ tới nhóm không tồn tại hoặc đã ngừng hoạt động. Thiết lập quy trình cập nhật đồng loạt `spec.owner` qua pull request khi cơ cấu tổ chức thay đổi và theo dõi cảnh báo thực thể thiếu chủ sở hữu trên bảng quản trị."
         knowledge: "Trong Backstage Software Catalog, quan hệ sở hữu (`ownedBy` và `ownerOf`) được dựng từ trường `spec.owner` (mặc định giả định kind là `Group` và namespace là `default` nếu không ghi rõ tiền tố `kind:namespace/name`). Catalog không tự động ép buộc ràng buộc khóa ngoại cứng khi tiếp nhận một tệp `catalog-info.yaml` rời rạc, nên khi tên nhóm đổi hoặc `Group` bị xóa, `spec.owner` trở thành tham chiếu treo khiến tính năng phân quyền, lọc dịch vụ theo đội và định tuyến cảnh báo mất hiệu lực."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Backstage Catalog không từ chối việc nạp một `Component` chỉ vì `spec.owner` trỏ tới tên nhóm chưa tồn tại (dangling reference / orphaned entity). Khi tái cơ cấu tổ chức:
+          - Nhóm cũ đổi tên từ `payments-legacy` sang `checkout-core` trong Okta/GitHub Teams (được Org Entity Provider đồng bộ thành `group:default/checkout-core`).
+          - Nhưng hơn 200 file `catalog-info.yaml` ở các repo vẫn ghi `spec.owner: payments-legacy` hoặc ghi tên hiển thị có dấu cách (`"Checkout Team"` thay vì `metadata.name` chuẩn DNS label `checkout-core`) -> cạnh quan hệ `ownedBy` trỏ tới thực thể ma, các trang đội nhóm trống rỗng và cảnh báo bảo mật bị rơi mất đầu mối!
+
+          Phản ví dụ `catalog-info.yaml` có `spec.owner` mơ hồ hoặc trỏ sai định danh:
+
+          ```yaml
+          # SAI: dùng display name hoặc tên nhóm cũ chưa chuẩn hóa kind:namespace/name
+          apiVersion: backstage.io/v1alpha1
+          kind: Component
+          metadata:
+            name: checkout-api
+          spec:
+            type: service
+            lifecycle: production
+            owner: "Payments Legacy Team" # Không khớp metadata.name của Group entity!
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **1. Chuẩn hóa `catalog-info.yaml` với entity ref đầy đủ (`group:<namespace>/<name>`) khớp chính xác với `Group` đồng bộ từ IdP:**
+
+          ```yaml
+          # catalog-info.yaml (trong repo microservice)
+          apiVersion: backstage.io/v1alpha1
+          kind: Component
+          metadata:
+            name: checkout-api
+            namespace: default
+            description: Dịch vụ xử lý thanh toán đơn hàng
+            annotations:
+              github.com/project-slug: example-org/checkout-api
+          spec:
+            type: service
+            lifecycle: production
+            owner: group:default/checkout-core # Khớp 1-1 với Group entity đồng bộ từ Okta/GitHub
+            system: system:default/commerce-platform
+          ```
+
+          **2. Cấu hình đồng bộ `Group`/`User` tự động từ GitHub Org (hoặc Microsoft Entra/Okta) trong `app-config.production.yaml`:**
+
+          ```yaml
+          # app-config.production.yaml
+          catalog:
+            providers:
+              githubOrg:
+                - id: company-org
+                  orgs: ["example-org"]
+                  schedule:
+                    frequency: { minutes: 30 }
+                    timeout: { minutes: 5 }
+          ```
+
+          **3. CI Validation Gate trong GitHub Actions (`.github/workflows/validate-catalog.yml`) vừa kiểm tra schema bằng `@backstage/cli` vừa truy vấn API Catalog kiểm chứng `spec.owner` phải tồn tại và đang hoạt động trước khi cho merge:**
+
+          ```yaml
+          # .github/workflows/validate-catalog.yml
+          name: Validate Backstage Catalog Ownership
+
+          on:
+            pull_request:
+              paths:
+                - "catalog-info.yaml"
+
+          jobs:
+            validate-entity:
+              runs-on: ubuntu-22.04
+              steps:
+                - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+                - name: Validate catalog-info.yaml schema
+                  run: npx --yes @backstage/cli@0.29.4 entity validate catalog-info.yaml
+
+                - name: Verify spec.owner exists as a valid Group in Backstage Catalog
+                  env:
+                    BACKSTAGE_URL: https://backstage.example.internal
+                    BACKSTAGE_TOKEN: ${{ secrets.BACKSTAGE_CATALOG_READ_TOKEN }}
+                  run: |
+                    OWNER=$(python3 -c "import yaml; d=yaml.safe_load(open('catalog-info.yaml')); print(d['spec']['owner'])")
+                    # Chuẩn hóa kind:namespace/name (mặc định kind=group, namespace=default)
+                    [[ "${OWNER}" != *:* ]] && OWNER="group:${OWNER}"
+                    KIND="${OWNER%%:*}"
+                    REST="${OWNER#*:}"
+                    if [[ "${REST}" == */* ]]; then
+                      NS="${REST%%/*}"; NAME="${REST##*/}"
+                    else
+                      NS="default"; NAME="${REST}"
+                    fi
+                    STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
+                      -H "Authorization: Bearer ${BACKSTAGE_TOKEN}" \
+                      "${BACKSTAGE_URL}/api/catalog/entities/by-name/${KIND}/${NS}/${NAME}")
+                    if [[ "${STATUS}" != "200" ]]; then
+                      echo "ERROR: spec.owner '${OWNER}' does not exist in Backstage Catalog (HTTP ${STATUS})"
+                      exit 1
+                    fi
+                    echo "OK: Verified valid owner ${KIND}:${NS}/${NAME}"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Tìm toàn bộ entity đang bị treo (orphan/missing owner) trên Backstage production qua Catalog REST API:**
+
+          ```bash
+          # Liệt kê mọi Component có spec.owner nhưng không có quan hệ ownedBy hợp lệ trỏ về Group tồn tại
+          curl -s -H "Authorization: Bearer <EXAMPLE_TOKEN>" \
+            "https://backstage.example.internal/api/catalog/entities?filter=kind=component" \
+            | jq -r '.[] | select((.relations // [] | map(select(.type=="ownedBy")) | length) == 0) | "\(.metadata.namespace)/\(.metadata.name) owner=\(.spec.owner)"'
+          ```
+
+          - **Thực hành mở rộng:**
+            1. Viết thêm một `CatalogProcessor` tùy chỉnh (hoặc dùng Backstage Catalog `orphan` report) tự động phát cảnh báo lên Slack/PagerDuty khi phát hiện nhóm bị xóa khỏi SSO nhưng vẫn còn `Component` tham chiếu tới.
+            2. Khi tái cơ cấu nhóm lớn trên 200 repo, sử dụng công cụ bulk PR (như `multi-gitter`) để mở Pull Request cập nhật hàng loạt `spec.owner` tự động dựa trên bảng ánh xạ `old-team -> new-team`.
         readmeRelated: {anchorList: []}
       - index: 1
         situation: "Một công ty đăng ký repository vào Backstage bằng cả location tĩnh lẫn cơ chế khám phá repository từ nhà cung cấp Git; sau khi chuyển một dự án sang tổ chức Git khác, Software Catalog xuất hiện hai Component thuộc các namespace khác nhau cùng đại diện cho một dịch vụ và vẫn hiển thị một dịch vụ đã xóa mã nguồn. Dữ liệu hiển thị giữa các lần đồng bộ không nhất quán, còn nhóm vận hành không muốn làm mất ghi chú và liên kết của các dịch vụ hợp lệ; họ cần phân tích nguồn đăng ký, quy trình làm mới, quyền sở hữu và vòng đời entity trong Catalog."
         resolve: "Loại bỏ sự chồng chéo nguồn đăng ký bằng cách chọn một cơ chế chủ đạo cho mỗi phạm vi (ưu tiên Entity Provider tự động khám phá từ nhà cung cấp Git thay cho các static location thủ công cho repository đang hoạt động). Rà soát các location trỏ tới tổ chức Git cũ và gỡ bỏ location không còn hợp lệ để dọn entity mồ côi đã xóa mã nguồn; với dự án chuyển tổ chức, chuẩn hóa quy tắc đặt `metadata.namespace` và `metadata.name` nhất quán rồi xóa bản ghi trùng lặp từ nguồn cũ trong khi vẫn giữ `catalog-info.yaml` chứa liên kết và ghi chú tại repository mới. Cấu hình lịch làm mới rõ ràng cho provider và dùng annotation `backstage.io/managed-by-location` để truy vết chính xác nguồn sinh ra từng entity."
         knowledge: "Backstage định danh duy nhất một entity bằng bộ ba `<kind>:<namespace>/<name>`, đồng thời theo dõi nguồn tạo ra nó qua annotation `backstage.io/managed-by-location` và `backstage.io/managed-by-origin-location`. Khi vừa dùng static `locations` vừa dùng Discovery Entity Provider hoặc chuyển repository sang tổ chức khác có quy ước namespace khác nhau, Catalog xem đó là hai entity tách biệt; ngoài ra, một entity chỉ tự động bị dọn khỏi Catalog khi nguồn Location hoặc Entity Provider quản lý nó không còn phát hiện ra tệp `catalog-info.yaml`."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Backstage nhận diện thực thể bằng bộ khóa duy nhất **`<kind>:<namespace>/<name>`** và theo dõi nguồn quản lý thông qua cặp annotation `backstage.io/managed-by-location` & `backstage.io/managed-by-origin-location`. Hai sự cố trong tình huống phát sinh từ:
+          1. **Trùng lặp nguồn + khác namespace:** Static `locations` khai báo `https://github.com/old-org/svc-a/blob/main/catalog-info.yaml` (sinh `component:legacy/svc-a`) trong khi `GithubEntityProvider` quét `new-org` lại tạo `component:default/svc-a` -> tồn tại **2 Component song song** cho cùng 1 dịch vụ!
+          2. **Static location chết không tự dọn sạch / Orphans:** Một Location tĩnh hoặc Location trỏ vào repo đã xóa bị lỗi 404 liên tục nhưng bản thân Location gốc trong `app-config.yaml` hoặc bảng `locations` DB chưa bị xóa (hoặc `orphan` flag giữ lại thực thể cũ), làm dịch vụ đã xóa mã nguồn vẫn lơ lửng trên Catalog.
+
+          Phản ví dụ `app-config.yaml` trộn lẫn static `locations` và GitHub Discovery provider cho cùng nhóm repo:
+
+          ```yaml
+          # SAI: vừa đăng ký thủ công từng file qua locations, vừa bật provider quét cả org!
+          catalog:
+            locations:
+              - type: url
+                target: https://github.com/old-org/svc-a/blob/main/catalog-info.yaml
+            providers:
+              github:
+                orgDiscovery:
+                  organization: new-org
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **1. Chuẩn hóa nguồn đăng ký duy nhất bằng `GithubEntityProvider` trong `app-config.production.yaml` (gỡ bỏ các static `locations` của repo dịch vụ đang hoạt động, chỉ giữ `locations` cho file cấu trúc tĩnh lõi như `domains/systems` nếu chưa đưa vào repo riêng):**
+
+          ```yaml
+          # app-config.production.yaml
+          catalog:
+            orphanStrategy: delete # Tự động dọn entity khi không còn thuộc nguồn quản lý hợp lệ nào
+            providers:
+              github:
+                productionOrg:
+                  organization: example-new-org
+                  catalogPath: /catalog-info.yaml
+                  filters:
+                    branch: main
+                    repository: ".*"
+                  validateLocationsExist: true # Bỏ qua repo không có catalog-info.yaml, dọn sạch khi repo bị xóa/lưu trữ
+                  schedule:
+                    frequency: { minutes: 15 }
+                    timeout: { minutes: 5 }
+                    initialDelay: { seconds: 30 }
+          ```
+
+          **2. Quy chuẩn `catalog-info.yaml` tại repo mới (giữ nguyên `metadata.namespace`, `metadata.name`, `metadata.links` và ghi chú nghiệp vụ bất kể repo chuyển từ `old-org` sang `new-org`):**
+
+          ```yaml
+          apiVersion: backstage.io/v1alpha1
+          kind: Component
+          metadata:
+            name: billing-gateway
+            namespace: default # Giữ cố định namespace theo domain thay vì đổi theo tên Git org!
+            description: Cổng thanh toán cốt lõi (đã giữ nguyên ghi chú & runbook links sau khi chuyển org)
+            links:
+              - url: https://runbooks.example.internal/billing-gateway
+                title: Production Runbook
+          spec:
+            type: service
+            lifecycle: production
+            owner: group:default/payments-team
+          ```
+
+          **3. Script dọn dẹp an toàn các Location cũ/trùng và Entity mồ côi qua Backstage Catalog API (không xóa nhầm bản ghi hợp lệ từ `new-org`):**
+
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          BACKSTAGE_URL="https://backstage.example.internal"
+          TOKEN="<EXAMPLE_ADMIN_TOKEN>"
+
+          # Bước 1: Liệt kê toàn bộ Location hiện có để truy vết nguồn old-org
+          curl -fsS -H "Authorization: Bearer ${TOKEN}" "${BACKSTAGE_URL}/api/catalog/locations" \
+            | jq -r '.[] | "\(.id)\t\(.type)\t\(.target)"'
+
+          # Bước 2: Tìm chính xác entity nào đang được quản lý bởi nguồn old-org (qua annotation managed-by-location)
+          curl -fsS -H "Authorization: Bearer ${TOKEN}" "${BACKSTAGE_URL}/api/catalog/entities?filter=kind=component" \
+            | jq -r '.[] | select(.metadata.annotations["backstage.io/managed-by-location"] // "" | contains("old-org")) | "\(.metadata.uid)\t\(.metadata.namespace)/\(.metadata.name)\t\(.metadata.annotations["backstage.io/managed-by-location"])"'
+
+          # Bước 3: Xóa Location cũ (sau khi xác nhận bản ở new-org đã đồng bộ đầy đủ) -> Catalog tự xóa entity đi kèm Location đó
+          # curl -X DELETE -H "Authorization: Bearer ${TOKEN}" "${BACKSTAGE_URL}/api/catalog/locations/<OLD_LOCATION_ID>"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Xác minh sau khi gỡ Location cũ và chạy đồng bộ Provider mới:**
+
+          ```bash
+          # Kiểm tra còn đúng 1 Component cho billing-gateway và annotation managed-by-location trỏ về new-org
+          curl -fsS -H "Authorization: Bearer <EXAMPLE_TOKEN>" \
+            "https://backstage.example.internal/api/catalog/entities/by-name/component/default/billing-gateway" \
+            | jq '{uid: .metadata.uid, annotations: .metadata.annotations}'
+          ```
+
+          - **Thực hành mở rộng:**
+            1. Tìm hiểu sự khác biệt giữa việc xóa một `Location` (`DELETE /api/catalog/locations/{id}`) so với xóa trực tiếp `Entity` (`DELETE /api/catalog/entities/by-uid/{uid}`): nếu chỉ xóa Entity mà giữ nguyên Location/Provider đang hoạt động, chu kỳ refresh kế tiếp sẽ tự tạo lại Entity đó ngay!
+            2. Đặt `orphanStrategy: delete` kết hợp kiểm thử trước trên staging để tránh trường hợp một sự cố mạng/GitHub token hết hạn nhất thời làm `GithubEntityProvider` tưởng toàn bộ repo bị xóa (trong Backstage, khi API Git lỗi HTTP 5xx/401, provider chuẩn sẽ abort `applyMutation` chứ không ghi đè danh sách rỗng).
         readmeRelated: {anchorList: []}
   - groupID: 2
     groupName: "Software Templates và TechDocs tự phục vụ"
@@ -21,19 +230,409 @@ caseStudy:
         situation: "Đội nền tảng xây dựng Backstage Software Template để tạo dịch vụ Java mới, gồm tạo repository, cấu hình pipeline CI, khởi tạo metadata Catalog và cấp quyền cho nhóm sở hữu. Khi hệ thống Git trả lỗi tạm thời sau bước tạo repository nhưng trước bước đăng ký Catalog, người dùng nhấn chạy lại và gặp lỗi tên repository đã tồn tại, còn pipeline của repository đầu tiên thiếu quyền chạy; nhóm cần đánh giá đầu vào template, thứ tự các bước scaffolding, xử lý thất bại một phần và khả năng truy vết kết quả từng lần tạo dịch vụ."
         resolve: "Thiết kế các action trong `template.yaml` theo hướng lũy đẳng (idempotent) hoặc xử lý được trạng thái đã tồn tại, đồng thời gộp bước cấu hình nhánh bảo vệ, cấp quyền nhóm và thiết lập secret CI gắn chặt ngay sau bước tạo repository hoặc có bước dọn dẹp bù trừ khi lỗi giữa chừng. Bổ sung bước kiểm tra điều kiện đầu vào (quy chuẩn tên dịch vụ, tính khả dụng của tên repository) trước khi tạo tài nguyên bên ngoài, và đặt bước đăng ký Catalog (`catalog:register`) sau khi repository chứa `catalog-info.yaml` đã được đẩy lên hoàn chỉnh. Hướng dẫn người dùng kiểm tra nhật ký từng step theo `taskId` trong giao diện Scaffolder để hoàn tất hoặc thu hồi repository dở dang thay vì chạy lại mù quáng."
         knowledge: "Backstage Scaffolder thực thi tuần tự danh sách `steps` trong Software Template và lưu nhật ký từng bước theo `taskId`, nhưng không có cơ chế giao dịch hoàn nguyên tự động trên các hệ thống bên ngoài như nhà cung cấp Git hay nền tảng CI. Nếu các action tạo tài nguyên thiếu tính lũy đẳng và thiếu bước kiểm chứng trước (pre-flight validation), việc chạy lại một template sau lỗi mạng tạm thời sẽ xung đột với tài nguyên đã tạo ở lần trước và để lại dịch vụ ở trạng thái thiếu đồng bộ."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Backstage Scaffolder chạy tuần tự từng step trên một `taskId` và **không có 2-phase commit hay rollback tự động** cho các hệ thống ngoài (GitHub/GitLab API). Khi bước tạo repo xong (`publish:github`) nhưng lỗi mạng tạm thời xảy ra trước bước cấp quyền team/Branch Protection/CI secrets/đăng ký Catalog:
+          1. Trạng thái bị **nửa vời (partial failure)**: repo mới đã tồn tại nhưng thiếu quyền CI & thiếu `catalog:register`.
+          2. Người dùng nhấn **Start Over / Run Again** -> `publish:github` đâm vào repo đã tồn tại -> thất bại ngay với `422 Repository creation failed: name already exists on this account`.
+
+          Phản ví dụ `template.yaml` thiếu validation đầu vào, tách rời bước tạo repo với phân quyền và không xử lý idempotent/recovery:
+
+          ```yaml
+          # SAI: không kiểm tra tên hợp lệ/repo tồn tại trước, tách rời repo creation khỏi repo permissions, không có recovery!
+          steps:
+            - id: publish
+              action: publish:github
+              input: { repoUrl: "${{ parameters.repoUrl }}" }
+            - id: register
+              action: catalog:register
+              input: { repoContentsUrl: "${{ steps.publish.output.repoContentsUrl }}" }
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **1. Software Template (`template.yaml`) chuẩn hóa chặt đầu vào, gộp thiết lập repo/branch protection/collaborators ngay trong bước `publish:github`, đặt `catalog:register` sau cùng, và hỗ trợ `retry` / custom pre-flight check:**
+
+          ```yaml
+          apiVersion: scaffolder.backstage.io/v1beta3
+          kind: Template
+          metadata:
+            name: java-spring-microservice
+            title: Java 21 Spring Boot Microservice
+            description: Khởi tạo repo chuẩn, branch protection, phân quyền đội và đăng ký Catalog
+          spec:
+            owner: group:default/platform-team
+            type: service
+
+            parameters:
+              - title: Định danh dịch vụ & Chủ sở hữu
+                required: [name, owner, repoUrl]
+                properties:
+                  name:
+                    title: Tên dịch vụ (DNS label)
+                    type: string
+                    pattern: "^[a-z][a-z0-9-]{2,38}[a-z0-9]$" # Chặn sớm ký tự đặc biệt/in hoa trước khi chạy step!
+                  owner:
+                    title: Đội sở hữu
+                    type: string
+                    ui:field: OwnerPicker
+                    ui:options:
+                      catalogFilter:
+                        kind: Group
+                  repoUrl:
+                    title: Vị trí Repository
+                    type: string
+                    ui:field: RepoUrlPicker
+                    ui:options:
+                      allowedHosts: ["github.com"]
+                      allowedOwners: ["example-org"]
+
+            steps:
+              # Bước 0: Pre-flight validation (custom action kiểm tra tên repo chưa tồn tại & owner hợp lệ trước khi tạo bất cứ gì!)
+              - id: preflight
+                name: Pre-flight Repository Availability Check
+                action: org:github:preflight-check
+                input:
+                  repoUrl: ${{ parameters.repoUrl }}
+
+              - id: fetch-base
+                name: Render Java Skeleton & catalog-info.yaml
+                action: fetch:template
+                input:
+                  url: ./skeleton
+                  values:
+                    name: ${{ parameters.name }}
+                    owner: ${{ parameters.owner }}
+
+              # Bước tạo repo + gán luôn collaborator team + bảo vệ nhánh main nguyên tử nhất có thể
+              - id: publish
+                name: Publish Repo with Permissions & Branch Protection
+                action: publish:github
+                input:
+                  repoUrl: ${{ parameters.repoUrl }}
+                  defaultBranch: main
+                  protectDefaultBranch: true
+                  requireCodeOwnerReviews: true
+                  # Cấp quyền ngay cho nhóm sở hữu để pipeline & dev làm việc được ngay
+                  collaborators:
+                    - access: admin
+                      team: ${{ parameters.owner | parseEntityRef | pick('name') }}
+                  topics: ["java-21", "spring-boot", "managed-by-backstage"]
+
+              # Chỉ đăng ký vào Catalog SAU KHI repo + catalog-info.yaml đã đẩy lên GitHub thành công
+              - id: register
+                name: Register Component in Software Catalog
+                action: catalog:register
+                input:
+                  repoContentsUrl: ${{ steps['publish'].output.repoContentsUrl }}
+                  catalogInfoPath: /catalog-info.yaml
+
+            output:
+              links:
+                - title: Open Repository
+                  url: ${{ steps['publish'].output.remoteUrl }}
+                - title: Open in Software Catalog
+                  icon: catalog
+                  entityRef: ${{ steps['register'].output.entityRef }}
+          ```
+
+          **2. Custom Scaffolder Pre-flight & Idempotent Compensating Action (TypeScript snippet cho backend plugin):**
+
+          ```typescript
+          // Kiểm tra trước khi scaffold: thất bại ngay ở bước đầu tiên nếu repo đã tồn tại (không tạo nửa vời!)
+          export function createPreflightCheckAction(octokitFactory: (repoUrl: string) => any) {
+            return createTemplateAction<{ repoUrl: string }>({
+              id: 'org:github:preflight-check',
+              schema: { input: { type: 'object', required: ['repoUrl'], properties: { repoUrl: { type: 'string' } } } },
+              async handler(ctx) {
+                const { owner, repo } = parseRepoUrl(ctx.input.repoUrl);
+                const octokit = await octokitFactory(ctx.input.repoUrl);
+                try {
+                  await octokit.rest.repos.get({ owner, repo });
+                  throw new Error(`Repository ${owner}/${repo} already exists. Inspect previous Scaffolder taskId or choose a new name.`);
+                } catch (err: any) {
+                  if (err.status !== 404) throw err; // 404 = tên repo còn trống -> hợp lệ!
+                  ctx.logger.info(`Pre-flight OK: ${owner}/${repo} is available.`);
+                }
+              },
+            });
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra hợp lệ `template.yaml` và truy vết lịch sử từng step theo `taskId`:**
+
+          ```bash
+          # Validate schema template bằng Backstage CLI
+          npx --yes @backstage/cli@0.29.4 entity validate template.yaml
+
+          # Truy vấn log & trạng thái chi tiết từng step của 1 lần chạy Scaffolder bị lỗi theo taskId:
+          curl -fsS -H "Authorization: Bearer <EXAMPLE_TOKEN>" \
+            "https://backstage.example.internal/api/scaffolder/v2/tasks/<TASK_ID>" | jq '{status, steps}'
+          ```
+
+          - **Thực hành mở rộng:**
+            1. Thiết lập chế độ **Checkpoint / Idempotent Re-apply** cho các action tạo hạ tầng (hoặc tách phần cấu hình repo/secret thành **GitOps Terraform PR** thay vì gọi API imperative trực tiếp lúc scaffold — nếu lỗi thì chỉ việc retry tạo PR hoặc chạy lại Terraform!).
+            2. Hướng dẫn lập trình viên quy trình sự cố Scaffolder: mở trang **Task List -> chọn đúng `taskId` bị lỗi** đọc step nào đã hoàn thành (xem `remoteUrl` output của step `publish`), thay vì bấm tạo lại mù quáng nhiều lần.
         readmeRelated: {anchorList: []}
       - index: 1
         situation: "Một tổ chức cung cấp Software Templates cho nhiều nhóm, trong đó người dùng chọn môi trường triển khai và truyền thông tin kết nối tới hệ thống tạo repository, kho artifact và nền tảng CI/CD. Kiểm toán phát hiện một số tham số nhạy cảm xuất hiện trong lịch sử tác vụ scaffolder, còn danh tính dùng để chạy action có quyền quản trị toàn bộ tổ chức Git; nhóm bảo mật phải xem xét phạm vi quyền của từng hành động, cách quản lý bí mật và nguy cơ người dùng tự phục vụ tạo tài nguyên vượt quyền được cấp."
         resolve: "Loại bỏ việc nhập bí mật và thông tin xác thực qua các trường form thông thường của Software Template; nếu bắt buộc nhận giá trị nhạy cảm từ người dùng, phải cấu hình `ui:widget: password` kết hợp cơ chế `secrets` của Scaffolder (`${{ secrets.mySecret }}`) để giá trị chỉ truyền trong bộ nhớ và không bị lưu vào lịch sử tác vụ. Thu hẹp quyền của tài khoản hoặc GitHub App thực thi Scaffolder theo nguyên tắc đặc quyền tối thiểu (cấp quyền giới hạn theo repository hoặc nhóm tổ chức thay vì token quản trị toàn cục) và áp dụng kiểm tra quyền ở backend (Permission Framework cùng quy tắc xác thực đích tạo tài nguyên) để người dùng chỉ khởi tạo được tài nguyên trong phạm vi nhóm mình sở hữu."
         knowledge: "Mọi giá trị nhập vào `parameters` thông thường của Backstage Software Template được lưu trong cơ sở dữ liệu Scaffolder để hiển thị lịch sử chạy và hỗ trợ tái thực thi ('Run again'), nên sẽ làm lộ bí mật nếu không tách qua kênh `secrets` chuyên biệt. Đồng thời, Scaffolder action thực thi bằng danh tính dịch vụ phía backend thay cho quyền trực tiếp của người dùng cuối; nếu thiếu kiểm soát từ Permission Framework và kiểm tra ràng buộc tại action, cơ chế tự phục vụ có thể bị lợi dụng để tạo tài nguyên vượt thẩm quyền."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Hai lỗ hổng bảo mật lớn trong Software Templates tự phục vụ:
+          1. **Lộ bí mật trong PostgreSQL & Task History:** Mọi field khai báo trong `parameters` thông thường được lưu plaintext vào bảng `tasks` của Scaffolder DB để hiển thị trên giao diện lịch sử chạy và tính năng **"Start Over / Run Again"** — ai xem được Task List đều đọc được mật khẩu/API token!
+          2. **Confused Deputy (Leo thang đặc quyền qua Backend Token):** Scaffolder chạy bằng `GITHUB_TOKEN` (hoặc GitHub App) của tổ chức. Nếu token đó là **Org Owner PAT** và template/backend không kiểm tra quyền user gọi API, một lập trình viên thuộc Team A có thể dùng chính template đó ghi đè/tạo repo hoặc đẩy workflow vào tổ chức/nhóm Team B!
+
+          Phản ví dụ **Before (Nhận token vào `parameters` thường & chạy bằng Org Owner PAT)**:
+
+          ```yaml
+          # NGUY HIỂM: apiToken lưu plaintext vào Scaffolder task history DB!
+          parameters:
+            - properties:
+                apiToken:
+                  type: string
+                  title: Deploy Token
+          steps:
+            - action: some:deploy
+              input:
+                token: ${{ parameters.apiToken }} # LỘ TRONG LỊCH SỬ TASK!
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **After (Tách secret qua `ui:field: Secret` + `${{ secrets.* }}`, giới hạn GitHub App tối thiểu, và khóa quyền thực thi bằng Backstage Permission Policy):**
+
+          **1. Software Template (`template.yaml`) dùng `ui:field: Secret` (không lưu DB) và khóa chặt `allowedOwners` / `owner`:**
+
+          ```yaml
+          apiVersion: scaffolder.backstage.io/v1beta3
+          kind: Template
+          metadata:
+            name: secure-service-scaffolder
+            title: Secure Java Service Template
+          spec:
+            owner: group:default/platform-team
+            type: service
+            parameters:
+              - title: Thông số dịch vụ
+                required: [owner, deployApiKey]
+                properties:
+                  owner:
+                    title: Nhóm sở hữu
+                    type: string
+                    ui:field: MyGroupsPicker # Chỉ cho phép chọn các Group mà chính user đang đăng nhập là thành viên!
+                  deployApiKey:
+                    title: Deploy API Key (Ephemeral Secret)
+                    type: string
+                    ui:field: Secret         # Chỉ giữ trong RAM, TUYỆT ĐỐI không lưu vào Scaffolder task history DB!
+                    ui:widget: password
+
+            steps:
+              - id: validate-and-provision
+                name: Provision within user team boundary
+                action: org:provision:service
+                input:
+                  owner: ${{ parameters.owner }}
+                  # Đọc từ kênh `secrets`, không phải `parameters`!
+                  deployApiKey: ${{ secrets.deployApiKey }}
+          ```
+
+          **2. Cấu hình GitHub App tích hợp Backstage (`app-config.production.yaml`) với quyền tối thiểu thay cho Personal Access Token quản trị toàn Org:**
+
+          ```yaml
+          # Dùng GitHub App cài đặt giới hạn quyền (Administration: RW cho tạo repo, Contents: RW, Workflows: RW;
+          # KHÔNG cấp Org Admin / Member management / Billing / Delete Org!)
+          integrations:
+            github:
+              - host: github.com
+                apps:
+                  - appId: ${GITHUB_APP_ID}
+                    clientId: ${GITHUB_APP_CLIENT_ID}
+                    clientSecret: ${GITHUB_APP_CLIENT_SECRET}
+                    privateKey: |
+                      ${GITHUB_APP_PRIVATE_KEY}
+          ```
+
+          **3. Backstage Permission Policy (`packages/backend/src/plugins/permission.ts`) kiểm tra danh tính người dùng (`user.ownershipEntityRefs`) trước khi cho phép chạy Scaffolder action / sử dụng template nhạy cảm:**
+
+          ```typescript
+          import { createConditionExports } from '@backstage/plugin-permission-node';
+          import {
+            AuthorizeResult,
+            PolicyDecision,
+            isPermission,
+          } from '@backstage/plugin-permission-common';
+          import {
+            scaffolderActionExecutePermission,
+            templateParameterReadPermission,
+          } from '@backstage/plugin-scaffolder-common/alpha';
+
+          export class ScaffolderGovernancePolicy {
+            async handle(request: any, user?: { identity: { ownershipEntityRefs: string[] } }): Promise<PolicyDecision> {
+              if (!user) return { result: AuthorizeResult.DENY };
+              const refs = user.identity.ownershipEntityRefs;
+
+              // Chỉ nhóm platform-admins hoặc release-managers mới được thực thi action cấp hạ tầng production
+              if (isPermission(request.permission, scaffolderActionExecutePermission)) {
+                const isAuthorized = refs.includes('group:default/platform-admins')
+                  || refs.includes('group:default/service-creators');
+                return { result: isAuthorized ? AuthorizeResult.ALLOW : AuthorizeResult.DENY };
+              }
+              return { result: AuthorizeResult.ALLOW };
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Xác minh không có bí mật nào bị ghi vào bảng `tasks` trong PostgreSQL và kiểm tra Permission Framework:**
+
+          ```bash
+          # 1. Truy vấn Scaffolder task API sau khi chạy thử template có `ui:field: Secret`:
+          curl -fsS -H "Authorization: Bearer <EXAMPLE_TOKEN>" \
+            "https://backstage.example.internal/api/scaffolder/v2/tasks/<TASK_ID>" | jq '.spec.parameters'
+          # Kỳ vọng: `deployApiKey` KHÔNG xuất hiện trong `.spec.parameters` (và khi bấm "Run Again" sẽ yêu cầu nhập lại)!
+
+          # 2. Kiểm tra user không thuộc nhóm hợp lệ gọi trực tiếp POST /api/scaffolder/v2/tasks bằng curl -> phải nhận HTTP 403 Forbidden!
+          ```
+
+          - **Thực hành mở rộng:**
+            1. Ưu tiên thiết kế template **không cần người dùng tự nhập secret từ trình duyệt** (nếu cần cấp secret cho repo mới, để backend action tự gọi Vault/AWS Secrets Manager hoặc thiết lập **OIDC Trust** thay cho token tĩnh!).
+            2. Luôn xác thực quyền ở **backend action** (không chỉ ẩn field trên giao diện bằng `MyGroupsPicker`, vì người dùng có thể gọi thẳng REST API `/api/scaffolder/v2/tasks` truyền `owner` của nhóm khác nếu backend không kiểm tra `ctx.user`!).
         readmeRelated: {anchorList: []}
       - index: 2
         situation: "Một sản phẩm có tài liệu vận hành viết bằng Markdown và MkDocs trong cùng repository với mã nguồn, được khai báo để hiển thị qua Backstage TechDocs. Ở máy phát triển, trang tài liệu cập nhật ngay, nhưng trên portal sản xuất một số trang thiếu hình ảnh và nội dung vẫn là phiên bản của tuần trước dù mã đã hợp nhất; tài liệu được sinh trong CI và xuất bản vào kho lưu trữ dùng chung. Đội developer experience cần điều tra đường dẫn nguồn, quá trình build và publish, quyền đọc tài liệu và sự khác biệt giữa cấu hình thử nghiệm với sản xuất."
         resolve: "Kiểm tra cấu hình `techdocs.builder` trên môi trường sản xuất phải đặt là `external` (tránh nhầm lẫn với chế độ `local` ở máy phát triển) và xác minh `techdocs.publisher` trỏ đúng vào cùng bucket lưu trữ đối tượng mà pipeline CI xuất bản. Kiểm tra nhật ký job `techdocs-cli generate` và `techdocs-cli publish` trên CI sau khi hợp nhất mã vào nhánh chính để bảo đảm tiến trình không lỗi âm thầm, đồng thời đối chiếu khóa định danh `--entity` khi publish phải khớp chính xác `<namespace>/<kind>/<name>` của entity trong Catalog. Rà soát các liên kết hình ảnh dùng đường dẫn tương đối nằm trong thư mục `docs/` của `mkdocs.yml`, kiểm tra quyền đọc object storage của Backstage backend trên production và bộ nhớ đệm HTTP/CDN."
         knowledge: "TechDocs có hai chế độ vận hành: chế độ `local` (phù hợp thử nghiệm, Backstage backend tự gọi MkDocs build tại chỗ khi truy cập) và chế độ `external` (khuyến nghị cho production: CI build tài liệu thành tệp tĩnh rồi xuất bản lên object storage như S3, GCS hoặc Azure Blob, còn backend chỉ đọc và phục vụ lại). Để trang tài liệu hiển thị đủ hình ảnh và bản mới nhất trên production, khóa định danh entity khi publish từ CI phải khớp tuyệt đối với Catalog, tệp ảnh phải nằm trong phạm vi `docs_dir` của MkDocs và backend phải có quyền đọc đồng bộ từ kho lưu trữ xuất bản."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Sự khác biệt giữa Local (`techdocs.builder: 'local'`) và Production (`techdocs.builder: 'external'`) giải thích cả 2 triệu chứng:
+          1. **Nội dung vẫn là bản tuần trước trên production:**
+             - Ở production dùng `builder: 'external'`, Backstage backend **không bao giờ tự build lại tài liệu** mà chỉ đọc tệp HTML tĩnh từ Object Storage (S3/GCS).
+             - Nếu pipeline CI quên chạy `techdocs-cli publish`, chạy lỗi âm thầm (`continue-on-error`), hoặc truyền sai `--entity` (ví dụ `default/component/order-api` trong khi Catalog lại đặt `namespace: core` hoặc `name: order-service`), tài liệu mới ghi vào đường dẫn khác trên S3 -> Backstage vẫn đọc folder cũ tuần trước!
+          2. **Thiếu hình ảnh trên production nhưng hiện ở local IDE:**
+             - Markdown tham chiếu ảnh ngoài `docs_dir` (ví dụ `![arch](../assets/arch.png)`) hoặc dùng đường dẫn tuyệt đối `/images/arch.png` -> trình xem Markdown của IDE/GitHub hiển thị được, nhưng MkDocs chỉ đóng gói các tệp **nằm bên trong thư mục `docs/`** (tạo ra cấu trúc static site dưới prefix entity trên S3)!
+
+          Phản ví dụ cấu trúc & CI sai lệch:
+
+          ```markdown
+          <!-- docs/runbook.md (SAI: ảnh nằm ngoài thư mục docs/ nên MkDocs không copy vào site/!) -->
+          ![Architecture](../diagrams/arch.png)
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **1. Cấu trúc chuẩn trong repository dịch vụ (`catalog-info.yaml` + `mkdocs.yml` + `docs/`):**
+
+          ```text
+          order-api/
+          ├── catalog-info.yaml          # backstage.io/techdocs-ref: dir:.
+          ├── mkdocs.yml
+          └── docs/
+              ├── index.md
+              └── assets/
+                  └── architecture.png   # Ảnh BẮT BUỘC nằm trong docs/ và gọi bằng ![Arch](assets/architecture.png)
+          ```
+
+          ```yaml
+          # mkdocs.yml
+          site_name: order-api
+          docs_dir: docs
+          plugins:
+            - techdocs-core
+          nav:
+            - Overview: index.md
+          ```
+
+          **2. Cấu hình TechDocs Production trên Backstage (`app-config.production.yaml` — khớp 100% bucket & prefix với CI):**
+
+          ```yaml
+          # app-config.production.yaml
+          techdocs:
+            builder: "external" # Production CHỈ đọc từ Object Storage, không build MkDocs tại backend!
+            publisher:
+              type: "awsS3"
+              awsS3:
+                bucketName: "example-backstage-techdocs-prod"
+                region: "ap-southeast-1"
+                # Production backend dùng IAM Role (IRSA) có quyền s3:GetObject + s3:ListBucket
+          ```
+
+          **3. Pipeline CI/CD build & publish TechDocs chuẩn xác (`techdocs-publish.yml`, dùng đúng bộ ba `<namespace>/<kind>/<name>` đọc từ `catalog-info.yaml` và xác minh tệp ảnh tồn tại trong `site/`):**
+
+          ```yaml
+          # .github/workflows/techdocs-publish.yml
+          name: Build and Publish TechDocs
+
+          on:
+            push:
+              branches: [main]
+              paths: ["docs/**", "mkdocs.yml", "catalog-info.yaml"]
+
+          permissions:
+            contents: read
+            id-token: write
+
+          jobs:
+            publish-techdocs:
+              runs-on: ubuntu-22.04
+              steps:
+                - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+                - name: Assume AWS IAM Role with S3 TechDocs Write Permission (OIDC)
+                  uses: aws-actions/configure-aws-credentials@e3dd6a429d7300a6a4c199c26e031d46e0b6a785 # v4.0.2
+                  with:
+                    role-to-assume: arn:aws:iam::123456789012:role/github-techdocs-publisher
+                    aws-region: ap-southeast-1
+
+                - name: Generate TechDocs static site
+                  run: |
+                    npx --yes @techdocs/cli@1.9.0 generate --no-docker --source-dir . --output-dir ./site
+                    # Kiểm tra mọi ảnh trong docs/assets/ đã có mặt trong ./site/assets/
+                    test -f ./site/assets/architecture.png
+
+                - name: Publish TechDocs matching exact Catalog Entity Ref
+                  run: |
+                    ENTITY_REF=$(python3 -c "
+                    import yaml
+                    d = yaml.safe_load(open('catalog-info.yaml'))
+                    kind = d['kind'].lower()
+                    ns = d['metadata'].get('namespace', 'default').lower()
+                    name = d['metadata']['name'].lower()
+                    print(f'{ns}/{kind}/{name}')
+                    ")
+                    echo "Publishing TechDocs for entity: ${ENTITY_REF}"
+                    npx --yes @techdocs/cli@1.9.0 publish \
+                      --publisher-type awsS3 \
+                      --storage-name example-backstage-techdocs-prod \
+                      --entity "${ENTITY_REF}" \
+                      --directory ./site
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng trên S3 và API TechDocs backend xem file mới & ảnh có được phục vụ đúng không:**
+
+          ```bash
+          # 1. Kiểm tra timestamp cập nhật mới nhất và file ảnh trực tiếp trên S3 bucket theo đúng prefix entity
+          aws s3 ls s3://example-backstage-techdocs-prod/default/component/order-api/ --recursive
+
+          # 2. Kiểm tra Backstage TechDocs backend endpoint trả về HTML mới và ảnh (HTTP 200)
+          curl -fsS -H "Authorization: Bearer <EXAMPLE_TOKEN>" \
+            "https://backstage.example.internal/api/techdocs/static/docs/default/component/order-api/index.html" | head -n 20
+          curl -I -H "Authorization: Bearer <EXAMPLE_TOKEN>" \
+            "https://backstage.example.internal/api/techdocs/static/docs/default/component/order-api/assets/architecture.png"
+          ```
+
+          - **Thực hành mở rộng:**
+            1. Chú ý quy tắc chữ thường (`lowercase`) trong khóa S3 của TechDocs (`default/component/order-api`): nếu `metadata.name` trong `catalog-info.yaml` hoặc `--entity` viết lẫn chữ hoa, đường dẫn S3 có thể không khớp với yêu cầu của Backstage backend!
+            2. Kiểm tra chính sách cache: nếu đặt CloudFront/CDN trước Backstage TechDocs hoặc chỉnh `techdocs.cache`, đảm bảo `techdocs_metadata.json` không bị cache quá lâu sau khi CI vừa publish bản mới.
         readmeRelated: {anchorList: []}
   - groupID: 3
     groupName: "Phát triển plugin, quản lý danh tính và tích hợp DevOps"
@@ -42,19 +641,354 @@ caseStudy:
         situation: "Một nhóm phát triển plugin Backstage để hiển thị trạng thái triển khai từ hệ thống GitOps và kết quả kiểm thử từ nền tảng CI/CD trên trang từng Component. Sau khi mở portal cho toàn công ty, các request từ giao diện bắt đầu chạm giới hạn API của nhà cung cấp và có người phát hiện mã truy cập dịch vụ xuất hiện trong lưu lượng trình duyệt; nhóm platform phải đánh giá ranh giới frontend với backend plugin, quyền gọi API, cách liên kết entity và khả năng phục vụ khi hệ thống tích hợp tạm thời không khả dụng."
         resolve: "Di chuyển toàn bộ logic gọi API tới hệ thống GitOps, CI/CD và quản lý mã truy cập ra khỏi frontend vào một Backstage backend plugin (hoặc cấu hình `proxy` phía backend có kiểm soát quyền). Giao diện frontend chỉ gọi endpoint nội bộ của Backstage backend đã xác thực người dùng qua danh tính Backstage, nhờ đó token dịch vụ không bao giờ truyền xuống trình duyệt. Trên backend plugin, liên kết dữ liệu dựa trên annotation chuẩn của entity (như tên ứng dụng hoặc slug dự án), triển khai bộ nhớ đệm theo TTL ngắn để giảm tần suất gọi API ngoài tránh chạm rate limit, đồng thời trả về trạng thái suy giảm có kiểm soát (hiển thị thông báo lỗi cục bộ hoặc dữ liệu cache cũ) khi hệ thống CI/GitOps tạm gián đoạn."
         knowledge: "Frontend plugin trong Backstage chạy hoàn toàn trên trình duyệt của người dùng nên mọi thông tin xác thực gửi trực tiếp từ frontend đều có thể bị trích xuất qua lưu lượng mạng, đồng thời mỗi người dùng truy cập sẽ tạo yêu cầu độc lập gây cạn kiệt rate limit của dịch vụ ngoài. Kiến trúc chuẩn của Backstage đặt kết nối tích hợp, lưu giữ bí mật, caching và xử lý chịu lỗi ở tầng backend plugin (hoặc backend proxy), còn frontend plugin chỉ tiêu thụ dữ liệu đã tổng hợp gắn với metadata annotation của `Entity`."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Frontend plugin Backstage chạy dưới dạng React SPA ngay trên trình duyệt của từng lập trình viên. Khi plugin tự gọi trực tiếp `fetch("https://argocd.example.internal/api/v1/...")` kèm `Authorization: Bearer ...` từ trình duyệt:
+          1. **Lộ Token ra trình duyệt:** Bất kỳ nhân viên nào mở DevTools Network tab đều sao chép được service token quản trị Argo CD / GitHub Actions!
+          2. **Chạm trần Rate Limit:** 500 user mở trang Component cùng lúc phát sinh 500 request độc lập đánh thẳng vào API CI/GitOps thay vì dùng chung cache phía server.
+          3. **Thiếu chịu lỗi (Graceful Degradation):** Khi Argo CD bảo trì 30 giây, cả trang Component bị sập trắng thay vì hiển thị dữ liệu cache gần nhất hoặc cảnh báo cục bộ.
+
+          Phản ví dụ **Before (Frontend plugin gọi thẳng API ngoài kèm token trên trình duyệt)**:
+
+          ```typescript
+          // NGUY HIỂM: token bị đóng gói vào JS bundle trình duyệt và mỗi user tự gọi API ngoài!
+          const res = await fetch(`https://argocd.example.internal/api/v1/applications/${appName}`, {
+            headers: { Authorization: 'Bearer <LEAKED_IN_BROWSER_BUNDLE>' },
+          });
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **After (Di chuyển tích hợp + secret + TTL cache + stale-while-error fallback vào Backstage New Backend System Plugin):**
+
+          **1. Backend Plugin (`plugins/gitops-summary-backend/src/plugin.ts`):** giữ bí mật trên server (`config.getString(...)`), đọc `entityRef` đã xác thực qua `catalogService` để lấy annotation `argocd/app-name`, cache trong `cacheService` (TTL 60s) và trả dữ liệu suy giảm khi upstream lỗi:
+
+          ```typescript
+          import { coreServices, createBackendPlugin } from '@backstage/backend-plugin-api';
+          import { catalogServiceRef } from '@backstage/plugin-catalog-node/alpha';
+          import Router from 'express-promise-router';
+
+          export const gitopsSummaryPlugin = createBackendPlugin({
+            pluginId: 'gitops-summary',
+            register(env) {
+              env.registerInit({
+                deps: {
+                  httpRouter: coreServices.httpRouter,
+                  httpAuth: coreServices.httpAuth,
+                  config: coreServices.rootConfig,
+                  cache: coreServices.cache,
+                  catalog: catalogServiceRef,
+                  logger: coreServices.logger,
+                },
+                async init({ httpRouter, httpAuth, config, cache, catalog, logger }) {
+                  const argoBaseUrl = config.getString('gitops.argocd.baseUrl');
+                  const argoToken = config.getString('gitops.argocd.token'); // Chỉ nằm ở backend!
+
+                  const router = Router();
+                  router.get('/status/:kind/:namespace/:name', async (req, res) => {
+                    const credentials = await httpAuth.credentials(req);
+                    const entityRef = `${req.params.kind}:${req.params.namespace}/${req.params.name}`;
+                    const entity = await catalog.getEntityByRef(entityRef, { credentials });
+                    const appName = entity?.metadata.annotations?.['argocd/app-name'];
+                    if (!appName) {
+                      res.status(404).json({ error: 'Missing annotation argocd/app-name' });
+                      return;
+                    }
+
+                    const cacheKey = `argocd:status:${appName}`;
+                    const cached = await cache.get(cacheKey);
+                    if (cached) {
+                      res.json({ source: 'cache', data: cached });
+                      return;
+                    }
+
+                    try {
+                      const upstream = await fetch(`${argoBaseUrl}/api/v1/applications/${encodeURIComponent(appName)}`, {
+                        headers: { Authorization: `Bearer ${argoToken}` },
+                        signal: AbortSignal.timeout(3000),
+                      });
+                      if (!upstream.ok) throw new Error(`ArgoCD HTTP ${upstream.status}`);
+                      const summary = await upstream.json();
+                      await cache.set(cacheKey, summary, { ttl: 60_000 });
+                      res.json({ source: 'live', data: summary });
+                    } catch (err) {
+                      logger.warn(`GitOps upstream degraded for ${appName}: ${String(err)}`);
+                      res.status(200).json({ source: 'degraded', warning: 'GitOps system temporarily unavailable', data: null });
+                    }
+                  });
+
+                  httpRouter.use(router);
+                },
+              });
+            },
+          });
+          ```
+
+          **2. Cấu hình biến môi trường bảo mật trong `app-config.production.yaml` (không gắn trực tiếp secret xuống frontend `APP_CONFIG_`):**
+
+          ```yaml
+          # app-config.production.yaml
+          gitops:
+            argocd:
+              baseUrl: https://argocd.example.internal
+              token: ${ARGOCD_READONLY_TOKEN} # Inject qua Vault/K8s Secret ở Backend Pod
+          ```
+
+          **3. Frontend Plugin chỉ gọi Backstage Backend qua `fetchApi` (tự động gắn Backstage User Identity JWT):**
+
+          ```typescript
+          // Frontend: gọi /api/gitops-summary/status/component/default/checkout-api (không có bất kỳ Argo token nào!)
+          const url = `${await discoveryApi.getBaseUrl('gitops-summary')}/status/${kind}/${namespace}/${name}`;
+          const response = await fetchApi.fetch(url);
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra không còn token rò rỉ trong bundle trình duyệt và xác minh cache/graceful degradation:**
+
+          ```bash
+          # 1. Xác minh build frontend bundle không chứa chuỗi token/secret hay URL trực tiếp của ArgoCD
+          yarn workspace app build
+          grep -rn "ARGOCD_READONLY_TOKEN\|argocd.example.internal" packages/app/dist/ || echo "OK: No backend secret in frontend bundle"
+
+          # 2. Kiểm tra endpoint backend mới với Backstage Identity Token (và test tắt ArgoCD để xác minh trả HTTP 200 degraded):
+          curl -fsS -H "Authorization: Bearer <BACKSTAGE_USER_TOKEN>" \
+            "https://backstage.example.internal/api/gitops-summary/status/component/default/checkout-api" | jq '{source, warning}'
+          ```
+
+          - **Thực hành mở rộng:**
+            1. Sử dụng cơ chế `staleCache` riêng (ví dụ lưu 1 bản sao TTL 15 phút song song với bản fresh TTL 60 giây) để khi Argo CD tạm lỗi, backend vẫn phục vụ dữ liệu cũ kèm cờ `stale: true` và timestamp cập nhật cuối.
+            2. Nếu dùng Backstage Backend `proxy` thay cho viết plugin riêng, luôn bật `credentials: 'require'` và chỉ whitelist đúng đường dẫn `GET` read-only để không vô tình biến Backstage Proxy thành cổng gọi `POST/DELETE` vào hệ thống CI/CD!
         readmeRelated: {anchorList: []}
       - index: 1
         situation: "Một doanh nghiệp cấu hình đăng nhập Backstage bằng OIDC với hệ thống SSO nội bộ và đồng bộ entity User, Group vào Software Catalog. Sau khi một số nhân viên đổi địa chỉ email nhưng giữ tài khoản SSO cũ, họ đăng nhập được song không thấy template dành cho đội mình, trong khi một tài khoản có email trùng bí danh lại được gắn danh tính Catalog ngoài dự kiến; đội bảo mật phải phân tích cách ánh xạ danh tính đăng nhập, quan hệ thành viên nhóm và chính sách cấp quyền với hành động trong portal."
         resolve: "Chuyển cấu hình `signInResolver` của auth provider OIDC sang ánh xạ dựa trên định danh bất biến từ hệ thống SSO (như claim `sub`, `preferred_username` hoặc mã nhân viên lưu trong annotation của `User` entity) thay vì ánh xạ theo địa chỉ email vốn có thể thay đổi hoặc trùng bí danh. Bảo đảm quy trình đồng bộ `User` và `Group` (Org Entity Provider) cập nhật chính xác trường định danh bất biến đó cùng quan hệ `memberOf`, đồng thời bảo đảm resolver phát hành `ownershipEntityRefs` đầy đủ gồm cả `User` và các `Group` trực thuộc. Sau khi cập nhật resolver và đồng bộ lại Catalog, kiểm thử lại các chính sách Permission Framework đang kiểm soát hiển thị và thực thi Software Template theo `ownershipEntityRefs`."
         knowledge: "Trong Backstage, bước đăng nhập OIDC chỉ xác thực danh tính với nhà cung cấp ngoài; chính `signInResolver` mới phát hành Backstage Identity Token chứa `userEntityRef` và mảng `ownershipEntityRefs` (bao gồm `User` và toàn bộ `Group` mà người dùng là thành viên). Nếu ánh xạ dựa trên email dễ thay đổi thay vì khóa định danh bất biến, nhân viên đổi email sẽ không khớp được `User` trong Catalog dẫn đến thiếu `Group` trong `ownershipEntityRefs`, làm sai lệch quyền truy cập và dễ gây gắn nhầm danh tính nếu trùng bí danh email."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Trong Backstage, OIDC provider chỉ chứng thực người dùng ở hệ thống SSO; chính hàm **`signInResolver`** quyết định ánh xạ OIDC profile đó sang `User` nào trong Software Catalog (qua `signInWithCatalogUser(...)`), từ đó tạo mảng **`ownershipEntityRefs`** (ví dụ `["user:default/e1042", "group:default/checkout-core"]`).
+          Khi dùng resolver mặc định `emailMatchingUserEntityProfileEmail`:
+          1. Nhân viên đổi email (ví dụ sau khi sáp nhập/đổi họ tên) khi `Catalog` chưa đồng bộ kịp hoặc lệch định dạng -> `signInWithCatalogUser` không tìm thấy `User`, làm rỗng `Group` trong `ownershipEntityRefs` (mất sạch quyền dùng Template của đội).
+          2. Hai tài khoản trùng email alias -> đăng nhập tài khoản này lại khớp sang `User` entity của người kia (**Privilege/Identity Confusion**)!
+
+          Phản ví dụ **Before (`signInResolver` khớp theo trường `email` dễ đổi và không duy nhất)**:
+
+          ```typescript
+          // SAI: khớp User trong Catalog theo email thay vì claim bất biến `sub` / `employee_id`!
+          signIn: {
+            resolver: providers.oidc.resolvers.emailMatchingUserEntityProfileEmail(),
+          }
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **After (Ánh xạ theo khóa định danh bất biến `sub` / `employeeNumber` được đồng bộ qua Annotation của `User` entity + phát hành đủ `ownershipEntityRefs`):**
+
+          **1. Đảm bảo Org Entity Provider gắn annotation bất biến `sso.example.internal/subject` lên mỗi `User` entity khi đồng bộ vào Catalog:**
+
+          ```yaml
+          # Ví dụ thực thể User sinh ra bởi Org Entity Provider
+          apiVersion: backstage.io/v1alpha1
+          kind: User
+          metadata:
+            name: e1042
+            annotations:
+              sso.example.internal/subject: "00u8f9a1b2c3d4e5" # OIDC `sub` bất biến của SSO!
+          spec:
+            profile:
+              email: minh.nguyen@example.com
+            memberOf:
+              - group:default/checkout-core
+          ```
+
+          **2. Cài đặt Custom `signInResolver` cho OIDC Auth Module (`packages/backend/src/plugins/auth.ts`) tra cứu duy nhất theo `annotations['sso.example.internal/subject']`:**
+
+          ```typescript
+          import { createBackendModule } from '@backstage/backend-plugin-api';
+          import {
+            authProvidersExtensionPoint,
+            createOAuthProviderFactory,
+            createSignInResolverFactory,
+          } from '@backstage/plugin-auth-node';
+          import { oidcAuthenticator } from '@backstage/plugin-auth-backend-module-oidc-provider';
+
+          const ssoSubSignInResolver = createSignInResolverFactory({
+            create() {
+              return async (info, ctx) => {
+                // Lấy claim `sub` bất biến từ OIDC ID Token đã xác thực chữ ký
+                const sub = info.result.fullProfile.userinfo.sub;
+                if (!sub) {
+                  throw new Error('OIDC profile missing immutable `sub` claim');
+                }
+                // `signInWithCatalogUser` tự động nạp User khớp annotation VÀ thu thập toàn bộ Group `memberOf`
+                // (kể cả nhóm cha qua parentOf/childOf) vào `ownershipEntityRefs`!
+                return ctx.signInWithCatalogUser({
+                  annotations: {
+                    'sso.example.internal/subject': sub,
+                  },
+                });
+              };
+            },
+          });
+
+          export const customOidcAuthModule = createBackendModule({
+            pluginId: 'auth',
+            moduleId: 'oidc-immutable-sub',
+            register(reg) {
+              reg.registerInit({
+                deps: { providers: authProvidersExtensionPoint },
+                async init({ providers }) {
+                  providers.registerProvider({
+                    providerId: 'oidc',
+                    factory: createOAuthProviderFactory({
+                      authenticator: oidcAuthenticator,
+                      signInResolver: ssoSubSignInResolver(),
+                    }),
+                  });
+                },
+              });
+            },
+          });
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Giải mã Backstage Identity JWT (hoặc kiểm tra endpoint `/api/auth/oidc/refresh`) để xác nhận `sub` và `ownershipEntityRefs`:**
+
+          ```bash
+          # 1. Kiểm tra User trong Catalog đã có annotation sso.example.internal/subject chưa
+          curl -fsS -H "Authorization: Bearer <EXAMPLE_TOKEN>" \
+            "https://backstage.example.internal/api/catalog/entities/by-name/user/default/e1042" \
+            | jq '{annotations: .metadata.annotations, memberOf: .spec.memberOf}'
+
+          # 2. Sau khi đăng nhập lại, giải mã phần payload của Backstage token kiểm tra `ent` (ownershipEntityRefs):
+          # Kỳ vọng có cả `user:default/e1042` lẫn `group:default/checkout-core`!
+          ```
+
+          - **Thực hành mở rộng:**
+            1. Xử lý trường hợp **External Contractor / Fallback an toàn:** nếu `ctx.signInWithCatalogUser(...)` không tìm thấy `User` nào khớp `sub`, **từ chối đăng nhập (fail-closed)** thay vì tự động `issueToken` với `ownershipEntityRefs` rỗng hoặc rơi về khớp theo `email`!
+            2. Khi áp dụng Backstage Permission Framework để ẩn/khóa Software Template theo đội, kiểm tra rule đánh giá trên `user.ownershipEntityRefs` (`isInSystem` / `isEntityOwner`) đảm bảo khớp chính xác tên nhóm chuẩn hóa (`group:default/...`).
         readmeRelated: {anchorList: []}
       - index: 2
         situation: "Một đội sử dụng Backstage Kubernetes plugin để theo dõi các workload chạy ở hai cụm sản xuất; metadata của Component dùng nhãn ứng dụng để liên kết tới tài nguyên Kubernetes. Sau khi hai nhóm đặt trùng giá trị nhãn, trang của dịch vụ thanh toán hiển thị cả pod của dịch vụ thử nghiệm, đồng thời credential của plugin có quyền xem nhiều namespace hơn phạm vi cần thiết; nhóm platform cần kiểm tra cách chọn cluster, ánh xạ nhãn, độ chính xác của thông tin vận hành và phạm vi truy cập của tài khoản tích hợp."
         resolve: "Chuẩn hóa quy ước gán nhãn phân biệt rõ dịch vụ giữa Catalog và Kubernetes: sử dụng annotation `backstage.io/kubernetes-id` có giá trị duy nhất kết hợp `backstage.io/kubernetes-namespace` hoặc `backstage.io/kubernetes-label-selector` (lọc đa nhãn như `app=payment,env=prod`) thay vì dùng nhãn ứng dụng đơn lẻ dễ trùng lặp. Cấu hình `clusterLocatorMethods` và ánh xạ cụm rõ ràng theo môi trường để tách biệt phạm vi truy vấn giữa hai cụm. Trên từng cụm Kubernetes, thay thế tài khoản dịch vụ có quyền đọc quá rộng bằng Role giới hạn tối thiểu chỉ cấp quyền đọc (`get`, `list`, `watch`) cho các loại tài nguyên cần quan sát trong đúng danh sách namespace được phép hiển thị qua Backstage."
         knowledge: "Backstage Kubernetes plugin ghép nối `Entity` với tài nguyên trên cụm thông qua các annotation chuẩn gồm `backstage.io/kubernetes-id`, `backstage.io/kubernetes-namespace` và `backstage.io/kubernetes-label-selector`. Do các namespace khác nhau trong Kubernetes hoàn toàn có thể dùng chung một nhãn ứng dụng, việc thiếu ràng buộc namespace hoặc bộ chọn nhãn đủ chặt sẽ làm hiển thị nhầm pod giữa các dịch vụ; đồng thời, thông tin trả về cho người dùng phụ thuộc trực tiếp vào phạm vi RBAC của ServiceAccount mà plugin cấu hình trên cụm."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Mặc định Kubernetes plugin truy vấn **toàn bộ namespace** mà `ServiceAccount` được phép đọc dựa trên nhãn `backstage.io/kubernetes-id=<id>`. Khi hai nhóm cùng đặt nhãn `backstage.io/kubernetes-id: api` (hoặc `app=service`) ở hai namespace `payment-prod` và `sandbox-test`:
+          1. Nếu `Component` không gắn `backstage.io/kubernetes-namespace` hoặc `backstage.io/kubernetes-label-selector` đa điều kiện, Backstage gộp pod của cả hai namespace vào cùng một màn hình dịch vụ thanh toán!
+          2. Nếu dùng `ClusterRole` cấp `view` hoặc `cluster-admin` trên toàn cluster cho ServiceAccount của Backstage, Backstage có thể đọc được cả `Secrets` hoặc namespace nhạy cảm (`kube-system`, `security-vault`) mà lập trình viên không được phép xem!
+
+          Phản ví dụ **Before (`catalog-info.yaml` thiếu namespace/selector chặt và Kubernetes RBAC quá rộng)**:
+
+          ```yaml
+          # SAI: chỉ dùng 1 nhãn chung chung và không khóa namespace
+          metadata:
+            annotations:
+              backstage.io/kubernetes-id: payment
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **After (Khóa chặt annotation đa điều kiện trong `catalog-info.yaml`, cấu hình multi-cluster trong `app-config.production.yaml` và RBAC tối thiểu chỉ đọc trên từng namespace được phép):**
+
+          **1. `catalog-info.yaml` dùng `kubernetes-namespace` + `kubernetes-label-selector` đa nhãn:**
+
+          ```yaml
+          apiVersion: backstage.io/v1alpha1
+          kind: Component
+          metadata:
+            name: payment-gateway
+            annotations:
+              backstage.io/kubernetes-namespace: payment-prod
+              backstage.io/kubernetes-label-selector: "app.kubernetes.io/name=payment-gateway,app.kubernetes.io/part-of=checkout,env=prod"
+          spec:
+            type: service
+            lifecycle: production
+            owner: group:default/payments-team
+          ```
+
+          **2. Cấu hình hai cụm Kubernetes tách biệt trong `app-config.production.yaml`:**
+
+          ```yaml
+          kubernetes:
+            serviceLocatorMethod:
+              type: multiTenant
+            clusterLocatorMethods:
+              - type: config
+                clusters:
+                  - name: prod-cluster-sg
+                    url: https://k8s-sg.example.internal
+                    authProvider: serviceAccount
+                    serviceAccountToken: ${K8S_SG_BACKSTAGE_SA_TOKEN}
+                    caData: ${K8S_SG_CA_DATA}
+                  - name: prod-cluster-eu
+                    url: https://k8s-eu.example.internal
+                    authProvider: serviceAccount
+                    serviceAccountToken: ${K8S_EU_BACKSTAGE_SA_TOKEN}
+                    caData: ${K8S_EU_CA_DATA}
+          ```
+
+          **3. Kubernetes RBAC tối thiểu (`k8s-backstage-rbac.yaml`) — KHÔNG cấp `ClusterRole` toàn cục (tránh đọc `Secrets` và `kube-system`), chỉ cấp `Role` + `RoleBinding` trên đúng danh sách namespace cho phép (không bao gồm `secrets`!):**
+
+          ```yaml
+          apiVersion: v1
+          kind: ServiceAccount
+          metadata:
+            name: backstage-readonly
+            namespace: backstage-integration
+          ---
+          apiVersion: rbac.authorization.k8s.io/v1
+          kind: Role
+          metadata:
+            name: backstage-workload-reader
+            namespace: payment-prod
+          rules:
+            - apiGroups: [""]
+              resources: ["pods", "pods/log", "services", "events", "configmaps"] # TUYỆT ĐỐI KHÔNG đưa "secrets" vào!
+              verbs: ["get", "list", "watch"]
+            - apiGroups: ["apps"]
+              resources: ["deployments", "replicasets", "statefulsets", "daemonsets"]
+              verbs: ["get", "list", "watch"]
+            - apiGroups: ["networking.k8s.io"]
+              resources: ["ingresses"]
+              verbs: ["get", "list", "watch"]
+          ---
+          apiVersion: rbac.authorization.k8s.io/v1
+          kind: RoleBinding
+          metadata:
+            name: backstage-read-payment-prod
+            namespace: payment-prod
+          subjects:
+            - kind: ServiceAccount
+              name: backstage-readonly
+              namespace: backstage-integration
+          roleRef:
+            kind: Role
+            name: backstage-workload-reader
+            apiGroup: rbac.authorization.k8s.io
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng quyền thực tế của `ServiceAccount` bằng `kubectl auth can-i` và kiểm tra label selector:**
+
+          ```bash
+          # 1. Xác nhận ServiceAccount ĐỌC được Pod trong payment-prod nhưng BỊ TỪ CHỐI ở namespace khác & Secrets!
+          kubectl auth can-i list pods -n payment-prod --as=system:serviceaccount:backstage-integration:backstage-readonly     # yes
+          kubectl auth can-i list pods -n sandbox-test --as=system:serviceaccount:backstage-integration:backstage-readonly     # no
+          kubectl auth can-i list secrets -n payment-prod --as=system:serviceaccount:backstage-integration:backstage-readonly  # no
+
+          # 2. Kiểm tra nhãn trên cụm khớp chính xác selector của Component:
+          kubectl get pods -n payment-prod -l "app.kubernetes.io/name=payment-gateway,app.kubernetes.io/part-of=checkout,env=prod"
+          ```
+
+          - **Thực hành mở rộng:**
+            1. Đưa quy tắc kiểm tra vào CI (`kyverno` / `conftest`): mọi Deployment trên Kubernetes production phải gắn nhãn chuẩn (`app.kubernetes.io/name`, `env`) và `catalog-info.yaml` bắt buộc có cả `backstage.io/kubernetes-namespace` khi dùng `kubernetes-label-selector`.
+            2. Nếu có tới hàng trăm namespace động theo nhóm, thay vì tạo tay hàng trăm `RoleBinding`, cân nhắc đặt `customResources` an toàn và kiểm tra lớp Backstage Permission Framework để giới hạn user thuộc đội nào chỉ thấy workload của entity thuộc đội đó.
         readmeRelated: {anchorList: []}
   - groupID: 4
     groupName: "Quan hệ API và vận hành Backstage trên production"
@@ -63,11 +997,233 @@ caseStudy:
         situation: "Một hệ thống ngân hàng mô hình hóa các hệ thống nghiệp vụ trong Backstage bằng entity System, Component và API để hỗ trợ đánh giá tác động khi thay đổi giao diện dịch vụ. Khi chuẩn bị ngừng một API cũ, trang Catalog chỉ liệt kê hai dịch vụ sử dụng dù nhóm vận hành biết có ít nhất năm bên phụ thuộc; nhiều repository khai báo tên API không kèm namespace và dữ liệu từ các nhóm được cập nhật không đồng đều. Kiến trúc sư phải phân tích độ đầy đủ của quan hệ cung cấp và tiêu thụ API, quy ước tham chiếu entity và giới hạn của việc dùng Catalog để quyết định thay đổi sản xuất."
         resolve: "Chuẩn hóa quy ước tham chiếu trong `spec.consumesApis` và `spec.providesApis` bắt buộc dùng entity ref đầy đủ khi vượt ranh giới namespace (ví dụ `api:core-banking/payment-v1`), đồng thời thêm quy tắc kiểm tra trên CI buộc các tham chiếu API trong `catalog-info.yaml` phải khớp với `API` entity tồn tại trong Catalog. Đối chiếu danh sách bên tiêu thụ từ dữ liệu vận hành thực tế (log API gateway, service mesh hoặc distributed tracing) để phát hiện các dịch vụ chưa khai báo hoặc có `catalog-info.yaml` lỗi thời và yêu cầu cập nhật trước khi ngừng API. Sử dụng Software Catalog như bản đồ kiến trúc hỗ trợ kết hợp với số liệu quan sát lưu lượng thực tế trước mọi quyết định loại bỏ API trên sản xuất."
         knowledge: "Trong mô hình dữ liệu Backstage (`System`, `Component`, `API`), quan hệ `consumesApis` và `providesApis` dựa hoàn toàn vào metadata tự khai báo trong `catalog-info.yaml`; khi bỏ qua namespace mà Component và API nằm khác namespace, Catalog mặc định tìm kiếm trong namespace của Component hiện tại nên không liên kết được cạnh phụ thuộc. Vì vậy, đồ thị quan hệ trong Catalog phụ thuộc vào kỷ luật cập nhật metadata của các nhóm và không thể thay thế dữ liệu lưu lượng thời gian thực từ API Gateway hay tracing khi đánh giá tác động sản xuất."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Backstage Software Catalog dựng đồ thị `providesApis` / `consumesApis` hoàn toàn từ **khai báo tĩnh (declarative metadata)** do từng nhóm tự ghi trong `catalog-info.yaml`:
+          1. **Lỗi thiếu Namespace trong `consumesApis`:** Nếu `API` nằm ở `api:core-banking/ledger-v1`, nhưng một `Component` thuộc `namespace: mobile-app` lại viết ngắn `consumesApis: [ledger-v1]` (thiếu `core-banking/`), Catalog mặc định phân giải thành `api:mobile-app/ledger-v1` (không tồn tại!) -> cạnh quan hệ biến mất hoàn toàn!
+          2. **Metadata trôi lệch với thực tế (Metadata Drift):** Các consumer cũ hoặc dịch vụ mới tích hợp qua API Gateway nhưng chưa cập nhật `catalog-info.yaml` sẽ vô hình trên Backstage. Nếu chỉ nhìn Backstage để bấm nút ngừng API cũ sẽ gây gián đoạn sản xuất ngay lập tức!
+
+          Phản ví dụ `catalog-info.yaml` thiếu namespace trong `consumesApis`:
+
+          ```yaml
+          # SAI: Component ở namespace mobile-app nhưng viết thiếu namespace của API core-banking!
+          apiVersion: backstage.io/v1alpha1
+          kind: Component
+          metadata:
+            name: mobile-bff
+            namespace: mobile-app
+          spec:
+            type: service
+            lifecycle: production
+            owner: group:default/mobile-team
+            consumesApis:
+              - ledger-v1 # Backstage tìm `api:mobile-app/ledger-v1` -> KHÔNG KHỚP `api:core-banking/ledger-v1`!
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **1. Chuẩn hóa mô hình `System` -> `API` -> `Component` với Entity Ref đầy đủ (`api:<namespace>/<name>`) khi tham chiếu chéo namespace:**
+
+          ```yaml
+          # Repo Core Banking: định nghĩa API entity trong namespace `core-banking`
+          apiVersion: backstage.io/v1alpha1
+          kind: API
+          metadata:
+            name: ledger-v1
+            namespace: core-banking
+            description: Legacy Ledger SOAP/REST API (Deprecated target Q4)
+          spec:
+            type: openapi
+            lifecycle: deprecated
+            owner: group:default/core-ledger-team
+            system: system:core-banking/ledger-system
+            definition:
+              $text: ./openapi/ledger-v1.yaml
+          ```
+
+          ```yaml
+          # Repo Consumer (`mobile-app`): BẮT BUỘC ghi đầy đủ kind:namespace/name
+          apiVersion: backstage.io/v1alpha1
+          kind: Component
+          metadata:
+            name: mobile-bff
+            namespace: mobile-app
+          spec:
+            type: service
+            lifecycle: production
+            owner: group:default/mobile-team
+            system: system:mobile-app/digital-banking
+            consumesApis:
+              - api:core-banking/ledger-v1
+          ```
+
+          **2. Quy trình kiểm chứng tác động kép (Catalog Relation + Runtime Telemetry Audit) trước khi Deprecate/Sunset API (`sunset-impact-check.sh`):**
+
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          BACKSTAGE_URL="https://backstage.example.internal"
+          TOKEN="<EXAMPLE_TOKEN>"
+
+          # 1. Truy vấn các consumer tự khai báo trong Backstage Catalog (quan hệ consumedBy)
+          echo "=== [1] Declared consumers in Backstage Catalog ==="
+          curl -fsS -H "Authorization: Bearer ${TOKEN}" \
+            "${BACKSTAGE_URL}/api/catalog/entities/by-name/api/core-banking/ledger-v1" \
+            | jq -r '.relations[] | select(.type=="consumedBy") | .targetRef'
+
+          # 2. Đối chiếu BẮT BUỘC với lưu lượng thực tế 30 ngày từ Prometheus / API Gateway / Service Mesh:
+          # PromQL ví dụ (Istio/Gateway metric):
+          # sum by (source_workload, source_namespace) (increase(istio_requests_total{destination_service=~"ledger-v1.*"}[30d])) > 0
+          echo "=== [2] Verify live callers from API Gateway / Service Mesh metrics before sunset! ==="
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra trên CI các tham chiếu `consumesApis` / `providesApis` bị treo (broken entity ref):**
+
+          ```bash
+          # Tìm các API ref mà Component khai báo consumesApis nhưng chưa liên kết được với API entity tồn tại:
+          curl -fsS -H "Authorization: Bearer <EXAMPLE_TOKEN>" \
+            "https://backstage.example.internal/api/catalog/entities?filter=kind=component" \
+            | jq -r '.[] | select(.spec.consumesApis != null) | .metadata.namespace + "/" + .metadata.name + " declared=" + (.spec.consumesApis|tostring) + " resolved=" + ([.relations[]? | select(.type=="consumesApi") | .targetRef]|tostring)'
+          ```
+
+          - **Thực hành mở rộng:**
+            1. Xây dựng một **Custom Catalog Processor** (hoặc ingestion job định kỳ) đọc bảng phụ thuộc thực tế từ **OpenTelemetry Service Graph / Istio / API Gateway logs** để tự động gắn annotation `observed-consumers` hoặc tạo PR bổ sung `consumesApis` vào `catalog-info.yaml` khi phát hiện dịch vụ gọi ngầm chưa khai báo!
+            2. Gắn trạng thái `spec.lifecycle: deprecated` trên `API` entity kèm ngày ngừng hỗ trợ trong `description` / TechDocs để tự động hiển thị cảnh báo trên trang của mọi consumer đã đăng ký.
         readmeRelated: {anchorList: []}
       - index: 1
         situation: "Một doanh nghiệp triển khai Backstage production với nhiều backend replica sau bộ cân bằng tải, PostgreSQL dùng chung và kho xuất bản TechDocs ở dịch vụ lưu trữ đối tượng. Sau lần nâng cấp plugin và thay đổi lược đồ dữ liệu, một số replica khởi động lỗi, các tác vụ đồng bộ Catalog bị chậm và người dùng thỉnh thoảng nhận lỗi khi mở tài liệu; đội vận hành cần đánh giá rủi ro tương thích phiên bản, di chuyển dữ liệu, xử lý tác vụ nền, khả năng giám sát và kế hoạch khôi phục portal mà vẫn bảo toàn dữ liệu Catalog."
         resolve: "Áp dụng quy trình nâng cấp an toàn cho cơ sở dữ liệu dùng chung và cụm nhiều replica: chạy migration lược đồ PostgreSQL theo hướng tương thích ngược trước khi triển khai replica phiên bản mới, tránh tình trạng replica cũ và mới chạy lệch phiên bản cùng ghi vào lược đồ thay đổi hoặc tranh chấp migration lúc khởi động đồng loạt. Kiểm tra cấu hình bộ điều phối tác vụ nền (`TaskScheduler` dùng khóa phân tán trong PostgreSQL) và tinh chỉnh tần suất, kích thước lô của các Catalog Entity Provider để giảm tải tranh chấp I/O với truy vấn đọc. Bổ sung giám sát tập trung (log khởi động, hiệu năng truy vấn PostgreSQL, tỷ lệ lỗi đọc object storage TechDocs, endpoint `/healthcheck`) và luôn sao lưu snapshot cơ sở dữ liệu trước khi nâng cấp plugin để có thể khôi phục an toàn mà không mất metadata Catalog."
         knowledge: "Backstage backend ở môi trường production vận hành theo mô hình nhiều replica không trạng thái ở tầng HTTP nhưng chia sẻ trạng thái qua PostgreSQL (cho Catalog, Scaffolder, điều phối tác vụ nền) và object storage (cho TechDocs). Khi nâng cấp plugin có thay đổi lược đồ dữ liệu, việc chạy song song nhiều replica không tương thích hoặc khởi động migration đồng thời dễ gây lỗi khởi động; bên cạnh đó, các tác vụ đồng bộ Catalog nền nếu cấu hình lịch dày đặc hoặc thiếu kiểm soát tải sẽ cạnh tranh kết nối PostgreSQL, ảnh hưởng trực tiếp tới thời gian phản hồi của toàn portal."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Mặc định khi Backstage backend khởi động, mỗi plugin chạy **Knex database migrations tự động ngay trong `init()`**. Khi chạy `N` replica (ví dụ 4 Pod sau Load Balancer) cùng nâng cấp đồng loạt hoặc rolling update:
+          1. **Tranh chấp & Lệch lược đồ khi Migration:** 4 Pod cùng khởi động thi nhau xin lock chạy `ALTER TABLE` trên PostgreSQL cùng lúc (gây timeout/deadlock khởi động), hoặc Pod mới đã sửa schema làm Pod cũ đang chạy song song ném lỗi SQL!
+          2. **Tranh chấp Connection Pool từ Catalog Sync:** Nhiều `EntityProvider` chạy đồng bộ dày đặc (mỗi 2 phút quét hàng trăm repo) chiếm hết connection pool PostgreSQL -> người dùng mở Catalog hoặc TechDocs nhận lỗi timeout `504`/`500`.
+
+          Phản ví dụ cấu hình mặc định bật `autoMigrate` trên mọi Pod production và đồng bộ Catalog quá dày:
+
+          ```yaml
+          # SAI trên cụm nhiều replica: để mọi Pod tự chạy DB migration lúc startup và sync quá dày!
+          backend:
+            database:
+              client: pg
+              # Không tách bước migration riêng (skipMigration), 4 replica tranh nhau migrate khi rollout!
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **1. Tách riêng Migration Job (chạy 1 lần duy nhất trước khi rollout replica) + Cấu hình PostgreSQL Pool & `TaskScheduler` hợp lý trong `app-config.production.yaml`:**
+
+          ```yaml
+          # app-config.production.yaml
+          backend:
+            database:
+              client: pg
+              connection:
+                host: ${POSTGRES_HOST}
+                port: 5432
+                user: ${POSTGRES_USER}
+                password: ${POSTGRES_PASSWORD}
+              # Tắt auto-migrate trong Pod phục vụ HTTP; migration chạy qua Helm pre-upgrade Job chuyên biệt!
+              pluginDivisionMode: schema
+              knexConfig:
+                pool:
+                  min: 2
+                  max: 15 # Giữ tổng (15 * số replica) < max_connections của PostgreSQL!
+                acquireTimeoutMillis: 10000
+
+          catalog:
+            processingInterval: { minutes: 10 } # Giảm áp lực xử lý nền lặp lại liên tục
+            providers:
+              github:
+                productionOrg:
+                  organization: example-org
+                  schedule:
+                    frequency: { minutes: 30 } # Dùng webhook (events) cho cập nhật tức thì + lịch 30m làm đối soát
+                    timeout: { minutes: 10 }
+          ```
+
+          **2. Kubernetes `Deployment` + `Pre-Upgrade Migration Job` + Probes chuẩn (`/healthcheck` của Backstage):**
+
+          ```yaml
+          # k8s/backstage-migration-job.yaml (chạy 1 lần sau khi đã chụp Snapshot PostgreSQL!)
+          apiVersion: batch/v1
+          kind: Job
+          metadata:
+            name: backstage-db-migrate-v1-35
+            annotations:
+              helm.sh/hook: pre-upgrade
+              helm.sh/hook-weight: "0"
+          spec:
+            backoffLimit: 1
+            template:
+              spec:
+                restartPolicy: Never
+                containers:
+                  - name: migrate
+                    image: registry.example.internal/platform/backstage:1.35.0
+                    # Chạy lệnh migrate chuyên dụng (hoặc startup script chỉ chạy migrate rồi thoát)
+                    command: ["node", "packages/backend", "--config", "app-config.production.yaml", "--migrate-only"]
+          ```
+
+          ```yaml
+          # k8s/backstage-deployment.yaml (trích cấu hình readiness/liveness & rollout)
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: backstage-backend
+          spec:
+            replicas: 3
+            strategy:
+              type: RollingUpdate
+              rollingUpdate:
+                maxUnavailable: 0
+                maxSurge: 1
+            template:
+              spec:
+                containers:
+                  - name: backstage
+                    image: registry.example.internal/platform/backstage:1.35.0
+                    readinessProbe:
+                      httpGet: { path: /healthcheck, port: 7007 }
+                      periodSeconds: 5
+                      timeoutSeconds: 3
+                    livenessProbe:
+                      httpGet: { path: /healthcheck, port: 7007 }
+                      periodSeconds: 15
+                      timeoutSeconds: 5
+                    startupProbe:
+                      httpGet: { path: /healthcheck, port: 7007 }
+                      periodSeconds: 5
+                      failureThreshold: 24
+          ```
+
+          **3. Quy trình nâng cấp & Khôi phục an toàn (Upgrade & Rollback Runbook):**
+          1. **Pre-Upgrade Backup:** Chụp snapshot PostgreSQL (`pg_dump` / RDS Snapshot) trước khi chạy migration.
+          2. **Schema-First Compatibility:** Kiểm tra release notes plugin Backstage xem migration có thay đổi destructive không (nếu breaking schema với bản cũ, chạy trong cửa sổ bảo trì ngắn hoặc chiến lược Blue-Green DB).
+          3. **Quan sát sau nâng cấp:** Giám sát metrics OpenTelemetry/Prometheus của Backstage (`catalog_processors_duration_seconds`, tỷ lệ 5xx `/api/techdocs/*`, PostgreSQL `pg_stat_activity` active/waiting connections).
+          4. **Rollback:** Nếu bản mới lỗi logic không chạm schema destructive -> `kubectl rollout undo deployment/backstage-backend`; nếu schema đã biến đổi không tương thích ngược -> **restore lại snapshot PostgreSQL** vừa chụp ở Bước 1 + quay về image digest cũ để bảo toàn 100% metadata Catalog & lịch sử Scaffolder.
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng sức khỏe cụm replica, kết nối PostgreSQL và lock `TaskScheduler`:**
+
+          ```bash
+          # 1. Kiểm tra tất cả Pod Backstage đều qua readiness /healthcheck
+          kubectl get pods -l app=backstage-backend
+          kubectl exec deployment/backstage-backend -- wget -qO- http://127.0.0.1:7007/healthcheck
+
+          # 2. Kiểm tra trên PostgreSQL xem có khóa phân tán TaskScheduler nào bị treo hay query chậm không:
+          psql -h "${POSTGRES_HOST}" -U backstage -d backstage_plugin_catalog -c \
+            "SELECT task_id, locked_by, expires_at FROM backstage_backend_tasks__tasks ORDER BY expires_at DESC LIMIT 20;"
+          ```
+
+          - **Thực hành mở rộng:**
+            1. Thử nghiệm toàn bộ quy trình nâng cấp plugin trên môi trường Staging dùng bản **clone dữ liệu snapshot từ Production** trước khi nâng cấp Production — bước này giúp phát hiện sớm 100% lỗi migration dữ liệu thực tế hoặc query chậm trên bảng lớn (`final_entities`, `search`).
+            2. Tích hợp **GitHub Webhook (`events` plugin)** cho Catalog Provider để chỉ xử lý lại đúng repository vừa push `catalog-info.yaml` trong vài giây, thay cho quét toàn bộ 200+ repo liên tục gây quá tải PostgreSQL và GitHub API rate limit.
         readmeRelated: {anchorList: []}

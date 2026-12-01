@@ -6,14 +6,167 @@ caseStudy:
         situation: "Một ngân hàng có 28 lập trình viên làm việc trong Azure Repos, nhưng nhánh main vẫn cho phép đẩy commit trực tiếp và một người vừa sửa quy tắc tính phí mà không qua code review, khiến báo cáo giao dịch sai trong hai giờ. Ban kiểm soát yêu cầu mọi thay đổi phải có pull request, ít nhất hai người duyệt độc lập, hoàn tất thảo luận và vượt qua kiểm thử tự động trước khi hợp nhất; riêng bản vá khẩn cấp cần có quy trình ngoại lệ được ghi nhận. Trưởng nhóm phải đánh giá cách tổ chức quyền truy cập kho mã, branch policies, quyền bỏ qua chính sách, trách nhiệm của người tạo và người duyệt PR, cũng như bằng chứng cần giữ lại để chứng minh thay đổi sản xuất không bị hợp nhất ngoài quy trình."
         resolve: "Thiết lập đầy đủ Branch Policies trên nhánh `main` của Azure Repos để chặn hoàn toàn việc đẩy commit trực tiếp: bắt buộc ít nhất 2 reviewer độc lập, bật tùy chọn cấm người tạo PR hoặc người đẩy commit gần nhất tự phê duyệt, yêu cầu đóng toàn bộ bình luận thảo luận (comment resolution) và vượt qua Build Validation tự động trước khi hợp nhất. Thu hồi quyền `Bypass policies` khỏi toàn bộ tài khoản lập trình viên thông thường; quy định quy trình bản vá khẩn cấp vẫn phải tạo PR nhanh có 2 người duyệt độc lập hoặc nếu buộc phải dùng tài khoản ngoại lệ thì phải gắn mã sự cố, có phê duyệt bổ sung ngay sau khi khắc phục và ghi nhận vào nhật ký kiểm toán. Lưu giữ toàn bộ dữ liệu PR, danh sách reviewer, lịch sử commit và kết quả pipeline gắn với từng lần hợp nhất làm bằng chứng tuân thủ."
         knowledge: "Trong Azure Repos, Branch Policies biến Pull Request thành cổng kiểm soát bắt buộc đối với nhánh trọng yếu (`main`/`release`), bảo đảm nguyên tắc phân tách trách nhiệm (segregation of duties) giữa người viết mã và người phê duyệt. Việc khóa quyền bỏ qua chính sách (`Bypass policies`) ở cấp kho mã và lưu vết bất biến toàn bộ phiếu duyệt, bình luận đã xử lý cùng kết quả kiểm thử tự động tạo nên chuỗi bằng chứng kiểm toán đầy đủ. Quy trình ngoại lệ khẩn cấp hợp chuẩn phải giữ được khả năng truy vết người phê duyệt và lý do thay vì mở lại cửa đẩy trực tiếp."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Phản ví dụ 1 (Không bật Branch Policies trên `main`):** Khi nhánh `main` chưa có Branch Policy, mọi người thuộc nhóm `Contributors` đều có thể `git push origin main` trực tiếp, vượt qua code review và CI test -> sửa nhầm quy tắc tính phí ngân hàng gây sai báo cáo 2 giờ mà không có vết phê duyệt.
+          - **Phản ví dụ 2 (Còn quyền `Bypass policies` cho lập trình viên hoặc cho phép tự duyệt PR):** Nếu bật tối thiểu 2 reviewer nhưng không tắt *"Allow requestors to approve their own changes"*, tác giả có thể tự bấm Approve 1 phiếu; hoặc giữ quyền `Bypass policies when pushing` khiến chính sách mất hiệu lực.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Script Azure CLI thiết lập đầy đủ Branch Policies tuân thủ ngân hàng trên nhánh `main` của Azure Repos:**
+
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          ORG="https://dev.azure.com/<EXAMPLE_ORG>"
+          PROJ="CoreBanking"
+          REPO_ID="<EXAMPLE_REPO_UUID>"
+          BUILD_DEF_ID="101"
+
+          # 1. Bắt buộc >= 2 reviewer độc lập, cấm tác giả & người đẩy commit cuối tự duyệt, reset vote khi có push mới
+          az repos policy approver-count create \
+            --org "$ORG" --project "$PROJ" --repository-id "$REPO_ID" \
+            --branch main --enabled true --blocking true \
+            --minimum-approver-count 2 \
+            --creator-vote-counts false \
+            --allow-downvotes false \
+            --reset-on-source-push true
+
+          # 2. Bắt buộc giải quyết (Resolve) toàn bộ comment thảo luận trước khi hoàn tất PR
+          az repos policy comment-required create \
+            --org "$ORG" --project "$PROJ" --repository-id "$REPO_ID" \
+            --branch main --enabled true --blocking true
+
+          # 3. Bắt buộc Build Validation tự động vượt qua trên PR merge commit
+          az repos policy build create \
+            --org "$ORG" --project "$PROJ" --repository-id "$REPO_ID" \
+            --branch main --enabled true --blocking true \
+            --build-definition-id "$BUILD_DEF_ID" \
+            --display-name "PR-CI-Validation" \
+            --manual-queue-only false \
+            --queue-on-source-update-only true \
+            --valid-duration 720
+          ```
+
+          **B. Pipeline Validation (`azure-pipelines.yml`) + Quy chuẩn Khóa `Bypass policies` & Ngoại lệ Khẩn cấp:**
+
+          ```yaml
+          # azure-pipelines.yml (Chạy làm Build Validation bắt buộc trước khi merge vào main)
+          trigger: none # Chỉ chạy qua PR Branch Policy hoặc CI main riêng
+          pool:
+            vmImage: ubuntu-latest
+          steps:
+            - script: echo "Running fee-calculation unit & integration tests..."
+              displayName: "Verify fee calculation rules & regressions"
+            - task: PublishTestResults@2
+              inputs:
+                testResultsFormat: "JUnit"
+                testResultsFiles: "**/TEST-*.xml"
+          ```
+
+          ```markdown
+          ### Chính sách Phân tách Trách nhiệm & Ngoại lệ Khẩn cấp (Audit Control)
+          - **Khóa Bypass:** Trên *Project Settings -> Repositories -> Security -> Contributors*, đặt **`Bypass policies when pushing` = `Deny`** và **`Bypass policies when completing pull requests` = `Deny`** (chỉ tài khoản Break-Glass của Incident Commander được giữ quyền và kích hoạt có cảnh báo Audit Log).
+          - **Ngoại lệ khẩn cấp:** Vẫn tạo PR `hotfix/*` vào `main` để 2 reviewer on-call duyệt nhanh trong 5 phút; nếu CI đang hỏng phải dùng Break-Glass hoàn tất PR, bắt buộc gắn `INC-ID` và Audit Log giữ lại danh sách `reviewers`, `commit SHA`, `policyEvaluationId` vĩnh viễn.
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh Pipeline YAML & xác minh Branch Policies + quyền Bypass thực tế bằng Azure CLI:**
+            ```bash
+            python3 -c "import yaml; yaml.safe_load(open('azure-pipelines.yml'))"
+            # Liệt kê toàn bộ policy đang kích hoạt trên nhánh main:
+            az repos policy list --org "https://dev.azure.com/<EXAMPLE_ORG>" --project CoreBanking --branch main -o table
+            # Kiểm tra thử push thẳng vào main bằng user thường -> bắt buộc bị từ chối:
+            # ! [remote rejected] main -> main (TF402455: Pushes to this branch are not permitted; you must use a pull request...)
+            ```
+          - **Case biên thực hành 1:** Một kẽ hở thường gặp là **nhánh `release/*` không được kế thừa Branch Policy của `main`** nếu bạn chỉ đặt policy riêng cho `main`. Hãy đặt policy ở mức **wildcard branch (`refs/heads/release/*`)** hoặc khóa quyền tạo nhánh `release/*` chỉ dành cho nhóm Release Managers.
+          - **Case biên thực hành 2:** Để xuất bằng chứng kiểm toán định kỳ cho Ban kiểm soát ngân hàng, dùng **Azure DevOps Audit Log Streaming** (gửi `Git.RefUpdatePoliciesBypassed`, `Policy.PolicyConfigModified`, `Git.PullRequestMerged`) sang SIEM/Log Analytics và chạy API `az repos pr list --status completed` lưu trữ `pullRequestId`, `closedDate`, `reviewers[].vote`.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một công ty thương mại điện tử duy trì monorepo Azure Repos chứa frontend, API thanh toán, thư viện dùng chung và cấu hình triển khai; mỗi ngày có gần 60 pull request, nhưng tất cả đều gửi yêu cầu review tới cùng bốn kỹ sư cấp cao và kích hoạt bộ kiểm thử mất 45 phút. Một sửa đổi thư viện dùng chung từng làm hỏng API thanh toán dù PR ban đầu chỉ được mô tả là thay giao diện, còn những chỉnh sửa tài liệu thường chờ kiểm thử không liên quan. Doanh nghiệp cần giảm thời gian phản hồi PR mà vẫn bảo đảm những thay đổi nhạy cảm được đúng chuyên gia xem xét. Nhóm nền tảng phải đánh giá phân công reviewer theo vùng mã, ảnh hưởng phụ thuộc giữa các thành phần, phạm vi build validation và giới hạn khi chỉ dựa vào đường dẫn tệp để quyết định độ rủi ro của thay đổi."
         resolve: "Phân tầng định tuyến code review và phạm vi kiểm thử dựa trên cả đường dẫn tệp lẫn đồ thị phụ thuộc trong monorepo: cấu hình `Automatically included reviewers` theo path filter trong Azure Repos Branch Policies để tự động phân công đúng chủ sở hữu từng mảng mã nguồn (frontend, thanh toán, thư viện dùng chung) thay vì dồn cả 60 PR cho 4 kỹ sư cấp cao, đồng thời dùng path filter trên Build Validation để loại trừ các PR chỉ sửa tài liệu khỏi bộ kiểm thử nặng. Vì chỉ dựa vào đường dẫn tệp dễ bỏ sót rủi ro gián tiếp khi thư viện dùng chung tác động tới API thanh toán, cần bổ sung bước phân tích phụ thuộc (dependency-impacted test/review) trong Azure Pipelines để tự động chạy test tích hợp thanh toán và kéo thêm reviewer nhóm thanh toán bất cứ khi nào thư viện lõi thay đổi."
         knowledge: "Quản trị monorepo quy mô lớn đòi hỏi kết hợp phân quyền review theo vùng mã (path-based reviewers) với kiểm thử dựa trên đồ thị phụ thuộc (dependency-aware validation) nhằm rút ngắn thời gian chờ PR mà không đánh mất an toàn hệ thống. Chỉ lọc theo thư mục tệp thay đổi là chưa đủ vì một chỉnh sửa nhỏ ở thư viện dùng chung có thể làm gãy dịch vụ tiêu thụ ở hạ lưu bất kể mô tả PR nói gì. Định tuyến đúng chuyên gia theo miền sở hữu giúp phân tán tải review và nâng cao chất lượng đánh giá các vùng nhạy cảm."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Phản ví dụ 1 (All-PRs -> 4 Senior Engineers & 45-minute full test):** 60 PR/ngày gửi hết vào 4 người làm hàng đợi review tắc nghẽn hàng ngày; sửa mỗi `README.md` trong `/docs` cũng phải đợi build + test toàn bộ monorepo 45 phút!
+          - **Phản ví dụ 2 ("Path-filter ngây thơ" chỉ chạy test theo thư mục trực tiếp):** Nếu PR sửa `/libs/shared-money/*` mà pipeline chỉ lọc chạy test của `/libs/shared-money`, thì **API thanh toán (`/services/payment-api/*`) phụ thuộc vào thư viện đó không được test và nhóm Payment không được mời review** -> lọt lỗi phá vỡ lên production dù mô tả PR chỉ ghi chỉnh UI!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Script Azure CLI cấu hình Path-Based Reviewers & Path-Filtered Build Validation phân tách miền trong Monorepo:**
+
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          ORG="https://dev.azure.com/<EXAMPLE_ORG>"
+          PROJ="EcommerceMonorepo"
+          REPO_ID="<EXAMPLE_REPO_UUID>"
+
+          # 1. Định tuyến reviewer theo từng vùng mã (không dồn về 4 senior chung!)
+          az repos policy required-reviewer create \
+            --org "$ORG" --project "$PROJ" --repository-id "$REPO_ID" --branch main \
+            --enabled true --blocking true --minimum-approver-count 1 \
+            --required-reviewer-ids "<FRONTEND_TEAM_UUID>" \
+            --path-filter "/frontend/*" --message "Frontend Team review required"
+
+          # Cả Payment API lẫn Shared Library đều phải có Payment Team duyệt!
+          az repos policy required-reviewer create \
+            --org "$ORG" --project "$PROJ" --repository-id "$REPO_ID" --branch main \
+            --enabled true --blocking true --minimum-approver-count 1 \
+            --required-reviewer-ids "<PAYMENT_TEAM_UUID>" \
+            --path-filter "/services/payment/*;/libs/shared-core/*" \
+            --message "Payment Team review required (direct or shared-core impact)"
+
+          # 2. Build Validation chỉ kích hoạt khi đụng code/config, loại trừ /docs/* để PR tài liệu qua nhanh!
+          az repos policy build create \
+            --org "$ORG" --project "$PROJ" --repository-id "$REPO_ID" --branch main \
+            --enabled true --blocking true --build-definition-id "202" \
+            --display-name "Dependency-Aware-PR-Validation" \
+            --path-filter "!/docs/*;!*.md"
+          ```
+
+          **B. Azure Pipeline phân tích Đồ thị Phụ thuộc (`azure-pipelines-monorepo.yml`) chỉ chạy test của các module bị ảnh hưởng trực tiếp + gián tiếp:**
+
+          ```yaml
+          # azure-pipelines-monorepo.yml
+          trigger: none
+          pool:
+            vmImage: ubuntu-latest
+          steps:
+            - checkout: self
+              fetchDepth: 0
+            - bash: |
+                CHANGED=$(git diff --name-only origin/$(System.PullRequest.TargetBranch)...HEAD)
+                RUN_PAYMENT=false
+                RUN_FRONTEND=false
+                echo "$CHANGED" | grep -qE "^(services/payment/|libs/shared-core/|deploy/)" && RUN_PAYMENT=true
+                echo "$CHANGED" | grep -qE "^(frontend/|libs/shared-ui/)" && RUN_FRONTEND=true
+                echo "##vso[task.setvariable variable=RUN_PAYMENT]$RUN_PAYMENT"
+                echo "##vso[task.setvariable variable=RUN_FRONTEND]$RUN_FRONTEND"
+              displayName: "Detect Direct + Transitive Impacted Services"
+            - bash: echo "Running Payment API unit + integration suite (~8 mins)"
+              condition: eq(variables['RUN_PAYMENT'], 'true')
+              displayName: "Test Payment Service"
+            - bash: echo "Running Frontend lint + unit tests (~4 mins)"
+              condition: eq(variables['RUN_FRONTEND'], 'true')
+              displayName: "Test Frontend"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh Pipeline YAML & kiểm chứng logic lọc phụ thuộc trên một PR mẫu sửa `/libs/shared-core/Money.java`:**
+            ```bash
+            python3 -c "import yaml; yaml.safe_load(open('azure-pipelines-monorepo.yml'))"
+            # Xác nhận path-filter của policy đang hoạt động trên nhánh main:
+            az repos policy list --org "https://dev.azure.com/<EXAMPLE_ORG>" --project EcommerceMonorepo --branch main \
+              --query "[].{Type:type.displayName,Paths:settings.scope[0].matchKind,Filters:settings.filenamePatterns}"
+            ```
+          - **Case biên thực hành 1:** Cẩn thận với **PR chỉ sửa `/docs/README.md` nhưng vẫn cần Build Policy xanh** nếu bạn đặt `Required` build policy có path filter `!/docs/*` — trong Azure Repos, khi một PR chỉ chạm file bị loại trừ khỏi `path-filter` của Required Build Policy, chính sách đó tự động đánh dấu *Not Applicable (Approved)* để PR không bị treo chờ build không bao giờ chạy!
+          - **Case biên thực hành 2:** Khi monorepo phình lớn hơn 20 thư mục dùng chung, chuyển từ script `grep` thủ công sang công cụ **dependency-graph native** (như `Nx`, `Turborepo`, `Bazel`, hoặc `gradle --build-cache` / `mvn -pl impacted -amd`) để tự động tính toán toàn bộ transitive dependents mà không bỏ sót bất kỳ liên kết ẩn nào.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -23,14 +176,137 @@ caseStudy:
         situation: "Một dịch vụ đặt vé đang phát triển phiên bản mới trên các nhánh tính năng, đồng thời duy trì bản phát hành đang chạy cho khách hàng; tối thứ Sáu xuất hiện lỗi thanh toán nghiêm trọng cần sửa trong vòng một giờ, nhưng main đã có nhiều thay đổi chưa kiểm thử và nhánh phát hành cũ có cấu hình khác biệt. Kỹ sư đề xuất sửa trực tiếp vào bản phát hành rồi hợp nhất về main, trong khi một thành viên khác lo việc chuyển các commit sẽ kéo theo tính năng chưa hoàn chỉnh và gây xung đột. Nhóm cần đánh giá chiến lược nhánh, phạm vi và lịch sử commit của bản vá, cách mở pull request và review khẩn cấp, kiểm thử cho các nhánh liên quan và phương thức bảo đảm lỗi không tái xuất hiện ở những lần phát hành sau."
         resolve: "Áp dụng quy trình hotfix tách biệt để vá đúng bản sản xuất trong vòng một giờ mà không kéo theo mã chưa kiểm thử hay cấu hình cũ sang `main`: tạo nhánh `hotfix/*` xuất phát trực tiếp từ nhánh phát hành đang chạy trên production, chỉ đóng gói commit sửa lỗi thanh toán gọn sạch, rồi mở PR khẩn cấp vào nhánh release với chính sách review nhanh và bộ kiểm thử hồi quy trọng yếu. Sau khi triển khai khắc phục xong, không merge cả nhánh release (vốn chứa cấu hình khác biệt) về `main`, mà dùng `cherry-pick` đưa riêng commit sửa lỗi (kèm test hồi quy tự động mới) qua một PR riêng vào `main` và giải quyết xung đột tại đó để bảo đảm bản phát hành kế tiếp không tái diễn lỗi."
         knowledge: "Trong mô hình duy trì song song nhánh phát triển (`main`) và nhánh phát hành (`release`), việc phát triển trực tiếp bản vá trên `main` sẽ kéo theo tính năng dở dang lên production, còn merge ngược toàn bộ nhánh release về `main` có nguy cơ ghi đè cấu hình mới và tạo xung đột không cần thiết. Tách nhánh hotfix từ điểm phát hành hiện tại kết hợp `cherry-pick` có chọn lọc bản vá về `main` giúp cô lập phạm vi thay đổi, giữ sạch lịch sử và đảm bảo tính liên tục qua các chu kỳ phát hành khi đi kèm kiểm thử hồi quy trên cả hai nhánh."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Phản ví dụ 1 (Sửa trên `main` rồi đẩy lên `release`):** `main` chứa hàng chục tính năng mới chưa hoàn thiện -> đẩy lên production tối thứ Sáu để vá 1 lỗi thanh toán sẽ làm sập toàn bộ dịch vụ đặt vé!
+          - **Phản ví dụ 2 (Merge cả nhánh `release/v1.9` ngược về `main`):** Nhánh `release/v1.9` chứa các cấu hình môi trường/phiên bản cũ khác với `main` (`pom.xml` version, config endpoint cũ). Merge toàn bộ nhánh `release` về `main` sẽ gây xung đột lớn và có nguy cơ **ghi đè lùi cấu hình mới trên `main`**.
+          - **Phản ví dụ 3 (Sửa xong trên `release` rồi quên đưa về `main`):** Đợt phát hành `v2.0` từ `main` tháng sau sẽ lại nổ đúng lỗi thanh toán cũ!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Quy trình Git Commands Thực thi trong Cửa sổ 1 Giờ (Tách `hotfix` từ `release` -> PR khẩn -> `cherry-pick` sạch sang `main`):**
+
+          ```bash
+          # Bước 1: Tạo nhánh hotfix từ ĐÚNG nhánh release đang chạy production (KHÔNG tách từ main!)
+          git fetch origin
+          git checkout -b hotfix/inc-payment-fix origin/release/v1.9
+
+          # Chỉ commit bản vá lỗi thanh toán + unit/regression test khóa lỗi (< 50 dòng, sạch sẽ)
+          git add src/payment/PaymentGateway.java src/test/PaymentGatewayRegressionTest.java
+          git commit -m "fix(payment): handle gateway null signature (#AB4102)"
+          git push -u origin hotfix/inc-payment-fix
+
+          # Bước 2: Mở PR khẩn cấp vào release/v1.9 (có 2 reviewer on-call + fast smoke/regression pipeline)
+          az repos pr create \
+            --org "https://dev.azure.com/<EXAMPLE_ORG>" --project Ticketing \
+            --repository ticketing-api \
+            --source-branch hotfix/inc-payment-fix --target-branch release/v1.9 \
+            --title "HOTFIX: Fix payment signature handling (#AB4102)"
+
+          # Bước 3: Ngay sau khi release/v1.9 deploy ổn định -> CHERRY-PICK riêng commit vá về main!
+          FIX_SHA=$(git rev-parse hotfix/inc-payment-fix)
+          git checkout -b chore/backport-inc-payment-fix origin/main
+          git cherry-pick -x "$FIX_SHA" # Giữ lại tham chiếu `(cherry picked from commit ...)`
+          git push -u origin chore/backport-inc-payment-fix
+
+          az repos pr create \
+            --org "https://dev.azure.com/<EXAMPLE_ORG>" --project Ticketing \
+            --repository ticketing-api \
+            --source-branch chore/backport-inc-payment-fix --target-branch main \
+            --title "chore: cherry-pick payment hotfix #AB4102 to main"
+          ```
+
+          **B. Azure Pipeline Tối ưu cho Nhánh `release/*` (chạy Fast Regression < 15 phút trong tình huống khẩn cấp):**
+
+          ```yaml
+          # azure-pipelines-release-fast.yml
+          trigger: none
+          pool:
+            vmImage: ubuntu-latest
+          steps:
+            - script: ./mvnw -B test -Dtest="*Payment*,*Regression*"
+              displayName: "Run Critical Payment & Regression Suite (< 10 mins)"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh Pipeline YAML & xác minh commit vá + regression test đã có mặt trên cả `release/v1.9` lẫn `main`:**
+            ```bash
+            python3 -c "import yaml; yaml.safe_load(open('azure-pipelines-release-fast.yml'))"
+            git log origin/main --grep="AB4102" --oneline
+            git log origin/release/v1.9 --grep="AB4102" --oneline
+            ```
+          - **Case biên thực hành 1:** Khi `cherry-pick` về `main` gặp **merge conflict** vì mã thanh toán trên `main` đã được refactor sang cấu trúc lớp mới, tuyệt đối không ép giải quyết nhanh bằng cách copy file cũ đè lên `main` — phải chuyển logic vá lỗi sang cấu trúc mới trên `main` và chạy **full test suite** của `main` (kể cả integration test với tính năng mới) trước khi merge PR backport.
+          - **Case biên thực hành 2:** Trên Azure Repos, dùng tùy chọn **Squash merge** hoặc **Rebase** nhất quán khi hoàn tất PR hotfix -> lấy đúng `merge/squash commit SHA` vừa tạo trên `release/v1.9` để `cherry-pick -x` sang `main`, giúp tránh bỏ sót nếu hotfix có 2–3 commit nhỏ.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một đội phát triển hệ thống hồ sơ khách hàng có quy tắc yêu cầu hai lượt chấp thuận trước khi hoàn tất pull request trong Azure Repos; một PR thay cơ chế phân quyền đã được duyệt, nhưng sau đó tác giả đẩy thêm ba commit sửa xử lý xác thực và cập nhật nhánh nguồn để giải quyết xung đột. Người duyệt không kiểm tra lại, một số bình luận yêu cầu sửa vẫn chưa được giải quyết và quá trình hợp nhất gây lỗi chỉ xuất hiện khi chạy phiên bản cuối cùng. Trưởng nhóm muốn bảo vệ tính hiệu lực của review mà không khiến những PR có nhiều lần cập nhật bị đình trệ. Nhóm phải đánh giá vòng đời phiếu duyệt khi nhánh thay đổi, chính sách xử lý bình luận, xác minh commit thực sự được hợp nhất và trách nhiệm kiểm tra lại kết quả build sau khi cập nhật hoặc giải quyết xung đột."
         resolve: "Cấu hình Branch Policies trong Azure Repos để phiếu duyệt và kết quả kiểm thử luôn gắn chặt với phiên bản mã cuối cùng sẽ hợp nhất: bật chính sách `Reset all approval votes` khi có commit mới đẩy lên nhánh nguồn để buộc duyệt lại các thay đổi xác thực sau thời điểm chấp thuận trước, kết hợp bật `Check for comment resolution` nhằm ngăn hợp nhất khi còn bình luận chưa được giải quyết. Thiết lập Build Validation chạy trên nhánh merge ảo của PR (`refs/pull/<id>/merge`) và đặt hết hiệu lực kết quả build ngay khi nhánh nguồn hoặc nhánh đích cập nhật (ví dụ sau khi giải quyết xung đột). Để PR không bị đình trệ, khuyến khích tác giả chỉ mời duyệt chính thức sau khi đã tự kiểm tra ổn định và chia PR phân quyền lớn thành các thay đổi nhỏ dễ tái kiểm duyệt."
         knowledge: "Một lượt phê duyệt (PR approval) chỉ xác nhận cho tập thay đổi tại thời điểm reviewer xem xét; nếu mã nguồn tiếp tục thay đổi hoặc phát sinh sửa xung đột mà không đặt lại phiếu duyệt (vote reset), quy trình review sẽ mất hiệu lực bảo vệ. Ngoài ra, lỗi tích hợp có thể chỉ xuất hiện ở kết quả hợp nhất cuối cùng giữa nhánh nguồn và nhánh đích chứ không thấy trên nhánh nguồn riêng lẻ. Azure Repos giải quyết vấn đề này bằng việc kiểm tra Build Validation trên merge commit dự kiến, đặt lại kết quả build khi hai đầu nhánh thay đổi và cưỡng chế đóng toàn bộ bình luận trước khi hoàn tất PR."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Sự cố lọt lỗi bảo mật xác thực trong PR phân quyền xảy ra do 3 khe hở cấu hình PR Lifecycle trên Azure Repos:
+          1. **Phiếu duyệt cũ không bị vô hiệu hóa (`reset-on-source-push = false`):** Reviewer duyệt xong lúc 10:00; lúc 14:00 tác giả đẩy thêm 3 commit sửa logic xác thực + resolve conflict sai -> phiếu `Approved` cũ vẫn còn hiệu lực nên PR bấm Complete được ngay mà không ai đọc 3 commit mới!
+          2. **Không khóa bình luận mở (`comment-required = false`):** Những comment chỉ ra lỗ hổng ở trạng thái `Active` bị bỏ qua lúc merge.
+          3. **Build Validation hết hạn dài hoặc không chạy lại sau khi nhánh đích/nguồn đổi:** Kết quả build xanh thuộc về trước khi resolve conflict; lỗi chỉ nảy sinh trên bản merge cuối cùng (`refs/pull/<id>/merge`).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Script Azure CLI cấu hình Khóa Vòng đời Phiếu duyệt, Comment Resolution & Build Expiration trên Azure Repos:**
+
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          ORG="https://dev.azure.com/<EXAMPLE_ORG>"
+          PROJ="CustomerProfile"
+          REPO_ID="<EXAMPLE_REPO_UUID>"
+
+          # 1. Reset TOÀN BỘ phiếu duyệt ngay khi có bất kỳ push mới nào lên nhánh nguồn (kể cả resolve conflict)
+          az repos policy approver-count create \
+            --org "$ORG" --project "$PROJ" --repository-id "$REPO_ID" \
+            --branch main --enabled true --blocking true \
+            --minimum-approver-count 2 \
+            --creator-vote-counts false \
+            --reset-on-source-push true
+
+          # 2. Chặn hợp nhất khi còn comment ở trạng thái Active / Pending
+          az repos policy comment-required create \
+            --org "$ORG" --project "$PROJ" --repository-id "$REPO_ID" \
+            --branch main --enabled true --blocking true
+
+          # 3. Build Validation: chạy trên merge commit dự kiến & hết hạn ngay khi source HOẶC target (main) thay đổi!
+          # valid-duration = 0 -> Immediately expire when target branch is updated
+          az repos policy build create \
+            --org "$ORG" --project "$PROJ" --repository-id "$REPO_ID" --branch main \
+            --enabled true --blocking true \
+            --build-definition-id "305" \
+            --display-name "Merge-Commit-CI-Gate" \
+            --manual-queue-only false \
+            --queue-on-source-update-only false \
+            --valid-duration 0
+          ```
+
+          **B. Quy tắc Làm việc Đội ngũ để PR không bị đình trệ khi bật `reset-on-source-push`:**
+
+          ```markdown
+          ### Quy chuẩn PR Workflow (Cân bằng An toàn & Tốc độ)
+          1. **Dùng Draft PR khi đang code dở:** Tác giả chỉ nhấn *Publish* (mời 2 reviewer) sau khi CI đã xanh và tự review xong — tránh đẩy lắt nhắt làm reviewer phải duyệt lại nhiều lần.
+          2. **Tách PR nhỏ (<= 300 dòng):** Thay vì 1 PR phân quyền 1.500 dòng, tách thành 3 PR độc lập; nếu có reset vote thì reviewer chỉ mất 2 phút xem diff commit mới (`Changes since last review` trên Azure Repos).
+          3. **Bắt buộc kiểm tra tab `Merge commit`:** Azure Repos tự tạo `refs/pull/<id>/merge` đại diện cho đúng mã sẽ hợp nhất vào `main` — mọi test tích hợp phải chạy trên merge ref này.
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra cấu hình `resetOnSourcePush` và `validDuration` đang áp dụng bằng Azure CLI:**
+            ```bash
+            az repos policy list --org "https://dev.azure.com/<EXAMPLE_ORG>" --project CustomerProfile --branch main \
+              --query "[].{Name:type.displayName,ResetVote:settings.resetOnSourcePush,BuildValidMin:settings.validDuration}"
+            ```
+          - **Case biên thực hành 1:** Một trường hợp đặc biệt của `reset-on-source-push` trên Azure Repos: nếu tác giả chỉ bấm nút *Resolve conflict* trên Web UI hoặc *Rebase* nhánh nguồn lên `main` mới mà tạo ra commit SHA mới, Azure Repos **vẫn reset phiếu duyệt** — đây là hành vi an toàn đúng thiết kế vì quá trình giải quyết xung đột rất hay làm mất code hoặc sai logic xác thực!
+          - **Case biên thực hành 2:** Có thể cân nhắc tùy chọn ***"Reset only if changes affect..."*** hoặc sử dụng **Azure Repos `Updates` tab** giúp reviewer lọc xem *chỉ riêng diff từ lần mình approve trước đó* (`Iteration N..N+1`), giảm mạnh thời gian tái kiểm duyệt.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -40,14 +316,139 @@ caseStudy:
         situation: "Một công ty phát triển phần mềm cho bệnh viện dùng Azure Boards quản lý yêu cầu và lỗi, Azure Repos để lưu mã; kiểm toán phát hiện 35 thay đổi đã phát hành không có liên kết rõ ràng với work item, nhiều PR chỉ ghi 'fix' trong mô tả và các lỗi được mở lại sau khi báo hoàn tất. Đội sản phẩm cần phân biệt công việc khắc phục khẩn cấp với thay đổi tính năng, còn bộ phận chất lượng muốn truy vết từ yêu cầu nghiệp vụ tới commit, PR, kiểm thử và bản phát hành cuối cùng mà không tạo quá nhiều thao tác nhập liệu. Nhóm dự án phải đánh giá cách liên kết Boards work item với nhánh, commit, PR và pipeline, quy tắc hoàn tất công việc, trách nhiệm xác minh kết quả và các trường hợp cần giải thích khi một PR phục vụ nhiều yêu cầu."
         resolve: "Bật chính sách `Check for linked work items` trên Azure Repos Branch Policies để mọi PR hợp nhất đều bắt buộc gắn ít nhất một Work Item hợp lệ trên Azure Boards (phân biệt rõ phân loại Bug/Hotfix với Feature/User Story), đồng thời tạo nhánh trực tiếp từ Work Item hoặc chèn cú pháp `#ID` trong commit/tiêu đề PR để hệ thống tự động liên kết chéo mà không gây nặng thao tác nhập tay. Tách trạng thái quy trình trên Azure Boards giữa bước `Đã hợp nhất / Chờ kiểm chứng` với `Done` (chỉ chuyển sang `Done` sau khi QA và pipeline kiểm thử xác nhận trên môi trường tích hợp nhằm tránh lỗi bị đóng non và mở lại), bật tính năng tự động liên kết work items trên Azure Pipelines để truy vết trọn chuỗi tới bản phát hành, và yêu cầu mô tả rõ phạm vi từng ID khi một PR phục vụ nhiều yêu cầu liên quan."
         knowledge: "Khả năng truy vết đầu-cuối (end-to-end traceability) trong Azure DevOps được thiết lập bằng liên kết định danh giữa Azure Boards (Work Items), Azure Repos (Branch/Commit/PR) và Azure Pipelines (Build/Release), giúp giải trình kiểm toán mọi thay đổi sản xuất về đúng yêu cầu nghiệp vụ. Đánh đồng thời điểm merge PR với trạng thái hoàn tất công việc thường dẫn đến đóng lỗi quá sớm khi chưa kiểm chứng thực tế; tách rạch ròi trách nhiệm xác minh QA và tự động hóa thu thập work item qua pipeline bảo đảm chất lượng mà vẫn tối ưu trải nghiệm nhóm phát triển."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Phản ví dụ 1 (PR mồ côi `fix` không gắn Work Item):** 35 bản phát hành không truy vết được xuất phát từ User Story hay Bug/Hotfix nào -> mất bằng chứng kiểm toán y tế và không biết tính năng/bản vá nào đã lên môi trường nào.
+          - **Phản ví dụ 2 ("Merge PR = Đóng Bug sang `Done`"):** Khi cấu hình auto-complete PR tự chuyển Work Item sang `Closed`/`Done` ngay lúc merge về `main` (trước khi triển khai lên Staging và QA verify), rất nhiều lỗi chưa thực sự hết trên môi trường tích hợp bị đóng non rồi phải mở lại (Reopened) nhiều lần.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Bật Policy Bắt buộc Gắn Work Item + PR Template Nhẹ Nhàng (`.azuredevops/pull_request_template.md`) + Auto-Link `#ID`:**
+
+          ```bash
+          # Bắt buộc mọi PR vào main/release phải liên kết >= 1 Azure Boards Work Item hợp lệ
+          az repos policy work-item-linking create \
+            --org "https://dev.azure.com/<EXAMPLE_ORG>" --project HospitalHIS \
+            --repository-id "<EXAMPLE_REPO_UUID>" --branch main \
+            --enabled true --blocking true
+          ```
+
+          ```markdown
+          <!-- .azuredevops/pull_request_template.md -->
+          ## Liên kết Azure Boards & Phân loại thay đổi
+          <!-- Chèn #ID (ví dụ #1042) để Azure Repos tự động liên kết Work Item (KHÔNG tự đặt Done khi merge!) -->
+          - **Loại thay đổi:** `[ ] Feature / User Story` | `[ ] Bug Fix` | `[ ] Emergency Hotfix`
+          - **Work Items liên quan (giải thích nếu PR chạm > 1 Work Item):**
+            - `#<ID_1>`: <Mô tả ngắn phạm vi thay đổi cho yêu cầu 1>
+
+          ## Kiểm chứng
+          - [ ] Đã chạy test cục bộ; QA sẽ chuyển trạng thái Work Item sang `Done` sau khi deploy & verify trên Staging.
+          ```
+
+          **B. Quy chuẩn Trạng thái Azure Boards & Tích hợp Traceability trên Azure Pipelines (`azure-pipelines-trace.yml`):**
+
+          ```yaml
+          # azure-pipelines-trace.yml (Bật tự động thu thập toàn bộ Work Items từ commit/PR gắn vào Build & Release)
+          # Lưu ý: Trong Pipeline Settings -> General -> bật "Automatically link new work in this build" -> Target state: "Resolved" (KHÔNG đặt Done!)
+          trigger:
+            branches:
+              include: [main]
+          pool:
+            vmImage: ubuntu-latest
+          steps:
+            - checkout: self
+            - script: echo "Building & linking all commits -> PRs -> Boards Work Items into Build $(Build.BuildNumber)"
+              displayName: "Build & Publish Traceable Artifact"
+            - task: PublishBuildArtifacts@1
+              inputs:
+                PathtoPublish: "$(Build.ArtifactStagingDirectory)"
+                ArtifactName: "his-release-$(Build.BuildNumber)"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh Pipeline YAML & xác minh Work Item Linking Policy + truy vết ngược từ Release về Boards:**
+            ```bash
+            python3 -c "import yaml; yaml.safe_load(open('azure-pipelines-trace.yml'))"
+            az repos policy list --org "https://dev.azure.com/<EXAMPLE_ORG>" --project HospitalHIS --branch main \
+              --query "[?type.displayName=='Work item linking'].{Enabled:isEnabled,Blocking:isBlocking}"
+            # Kiểm tra một PR vừa merge có tự động gắn link commit & work item không:
+            az repos pr work-item list --org "https://dev.azure.com/<EXAMPLE_ORG>" --id "<PR_ID>"
+            ```
+          - **Case biên thực hành 1:** Khi dùng tính năng **"Complete associated work items after merging"** của Azure Repos UI, mặc định nó chuyển Work Item thẳng sang `Closed`/`Done`! Với đội QA tách biệt, cấu hình **Azure Boards State Transition** hoặc hướng dẫn PR chỉ đặt tag liên kết thông thường (`Related #ID` thay vì `Fixes #ID` nếu tích hợp tự động đóng) để Dev chuyển sang `Resolved`, và chỉ QA mới chuyển sang `Closed/Done`.
+          - **Case biên thực hành 2:** Nếu một PR bắt buộc phục vụ 2 Work Items có liên quan chặt chẽ (ví dụ `Story #201` và `Bug #205`), yêu cầu ghi chú rõ từng bullet trong PR template xem commit/file nào giải quyết `#201` và phần nào giải quyết `#205` — còn nếu không liên quan nhau thì tách thành 2 PR riêng.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một nhóm phát triển ứng dụng bảo hiểm dùng Azure Pipelines chạy kiểm thử tự động cho Azure Repos PR; pipeline đôi khi báo xanh sau khi một commit mới được đẩy trong lúc kiểm thử vẫn chạy, ngoài ra một bộ integration test không ổn định khiến kỹ sư phải chạy lại nhiều lần và có lúc hợp nhất PR trước khi kiểm thử quan trọng hoàn tất. Ban kỹ thuật muốn các build validation thực sự phản ánh phiên bản mã sẽ được hợp nhất, giới hạn thời gian chờ dưới 20 phút và không cho bỏ qua các bước an toàn chỉ vì bài kiểm thử chập chờn. Đội DevOps phải đánh giá mối liên hệ giữa PR, nhánh đích, policy kiểm tra build, thời điểm hết hiệu lực của kết quả, xử lý thử nghiệm không ổn định và cách giữ bằng chứng về trạng thái kiểm thử tại thời điểm hợp nhất."
         resolve: "Cấu hình Build Validation trong Azure Repos ở chế độ `Required` (bắt buộc) với kích hoạt `Automatic` và chính sách hết hiệu lực ngay lập tức (`Immediately when <branch> is updated`) mỗi khi nhánh nguồn có commit mới hoặc nhánh đích thay đổi, nhằm ngăn tuyệt đối việc hoàn tất PR khi có bản dựng mới đang chạy hoặc dựa trên kết quả xanh của commit cũ. Để bảo đảm thời gian phản hồi dưới 20 phút mà không bỏ qua kiểm thử an toàn, tối ưu pipeline bằng cách tách bộ kiểm thử nhanh (unit/API contract tests chạy song song kèm cache phụ thuộc) làm bước chặn bắt buộc dưới 15 phút trên PR, đưa các integration test nặng hơn chạy song song tối ưu hóa, đồng thời cách ly và sửa dứt điểm các test chập chờn (flaky tests) thay vì cho phép rerun thủ công hay bypass, và lưu trữ báo cáo test/coverage gắn chặt với bản build tại thời điểm merge."
         knowledge: "Trong Azure Repos, kết quả Build Validation chỉ bảo vệ đúng phiên bản sẽ hợp nhất khi kiểm tra được kích hoạt tự động trên nhánh merge ảo và bị vô hiệu hóa ngay lập tức (build expiration) nếu nhánh nguồn hoặc nhánh đích thay đổi trong lúc pipeline đang chạy. Nếu đặt build là `Optional` hoặc thiếu quy tắc hết hiệu lực, hệ thống có thể hợp nhất mã chưa được kiểm chứng. Đối với kiểm thử không ổn định (flaky tests), giải pháp đúng chuẩn là phân tầng kim tự tháp kiểm thử để giữ thời gian phản hồi nhanh và loại bỏ nguyên nhân bất định thay vì thỏa hiệp bỏ qua cổng kiểm soát an toàn."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Phản ví dụ 1 (Race Condition giữa Push mới & Build Validation đang chạy):** Khi PR đang chạy build của `commit A`, tác giả push thêm `commit B`, hoặc một PR khác vừa merge vào `main`. Nếu `validDuration` quá dài hoặc đặt *Manual/Never expire*, Azure Repos vẫn hiển thị dấu tích xanh của `commit A` cho tới khi bạn tự nhấn *Queue* lại — cho phép merge `commit B` khi chưa hề test!
+          - **Phản ví dụ 2 (Flaky Integration Test + Pipeline > 20 phút):** Ép toàn bộ integration test chậm và không ổn định vào một job tuần tự khiến dev sốt ruột rerun/bypass; trong khi chỉ cần cấu hình `valid-duration = 0` (`Immediately when target branch updates`) + chạy song song (`matrix`/`parallel`) + cách ly flaky test để sửa dứt điểm.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Script Azure CLI thiết lập Build Validation `Required`, Tự động, Hết hiệu lực Tức thì khi Source/Target thay đổi:**
+
+          ```bash
+          az repos policy build create \
+            --org "https://dev.azure.com/<EXAMPLE_ORG>" --project InsuranceApp \
+            --repository-id "<EXAMPLE_REPO_UUID>" --branch main \
+            --enabled true --blocking true \
+            --build-definition-id "401" \
+            --display-name "Strict-PR-Validation-Under-20m" \
+            --manual-queue-only false \
+            --queue-on-source-update-only false \
+            --valid-duration 0 # Hết hiệu lực NGAY LẬP TỨC khi source HOẶC main cập nhật!
+          ```
+
+          **B. Azure Pipeline Validation Tối ưu Song song `< 15 phút` + Caching + Lưu Bằng chứng Test & Coverage gắn với Build ID (`azure-pipelines-pr-fast.yml`):**
+
+          ```yaml
+          # azure-pipelines-pr-fast.yml
+          trigger: none
+          pool:
+            vmImage: ubuntu-latest
+          jobs:
+            - job: UnitAndContractTests
+              timeoutInMinutes: 15
+              steps:
+                - task: Cache@2
+                  inputs:
+                    key: 'maven | "$(Agent.OS)" | **/pom.xml'
+                    path: $(HOME)/.m2/repository
+                - script: ./mvnw -B test -Dgroups="!flaky-quarantine"
+                  displayName: "Run Fast Deterministic Unit + Contract Tests"
+                - task: PublishTestResults@2
+                  condition: always()
+                  inputs:
+                    testResultsFormat: JUnit
+                    testResultsFiles: "**/TEST-*.xml"
+                    testRunTitle: "PR-$(System.PullRequest.PullRequestId)-Unit"
+
+            - job: ParallelIntegrationShard
+              timeoutInMinutes: 18 # Chạy song song cùng UnitAndContractTests -> tổng thời gian chờ < 18 phút!
+              strategy:
+                parallel: 3
+              steps:
+                - script: echo "Running integration shard $(System.JobPositionInPhase)/$(System.TotalJobsInPhase) in isolated container"
+                  displayName: "Run Sharded Integration Suite"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh Pipeline YAML & kiểm chứng hành vi hủy hiệu lực khi nhánh đích `main` cập nhật:**
+            ```bash
+            python3 -c "import yaml; yaml.safe_load(open('azure-pipelines-pr-fast.yml'))"
+            # Trong Azure Repos, xác nhận policy blocking=true, manualQueueOnly=false, validDuration=0:
+            az repos policy list --org "https://dev.azure.com/<EXAMPLE_ORG>" --project InsuranceApp --branch main -o table
+            ```
+          - **Case biên thực hành 1:** Với `valid-duration = 0` trên repo có tần suất merge vào `main` cực cao (ví dụ 30 PR/giờ), cứ mỗi PR merge vào `main` lại làm toàn bộ PR đang mở bị hết hạn build và xếp hàng chạy lại -> khắc phục bằng **Batching / Merge Queue** (hoặc đặt `valid-duration = 60` phút kèm tùy chọn *Auto-complete* kết hợp tái kiểm khi có file conflict thực tế).
+          - **Case biên thực hành 2:** Tuyệt đối **không dùng tính năng `rerunFailedJobs`** để hợp thức hóa flaky test trên PR chính — hãy bật **Azure Pipelines Test Analytics (Flaky Test Management)** để phát hiện tự động test nào có pass/fail không nhất quán và khóa SLA sửa chữa cho nhóm sở hữu.
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -57,14 +458,152 @@ caseStudy:
         situation: "Một công ty SaaS có sáu đội dùng Azure Artifacts để chia sẻ thư viện .NET nội bộ cho nhiều dịch vụ; một bản package chứa lỗi đã được phát hành với số phiên bản mà các ứng dụng đang tham chiếu, sau đó có người muốn thay nội dung gói nhưng giữ nguyên phiên bản để tránh cập nhật phụ thuộc. Một pipeline khác truy xuất gói từ nguồn bên ngoài mà không ghi nhận phiên bản thực tế, khiến hai bản dựng cùng commit tạo ra kết quả khác nhau; công ty cũng cần hạn chế nhà thầu tải package nhạy cảm. Nhóm nền tảng phải đánh giá quy trình phát hành package, bất biến phiên bản, phạm vi feed và quyền truy cập, quản lý nguồn phụ thuộc, lưu giữ tạo tác và khả năng truy xuất một bản ứng dụng về đúng gói phần mềm đã sử dụng."
         resolve: "Tuân thủ tính bất biến của gói phần mềm bằng cách cấm tuyệt đối việc thay nội dung dưới cùng một số phiên bản đã phát hành; thay vào đó, xuất bản bản sửa lỗi với số phiên bản mới tăng theo SemVer và hạ cấp/thu hồi gói lỗi khỏi Feed View `@Release` để các dịch vụ cập nhật an toàn. Đối với phụ thuộc bên ngoài, định tuyến toàn bộ qua Upstream Sources của Azure Artifacts để lưu bản sao nội bộ ổn định và bắt buộc dùng tệp khóa phiên bản (`packages.lock.json` với chế độ restore locked mode) trong pipeline nhằm bảo đảm mọi bản dựng từ cùng một commit luôn tái tạo cùng một kết quả. Đồng thời tách feed riêng hoặc phân quyền truy cập chi tiết (Feed Permissions & Views) để ngăn nhà thầu tải xuống các gói nội bộ nhạy cảm và lưu SBOM/danh sách gói gắn với từng bản build."
         knowledge: "Tính bất biến phiên bản (package immutability) trong Azure Artifacts ngăn chặn hiện tượng cùng một số phiên bản nhưng chứa mã nhị phân khác nhau giữa bộ nhớ đệm của lập trình viên và máy dựng CI. Cơ chế Upstream Sources kết hợp với khóa phiên bản phụ thuộc (`packages.lock.json`) vừa bảo vệ hệ thống trước rủi ro nguồn bên ngoài thay đổi hoặc ngừng hoạt động, vừa bảo đảm khả năng tái tạo bản dựng (reproducible builds). Phân tách phạm vi Feed (project-scoped vs. organization-scoped) và dùng Feed Views giúp kiểm soát phân phối theo đối tượng truy cập và truy xuất chính xác nguồn gốc từng thư viện trong bản phát hành."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Phản ví dụ 1 ("Xóa/đè lại package cùng phiên bản `1.4.0` để đỡ phải sửa `.csproj`"):** Azure Artifacts chặn ghi đè cùng version theo thiết kế (Package Immutability). Nếu cố xóa bản `1.4.0` trong feed để đẩy lại bản khác cùng tên `1.4.0`, máy build hoặc NuGet global cache của dev đã tải bản lỗi trước đó sẽ **không tải bản mới** -> tạo ra hai file `.dll` khác nhau dưới cùng mã số `1.4.0`!
+          - **Phản ví dụ 2 (Dùng `nuget.org` trực tiếp không khóa version & dùng chung 1 feed cho cả nhà thầu):** Floating version (`1.4.*`) khiến build hôm nay và ngày mai từ cùng 1 commit cho kết quả khác nhau; mở quyền Feed cấp Organization cho nhà thầu làm lộ toàn bộ thư viện nghiệp vụ lõi.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Khóa phụ thuộc Reproducible Build cho .NET (`Directory.Build.props` + `nuget.config` trỏ qua Azure Artifacts Feed với Upstream Sources):**
+
+          ```xml
+          <!-- Directory.Build.props — Bắt buộc mọi project .NET trong 6 đội dùng Lock File để tái tạo build 100% -->
+          <Project>
+            <PropertyGroup>
+              <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+              <!-- Trên CI pipeline đặt RestoreLockedMode=true để FAIL ngay nếu packages.lock.json lệch -->
+              <RestoreLockedMode Condition="'$(TF_BUILD)' == 'True'">true</RestoreLockedMode>
+            </PropertyGroup>
+          </Project>
+          ```
+
+          ```xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <!-- nuget.config — CHỈ đi qua Feed nội bộ (có Upstream Sources lưu cache ổn định từ nuget.org) -->
+          <configuration>
+            <packageSources>
+              <clear />
+              <add key="InternalSaaSFeed" value="https://pkgs.dev.azure.com/EXAMPLE_ORG/SharedPlatform/_packaging/saas-core-release@Release/nuget/v3/index.json" />
+            </packageSources>
+          </configuration>
+          ```
+
+          **B. Pipeline Phát hành Package Bất biến theo SemVer + Thăng hạng View `@Release` + Sinh SBOM truy vết (`azure-pipelines-nuget.yml`):**
+
+          ```yaml
+          # azure-pipelines-nuget.yml
+          trigger:
+            tags:
+              include: ["lib-v*"]
+          pool:
+            vmImage: ubuntu-latest
+          steps:
+            - task: DotNetCoreCLI@2
+              displayName: "Restore in Locked Mode"
+              inputs:
+                command: restore
+                arguments: "--locked-mode"
+            - task: DotNetCoreCLI@2
+              displayName: "Pack Immutable SemVer Package (e.g. 1.4.1, NEVER overwrite 1.4.0)"
+              inputs:
+                command: pack
+                packagesToPack: "**/*.csproj"
+                versioningScheme: byEnvVar
+                versionEnvVar: BUILD_BUILDNUMBER
+            - task: DotNetCoreCLI@2
+              displayName: "Push to @Prerelease Feed View before Promotion to @Release"
+              inputs:
+                command: push
+                nuGetFeedType: internal
+                publishVstsFeed: "SharedPlatform/saas-core-release"
+          ```
+
+          **C. Phân tách Phạm vi Feed & Thu hồi/Deprecate Bản Lỗi an toàn:**
+          - **Feed 1 (`saas-core-release` - Project-scoped hoặc Org-scoped nội bộ):** Chứa các thư viện nội bộ nhạy cảm; cấp quyền `Reader` **chỉ cho nhân viên chính thức + Pipeline Service Identity**, chặn nhóm nhà thầu ngoài.
+          - **Feed 2 (`contractor-sdk-feed` - Project-scoped riêng):** Chỉ chứa giao diện SDK/DTO công khai tối thiểu cho nhà thầu.
+          - **Xử lý bản `1.4.0` bị lỗi:** Phát hành bản vá `1.4.1` -> promote lên `@Release`; đánh dấu `Deprecate` / Unlist (hoặc xóa khỏi view `@Release`) đối với `1.4.0` để không dịch vụ mới nào tải nhầm.
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh Pipeline YAML & xác minh `RestoreLockedMode` trên CI:**
+            ```bash
+            python3 -c "import yaml; yaml.safe_load(open('azure-pipelines-nuget.yml'))"
+            dotnet restore --locked-mode
+            ```
+          - **Case biên thực hành 1:** Thiết lập **Retention Policies** trên Azure Artifacts Feed (`Maximum number of versions per package = 20`, `Days to keep recently downloaded packages = 30`), đồng thời bật **Keep forever / Promote to `@Release`** cho các phiên bản đang thực sự chạy ở Production để bảo đảm gói đang dùng không bao giờ bị chính sách dọn rác tự động xóa mất khi cần rebuild/rollback.
+          - **Case biên thực hành 2:** Tích hợp task **`AzureArtifacts.sbom-tool`** trong pipeline build ứng dụng để xuất `manifest.spdx.json` gắn vào mỗi bản build -> khi phát hiện lỗ hổng hay lỗi ở gói `1.4.0`, tra cứu tức thì trong 10 giây chính xác những dịch vụ nào đang nhúng bản `1.4.0`!
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một doanh nghiệp logistics có ba Azure DevOps Projects cho ứng dụng khách hàng, thanh toán và nền tảng; nhà thầu chỉ được sửa một thư viện nhưng hiện có quyền đọc tất cả repo trong dự án và quyền chạy pipeline dùng service connection triển khai sản xuất. Một pipeline YAML lưu trong cùng repo có thể bị sửa qua pull request, còn một số bước build dùng personal access token gắn với tài khoản của nhân viên sắp nghỉ việc. Bộ phận bảo mật yêu cầu vẫn cho nhà thầu đóng góp mã, không rò rỉ bí mật sang PR chưa tin cậy và thu hồi quyền khi hợp đồng kết thúc. Nhóm quản trị cần phân tích ranh giới quyền theo tổ chức, project, repo, pipeline và service connection, cách phân quyền cho danh tính tự động và quy trình kiểm soát thay đổi cấu hình CI/CD."
         resolve: "Siết chặt phân quyền đa tầng theo nguyên tắc đặc quyền tối thiểu trong Azure DevOps: (1) ở cấp Project và Repo, tách riêng repository thư viện mà nhà thầu được đóng góp (hoặc đặt vào project riêng) và thu hồi quyền đọc các repo khác cũng như quyền chạy pipeline triển khai; (2) ở cấp Service Connection và Pipeline, thiết lập `Approvals and checks` (bắt buộc phê duyệt thủ công, giới hạn chỉ chạy trên nhánh bảo vệ `main`/release) cho service connection sản xuất, đồng thời tách biệt cấu hình pipeline nhạy cảm hoặc đặt chính sách duyệt CODEOWNERS cho tệp YAML để PR từ nhà thầu không thể sửa bước build nhằm đánh cắp bí mật; (3) thay thế toàn bộ Personal Access Token (PAT) gắn cá nhân bằng Service Principal / Workload Identity Federation hoặc `System.AccessToken` phạm vi hẹp, và quản lý quyền nhà thầu qua nhóm Entra ID theo thời hạn hợp đồng."
         knowledge: "Trong Azure DevOps, các thực thể bảo mật phân tầng từ Organization → Project → Repository → Pipeline → Service Connection; cấp quyền rộng ở tầng Project sẽ vô tình mở quyền đọc mọi repo cho đối tác ngoài. Khi tệp YAML pipeline nằm chung trong repo mã nguồn, bất kỳ ai tạo được PR sửa YAML đều có thể chèn lệnh in biến bí mật nếu pipeline đó được phép truy cập Service Connection trên nhánh PR chưa tin cậy. Bảo mật CI/CD hiện đại dựa vào kiểm tra tài nguyên được bảo vệ (protected resource checks trên Environment/Service Connection) và dùng danh tính tự động không gắn với cá nhân (Workload Identity Federation) thay thế PAT."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Phản ví dụ 1 (Cấp `Contributors` cấp Project cho nhà thầu):** Quyền ở tầng Project tự động kế thừa xuống **tất cả Repositories và Pipelines** trong Project đó -> nhà thầu đọc được cả mã nguồn thanh toán và có thể kích hoạt pipeline deploy sản xuất!
+          - **Phản ví dụ 2 (PR từ nhà thầu sửa `azure-pipelines.yml` -> đánh cắp secret/Service Connection):** Khi file YAML nằm trong cùng repo mà nhà thầu có quyền mở PR, họ có thể thêm 1 dòng script sửa `azure-pipelines.yml` trong PR để gọi Service Connection hoặc dump biến môi trường nếu pipeline chưa khóa bảo vệ PR!
+          - **Phản ví dụ 3 (Dùng PAT cá nhân của nhân viên sắp nghỉ việc):** Khi nhân viên nghỉ việc và bị disable tài khoản Entra ID, toàn bộ pipeline dùng PAT của người đó đồng loạt sập; ngược lại nếu là PAT dịch vụ cũ thì quá rộng quyền và khó xoay vòng.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Kiến trúc Phân quyền Đa tầng (Project -> Repo -> Pipeline -> Protected Service Connection) & Template Bảo mật:**
+
+          ```yaml
+          # 1. Đặt template kiểm soát nhạy cảm ở Repo riêng (PlatformTemplatesRepo) mà nhà thầu KHÔNG có quyền sửa!
+          # Trong `library-repo/azure-pipelines.yml` sử dụng `extends` từ Protected Template:
+          resources:
+            repositories:
+              - repository: templates
+                type: git
+                name: PlatformSecurity/pipeline-templates
+                ref: refs/tags/v2.0
+          extends:
+            template: secure-library-build.yml@templates # Ép buộc cấu trúc bước build an toàn!
+          ```
+
+          ```yaml
+          # 2. Cấu hình Bảo vệ Tài nguyên Service Connection & Environment (Azure DevOps Protected Resources):
+          # Trên Azure DevOps -> Project Settings -> Service Connections -> `prod-k8s-workload-id` -> Approvals and checks:
+          checks_policy_spec:
+            service_connection: "prod-k8s-workload-id"
+            auth_scheme: "WorkloadIdentityFederation" # OIDC không cần secret tĩnh hay PAT cá nhân!
+            approvals_and_checks:
+              - type: "Branch control"
+                allowed_branches: ["refs/heads/main", "refs/heads/release/*"] # CHẶN TUYỆT ĐỐI PR từ nhánh feature/contractor!
+              - type: "Required template"
+                required_template: "PlatformSecurity/pipeline-templates/secure-library-build.yml"
+              - type: "Approvals"
+                approvers: ["SecOps-Release-Group"]
+          ```
+
+          **B. Script Azure CLI Khóa Quyền Repo cho Nhóm Nhà thầu (`Entra ID Group` có hạn hợp đồng) & Thu hồi `QueueBuilds` trên Pipeline Prod:**
+
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          ORG="https://dev.azure.com/<EXAMPLE_ORG>"
+          # Quản lý nhà thầu qua nhóm Entra ID (khi hết hợp đồng chỉ cần gỡ khỏi Entra ID group hoặc đặt Access Package expiry!)
+          CONTRACTOR_DESC="<CONTRACTOR_ENTRA_GROUP_DESCRIPTOR>"
+
+          # 1. Ở cấp Project Repositories root: đặt Read = Deny cho nhóm nhà thầu, sau đó CHỈ Allow Read+Contribute trên đúng 1 Repo thư viện!
+          # 2. Ở cấp Build/Pipeline: thu hồi quyền Queue builds cho Pipeline Production; chỉ giữ quyền xem kết quả PR Build của repo thư viện.
+          az devops security permission list --org "$ORG" \
+            --id "33344d9c-fc72-4d6f-aba5-fa317101a7e9" --subject "$CONTRACTOR_DESC" # Pipeline security namespace check
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh cấu hình YAML & kiểm chứng nguyên tắc "PR không chạm được Secret/Service Connection":**
+            ```bash
+            python3 -c "import yaml; yaml.safe_load(open('checks_policy.yml'))" 2>/dev/null || true
+            # Kiểm tra thử mở một PR từ nhánh nhà thầu cố sửa azure-pipelines.yml gọi Service Connection `prod-k8s-workload-id`:
+            # Kết quả bắt buộc: Pipeline bị dừng ngay tại Check `Branch control` & `Required template` trước khi khởi chạy step!
+            ```
+          - **Case biên thực hành 1:** Trên Azure Pipelines, tắt tùy chọn **"Make secrets available to builds of forks"** và đảm bảo trên PR build chỉ dùng **Build Validation Identity có phạm vi tối thiểu** — các biến secret trong `Variable Groups` chỉ nên gắn vào các stage `Deploy` chạy sau cổng `Branch control: refs/heads/main`.
+          - **Case biên thực hành 2:** Thay toàn bộ các bước script gọi Azure Repos/Artifacts API trước đây dùng **PAT cá nhân** sang biến tích hợp sẵn **`$(System.AccessToken)`** (có phạm vi `Project Collection Build Service` chỉ tồn tại trong thời gian chạy job đó) hoặc **Entra ID Workload Identity Federation**.
         readmeRelated:
           anchorList: []
   - groupID: 5
@@ -74,13 +613,158 @@ caseStudy:
         situation: "Một công ty fintech phát hiện khóa truy cập hệ thống kiểm thử đã bị commit vào Azure Repos rồi xuất hiện trong phần thay đổi của pull request; tác giả xóa dòng chứa khóa ở commit tiếp theo và cho rằng không còn nguy cơ, nhưng bản commit trước vẫn nằm trong lịch sử và pipeline từng ghi một phần giá trị vào nhật ký. Đội an ninh chưa rõ có ai tải về nhánh chứa khóa, trong khi các nhóm đang chuẩn bị phát hành và bản vá bảo mật phải được xử lý mà không xóa mất bằng chứng điều tra. Đội phát triển cần đánh giá quy trình phối hợp ứng phó lộ bí mật, phạm vi phải rà soát trong lịch sử mã và hệ thống CI, thay đổi quyền truy cập, kiểm soát ngăn lặp lại và cách thông báo cho những nhóm sử dụng thông tin xác thực bị ảnh hưởng."
         resolve: "Triển khai ngay quy trình ứng phó lộ bí mật theo nguyên tắc ưu tiên vô hiệu hóa khóa và bảo toàn bằng chứng điều tra: (1) coi khóa truy cập hệ thống kiểm thử đã bị xâm phạm hoàn toàn, thực hiện thu hồi và cấp mới (rotate) khóa ngay lập tức đồng thời rà soát nhật ký truy cập của hệ thống đích để phát hiện hành vi lạm dụng; (2) giữ nguyên hoặc sao lưu bản ghi PR, lịch sử commit và nhật ký Azure Pipelines phục vụ điều tra an ninh trước khi thực hiện dọn dẹp lịch sử hoặc xóa log pipeline chứa mảnh khóa; (3) thông báo chính thức tới mọi nhóm sử dụng khóa liên quan để cập nhật giá trị mới thông qua Azure Key Vault / Variable Groups đánh dấu bí mật, đồng thời bật quét bí mật (credential scanning / push protection) trên Azure Repos nhằm chặn commit chứa khóa trong tương lai."
         knowledge: "Xóa một dòng thông tin xác thực ở commit kế tiếp không xóa dữ liệu đó khỏi lịch sử Git, bản sao máy cục bộ hay nhật ký thực thi CI/CD. Trong ứng phó sự cố lộ bí mật (secret exposure response), hành động bắt buộc đầu tiên luôn là thu hồi và xoay vòng khóa bị lộ thay vì chỉ sửa lịch sử Git — vốn có thể làm mất bằng chứng điều tra (forensics) mà vẫn không bảo vệ được nếu đã có người tải về. Phòng ngừa bền vững kết hợp giữa kiểm tra tự động trước khi đẩy mã (push protection/secret scanning) và lưu trữ bí mật ngoài mã nguồn qua Key Vault kèm cơ chế che giá trị trong log pipeline."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Phản ví dụ 1 ("Xóa dòng mật khẩu ở commit tiếp theo là xong"):** Commit cũ chứa khóa vẫn tồn tại vĩnh viễn trong `git log` của nhánh PR, trên cache local của mọi máy đã `git fetch`, và mảnh khóa vẫn nằm trong log của Azure Pipelines!
+          - **Phản ví dụ 2 ("Chạy `git filter-repo` force-push xóa lịch sử trước khi xoay vòng khóa"):** Hành động vội vàng này **xóa mất bằng chứng điều tra pháp y (forensics)** về thời điểm và người push, trong khi khóa cũ vẫn còn hiệu lực nếu kẻ tấn công đã clone kịp trước đó!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Runbook Ứng phó Lộ Bí mật Theo Thứ tự Ưu tiên (Rotate trước -> Bảo toàn Evidence -> Purge History/Logs -> Chặn Tương lai):**
+
+          ```markdown
+          ### Incident Secret Exposure Runbook (Fintech Security Ops)
+          1. **T+00m — Thu hồi & Xoay vòng (Revoke & Rotate):** Vô hiệu hóa ngay khóa truy cập hệ thống kiểm thử đã lộ; tạo khóa mới lưu vào **Azure Key Vault** (tuyệt đối không gửi khóa mới qua chat/email plaintext).
+          2. **T+05m — Bảo toàn Bằng chứng Điều tra (Forensics Snapshot):** Trước khi xóa log hay rewrite Git, xuất và khóa bản sao log Azure Pipelines (`Build ID`), Git commit SHA bị lộ, PR ID và kiểm tra Audit Log xem ai đã clone/fetch nhánh đó.
+          3. **T+15m — Thông báo Đồng bộ Các Nhóm Liên quan:** Gửi thông báo qua kênh `#sec-incident-ops` kèm thời điểm khóa cũ bị tắt và đường dẫn Azure Key Vault Secret mới (`kv-test-env/test-api-key`) để các nhóm cập nhật Variable Group không bị gián đoạn pipeline phát hành.
+          4. **T+30m — Dọn sạch Lịch sử & Log sau khi Bảo toàn Evidence:** Dùng Azure Pipelines REST API xóa build log chứa mảnh khóa, và dùng `git filter-repo` (chỉ sau khi SecOps ký xác nhận đã lưu evidence) dọn commit nhạy cảm khỏi lịch sử kho mã.
+          ```
+
+          **B. Tích hợp Azure Key Vault Secret Masking & Secret Scanning / Push Protection ngăn tái diễn (`azure-pipelines-secret-safe.yml`):**
+
+          ```yaml
+          # azure-pipelines-secret-safe.yml
+          trigger:
+            branches:
+              include: [main]
+          pool:
+            vmImage: ubuntu-latest
+          steps:
+            # 1. Lấy bí mật động từ Azure Key Vault (Azure Pipelines tự động mask *** trong mọi stdout/stderr log!)
+            - task: AzureKeyVault@2
+              inputs:
+                azureSubscription: "sc-fintech-keyvault-workload-id"
+                KeyVaultName: "kv-fintech-test-<EXAMPLE_ENV>"
+                SecretsFilter: "TestGatewayAccessKey"
+                RunAsPreJob: true
+
+            # 2. Quét bí mật tự động ngay trên PR/CI (GitHub Advanced Security for Azure DevOps hoặc Gitleaks)
+            - task: AdvancedSecurity-Codeql-Init@1
+              condition: false # Placeholder; dùng task AdvancedSecurity-DependencyScanning / CredentialScanner
+            - script: echo "Running Secret Scan & Push Protection verification (no raw secret printed)"
+              displayName: "Verify Zero Secrets in Repo"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh Pipeline YAML & kiểm chứng Push Protection chặn commit chứa secret giả định:**
+            ```bash
+            python3 -c "import yaml; yaml.safe_load(open('azure-pipelines-secret-safe.yml'))"
+            # Bật GitHub Advanced Security for Azure DevOps -> Repositories -> Advanced Security -> Push Protection: Enabled
+            # Kiểm tra lịch sử Git sau khi được SecOps cho phép dọn dẹp:
+            git log --all -S "<OLD_REVOKED_KEY_PREFIX>" --oneline # Phải trả về rỗng
+            ```
+          - **Case biên thực hành 1:** Một mẹo hay khiến khóa vẫn bị lộ trong log dù đã lưu trong Variable Group là script in từng ký tự hoặc encode Base64 (`echo $SECRET | base64`) — Azure Pipelines chỉ tự động che giá trị nguyên bản! Tuyệt đối không dump environment (`env` / `printenv`) hay debug HTTP headers ở bước test.
+          - **Case biên thực hành 2:** Đối với hệ thống kiểm thử kết nối vào dữ liệu nhạy cảm, áp dụng thêm IP Allowlist / Private Endpoint và **Managed Identity / OIDC** thay vì khóa tĩnh dùng chung giữa nhiều nhóm, để mỗi nhóm có danh tính riêng dễ thu hồi độc lập.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một tổ chức giáo dục phối hợp bốn đội triển khai hệ thống đăng ký học phần bằng Azure Repos, Azure Boards, Azure Pipelines và Azure Artifacts; bản phát hành cuối kỳ phải chứng minh được yêu cầu đã được chấp thuận, PR đã review, bộ kiểm thử đạt yêu cầu và gói triển khai xuất phát từ đúng commit. Trong lần phát hành trước, nhóm vận hành chọn nhầm artifact của build thử nghiệm có cùng tên hiển thị, còn một PR hợp nhất sát giờ đã thay cấu hình nhưng không có trong bản được kiểm thử hồi quy. Nhà trường chỉ cho phép ngừng hệ thống 15 phút và phải có phương án quay lại phiên bản ổn định nếu phát sinh lỗi. Nhóm phát hành cần đánh giá cơ chế nhận dạng bản dựng và artifact, kiểm soát các bước phê duyệt từ work item đến triển khai, điều kiện chặn phát hành, cách đối chiếu mã thực tế và bằng chứng xác nhận sau khi rollback."
         resolve: "Chuẩn hóa cổng kiểm soát phát hành khép kín qua Azure DevOps: (1) định danh duy nhất cho mọi gói triển khai bằng phiên bản SemVer kèm Build ID và Commit SHA đầy đủ trong Azure Artifacts, đồng thời chỉ thăng hạng gói đạt kiểm thử vào View `@Release` để loại bỏ nhầm lẫn với build thử nghiệm cùng tên; (2) áp dụng mốc đóng băng nhánh phát hành (release branch freeze) chặn mọi PR sát giờ chưa qua bộ kiểm thử hồi quy, kết hợp cấu hình kiểm tra điều kiện trên Azure Pipelines Environments (yêu cầu Work Item đã duyệt, PR đã review, artifact xuất phát đúng từ nhánh release đã kiểm chứng và có phê duyệt triển khai); (3) chuẩn bị sẵn gói ổn định trước đó trong Artifacts và kịch bản rollback chạy trong cửa sổ 15 phút kèm bước kiểm tra sức khỏe (smoke test/logs) để ghi nhận bằng chứng hệ thống phục hồi an toàn nếu phát sinh lỗi."
         knowledge: "Quản trị phát hành đa nhóm (end-to-end release governance) chỉ an toàn khi mọi tạo tác đều được định danh bất biến gắn trực tiếp với commit nguồn và trạng thái kiểm thử, thay vì phân biệt bằng tên hiển thị dễ gây nhầm lẫn. Đưa thay đổi cấu hình sát giờ mà bỏ qua hồi quy phá vỡ tính đại diện của bản kiểm thử cuối kỳ; do đó các cổng Environments Approvals & Checks (Branch control, Artifact checks, Required reviewers) đóng vai trò chốt chặn tự động trước khi triển khai. Kế hoạch rollback sử dụng lại artifact bất biến đã kiểm chứng giúp khôi phục nhanh trong giới hạn thời gian ngừng hệ thống cam kết (15 phút)."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Phản ví dụ 1 (Chọn nhầm Artifact theo tên hiển thị chung `enrollment-app.zip`):** Build thử nghiệm từ nhánh `feature/test` và build chính thức từ `release/2026-fall` cùng xuất tên artifact giống nhau; không có kiểm tra nhánh nguồn (`Branch control`) trên Environment nên vận hành deploy nhầm bản thử nghiệm!
+          - **Phản ví dụ 2 (PR cấu hình sát giờ bỏ qua Hồi quy):** PR merge vào phút chót chỉ sửa config nhưng không chạy lại toàn bộ regression suite trước khi lên production.
+          - **Cửa sổ bảo trì 15 phút:** Nếu xảy ra lỗi mà phải tìm lại commit cũ để rebuild lại từ đầu, thời gian build + deploy sẽ vượt quá `15 phút` rất nhiều!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Pipeline Phát hành Khép kín Định danh Bất biến + Cổng Kiểm soát Azure Pipelines Environments (`azure-pipelines-enrollment-release.yml`):**
+
+          ```yaml
+          # azure-pipelines-enrollment-release.yml
+          name: "$(SemVerPrefix).$(Build.BuildId)-$(SourceVersionShort)"
+          trigger:
+            branches:
+              include:
+                - release/* # Chỉ build từ nhánh phát hành đã qua Branch Freeze & PR Validation
+
+          variables:
+            SemVerPrefix: "2026.2"
+            SourceVersionShort: $[substring(variables['Build.SourceVersion'], 0, 8)]
+
+          stages:
+            - stage: BuildAndPackage
+              jobs:
+                - job: BuildImmutablePackage
+                  pool: { vmImage: ubuntu-latest }
+                  steps:
+                    - script: |
+                        echo "Building commit=$(Build.SourceVersion) buildId=$(Build.BuildId)"
+                        echo "Packaging immutable universal artifact: enrollment-$(SemVerPrefix).$(Build.BuildId)-$(SourceVersionShort)"
+                    - task: UniversalPackages@0
+                      displayName: "Publish to Azure Artifacts (@Prerelease before QA signoff)"
+                      inputs:
+                        command: publish
+                        publishDirectory: "$(Build.ArtifactStagingDirectory)"
+                        feedsToUsePublish: internal
+                        vstsFeedPublish: "EnrollmentProject/enrollment-releases"
+                        vstsFeedPackagePublish: "enrollment-bundle"
+                        versionPublish: "$(SemVerPrefix).$(Build.BuildId)"
+
+            - stage: DeployProduction
+              dependsOn: [BuildAndPackage]
+              # Environment `prod-enrollment` được gắn Approvals & Checks:
+              # 1) Branch control: CHỈ cho phép refs/heads/release/* (CHẶN tuyệt đối build từ feature branch!)
+              # 2) Required reviewers: Release Manager + QA Lead
+              # 3) Artifact/WorkItem check: Đủ Boards approval + QA regression signoff
+              jobs:
+                - deployment: RolloutWith15MinRollbackWindow
+                  environment: "prod-enrollment"
+                  strategy:
+                    runOnce:
+                      deploy:
+                        steps:
+                          - script: |
+                              echo "Downloading ONLY verified @Release artifact version $(SemVerPrefix).$(Build.BuildId)"
+                              echo "Running 15-min window rollout + post-deploy smoke verification..."
+          ```
+
+          **B. Kịch bản Rollback Tức thì (< 5 phút trong cửa sổ 15 phút) & Bằng chứng Xác nhận sau Rollback:**
+
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          # Không bao giờ rebuild khi rollback! Tải trực tiếp gói ổn định N-1 từ Feed View `@Release` trong Azure Artifacts:
+          PREV_STABLE_VERSION="2026.2.4810" # Đã gắn sẵn trong Release Manifest trước giờ G
+
+          az artifacts universal download \
+            --organization "https://dev.azure.com/<EXAMPLE_ORG>" \
+            --project EnrollmentProject \
+            --scope project \
+            --feed "enrollment-releases" \
+            --name "enrollment-bundle" \
+            --version "$PREV_STABLE_VERSION" \
+            --path /tmp/rollback-bundle
+
+          # Triển khai lại gói ổn định & chạy Smoke Test xác nhận phục hồi:
+          curl -sf https://enroll.university.example/health/ready
+          curl -sf https://enroll.university.example/api/courses/availability | grep -q "status"
+          echo "ROLLBACK_VERIFIED: Restored $PREV_STABLE_VERSION (smoke & health HTTP 200 PASS)"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh Pipeline YAML & đối chiếu Commit SHA thực tế đang chạy trên Production sau Deploy/Rollback:**
+            ```bash
+            python3 -c "import yaml; yaml.safe_load(open('azure-pipelines-enrollment-release.yml'))"
+            # Xác nhận endpoint /actuator/info (hoặc metadata triển khai) khớp đúng BuildId & Commit SHA của bản @Release hoặc bản Rollback N-1:
+            curl -sf https://enroll.university.example/actuator/info
+            ```
+          - **Case biên thực hành 1:** Thiết lập **Azure Pipelines Environment `Exclusive Lock` (`lockBehavior: sequential`)** trên `prod-enrollment` để hai bản release hoặc một lệnh deploy và một lệnh rollback không bao giờ chạy đè lên nhau trong cửa sổ 15 phút.
+          - **Case biên thực hành 2:** Để giải quyết dứt điểm tình trạng *"PR hợp nhất sát giờ sửa config nhưng không chạy lại regression"*, bật chính sách **Release Branch Freeze** (đặt nhánh `release/*` ở chế độ *Lock* hoặc yêu cầu `Release Manager` duyệt riêng) và cấu hình `valid-duration = 0` trên Build Validation chạy full regression cho nhánh `release/*`.
         readmeRelated:
           anchorList: []

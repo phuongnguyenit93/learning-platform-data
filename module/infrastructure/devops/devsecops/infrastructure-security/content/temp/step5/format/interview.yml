@@ -5,31 +5,157 @@ interviewQuestion:
       - index: 0
         question: "Khi đánh giá hạ tầng cloud phục vụ CI/CD, bạn sẽ xác định những tài sản và bề mặt tấn công quan trọng nào, đồng thời phân định trách nhiệm bảo mật giữa nhà cung cấp cloud và đội vận hành ra sao?"
         knowledge: "Cần nắm phương pháp mô hình hóa tài sản và bề mặt tấn công hạ tầng CI/CD (runner/agent, kho bí mật, artifact registry, IAM role triển khai, mạng kết nối tới môi trường production và trạng thái IaC), kết hợp Mô hình Trách nhiệm Chia sẻ (Shared Responsibility Model) phân biệt lớp nhà cung cấp bảo vệ (hạ tầng vật lý, control plane quản lý) với lớp đội vận hành chịu trách nhiệm (cấu hình IAM, mạng, vá OS trên VM tự quản, bảo vệ bí mật và mã nguồn pipeline)."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Hạ tầng CI/CD thường là **mục tiêu giá trị cao nhất** vì nó giữ chìa khóa đi thẳng vào mã nguồn, artifact và môi trường production; do đó ta phải kiểm kê toàn bộ **6 tài sản cốt lõi cùng bề mặt tấn công qua pipeline/PR/runner**, đồng thời áp dụng **Shared Responsibility Model** để vạch rõ ranh giới bảo vệ của nhà cung cấp cloud (CSP) so với đội vận hành.
+
+          **2. Mô hình hóa tài sản CI/CD & Phân định trách nhiệm Cloud**
+          - **6 tài sản & bề mặt tấn công trọng yếu của CI/CD:**
+            1. **Build Runner / Agent (đặc biệt Self-hosted Runner):** Dễ bị RCE từ Pull Request độc hại (`fork PR`) hoặc container escape nếu chia sẻ Docker socket.
+            2. **Kho bí mật (CI Secrets / Vault):** Nơi giữ deploy keys, token ký artifact, mật khẩu DB.
+            3. **IAM Role triển khai:** Quyền quá rộng cho phép kẻ tấn công leo thang chiếm toàn bộ cloud account.
+            4. **Artifact & Container Registry:** Bề mặt tấn công *poisoned build* (chèn mã độc vào image/library trước khi deploy).
+            5. **Terraform State / GitOps Repo:** Chứa thông tin hạ tầng và đôi khi cả dữ liệu nhạy cảm nếu không mã hóa.
+            6. **Kênh mạng tới Production:** Runner đặt nhầm chung VPC/subnet tin cậy với Production cho phép pivot trực tiếp.
+          - **Bảng phân định Trách nhiệm Chia sẻ (CSP vs Đội vận hành):**
+            | Lớp hạ tầng | Trách nhiệm của CSP (AWS/GCP/Azure/Alibaba) | Trách nhiệm của Đội vận hành (DevSecOps) |
+            |---|---|---|
+            | **Dịch vụ Managed** (K8s Control Plane, IAM service, Managed Runner SaaS) | Bảo mật phần cứng, hypervisor, vá Control Plane, tính sẵn sàng dịch vụ | Cấu hình IAM/OIDC, giới hạn trigger PR, bảo vệ Secrets, NetworkPolicy, phân tách môi trường |
+            | **Tài nguyên tự quản lý** (Self-hosted Runner trên VM/EC2, VPC) | Bảo mật vật lý Data Center & tầng ảo hóa bên dưới VM | Vá OS guest, CIS hardening VM, khóa Security Group, quản lý vòng đời runner |
+
+          **3. Ví dụ minh họa (Kịch bản bề mặt tấn công điển hình qua Fork PR)**
+          Một repo mở cho cộng tác ngoài nhưng self-hosted runner chạy ngay trong VPC nội bộ và nhận job cho mọi `pull_request_target`: kẻ tấn công sửa `Makefile` trong PR để gọi `curl` trích xuất STS credential từ Instance Metadata (`169.254.169.254`) hoặc scan mạng nội bộ production → cần cô lập runner ở VPC tách biệt, dùng ephemeral runner và khóa metadata/token theo nhánh được bảo vệ.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy "Dùng Cloud rồi thì an toàn mặc định":** CSP chỉ bảo mật *of the cloud*, còn *security in the cloud* (cấp `*` quyền IAM, lộ S3/OSS bucket, không tắt `pull_request_target` nguy hiểm) hoàn toàn thuộc lỗi đội vận hành.
+          - **Bẫy "Shared Runner không xóa trạng thái":** Self-hosted runner tái sử dụng giữa các job (persistent VM) để lại cache, env var hoặc docker image có thể bị job sau đọc trộm → luôn ưu tiên **ephemeral runner** hủy ngay sau 1 job.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Một runner CI/CD cần triển khai ứng dụng lên cloud, bạn sẽ thiết kế quyền IAM tối thiểu, cơ chế cấp danh tính ngắn hạn và quy trình rà soát quyền như thế nào để hạn chế tác động nếu runner bị xâm nhập?"
         knowledge: "Cần hiểu nguyên tắc đặc quyền tối thiểu (least privilege) tách quyền theo từng môi trường/dịch vụ thay vì cấp quyền admin chung, cơ chế liên kết danh tính OIDC (Workload Identity Federation) để runner nhận STS token ngắn hạn gắn chặt điều kiện repository/branch thay cho static credentials, cô lập runner theo phiên (ephemeral) và dùng dữ liệu nhật ký API (như IAM Access Analyzer) để rà soát cắt giảm quyền thừa."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để giới hạn tối đa thiệt hại khi runner bị xâm nhập, ta phải **loại bỏ hoàn toàn AccessKey tĩnh dài hạn**, chuyển sang **OIDC (Workload Identity Federation)** cấp STS token ngắn hạn gắn điều kiện chặt tới đúng `repository + branch/environment`, tách **IAM Role theo từng môi trường và dịch vụ** và định kỳ cắt giảm quyền thừa dựa trên nhật ký sử dụng thực tế.
+
+          **2. Thiết kế 3 lớp kiểm soát danh tính cho Runner CI/CD**
+          - **Cấp danh tính ngắn hạn qua OIDC thay cho Static Credentials:**
+            | Tiêu chí | Static AccessKey truyền thống | OIDC + STS Short-lived Token |
+            |---|---|---|
+            | **Thời gian sống** | Vô thời hạn cho tới khi tự xoay vòng | Ngắn hạn (thường 15–60 phút), tự hết hạn sau job |
+            | **Ràng buộc ngữ cảnh** | Ai lấy được key đều dùng được ở mọi nơi | Verify chữ ký JWT từ CI provider, ép khớp `sub` (`repo:org/app:environment:prod`) |
+            | **Rủi ro rò rỉ lâu dài** | Lộ qua log/dump là mất quyền dài hạn | Nếu log lộ sau khi job kết thúc, token đã vô hiệu |
+          - **Quyền IAM tối thiểu (Least Privilege & Environment Isolation):**
+            - Tách riêng `Role-CI-Plan` (chỉ Read/Describe để chạy `terraform plan` trên PR), `Role-Deploy-Staging` và `Role-Deploy-Prod` (chỉ có trên nhánh `main`/tag được approve).
+            - Chỉ cấp đúng action/resource cần thiết (ví dụ `ecs:UpdateService` trên ARN service cụ thể), **chặn** quyền leo thang như `iam:CreateRole`, `iam:AttachRolePolicy` trừ khi có Permission Boundary kiểm soát.
+          - **Rà soát & thu gọn quyền định kỳ:** Dùng **IAM Access Analyzer / CloudTrail (Last Accessed)** đối chiếu những action được cấp trong policy nhưng **90 ngày không hề được gọi** để tự động đề xuất thu hẹp policy (rights-sizing IAM).
+
+          **3. Ví dụ minh họa (Trust Policy OIDC giới hạn chặt repository & environment)**
+          ```json
+          {
+            "Effect": "Allow",
+            "Principal": {"Federated": "arn:aws:iam::<EXAMPLE_ACCOUNT_ID>:oidc-provider/token.actions.githubusercontent.com"},
+            "Action": "sts:AssumeRoleWithWebIdentity",
+            "Condition": {
+              "StringEquals": {
+                "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+                "token.actions.githubusercontent.com:sub": "repo:acme/orders-api:environment:production"
+              }
+            }
+          }
+          ```
+          Với Trust Policy này, ngay cả một nhánh feature khác trong cùng repo cũng không thể assume `Role-Deploy-Prod`.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy dùng wildcard `*` trong `sub` của OIDC (`repo:acme/*` hoặc thiếu `:ref`/`:environment`):** Nếu chỉ kiểm tra `StringLike: "repo:acme/orders-api:*"`, bất kỳ dev nào tạo nhánh `test-hack` cũng có thể giả danh để nhận token deploy lên Cloud.
+          - **Bẫy Runner dùng Instance Profile (IMDS) trên VM chung:** Nếu self-hosted runner dùng VM Instance Role trực tiếp thay vì OIDC per-job, mọi build job trên máy đó đều dùng chung 1 quyền cloud mà không phân biệt được repo hay nhánh nào đang chạy.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Khi thiết kế mạng cho hệ thống gồm máy chủ ứng dụng, cơ sở dữ liệu và dịch vụ quản trị, bạn sẽ phân đoạn subnet, kiểm soát luồng vào ra và giới hạn di chuyển ngang giữa các thành phần như thế nào?"
         knowledge: "Cần nắm kiến trúc phân vùng tin cậy và phòng thủ theo chiều sâu (defense-in-depth): tách subnet riêng theo tầng (public/DMZ cho cổng vào, private cho ứng dụng, isolated cho DB và management subnet tách biệt), áp dụng tường lửa có trạng thái/phi trạng thái (Security Group, NACL) theo nguyên tắc chặn mặc định cả ingress lẫn egress, loại bỏ IP công khai trực tiếp trên DB/máy quản trị và dùng bastion/Zero Trust tunnel để chặn di chuyển ngang (lateral movement)."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Ta thiết kế mạng theo nguyên tắc **phân vùng tin cậy (Trust Zones) và chặn mặc định (Default Deny)** ở cả chiều vào (Ingress) lẫn chiều ra (Egress): tách 4 tầng subnet riêng biệt (**DMZ/Public**, **Private-App**, **Isolated-DB**, **Management**), loại bỏ hoàn toàn Public IP trên tầng DB/quản trị và chỉ cho phép kết nối quản trị qua **Zero Trust Tunnel / SSM Session Manager** để triệt tiêu đường di chuyển ngang (lateral movement).
+
+          **2. Phân đoạn Subnet & Luật kiểm soát luồng vào/ra**
+          | Tầng Subnet | Thành phần đặt vào | Public IP? | Luật Ingress / Egress chuẩn |
+          |---|---|---|---|
+          | **1. Public / DMZ** | Load Balancer, WAF, NAT Gateway | Có | Chỉ nhận HTTPS (`443`) từ Internet/CDN; đẩy về Private-App |
+          | **2. Private-App** | VM / App Servers / Worker Nodes | **Không** | Chỉ nhận cổng App (`8080`) từ Security Group của Load Balancer; Egress hạn chế qua NAT/Egress Proxy whitelist |
+          | **3. Isolated-DB** | RDS / Database / Cache | **Không** | **Chỉ** nhận cổng DB (`5432`/`3306`) từ Security Group của App; **Route table không trỏ ra Internet (không cần NAT)** |
+          | **4. Management** | Bastion / Identity Proxy / Admin tools | **Không** (ưu tiên SSM/IAP) | Tách riêng dải IP/VPC quản trị; bắt buộc MFA + ghi phiên (session recording) |
+
+          - **Chặn di chuyển ngang (Anti-Lateral Movement):**
+            - Không gắn quy tắc cho phép nội bộ cả dải VPC (`Allow 10.0.0.0/16 All Traffic`) trong Security Group.
+            - Tách quyền giữa các ứng dụng khác nhóm nghiệp vụ (micro-segmentation bằng Security Group riêng cho từng service + Network ACL bảo vệ tầng subnet).
+            - Trên hệ thống quản trị: ưu tiên **Session Manager / IAP Tunnel** thay vì mở cổng SSH `22` giữa máy Bastion và toàn bộ subnet sản xuất; cấm chia sẻ chung SSH private key giữa các máy.
+
+          **3. Ví dụ minh họa (Quy tắc chặn di chuyển ngang tầng App ↔ App & App → DB)**
+          - Sai lầm phổ biến: đặt `SG-Internal` mở toàn bộ TCP giữa mọi VM trong `Private-App` (`Source: 10.0.10.0/24`) → khi service A dính RCE, kẻ tấn công port-scan và truy cập trực tiếp vào admin port nội bộ của service B.
+          - Đúng chuẩn: tạo `SG-OrderApp` và `SG-PaymentApp` riêng, tắt hoàn toàn inbound mặc định giữa các VM cùng subnet, chỉ mở đúng cổng `8443` giữa hai service có giao tiếp hợp lệ và `SG-DB` chỉ tham chiếu ID `SG-OrderApp` ở cổng `5432`.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy bỏ qua Egress Filtering:** Nhiều hệ thống khóa Ingress rất chặt nhưng mở `Egress 0.0.0.0/0 All Ports` → khi app bị RCE, attacker dễ dàng mở reverse shell, tải tool khai thác hoặc tuồn dữ liệu (data exfiltration) ra ngoài qua cổng bất kỳ.
+          - **Bẫy mở SSH từ Bastion sang mọi subnet nhưng dùng chung key hoặc agent forwarding (`ssh -A`):** Nếu máy trạm admin hoặc Bastion bị chiếm, attacker lợi dụng `SSH Agent Forwarding` để leo sang toàn bộ server đích.
         readmeRelated:
           anchorList: []
       - index: 3
         question: "Bạn sẽ xây dựng và kiểm chứng baseline hardening cho máy chủ Linux chạy build agent như thế nào, xét đến cấu hình SSH, tài khoản đặc quyền, bản vá, dịch vụ đang mở và khả năng kiểm toán?"
         knowledge: "Cần nắm chuẩn làm cứng hệ điều hành Linux (như CIS Benchmark) đóng gói vào golden image bất biến: vô hiệu hóa đăng nhập mật khẩu và root qua SSH, giới hạn quyền `sudo` tối thiểu, gỡ bỏ gói/dịch vụ và cổng mạng không cần thiết, bật tự động cập nhật bản vá bảo mật, cấu hình kiểm soát truy cập bắt buộc (SELinux/AppArmor) cùng `auditd`/chuyển log ra ngoài, và kiểm chứng tự động cấu hình bằng công cụ tuân thủ (như OpenSCAP/InSpec)."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Baseline hardening cho Linux build agent cần chuẩn hóa theo **CIS Linux Benchmark** và đóng gói sẵn thành **Golden Image bất biến** (Packer + Ansible), kết hợp khóa chặt SSH/sudo, tối giản dịch vụ đang mở, tự động vá lỗi, bật MAC (`SELinux`/`AppArmor`) + `auditd` đẩy log ra ngoài, rồi **kiểm chứng tự động trong pipeline CI bằng OpenSCAP hoặc InSpec** trước khi phát hành image.
+
+          **2. Năm trụ cột cấu hình Hardening cho Linux Build Agent**
+          | Hạng mục | Yêu cầu Hardening chuẩn | Mục đích giảm bề mặt tấn công |
+          |---|---|---|
+          | **1. SSH & Truy cập từ xa** | `PermitRootLogin no`, `PasswordAuthentication no`, `AllowUsers` giới hạn; ưu tiên tắt hẳn SSH công khai và dùng Session Manager/Tailscale | Chặn brute-force mật khẩu và đăng nhập trực tiếp bằng `root` |
+          | **2. Tài khoản & `sudo`** | Tài khoản chạy build agent không có `NOPASSWD: ALL`; tách user `runner` khỏi nhóm `sudo`/`docker` (hoặc dùng rootless container/Kata) | Ngăn job build độc hại leo thang thẳng lên quyền `root` trên host |
+          | **3. Bản vá & Phần mềm** | Chỉ cài compiler/runtime tối thiểu cần cho build; bật `unattended-upgrades` / cập nhật security patch định kỳ và tái tạo lại Golden Image mỗi tuần | Loại bỏ CVE tồn đọng và giảm thư viện dư thừa để attacker lợi dụng |
+          | **4. Dịch vụ & Mạng mở** | Tắt mọi service thừa (`cups`, `avahi`, `rpcbind`), khóa firewall host (`ufw`/`nftables`), đặt kernel sysctl hardening (chống IP spoofing/redirect) | Thu nhỏ số lượng daemon lắng nghe (listening sockets) |
+          | **5. Kiểm soát & Kiểm toán** | Bật `AppArmor`/`SELinux` chế độ enforcing, cấu hình `auditd` theo dõi `/etc/passwd`, `sudoers`, thực thi `execve`, đẩy realtime ra SIEM/SLS | Phát hiện tức thời thao tác sửa file hệ thống hoặc leo thang quyền |
+
+          **3. Ví dụ minh họa (Pipeline build & kiểm chứng Golden Image tự động)**
+          ```bash
+          # Bước 1: Dùng Packer + Ansible build Golden Image đã áp dụng CIS Level 1
+          packer build build-agent-cis.pkr.hcl
+
+          # Bước 2: Tự động quét tuân thủ bằng InSpec/OpenSCAP trước khi đánh dấu image "approved"
+          inspec exec https://github.com/dev-sec/linux-baseline -t ssh://ci-check@<EXAMPLE_TEST_HOST>
+          ```
+          Nếu điểm tuân thủ CIS dưới ngưỡng hoặc phát hiện dịch vụ lạ/SSH password còn bật, pipeline từ chối gắn tag phát hành cho image đó.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy "Tài khoản `runner` nằm trong nhóm `docker`"**: Trong môi trường Linux build agent, cấp quyền nhóm `docker` tương đương **cấp quyền `root` đầy đủ** trên máy chủ (chỉ cần `docker run -v /:/host` là sửa được `/etc/shadow`) → cần dùng DinD rootless, Kaniko/BuildKit rootless hoặc VM tạm tách biệt cho mỗi job.
+          - **Bẫy Configuration Drift sau khi deploy:** Nếu agent chạy lâu ngày mà kỹ sư SSH vào cài thêm gói bằng tay, VM sẽ trệch khỏi Golden Image → phải chạy kiểm tra tuân thủ định kỳ và thay thế VM theo lịch thay vì vá trực tiếp tại chỗ (mutable servers).
         readmeRelated:
           anchorList: []
       - index: 4
         question: "Đối với dữ liệu và secrets được sử dụng trong hạ tầng DevSecOps, bạn sẽ lựa chọn cơ chế mã hóa khi truyền và khi lưu trữ, quản lý khóa và luân chuyển thông tin nhạy cảm như thế nào?"
         knowledge: "Cần hiểu phân tách dữ liệu và bí mật: bảo vệ truyền tải bằng TLS 1.2+/mTLS nội bộ, bảo vệ lưu trữ bằng mã hóa tầng khối/object (AES-256) kết hợp KMS (phân quyền giải mã tách khỏi quyền quản trị lưu trữ, bật envelope encryption và chính sách xoay khóa định kỳ), đồng thời nạp secrets động qua Secrets Manager/Vault với thời gian sống ngắn (dynamic/leased secrets) và xoay vòng tự động (rotation) không lưu dạng văn bản thuần."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phải áp dụng mã hóa đầu-cuối cho cả **dữ liệu khi truyền (TLS 1.2+/mTLS)** và **dữ liệu lưu trữ (AES-256 + KMS tách quyền)**, đồng thời chuyển toàn bộ thông tin nhạy cảm sang **Secrets Manager / Vault hỗ trợ Dynamic Secrets và xoay vòng tự động**, tuyệt đối không lưu bí mật dạng plaintext trong mã nguồn, Docker image hay biến môi trường tĩnh dài hạn.
+
+          **2. Thiết kế mã hóa dữ liệu & vòng đời Secrets**
+          - **Mã hóa khi truyền (In-Transit) & khi lưu trữ (At-Rest):**
+            | Lớp dữ liệu | Cơ chế bảo vệ chuẩn | Điểm kiểm soát cốt lõi |
+            |---|---|---|
+            | **Khi truyền** | TLS 1.2 / TLS 1.3 ra ngoài; **mTLS** (qua Service Mesh hoặc cert nội bộ) giữa các microservice & tới DB | Tắt SSLv3/TLS 1.0–1.1 và cipher yếu; ép `SecureTransport` trên bucket/API |
+            | **Khi lưu trữ** | AES-256 cho Block Volume, RDS, Object Storage, Terraform State | Dùng **CMK trên KMS + Envelope Encryption** (dữ liệu mã bằng DEK, DEK bọc bởi CMK) |
+            | **Quản trị khóa (KMS)** | Phân tách vai trò **Key Admin** vs **Data Consumer** | Người quản trị S3/EBS không đọc được dữ liệu nếu không có quyền `kms:Decrypt` trên CMK |
+          - **Quản lý & Luân chuyển Secrets (Secrets Lifecycle):**
+            - **Dynamic Secrets (ưu tiên cao nhất):** Với DB/Cloud token, app hoặc CI nhận credential động do Vault tạo riêng theo từng phiên/lease và tự động thu hồi khi hết hạn.
+            - **Auto-Rotation cho Static Secrets (API key đối tác, DB password):** Bật chu kỳ xoay tự động (30–90 ngày) bằng chiến lược **Dual-User / Alternating Secret** để không làm sập kết nối đang chạy lúc xoay vòng.
+            - **Nạp secrets lúc runtime:** Bơm qua RAM filesystem (`tmpfs`) hoặc gọi trực tiếp API KMS/Vault bằng OIDC/IAM Role, tránh truyền qua command-line argument (lộ trong `ps aux`) hay lưu ra đĩa.
+
+          **3. Ví dụ minh họa (HashiCorp Vault Dynamic DB Credential)**
+          Thay vì dùng chung 1 mật khẩu `db_prod_pass` suốt 2 năm, service A xác thực vào Vault qua Kubernetes/IAM auth và gọi đọc `database/creds/order-role`: Vault tạo user DB tạm thời `v-k8s-order-a1b2` với TTL 1 giờ; hết 1 giờ DB tự thu hồi user này ngay cả khi log chứa thông tin kết nối bị lộ.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy "Mã hóa dữ liệu lưu trữ nhưng cấp `kms:*` cho cùng role admin lưu trữ" hoặc "Lưu secrets trong ConfigMap / Terraform State không mã hóa":** Trong Kubernetes, `Secret` mặc định chỉ mã hóa base64 (không phải encryption!) nếu chưa bật **Encryption at Rest ở etcd** với KMS; tương tự `terraform.tfstate` lưu plaintext mọi DB password tạo ra nếu không mã hóa backend S3/OSS bằng KMS và khóa truy cập chặt.
+          - **Bẫy tắt xác minh chứng chỉ (`insecure_skip_verify: true`) ở TLS nội bộ:** Làm mất hoàn toàn tác dụng chống nghe lén/MITM của TLS dù vẫn đang dùng `https://`.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -38,19 +164,118 @@ interviewQuestion:
       - index: 0
         question: "Nếu một tài nguyên lưu trữ trên cloud bị phát hiện có thể truy cập công khai ngoài dự kiến, bạn sẽ xác minh phạm vi phơi lộ, nguyên nhân cấu hình sai và ảnh hưởng tới dữ liệu như thế nào trước khi khắc phục?"
         knowledge: "Cần nắm quy trình đánh giá sự cố phơi lộ lưu trữ theo thứ tự ưu tiên: kiểm tra đồng thời nhiều lớp kiểm soát truy cập (resource policy, ACL, cấu hình Block Public Access ở cấp tài khoản/bucket và kết nối qua CDN/presigned URL) để xác định đường truy cập thực sự, đối chiếu nhật ký truy cập dữ liệu (data access logs) để phát hiện có tải xuống trái phép hay không, kiểm tra lịch sử thay đổi (IaC/audit log) tìm nguồn gốc drift trước khi khóa công khai."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Khi phát hiện bucket/object storage bị mở công khai ngoài dự kiến, đừng chỉ bấm "tắt public" mù quáng ngay lập tức mà bỏ qua bằng chứng: ta cần nhanh chóng **xác minh đồng thời các lớp chính sách truy cập để khoanh đường lọt**, **đối chiếu Data Access Logs để biết dữ liệu có bị tải xuống trái phép chưa** và **truy CloudTrail/IaC lịch sử thay đổi tìm nguồn gốc cấu hình sai**, rồi mới khóa công khai và khắc phục đồng bộ cả IaC để tránh bị ghi đè lại.
+
+          **2. Quy trình 4 bước xác minh & đánh giá ảnh hưởng trước/khi khắc phục**
+          | Bước điều tra | Cần kiểm tra gì? | Mục đích thực tế |
+          |---|---|---|
+          | **1. Khoanh phạm vi phơi lộ đa lớp** | Kiểm tra song song **Block Public Access** (Account & Bucket level), **Bucket Policy** (`Principal: "*"`), **Object ACL**, **CDN Origin / Presigned URL / Static Website hosting** | Biết chính xác chỉ mở 1 object hay toàn bucket (`ListBucket` + `GetObject`), hay mở nhầm ghi/xóa (`PutObject`) |
+          | **2. Đánh giá tác động dữ liệu (Data Access Logs)** | Soi **Server Access Logs / CloudTrail Data Events** từ thời điểm cấu hình sai (`T0`) tới hiện tại (`T1`): lọc `GetObject` từ IP lạ / User-Agent scanner | Xác định có **exfiltration thực sự** hay chưa để kích hoạt thông báo rò rỉ dữ liệu & xoay vòng credential nếu lộ file chứa bí mật |
+          | **3. Truy nguyên nhân (Control Plane & IaC Drift)** | Tra CloudTrail/ActionTrail (`PutBucketPolicy`, `PutBucketAcl`) và `git log`/Terraform state | Phân biệt lỗi do PR IaC thiếu review hay chỉnh tay (manual clickOps) — nếu sửa tay trên console mà không sửa Terraform, lần `apply` sau sẽ mở lại |
+          | **4. Đóng phơi lộ & Phòng ngừa** | Bật **Block Public Access** ở cấp Bucket & Account, gỡ statement public, hợp nhất lại bằng Terraform/IaC | Đóng đường truy cập tức thì và bảo đảm không tái diễn |
+
+          **3. Ví dụ minh họa (Kiểm tra trạng thái thực tế của S3/Object Bucket bằng CLI)**
+          ```bash
+          aws s3api get-bucket-policy-status --bucket <EXAMPLE_BUCKET_NAME>
+          aws s3api get-public-access-block --bucket <EXAMPLE_BUCKET_NAME>
+          ```
+          Nếu `PolicyStatus.IsPublic = true` nhưng `PublicAccessBlock` đang tắt (`false`), ta vừa đối chiếu CloudTrail xem ai gọi `PutBucketPolicy` kèm data event `GetObject` trong cửa sổ thời gian đó, vừa bật ngay 4 cờ `BlockPublicAcls / BlockPublicPolicy` rồi tạo PR vá mã Terraform tương ứng.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy "Nhầm giữa Bucket Policy và Account Block Public Access / ACL":** Một bucket không có public policy nhưng vẫn bị lộ qua **Object ACL cũ** hoặc qua **CDN (CloudFront/OSS CDN) cấu hình Origin Public** thay vì OAC/OAI.
+          - **Bẫy "Xóa log hoặc chỉ tắt public rồi bỏ qua file nhạy cảm đã bị tải":** Nếu log cho thấy một file `.env` hay backup DB từng bị IP lạ `HTTP 200 GET`, việc khóa bucket *không* làm hết rủi ro — bắt buộc phải **xoay vòng toàn bộ credential/khóa** nằm trong dữ liệu đã lộ.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Khi một workload Kubernetes yêu cầu chạy container đặc quyền và sử dụng service account, bạn sẽ đánh giá nhu cầu thực tế và áp dụng các kiểm soát RBAC, security context và Pod Security Standards ra sao?"
         knowledge: "Cần hiểu rủi ro leo thang đặc quyền và chiếm quyền node khi bật `privileged: true`, `hostNetwork`/`hostPID` hoặc gắn token ServiceAccount mặc định. Cần nắm cách thay thế bằng tập quyền tối thiểu: dùng `securityContext` (`runAsNonRoot`, `allowPrivilegeEscalation: false`, `readOnlyRootFilesystem`, chỉ cấp đúng Linux capability cần thiết thay vì privileged), áp dụng Pod Security Standards mức `Restricted`/`Baseline`, tắt `automountServiceAccountToken` nếu không gọi API và ràng buộc RBAC chặt theo namespace/resource."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Yêu cầu `privileged: true` là cờ đỏ bảo mật nghiêm trọng vì container có thể thoát ra **chiếm toàn quyền root trên Node chủ**; ta phải **thẩm định lý do kỹ thuật thực sự**, thay thế `privileged` bằng **từng Linux capability tối thiểu** kết hợp `securityContext` chuẩn **Pod Security Standards (PSS) mức `Restricted`**, đồng thời tắt tự động gắn ServiceAccount token mặc định và khóa **RBAC theo đúng namespace/resource**.
+
+          **2. Đánh giá nhu cầu thực tế & áp dụng kiểm soát 3 lớp**
+          - **Bước 1 — Thẩm định nhu cầu `privileged`:** Đa số app nghiệp vụ không cần `privileged`; ngay cả khi cần bind cổng `< 1024`, chỉnh thời gian hay capture packet, chỉ cần cấp duy nhất `NET_BIND_SERVICE` hoặc `NET_ADMIN` thay vì `privileged: true` (mở toàn bộ device/kernel capability). Chỉ ngoại lệ rất hẹp cho hạ tầng (CNI plugin, CSI storage driver) ở namespace hệ thống có kiểm soát.
+          - **Bảng ánh xạ kiểm soát Kubernetes 3 lớp:**
+            | Lớp kiểm soát | Cấu hình mặc định rủi ro | Kiểm soát Hardening chuẩn |
+            |---|---|---|
+            | **SecurityContext (Container/Pod)** | Chạy `root` (UID 0), filesystem ghi tự do, `allowPrivilegeEscalation: true` | `runAsNonRoot: true`, `allowPrivilegeEscalation: false`, `readOnlyRootFilesystem: true`, `capabilities: {drop: ["ALL"]}`, bật `seccompProfile: RuntimeDefault` |
+            | **Pod Security Standards (PSS)** | Không enforce ở cấp namespace | Gắn label `pod-security.kubernetes.io/enforce: restricted` trên namespace ứng dụng (hoặc `baseline` khi cần tương thích đặc thù) |
+            | **ServiceAccount & RBAC** | Gắn SA `default` (`automountServiceAccountToken: true`), cấp quyền rộng `*` | Tạo **ServiceAccount riêng**, đặt `automountServiceAccountToken: false` nếu app không gọi K8s API; dùng `Role`/`RoleBinding` (không dùng `ClusterRoleBinding`) giới hạn từng `resource` + `verb` + `resourceNames` |
+
+          **3. Ví dụ minh họa (Pod `securityContext` chuẩn Restricted & tắt automount SA)**
+          ```yaml
+          apiVersion: v1
+          kind: Pod
+          metadata:
+            name: order-api
+          spec:
+            automountServiceAccountToken: false
+            securityContext:
+              runAsNonRoot: true
+              seccompProfile:
+                type: RuntimeDefault
+            containers:
+              - name: app
+                image: registry.example.com/order-api:1.4.2
+                securityContext:
+                  allowPrivilegeEscalation: false
+                  readOnlyRootFilesystem: true
+                  capabilities:
+                    drop: ["ALL"]
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy `readOnlyRootFilesystem: true` làm app crash vì ghi file tạm (`/tmp` hoặc log):** Khi khóa rootfs read-only, phải mount `emptyDir` riêng cho thư mục tạm (ví dụ `/tmp`) — vừa bảo toàn tính bất biến của image vừa chạy ổn định.
+          - **Bẫy ẩn trong RBAC (`bind`, `escalate`, `impersonate`, `secrets` read ở cấp cluster):** Cấp quyền `get/list secrets` hoặc `create pods` trong một namespace nhưng lại dùng `ClusterRoleBinding` (hoặc quên tách node có workload nhạy cảm) cho phép attacker đọc token ở các namespace khác hoặc tạo pod mount secret để leo thang.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Bạn sẽ thiết kế và xác minh NetworkPolicy cho các namespace Kubernetes như thế nào để giới hạn giao tiếp giữa pod, vẫn duy trì kết nối cần thiết và bảo đảm chính sách thực sự được hạ tầng mạng thực thi?"
         knowledge: "Cần nắm ngữ nghĩa mặc định cho phép tất cả (allow-all) của Kubernetes khi chưa có NetworkPolicy và nguyên tắc áp dụng chính sách `default-deny` (cho cả Ingress và Egress) theo từng namespace trước khi mở chọn lọc theo `podSelector`/`namespaceSelector` (nhớ mở rõ cổng UDP/TCP 53 tới CoreDNS). Đặc biệt phải hiểu NetworkPolicy chỉ có hiệu lực khi CNI plugin của cluster (như Calico, Cilium) hỗ trợ thực thi, nên cần kiểm thử kết nối thực tế giữa các pod."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Kubernetes mặc định là **Allow-All** giữa mọi Pod/Namespace; do đó mô hình chuẩn là áp dụng **`default-deny` cả Ingress lẫn Egress** cho từng namespace trước, sau đó mở **chọn lọc (whitelist)** theo `podSelector` / `namespaceSelector` / cổng cụ thể (đặc biệt đừng quên **UDP/TCP 53 tới CoreDNS**), và bắt buộc **kiểm thử kết nối thực tế** để xác minh CNI plugin của cluster có thực thi NetworkPolicy hay không.
+
+          **2. Nguyên tắc thiết kế & bảng mẫu NetworkPolicy**
+          - **Hiểu ngữ nghĩa cộng dồn (Additive) của NetworkPolicy:** Khi một Pod khớp ít nhất 1 `NetworkPolicy` có `policyTypes: Ingress`, mọi kết nối vào không được whitelist rõ ràng sẽ bị chặn; các policy bổ sung được **hợp nhất (OR)** chứ không ghi đè lẫn nhau.
+          - **Lộ trình 3 tầng cho mỗi Namespace:**
+            | Tầng Policy | Phạm vi | Mục đích |
+            |---|---|---|
+            | **1. Default Deny All** | `podSelector: {}` (toàn namespace), cả `Ingress` & `Egress` | Khóa mọi giao tiếp chéo mặc định giữa các Pod và ra ngoài |
+            | **2. Allow CoreDNS Egress** | Toàn namespace, Egress tới namespace `kube-system` (`k8s-app=kube-dns`) cổng `53/UDP` & `53/TCP` | Tránh lỗi toàn bộ service không phân giải được tên miền sau khi bật deny-all |
+            | **3. Explicit Service Whitelist** | Theo từng cặp app (vd `role=api` → `role=db` cổng `5432`) | Chỉ mở đúng chiều, đúng namespace label và đúng cổng giao thức |
+
+          **3. Ví dụ minh họa (Default-Deny + Whitelist DB Ingress theo Pod & Namespace label)**
+          ```yaml
+          apiVersion: networking.k8s.io/v1
+          kind: NetworkPolicy
+          metadata:
+            name: db-allow-from-app-only
+            namespace: payments
+          spec:
+            podSelector:
+              matchLabels:
+                app: postgres
+            policyTypes: ["Ingress"]
+            ingress:
+              - from:
+                  - namespaceSelector:
+                      matchLabels:
+                        kubernetes.io/metadata.name: orders
+                    podSelector:
+                      matchLabels:
+                        app: order-service
+                ports:
+                  - protocol: TCP
+                    port: 5432
+          ```
+          *Lưu ý cú pháp:* Hai điều kiện `namespaceSelector` và `podSelector` nằm trong **cùng 1 phần tử `-`** nghĩa là **AND** (phải đồng thời thuộc namespace `orders` VÀ có label `app=order-service`); nếu tách thành 2 gạch đầu dòng `-` riêng thì thành **OR** (lỗi bảo mật kinh điển!).
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy "Apply NetworkPolicy thành công nhưng không hề có tác dụng":** Kubernetes API Server chấp nhận object `NetworkPolicy` ngay cả khi cluster dùng CNI không hỗ trợ (ví dụ **Flannel** mặc định) — chính sách nằm im trong etcd mà traffic vẫn thông suốt. Phải kiểm tra CNI (**Calico, Cilium, Antrea...**) và chạy **test negative/positive thực tế** (`kubectl exec` gọi thử port bị chặn phải timeout, port mở phải thành công).
+          - **Bẫy quên dấu gạch ngang `-` tạo thành OR thay vì AND**, hoặc quên mở **Egress tới `kube-dns` cổng 53** khiến app không nối được DB chỉ vì không resolve được DNS service.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -59,13 +284,76 @@ interviewQuestion:
       - index: 0
         question: "Trong một pull request thay đổi Terraform để mở cổng quản trị ra Internet, bạn sẽ tích hợp quét Infrastructure as Code và đánh giá kết quả như thế nào để ngăn cấu hình nguy hiểm trước khi triển khai?"
         knowledge: "Cần hiểu vị trí đặt cổng kiểm tra bảo mật IaC trong luồng PR: chạy công cụ phân tích tĩnh (như tfsec, Checkov, Trivy) trên cả mã HCL và tệp kế hoạch đã giải tham số (`terraform plan -out` chuyển sang JSON để bắt các biến truyền động mở `0.0.0.0/0` vào cổng 22/3389). Cần biết cách phân loại mức độ nghiêm trọng, gắn chú thích trực tiếp lên PR, chặn merge khi vi phạm quy tắc nghiêm trọng và đối chiếu bối cảnh mạng trước khi xem xét ngoại lệ."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để chặn triệt để thay đổi mở cổng quản trị (`22`/`3389`) ra `0.0.0.0/0` trước khi chạm tới cloud, ta cần tích hợp **IaC Security Scanning hai tầng trong Pull Request**: quét nhanh **HCL nguồn** để phản hồi sớm và quét **`terraform plan` JSON đã giải tham số** (dùng Trivy/Checkov) nhằm bắt cả các giá trị truyền động từ `.tfvars` hoặc module, rồi chặn merge với lỗi `HIGH/CRITICAL` và chỉ cho phép ngoại lệ có thẩm định bối cảnh mạng.
+
+          **2. Cơ chế quét IaC & đánh giá kết quả trên Pull Request**
+          - **Tại sao chỉ quét mã `.tf` tĩnh là chưa đủ?**
+            | Cách quét | Bắt được lỗi gì? | Điểm mù cần bù đắp |
+            |---|---|---|
+            | **Quét mã HCL nguồn** (`trivy config .`, `checkov -d .`) | Nhanh (vài giây), gắn chú thích chính xác số dòng code lên PR | Dễ bỏ sót nếu CIDR truyền qua biến `var.allowed_cidrs` trong `prod.tfvars` hoặc sinh động từ `for_each`/data source |
+            | **Quét Plan JSON** (`terraform show -json tfplan` + `checkov`/`conftest`) | Đánh giá **giá trị thực tế sau giải tham số** (`0.0.0.0/0`, port range `0-65535`) sắp được apply | Chậm hơn, cần quyền Read-Only chạy `terraform plan` trên môi trường đích |
+          - **Phân loại mức độ & phản hồi PR:**
+            - Xuất báo cáo chuẩn **SARIF** lên PR (GitHub Code Scanning / MR diff comment) để dev thấy ngay dòng nào sai và cách sửa.
+            - **Blocking Gate (CRITICAL/HIGH):** Mở cổng quản trị `22`, `3389`, `5432` ra `0.0.0.0/0` trên Security Group / Firewall phải **fail status check** và khóa nút Merge.
+            - **Thẩm định bối cảnh mạng:** Nếu dev báo "cần mở tạm để debug" → từ chối mở công khai `0.0.0.0/0`, chuyển sang Session Manager/IAP Tunnel hoặc ít nhất ép dải IP VPN công ty qua biến cố định.
+
+          **3. Ví dụ minh họa (Pipeline PR kiểm tra `tfplan.json` bằng Trivy/Checkov)**
+          ```bash
+          terraform init -backend=false && terraform plan -var-file=prod.tfvars -out=tfplan.binary
+          terraform show -json tfplan.binary > tfplan.json
+          # Chặn merge ngay nếu phát hiện lỗi mức HIGH hoặc CRITICAL (như SSH 0.0.0.0/0)
+          checkov -f tfplan.json --check CKV_AWS_24,CKV_AWS_25 --framework terraform_plan
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy biến truyền động (`cidr_blocks = var.admin_ingress`):** Trong `.tf` chỉ thấy tên biến nên bộ quét HCL tĩnh thường cho qua hoặc báo không rõ ràng; chỉ khi giải `terraform plan -json` mới thấy `prod.tfvars` truyền `["0.0.0.0/0"]`.
+          - **Bẫy "Cho phép dev tự thêm comment `# checkov:skip=...` mà không review":** Nếu ai cũng tự nhúng comment skip trực tiếp trong mã nguồn thì cổng bảo mật trở nên vô nghĩa → mọi dòng `skip`/`ignore` phải đi kèm CODEOWNERS review bắt buộc từ Security team.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Bạn sẽ triển khai policy as code trong pipeline và tại bước chấp nhận tài nguyên cloud hoặc Kubernetes như thế nào để kiểm soát cấu hình, xử lý ngoại lệ có thời hạn và tránh chính sách làm gián đoạn thay đổi hợp lệ?"
         knowledge: "Cần nắm kiến trúc phòng ngừa hai lớp với Policy as Code (OPA/Conftest trong CI và Kyverno/OPA Gatekeeper tại Kubernetes Admission Controller hoặc cloud guardrails): triển khai chính sách mới ở chế độ cảnh báo/kiểm toán (dry-run/audit) trước khi chuyển sang chặn (enforce) để đo tác động lên hệ thống đang chạy, đồng thời xây dựng cơ chế ngoại lệ khai báo tường minh (PolicyException) có lý do, người phê duyệt và ngày hết hạn."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Triển khai Policy as Code an toàn đòi hỏi **phòng thủ hai lớp** (**CI Gate bằng OPA/Conftest** chặn sớm ở PR + **Runtime Admission/Cloud Guardrails bằng Kyverno/OPA Gatekeeper/SCP** chặn thay đổi ngoài luồng), luôn **rollout chính sách mới theo lộ trình `Audit/Warn` trước khi `Enforce`**, và dùng cơ chế **ngoại lệ khai báo dưới dạng code (`PolicyException`) có chủ sở hữu và ngày hết hạn tự động**.
+
+          **2. Kiến trúc Policy as Code 2 lớp & Quy trình Rollout an toàn**
+          - **Phòng ngừa hai lớp (Shift-Left + Admission Guardrail):**
+            | Lớp kiểm soát | Công cụ tiêu biểu | Nhiệm vụ |
+            |---|---|---|
+            | **1. Trong Pipeline CI/CD** | OPA / Conftest, Checkov custom policies | Phản hồi ngay trên PR khi phát hiện sai phạm Terraform/K8s YAML |
+            | **2. Admission Controller & Cloud Org** | **Kyverno** / **OPA Gatekeeper** (K8s), **AWS SCP / Azure Policy** | Chặn mọi thay đổi đi vòng qua pipeline (như `kubectl apply` tay hoặc Helm chart bên thứ 3 bung pod đặc quyền) |
+          - **Tránh làm đứt gãy hệ thống hợp lệ (Safe Rollout Lifecycle):**
+            1. **Giai đoạn `Audit` / `Dry-run` (1–2 tuần):** Bật policy ở chế độ ghi log vi phạm mà chưa chặn request → thống kê workload hiện có nào sẽ bị ảnh hưởng để báo team sửa dần.
+            2. **Giai đoạn `Warn`:** Cảnh báo trực tiếp trên CLI/PR khi dev tạo tài nguyên mới vi phạm.
+            3. **Giai đoạn `Enforce`:** Bật chặn (Deny) các thay đổi mới; tách riêng scope namespace/tài nguyên hợp lệ cần miễn trừ.
+          - **Quản trị ngoại lệ (Exception as Code):** Ngoại lệ không cấp bằng miệng hay tắt cả rule toàn cụm, mà khai báo bằng `PolicyException` (hoặc data file OPA) gắn rõ **tên workload cụ thể**, **lý do nghiệp vụ**, **người phê duyệt Security** và **`expiryDate`** bắt buộc.
+
+          **3. Ví dụ minh họa (Kyverno `PolicyException` có phạm vi hẹp và thời hạn)**
+          ```yaml
+          apiVersion: kyverno.io/v2
+          kind: PolicyException
+          metadata:
+            name: legacy-agent-temp-cap
+            namespace: monitoring
+          spec:
+            expires: "2026-06-30T00:00:00Z"
+            exceptions:
+              - policyName: require-drop-all-caps
+                ruleNames: ["autogen-drop-all"]
+            match:
+              any:
+                - resources:
+                    kinds: ["Pod", "Deployment"]
+                    names: ["node-exporter*"]
+          ```
+          Khi qua `2026-06-30`, ngoại lệ tự hết hiệu lực, buộc nhóm vận hành nâng cấp hoặc tái phê duyệt thay vì "ngoại lệ tạm thành vĩnh viễn".
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy "Bật Enforce ngay ngày đầu trên cụm Kubernetes đang chạy":** Có thể chặn cả Deployment/HPA/DaemonSet hệ thống tự hồi phục hoặc pod của Helm chart quan trọng trong giờ cao điểm (như bỏ qua `kube-system`) → luôn **exclude system namespaces có kiểm soát** và chạy `Audit` trước.
+          - **Bẫy lệch bộ luật giữa CI và Cluster:** Nếu CI kiểm tra 1 bộ luật mà Admission Controller trên cụm kiểm tra bộ luật khác cũ hơn, PR báo xanh nhưng bước `kubectl apply`/CD lại thất bại ở phút chót → phải đóng gói **chung một kho Git Policy** dùng chung cho cả CI (Conftest) và Cluster.
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -74,12 +362,62 @@ interviewQuestion:
       - index: 0
         question: "Bạn sẽ lựa chọn log, audit event và chỉ số giám sát nào để phát hiện các hành vi bất thường như tăng quyền IAM, thay đổi firewall hoặc truy cập Kubernetes trái phép, đồng thời giảm cảnh báo nhiễu ra sao?"
         knowledge: "Cần nắm nguồn tín hiệu cốt lõi cho phát hiện mối đe dọa hạ tầng: Cloud Control Plane Audit Logs (CloudTrail, Activity Log) bắt sự kiện sửa policy IAM/STS/security group, Kubernetes Audit Logs bắt thao tác `exec`, `create RoleBinding`, tạo Pod đặc quyền, kết hợp runtime telemetry (eBPF/Falco) và VPC Flow Logs. Để giảm nhiễu (alert fatigue), cần lọc bỏ hoạt động hợp lệ từ pipeline tự động hóa đã biết và tương quan nhiều sự kiện theo ngữ cảnh."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để phát hiện chính xác hành vi tấn công hạ tầng (leo thang IAM, mở firewall, xâm nhập Kubernetes) mà không nhấn chìm đội vận hành trong cảnh báo giả (alert fatigue), ta cần kết hợp **4 nguồn telemetry trọng yếu** (Cloud Audit Logs, K8s Audit Logs, eBPF/Falco Runtime, VPC Flow Logs), áp dụng **tương quan chuỗi sự kiện theo ngữ cảnh** và **allow-list có điều kiện các danh tính tự động hóa đã biết (CI/GitOps)**.
+
+          **2. Nguồn log trọng yếu & kỹ thuật lọc nhiễu**
+          | Nguồn Log / Telemetry | Sự kiện rủi ro cao cần bắt | Kỹ thuật giảm nhiễu (Noise Reduction) |
+          |---|---|---|
+          | **Cloud Control Plane Audit** (`CloudTrail` / `ActionTrail` / `ActivityLog`) | `AttachRolePolicy`, `CreateAccessKey`, `AuthorizeSecurityGroupIngress` (`0.0.0.0/0`), tắt log trail | Khớp ngữ cảnh với **User-Agent / Role CI Terraform** (`Role-CI-Deploy`): cùng là sửa SG nhưng nếu phát xuất ngoài pipeline (từ IP dân cư/CLI cá nhân) mới nâng độ nghiêm trọng `CRITICAL` |
+          | **Kubernetes Audit Logs** | `pods/exec`, `pods/attach`, tạo `ClusterRoleBinding`, tạo Pod `privileged`/`hostPath`, truy cập `secrets` hàng loạt | Loại trừ hành vi hợp lệ cố hữu của hệ thống (`kube-system`, ArgoCD/Flux controller) trên đúng namespace mà controller quản lý |
+          | **Runtime Telemetry (Falco / Tetragon eBPF)** | Chạy shell trong container production (`bash`/`sh` dưới `nginx`), đọc `/etc/shadow`, mở kết nối crypto-miner | Tinh chỉnh rule theo từng image chính thức (baseline behavioral allowlist thay vì báo mọi `open()` trên file) |
+          | **VPC Flow Logs & DNS Logs** | Kết nối outbound tới IP/domain C2 lạ, quét cổng nội bộ (`REJECT` tăng đột biến) | Tổng hợp theo ngưỡng/chu kỳ (ví dụ > 50 cổng khác nhau trong 1 phút) thay vì cảnh báo mỗi gói tin `REJECT` đơn lẻ |
+
+          **3. Ví dụ minh họa (Rule tương quan giảm nhiễu cho thay đổi Firewall / IAM)**
+          Thay vì bắn alert cho mọi lần gọi `AuthorizeSecurityGroupIngress`:
+          - **Điều kiện kích hoạt:** `eventName == "AuthorizeSecurityGroupIngress"` AND `cidrIp == "0.0.0.0/0"` AND `sessionIssuer != "Role-Terraform-Prod-CI"`.
+          → 100% thay đổi hợp lệ qua PR Terraform không gây nhiễu; mọi thao tác mở `0.0.0.0/0` thủ công (ClickOps hoặc attacker vừa chiếm key) lập tức kích hoạt cảnh báo P1 kèm thông tin user/IP nguồn.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy "Tắt cảnh báo thay vì gắn ngữ cảnh cho Role CI/CD":** Nếu thấy Terraform CI gọi nhiều API sửa IAM/SG rồi tắt luôn rule phát hiện sửa IAM toàn tài khoản, kẻ tấn công chiếm được tài khoản cá nhân sẽ sửa IAM mà không ai hay biết — chỉ được hạ mức cảnh báo khi **đúng danh tính CI Role + đúng điều kiện môi trường**.
+          - **Bẫy "Lưu Audit Log chung nơi với Workload bị xâm nhập":** Phải stream Audit Logs sang tài khoản Security/SIEM tách biệt dạng WORM/append-only để attacker có chiếm cluster admin cũng không xóa được dấu vết.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Nếu nghi ngờ một Kubernetes workload bị xâm nhập và thông tin xác thực đã bị lộ, bạn sẽ ưu tiên những bước nào để cô lập ảnh hưởng, bảo toàn bằng chứng, thu hồi quyền và khôi phục dịch vụ an toàn?"
         knowledge: "Cần nắm thứ tự ưu tiên ứng phó sự cố container/cloud: cô lập mạng ngay bằng NetworkPolicy chặn egress/ingress tới pod nghi nhiễm (tránh xóa pod ngay làm mất tiến trình bộ nhớ và filesystem tạm thời), thu thập bằng chứng pháp y (pod logs, container diff, memory/process dump, audit log), thu hồi và xoay vòng toàn bộ secrets/IAM token/ServiceAccount đã cấp cho workload đó, rồi xây dựng lại từ image sạch đã vá lỗ hổng trước khi đưa vào phục vụ."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Sai lầm lớn nhất khi ứng phó sự cố Kubernetes là **`kubectl delete pod` ngay lập tức**, vì làm mất toàn bộ bằng chứng trong bộ nhớ và writable layer của container. Thứ tự ưu tiên chuẩn là: **(1) Cô lập mạng & gỡ khỏi Load Balancer** (giữ nguyên pod chạy), **(2) Thu thập bằng chứng pháp y & K8s/Cloud Audit Log**, **(3) Thu hồi & xoay vòng toàn bộ credential đã cấp**, và **(4) Triển khai lại từ image sạch đã vá lỗ hổng gốc**.
+
+          **2. Thứ tự 4 pha ứng phó sự cố Workload bị xâm nhập**
+          | Pha | Hành động ưu tiên | Tại sao làm theo thứ tự này? |
+          |---|---|---|
+          | **1. Containment (Cô lập tức thì)** | Áp dụng **NetworkPolicy chặn toàn bộ Ingress + Egress** tới Pod nghi nhiễm (cắt kết nối C2 & di chuyển ngang); đổi label khỏi Service để ALB/Service ngừng gửi traffic người dùng tới | Chặn thiệt hại lan rộng **nhưng vẫn giữ container sống** (tránh xóa pod làm bay mất process/memory/tmp files) |
+          | **2. Evidence Preservation (Bảo toàn chứng cứ)** | Export `kubectl logs`, chạy snapshot tiến trình/mạng (`ps`, `netstat`/node-level forensic, container rootfs diff, checkpoint nếu runtime hỗ trợ), sao lưu K8s Audit Logs + CloudTrail của IAM Role gắn với Pod | Xác định được vector xâm nhập (RCE qua thư viện nào, lỗ hổng gì) và phạm vi dữ liệu attacker đã chạm tới |
+          | **3. Credential Revocation (Thu hồi & xoay vòng)** | **Thu hồi khẩn cấp** IAM/STS sessions của workload (`RevokeOldSessions`), xoay toàn bộ DB passwords, API keys, TLS certs và xóa/tạo mới **ServiceAccount** nếu lộ token | Vô hiệu hóa credential ngay cả khi attacker đã tuồn ra ngoài cluster trước lúc cô lập |
+          | **4. Eradication & Recovery (Diệt tận gốc & khôi phục)** | Kiểm tra không có backdoor persistence (CronJob, Deployment, MutatingWebhook lạ); **build lại image mới** đã vá CVE, gắn digest mới lên node sạch; bật lại giám sát tăng cường | Tránh đưa lại đúng lỗ hổng cũ lên chạy khiến bị tái xâm nhập sau vài phút |
+
+          **3. Ví dụ minh họa (NetworkPolicy cô lập khẩn cấp 1 Pod nghi nhiễm mà không xóa Pod)**
+          ```yaml
+          apiVersion: networking.k8s.io/v1
+          kind: NetworkPolicy
+          metadata:
+            name: quarantine-compromised-pod
+            namespace: payments
+          spec:
+            podSelector:
+              matchLabels:
+                incident-quarantine: "true"   # Gắn label này lên Pod nghi nhiễm, đồng thời bỏ label app khỏi Service
+            policyTypes: ["Ingress", "Egress"]
+            ingress: []
+            egress: []
+          ```
+          Ngay khi gắn label `incident-quarantine=true`, Pod bị cắt hoàn toàn khỏi mạng nhưng đội CSIRT vẫn trích xuất được tiến trình và hệ thống tệp phục vụ điều tra.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy "Xóa Pod rồi để ReplicaSet tự tạo lại Pod mới":** Pod mới sinh ra vẫn dùng **chính image có lỗ hổng** và **chính bộ Secrets cũ** → attacker chỉ cần gọi lại endpoint khai thác hoặc dùng token đã đánh cắp là chiếm lại ngay lập tức.
+          - **Bẫy quên kiểm tra Container Escape lên Worker Node:** Nếu Pod nghi nhiễm chạy `privileged` hoặc mount `hostPath`/`docker.sock`, việc cô lập cấp Pod là chưa đủ — phải **cordon & drain** toàn bộ Worker Node đó để cô lập VM chủ và điều tra sâu hơn.
         readmeRelated:
           anchorList: []

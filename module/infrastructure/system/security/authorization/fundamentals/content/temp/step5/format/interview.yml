@@ -5,52 +5,237 @@ interviewQuestion:
       - index: 0
         question: "Bạn phân biệt xác thực danh tính và phân quyền truy cập như thế nào trong một ứng dụng web?"
         knowledge: "Phân tách hai pha độc lập: Authentication (xác minh danh tính người gọi để trả lời câu hỏi ai đang truy cập) và Authorization (đánh giá chính sách dựa trên danh tính đã xác thực cùng ngữ cảnh để quyết định chủ thể đó có được thực hiện hành động trên tài nguyên mục tiêu hay không)."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          **Authentication (Xác thực)** trả lời câu hỏi *"Bạn là ai?"* bằng cách kiểm chứng bằng chứng định danh, còn **Authorization (Phân quyền)** trả lời câu hỏi *"Với danh tính và ngữ cảnh đó, bạn có được phép thực hiện hành động X trên tài nguyên Y không?"*. Hai pha này phải tách bạch độc lập: xác thực thành công chỉ là tiền đề, không đồng nghĩa có quyền truy cập mọi tài nguyên.
+
+          **Bảng so sánh Authentication vs Authorization:**
+
+          | Tiêu chí | Authentication (AuthN) | Authorization (AuthZ) |
+          |---|---|---|
+          | **Câu hỏi giải quyết** | Ai đang gửi request? | Chủ thể này được làm gì trên đối tượng nào? |
+          | **Bằng chứng đầu vào** | Mật khẩu, OTP, Passkey/FIDO2, OIDC Token, mTLS Cert | Identity đã xác thực + Role/Attributes + Resource + Context |
+          | **Mã lỗi HTTP chuẩn** | `401 Unauthorized` (thiếu/sai/hết hạn thông tin xác thực) | `403 Forbidden` (hoặc `404` để tránh rò rỉ tồn tại ID đối tượng) |
+          | **Ví dụ trong ứng dụng** | Kiểm tra JWT chữ ký hợp lệ -> xác định `user_id = 42` | Kiểm tra `user_id = 42` có phải chủ sở hữu của `order #901` trước khi cho phép `DELETE` |
+
+          **Ví dụ minh họa:**
+          Cả Alice và Bob đều đăng nhập thành công bằng Passkey (`AuthN` pass cho cả hai). Khi Alice gửi `GET /api/invoices/505` (hóa đơn của Bob), hệ thống `AuthN` nhận diện đúng là Alice, nhưng tầng `AuthZ` phát hiện `invoice.owner_id != Alice` và chặn lại bằng `403 Forbidden` (hoặc `404`).
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy kinh điển:* Rất nhiều lập trình viên gắn middleware `requireLogin` lên route `DELETE /orders/{id}` rồi coi như đã bảo mật xong — đó mới chỉ kiểm tra **Authentication**, hoàn toàn bỏ ngỏ **Authorization** dẫn tới lỗ hổng BOLA/IDOR nghiêm trọng!
         readmeRelated: {anchorList: []}
       - index: 1
         question: "Trong một quyết định cấp quyền, chủ thể, hành động, tài nguyên và ngữ cảnh đại diện cho những yếu tố nào?"
         knowledge: "Mô hình hóa bộ tứ cấu thành quyết định truy cập: Subject (người dùng, dịch vụ hoặc phiên ủy quyền khởi phát yêu cầu), Action (thao tác đọc, ghi, phê duyệt, xóa), Resource (đối tượng dữ liệu, endpoint hoặc tenant cụ thể) và Context/Environment (thời điểm, mạng, thiết bị, mức xác thực phiên)."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Mọi quyết định phân quyền (Policy Decision) đầy đủ đều được đánh giá trên bộ tứ `(Subject, Action, Resource, Context)`: **ai** đang gọi, muốn làm **thao tác gì**, lên **đối tượng cụ thể nào**, trong **hoàn cảnh/ngữ cảnh nào**.
+
+          **Vai trò từng thành phần trong bộ tứ phân quyền:**
+          - **Subject (Chủ thể):** Thực thể khởi phát yêu cầu — gồm người dùng cuối (`user_id`, `roles`, `department`), dịch vụ gọi (`service_account`), hoặc chuỗi ủy quyền (`end_user` thông qua `acting_service`).
+          - **Action (Hành động):** Phép thao tác nghiệp vụ cụ thể muốn thực thi (`order:read`, `invoice:approve`, `user:disable`) — gắn ngữ nghĩa nghiệp vụ rõ ràng thay vì chỉ dùng tên HTTP method thô.
+          - **Resource (Tài nguyên):** Đối tượng mục tiêu mang thuộc tính riêng (`resource_type`, `resource_id`, `owner_id`, `tenant_id`, `status`, `classification_level`).
+          - **Context / Environment (Ngữ cảnh):** Điều kiện xung quanh tại thời điểm gọi — IP/mạng nội bộ hay công cộng, thiết bị quản lý (MDM), độ tươi xác thực MFA (`auth_time`), giờ làm việc, hạn mức giao dịch.
+
+          **Ví dụ minh họa:**
+          ```text
+          Subject:  user=u_102 (role=ACCOUNTANT, tenant=T1)
+          Action:   payout:approve
+          Resource: payout#889 (tenant=T1, created_by=u_050, status=PENDING, amount=20_000_000)
+          Context:  mfa_verified_within_5m=true, network=corp_vpn
+          -> Decision: ALLOW (thỏa SoD, đúng tenant, đúng trạng thái và đã step-up MFA)
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Khi thiết kế hệ thống phân quyền chỉ kiểm tra cặp `(Subject, Action)` (chỉ kiểm tra role có được gọi endpoint `/payouts/approve` không) mà bỏ quên **Resource** và **Context**, hệ thống sẽ không ngăn được việc duyệt chéo tenant hoặc tự duyệt giao dịch của chính mình.
         readmeRelated: {anchorList: []}
       - index: 2
         question: "Bạn mô hình hóa principal và subject ra sao khi người dùng hành động thay mặt một dịch vụ hoặc tổ chức?"
         knowledge: "Phân biệt danh tính gốc (End-user Principal), thực thể gọi trung gian (Acting Service/Actor) và ngữ cảnh đại diện (Tenant/Organization context); hiểu cách biểu diễn chuỗi ủy quyền (act claim hoặc composite subject) để chính sách kiểm tra được cả quyền của người dùng lẫn phạm vi của dịch vụ trung gian."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Khi có chuỗi trung gian (dịch vụ A gọi dịch vụ B thay mặt người dùng X thuộc tổ chức T), không được gộp làm một chuỗi định danh mơ hồ hoặc thay thế danh tính user bằng quyền admin của service. Phải mô hình hóa **Composite Subject / Delegation Chain** tách rõ 3 thành phần: **Principal gốc (`sub`)**, **Thực thể đang thực thi (`act` / `actor`)**, và **Ngữ cảnh tổ chức (`tenant_id` / `org_id`)**.
+
+          **3 thành phần của Ngữ cảnh Chủ thể Ủy quyền:**
+          - **Originating Principal (`sub`):** Danh tính người dùng (hoặc khách hàng) khởi tạo yêu cầu gốc — dùng để kiểm tra quyền sở hữu, SoD và ghi audit log ai thực sự kích hoạt hành động.
+          - **Acting Entity (`act` / `client_id`):** Service trung gian hoặc người được ủy quyền đang trực tiếp gọi API — dùng để kiểm tra xem dịch vụ trung gian này có được phép gọi thao tác đó thay mặt user không (chống Confused Deputy).
+          - **Organization / Tenant Context (`tenant_id`):** Tổ chức/workspace hiện tại nơi hành động có hiệu lực (nếu một user thuộc nhiều tổ chức).
+
+          **Ví dụ minh họa (Claim chuẩn RFC 8693 OAuth Token Exchange):**
+          ```json
+          {
+            "sub": "user_alice",
+            "tenant_id": "org_acme",
+            "scope": "invoices:read",
+            "act": {
+              "sub": "spiffe://prod/ns/billing/sa/report-service"
+            }
+          }
+          ```
+          Dịch vụ đích kiểm tra **đồng thời**: `report-service` có được phép gọi mình không, **VÀ** `user_alice` thuộc `org_acme` có quyền đọc hóa đơn mục tiêu không.
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Rủi ro **Confused Deputy** xảy ra khi `report-service` dùng một tài khoản `service_account` toàn quyền để gọi `InvoiceService` mà không mang theo `sub` + `tenant_id` của Alice -> Alice có thể lừa `report-service` lấy hóa đơn của tổ chức khác! Luôn truyền ngữ cảnh user đã ký (mTLS + OBO JWT) xuống điểm thực thi cuối.
         readmeRelated: {anchorList: []}
       - index: 3
         question: "Những thuộc tính ngữ cảnh nào có thể làm thay đổi quyết định cấp quyền dù vai trò người dùng không đổi?"
         knowledge: "Tác động của thuộc tính động (Dynamic Context) lên quyết định cấp quyền: trạng thái tài nguyên (bản nháp so với đã khóa), mức độ tin cậy của phiên (vừa MFA hay chưa), vị trí mạng/IP, thời gian làm việc, thiết bị quản lý và giới hạn tenant hiện hành."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Quyền hạn thực tế (Effective Authorization) không phải tĩnh theo Role, mà biến thiên liên tục theo **thuộc tính ngữ cảnh của tài nguyên, phiên và môi trường**. Dù cùng một vai trò `Editor` hay `Manager`, quyết định có thể chuyển từ `ALLOW` sang `DENY` khi trạng thái đối tượng, mức tin cậy phiên hay môi trường truy cập thay đổi.
+
+          **5 nhóm thuộc tính ngữ cảnh làm thay đổi quyết định cấp quyền:**
+          - **1. Trạng thái vòng đời của Tài nguyên (`Resource State`):** Tác giả được sửa đơn hàng khi `status == DRAFT`, nhưng cùng vai trò đó bị từ chối khi đơn đã chuyển sang `APPROVED` hoặc `PAID`.
+          - **2. Mức đảm bảo xác thực của Phiên (`Session Assurance / auth_time`):** Phiên đăng nhập từ 3 tiếng trước đủ để *xem* cài đặt, nhưng để *đổi email/xóa dữ liệu* buộc phải mới xác minh MFA trong 5 phút gần nhất.
+          - **3. Tư thế thiết bị & Mạng (`Device Posture & Network`):** Truy cập dữ liệu nội bộ mật chỉ cho phép từ thiết bị đạt chuẩn MDM và mạng VPN công ty; từ trình duyệt lạ ngoài Internet sẽ bị hạ quyền hoặc chặn.
+          - **4. Thời điểm & Cửa sổ ủy quyền (`Time Window`):** Quyền trực sự cố JIT hoặc quyền phê duyệt tạm thời chỉ có hiệu lực trong khung giờ/ca trực đã đăng ký.
+          - **5. Trạng thái Tenant & Hạn mức (`Tenant Status / Plan`):** Tenant bị khóa do quá hạn thanh toán hoặc tính năng thuộc gói Enterprise đã bị tắt -> chặn quyền thao tác dù user vẫn là Admin của tenant đó.
+
+          **Ví dụ minh họa:**
+          Nhân viên Kế toán (Role cố định `FINANCE_STAFF`) lúc 10:00 sáng trên laptop công ty với phiên vừa qua FIDO2 MFA được duyệt thanh toán đối tác; đến 23:00 đêm trên điện thoại cá nhân ngoài VPN cùng vai trò đó truy cập tính năng xuất toàn bộ sao kê lương bị chính sách ngữ cảnh từ chối (`403` / yêu cầu step-up).
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Khi cache quyết định phân quyền, nếu cache chỉ đánh khóa theo `(user_id, action, resource_id)` mà bỏ quên các thuộc tính ngữ cảnh biến động như `resource.status` hay `session.mfa_verified_at`, thì sau khi đơn hàng chuyển sang `LOCKED` hoặc phiên bị hạ độ tin cậy, cache cũ vẫn cho qua sai quy tắc!
         readmeRelated: {anchorList: []}
       - index: 4
         question: "Vì sao hệ thống nên từ chối mặc định khi không có chính sách cho phép rõ ràng?"
         knowledge: "Nguyên lý Fail-safe Defaults / Default Deny: mọi truy cập đều bị chặn trừ khi khớp một quy tắc cho phép tường minh, giúp ngăn rủi ro mở quyền ngoài ý muốn khi thêm endpoint mới, thiếu cấu hình policy, lỗi phân tích đầu vào hoặc bỏ sót nhánh điều kiện."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Nguyên tắc **Default Deny (Fail-safe Defaults)** quy định mọi truy cập đều bị từ chối mặc định trừ khi khớp một quy tắc cho phép tường minh. Cách thiết kế này bảo vệ hệ thống trước những lỗi phổ biến nhất trong phát triển phần mềm: **quên gắn phân quyền cho endpoint mới**, **cấu hình thiếu policy**, hoặc **ngoại lệ từ policy engine**.
+
+          **3 rủi ro nghiêm trọng nếu thiết kế Default Allow (Cho phép mặc định trừ khi có Deny):**
+          - **Quên bảo vệ API mới khi phát triển nhanh:** Developer thêm một route quản trị nội bộ `/admin/reprocess` mới nhưng quên gắn annotation/policy check -> hệ thống Default Allow cho phép mọi user đã đăng nhập (thậm chí ẩn danh) gọi thẳng!
+          - **Lỗ hổng khi Parser hoặc Route Matching lệch nhau:** Ví dụ cấu hình blacklist chặn `/admin/*`, kẻ tấn công gửi `/Admin/` hoặc `/v1/../admin` không khớp quy tắc chặn nên lọt thẳng vào Default Allow.
+          - **Lỗi trạng thái không xác định / Timeout (Fail-Open):** Khi PDP hoặc dữ liệu thuộc tính gặp lỗi trả về `NotApplicable` hoặc exception, Default Allow vô tình mở cửa cho mọi request thay vì đóng an toàn.
+
+          **Ví dụ minh họa:**
+          ```python
+          # Default Deny ở tầng Policy Engine / Middleware:
+          decision = policy_engine.evaluate(subject, action, resource, context)
+          if decision != Decision.ALLOW:  # Chặn cả DENY, NOT_APPLICABLE lẫn ERROR/INDETERMINATE
+              raise ForbiddenError("Access denied")
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Thực tế vận hành:* Với các endpoint thực sự công khai (như `/health`, `/login`, `/public/catalog`), không tắt cơ chế Default Deny toàn cục mà phải **khai báo tường minh** trong danh sách public allowlist đã qua review bảo mật (ví dụ `@PublicEndpoint` hoặc rule `allow if route in public_routes`), để mọi route mới sinh ra mặc định luôn ở trạng thái khóa cho đến khi được gán chính sách rõ ràng.
         readmeRelated: {anchorList: []}
       - index: 5
         question: "Bạn sẽ đặt ranh giới trách nhiệm giữa authentication middleware và authorization layer như thế nào?"
         knowledge: "Phân tầng trách nhiệm rõ ràng: lớp Authentication chỉ xác minh credential/token/session và gắn danh tính tin cậy vào ngữ cảnh yêu cầu; lớp Authorization tiêu thụ danh tính đó kết hợp thông tin tài nguyên ở tầng nghiệp vụ để ra quyết định cho phép hoặc từ chối (401 so với 403)."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          **Authentication Middleware** chỉ làm đúng nhiệm vụ xác minh bằng chứng đăng nhập (cookie/JWT/API key) để điền một **`AuthPrincipal` tin cậy** vào request context (hoặc trả `401`). Sau đó **Authorization Layer** nhận `AuthPrincipal` đó kết hợp với hành động, dữ liệu tài nguyên và ngữ cảnh để ra quyết định `Allow`/`Deny` (`403`).
+
+          **Phân định ranh giới rõ ràng giữa hai lớp:**
+
+          | Lớp xử lý | Nhiệm vụ chính | Không nên làm gì |
+          |---|---|---|
+          | **Authentication Middleware** (Tầng biên / Filter) | Parse & verify chữ ký token/session, kiểm tra hạn sử dụng & revocation, trích `user_id`, `tenant_id`, `session_amr` gắn vào `RequestContext` | **Không** truy vấn bảng nghiệp vụ (`orders`, `invoices`) để kiểm tra quyền sở hữu đối tượng; **không** tự ý suy diễn quyền nghiệp vụ |
+          | **Authorization Layer** (PEP + Domain/Policy Service) | Dựa vào `RequestContext` tin cậy, kiểm tra quyền thô (route/scope) và quyền chi tiết (RBAC/ABAC/Object ownership/State) | **Không** tự parse/verify lại mật khẩu hay tin vào `user_id` gửi thô trong request body khi đã có `RequestContext` |
+
+          **Ví dụ minh họa:**
+          ```text
+          HTTP Request -> [AuthN Middleware]: Verify JWT + kiểm tra chưa bị thu hồi -> Context(uid=42, tenant=T1, scopes=[...])
+                       -> [AuthZ Layer / Route Guard]: Check role/scope thô
+                       -> [Domain Service / Object AuthZ]: Load Order#99 -> Check order.tenant == T1 && order.owner == 42
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Khi hệ thống trả lỗi sai mã trạng thái (`401` vs `403`): thiếu token hoặc token hết hạn/giả mạo -> **`401 Unauthorized`**; đã xác thực danh tính hợp lệ nhưng không có quyền thao tác tài nguyên -> **`403 Forbidden`** (hoặc `404 Not Found` khi cần ẩn sự tồn tại của ID đối tượng). Không bao giờ trả `401` cho lỗi thiếu quyền vì dễ làm client hiểu nhầm đi refresh token lặp vô tận!
         readmeRelated: {anchorList: []}
       - index: 6
         question: "Trong luồng đăng nhập thành công, những bước nào vẫn cần diễn ra trước khi cho phép truy cập một tài nguyên cụ thể?"
         knowledge: "Chuỗi kiểm tra hậu xác thực: nạp trạng thái tài khoản (chưa bị khóa/vô hiệu hóa), xác định tenant và quyền/vai trò hiệu lực hiện tại, kiểm tra yêu cầu step-up hoặc scope, truy vấn tài nguyên đích và đối chiếu chính sách cấp đối tượng trước khi thực thi."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Đăng nhập thành công chỉ chứng minh được *danh tính người gọi*. Trước khi thực sự trả dữ liệu hay thay đổi một tài nguyên cụ thể, server vẫn phải thực hiện chuỗi kiểm tra 5 bước từ **trạng thái tài khoản hiện hành**, **ngữ cảnh tenant/scope**, **yêu cầu step-up**, đến **quyền cấp hành động và cấp đối tượng**.
+
+          **Chuỗi 5 bước kiểm tra hậu xác thực trước khi cấp quyền truy cập:**
+          1. **Kiểm tra trạng thái hiện tại của Chủ thể & Phiên:** Tài khoản còn `ACTIVE` không (chưa bị khóa/offboard sau khi cấp JWT), chưa vượt mốc `revoked_before`, và thành viên đó còn thuộc `tenant` đích không.
+          2. **Kiểm tra ràng buộc Phiên & Kênh ủy quyền:** Phiên có đáp ứng yêu cầu MFA step-up cho thao tác này không (`amr`/`auth_time`), và nếu dùng OAuth/API key thì `scope` của token có bao phủ hành động này không.
+          3. **Kiểm tra quyền mức Chức năng (Coarse-grained RBAC):** Chủ thể có vai trò/permission thực hiện loại hành động này (ví dụ `invoice:approve`) trong tenant này không.
+          4. **Nạp Tài nguyên đích trong phạm vi Tenant (Scoped Fetch):** Truy vấn bản ghi đích kèm bộ lọc `tenant_id` tin cậy từ server.
+          5. **Đánh giá chính sách cấp Đối tượng & Ngữ cảnh (Object-level & ABAC/State Check):** Kiểm tra ownership, danh sách chia sẻ ACL/ReBAC, trạng thái vòng đời (`status`) và điều kiện nghiệp vụ (như SoD `approver != creator`).
+
+          **Ví dụ minh họa:**
+          Một kỹ sư đăng nhập thành công bằng SSO lúc 8h sáng. Đến 10h sáng tài khoản đó bị gỡ khỏi dự án `Apollo` trên hệ thống quản trị. Khi kỹ sư gọi `GET /api/projects/apollo/secrets` bằng phiên cũ lúc 10:05, bước kiểm tra hậu xác thực (bước 1 & 5) truy vấn trạng thái membership hiện tại và từ chối truy cập ngay lập tức.
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Để bước 1–3 chạy bằng dữ liệu *cũ đóng gói trong JWT* sống 24 giờ mà không đối chiếu trạng thái khóa tài khoản hoặc thu hồi quyền từ nguồn tin cậy cho các thao tác nhạy cảm.
         readmeRelated: {anchorList: []}
       - index: 7
         question: "Bạn phân biệt identity, role, permission và scope như thế nào khi thiết kế API?"
         knowledge: "Ranh giới giữa 4 khái niệm: Identity (định danh bất biến của chủ thể), Role (nhóm chức năng gán cho chủ thể), Permission (quyền thao tác chi tiết trên loại tài nguyên), và Scope (giới hạn ủy quyền mà người dùng cấp cho ứng dụng client trong OAuth — quyền thực tế chỉ là phần giao giữa quyền của user và scope của token)."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Bốn khái niệm này đóng vai trò hoàn toàn khác nhau trong mô hình phân quyền: **Identity** là định danh của chủ thể, **Role** là tập hợp chức năng theo vai trò công việc, **Permission** là quyền thao tác nguyên tử trên loại tài nguyên, còn **Scope** là giới hạn ủy quyền của một ứng dụng/token cụ thể. Quyền hiệu lực cuối cùng chỉ nằm trong **phần giao giữa quyền của Identity và Scope của Token**.
+
+          **Bảng phân biệt 4 khái niệm cốt lõi khi thiết kế API:**
+
+          | Khái niệm | Bản chất | Ví dụ | Ai sở hữu / cấp? |
+          |---|---|---|---|
+          | **Identity (`sub`)** | Định danh duy nhất, bất biến của người dùng hoặc workload | `usr_92a81`, `sa_billing_worker` | IdP / Hệ thống quản lý danh tính |
+          | **Role** | Nhãn nhóm các permission phục vụ quản trị dễ dàng | `FINANCE_APPROVER`, `SUPPORT_L1` | Quản trị viên IAM / RBAC của tổ chức |
+          | **Permission** | Quyền hành động nguyên tử trên tài nguyên mà code/policy kiểm tra trực tiếp | `invoice:read`, `invoice:approve`, `order:cancel` | Hệ thống ứng dụng định nghĩa theo nghiệp vụ |
+          | **Scope (OAuth / Token)** | Ranh giới tối đa mà một *ứng dụng client / API key* được phép làm thay mặt user | `read:invoices` (ứng dụng báo cáo không xin quyền `write:payments`) | Người dùng / Chính sách cấp token cho client app |
+
+          **Ví dụ minh họa (Phép giao Permission $\cap$ Scope):**
+          - Tài khoản Alice có Role `ADMIN` (bao gồm `users:read`, `users:delete`, `billing:write`).
+          - Alice kết nối một công cụ thống kê bên thứ ba và chỉ đồng ý cấp OAuth token có `scope = "users:read"`.
+          - Khi công cụ đó gửi token gọi `DELETE /api/users/10`: dù Alice có permission `users:delete`, nhưng `scope` token không có quyền xóa -> backend từ chối `403`! Ngược lại, nếu một User thường (chỉ có `users:read`) bằng cách nào đó có token mang `scope = "users:delete"`, backend kiểm tra quyền thực của User cũng phải từ chối `403`!
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn cực hay gặp:* Chỉ kiểm tra `OAuth Scope` trong token rồi cho phép gọi API mà **quên kiểm tra Permission thực sự của User** (hoặc dùng `OAuth Scope` thay thế cho phân quyền nội bộ ứng dụng) — hãy nhớ: **Effective Rights = User Permissions $\cap$ Token Scopes**.
         readmeRelated: {anchorList: []}
       - index: 8
         question: "Những rủi ro nào phát sinh nếu ứng dụng tin trực tiếp vào vai trò do client gửi lên?"
         knowledge: "Vi phạm ranh giới tin cậy (Client-side Trust Vulnerability): header, query param, form field hoặc payload JWT chưa xác minh chữ ký đều có thể bị giả mạo để leo thang đặc quyền ngay lập tức; thuộc tính quyền chỉ được lấy từ nguồn server tin cậy hoặc token đã xác minh chữ ký và độ tươi."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Tin vào `role`, `isAdmin`, `permissions` hay `tenant_id` do client gửi lên (qua JSON body, query string, custom HTTP header hay cookie không ký) dẫn đến **lỗ hổng Leo thang đặc quyền tức thời (Immediate Privilege Escalation)** — bất kỳ ai biết sửa HTTP request bằng `curl` hoặc DevTools đều có thể tự phong làm `ADMIN` hoặc chuyển sang tenant bất kỳ.
+
+          **Các hình thức giả mạo phổ biến khi tin dữ liệu Client:**
+          - **Sửa Body / Mass Assignment:** Payload `PATCH /profile` gửi `{"name": "Bob", "role": "ADMIN"}` — nếu backend bind thẳng JSON vào model DB, Bob lập tức biến thành Admin.
+          - **Giả mạo Header hoặc Cookie không có chữ ký:** Tin các header nội bộ như `X-User-Role: admin`, `X-User-Id: 1` trực tiếp từ request ngoài Internet mà không xác thực/strip tại biên proxy, hoặc lưu `cookie: role=user` ở dạng plaintext/Base64 dễ sửa.
+          - **JWT không kiểm tra chữ ký (`alg: none` hoặc `decode()` thay vì `verify()`):** Client sửa payload JWT thành `"roles": ["SUPER_ADMIN"]` rồi gửi lại nếu server chỉ Base64-decode mà không verify chữ ký.
+
+          **Ví dụ minh họa:**
+          ```http
+          # Request do attacker tự chỉnh sửa bằng proxy:
+          POST /api/reports/export HTTP/1.1
+          Authorization: Bearer <token_user_thuong>
+          X-User-Role: ADMIN
+          {"requestedByRole": "ADMIN", "tenantId": "victim-corp"}
+          ```
+          Nếu backend đọc `req.headers['X-User-Role']` hoặc `body.tenantId`, toàn bộ hàng rào phân quyền trở thành vô nghĩa.
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Khi thiết kế Microservice đằng sau API Gateway có truyền header nội bộ như `X-Internal-User-Id` hay `X-Roles`: bắt buộc phải **xóa (strip) mọi header `X-Internal-*` từ request bên ngoài tại Gateway** VÀ tốt hơn nữa là dùng **mTLS + signed internal JWT** giữa các service để không service nào có thể bị giả mạo header khi có lỗ hổng SSRF nội bộ.
         readmeRelated: {anchorList: []}
       - index: 9
         question: "Bạn xác định nguồn đáng tin cậy cho thuộc tính người dùng, tài nguyên và môi trường bằng cách nào?"
         knowledge: "Xác định Authoritative Source cho từng loại thuộc tính: thuộc tính chủ thể từ IdP/IAM hoặc DB nội bộ đã xác thực; thuộc tính tài nguyên từ chính kho dữ liệu backend; thuộc tính môi trường từ hạ tầng kiểm soát được (TLS/mTLS, trusted proxy, đồng hồ server) thay vì dữ liệu thô do client tự khai."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Mỗi loại thuộc tính đầu vào cho quyết định phân quyền phải được rút trích từ **một nguồn chân lý (Authoritative Source) nằm bên trong ranh giới tin cậy của server/hạ tầng**, hoàn toàn tách khỏi dữ liệu thô do client tự khai báo.
+
+          **Bảng ánh xạ Nguồn đáng tin cậy (Authoritative Sources) cho từng loại thuộc tính:**
+
+          | Nhóm thuộc tính | Thuộc tính ví dụ | Nguồn tin cậy bắt buộc (Authoritative Source) | Nguồn KHÔNG tin cậy (Cấm dùng) |
+          |---|---|---|---|
+          | **Subject Attributes** | `user_id`, `roles`, `department`, `clearance`, `tenant_membership` | Token đã verify chữ ký (và đối chiếu độ tươi với IAM/DB nội bộ cho thuộc tính nhạy cảm) | Query param, JSON body, cookie thường chưa ký, header tự khai |
+          | **Resource Attributes** | `owner_id`, `tenant_id`, `status`, `classification`, `amount` | Truy vấn trực tiếp từ **Primary Database / Domain Repository** theo `resource_id` | Giá trị `status`, `ownerId`, `price` client gửi kèm trong payload |
+          | **Environment / Context** | `source_ip`, `device_trust`, `timestamp`, `auth_time`, `tls_client_cert` | Peer socket IP / trusted reverse proxy chain, chứng chỉ mTLS/MDM attestation, **đồng hồ UTC của server** | Header `X-Forwarded-For` chưa lọc proxy tin cậy, `User-Agent`, `Date` từ máy client |
+
+          **Ví dụ minh họa:**
+          Để kiểm tra chính sách: *"Chỉ cho phép xem tài liệu `CONFIDENTIAL` từ mạng công ty trong giờ hành chính"*:
+          - `user.clearance` lấy từ bảng IAM nội bộ (`PIP`).
+          - `doc.classification` đọc từ bảng `documents` trong PostgreSQL.
+          - `client_ip` lấy từ phần tử tin cậy cuối cùng của Load Balancer nội bộ; `current_time` lấy từ đồng hồ server UTC chứ không lấy tham số `localTime` từ trình duyệt.
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Tin vào **`X-Forwarded-For`** bằng cách lấy phần tử *đầu tiên* (`xff.split(',')[0]`) — kẻ tấn công chỉ cần tự gắn `X-Forwarded-For: 10.0.0.1` (IP nội bộ) vào request gửi lên Internet, Load Balancer sẽ nối thêm IP thật vào cuối chuỗi (`10.0.0.1, 203.0.113.9`), và code lấy phần tử `[0]` sẽ tưởng attacker đang ngồi trong mạng nội bộ! Luôn lấy IP từ **phần tử sát bên ngoài các trusted proxy đã cấu hình cố định** (`right-to-left`).
         readmeRelated: {anchorList: []}
   - groupID: 2
     groupName: "Mô hình RBAC và nguyên tắc đặc quyền tối thiểu"
@@ -58,42 +243,175 @@ interviewQuestion:
       - index: 0
         question: "Bạn thiết kế mô hình RBAC từ người dùng, vai trò và quyền thao tác như thế nào?"
         knowledge: "Cấu trúc quan hệ nhiều-nhiều trong Role-Based Access Control: tách User khỏi Permission thông qua thực thể Role (User-Role Assignment và Role-Permission Assignment), đặt tên permission theo hành động trên tài nguyên (resource:action) và tách biệt việc quản trị gán vai trò khỏi logic nghiệp vụ."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Thiết kế RBAC chuẩn theo mô hình quan hệ gián tiếp 3 thực thể **`Users <-> UserRoles <-> Roles <-> RolePermissions <-> Permissions`**: mã nguồn ứng dụng chỉ kiểm tra **`Permission` nguyên tử** (như `invoice:approve`), còn việc gom các permission thành **`Role`** (như `FINANCE_MANAGER`) và gán cho `User` thuộc về lớp quản trị chính sách tách rời khỏi code.
+
+          **4 nguyên tắc thiết kế cấu trúc RBAC bền vững:**
+          - **1. Code kiểm tra Permission, KHÔNG hardcode tên Role:** Kiểm tra `hasPermission("order:refund")` thay vì `if (user.role == "ADMIN" || user.role == "CS_LEAD")`. Nhờ vậy khi doanh nghiệp thêm role mới hoặc tách quyền, không phải sửa code ứng dụng.
+          - **2. Đặt tên Permission chuẩn `domain.resource:action`:** Ví dụ `billing.invoice:read`, `billing.invoice:approve`, `billing.invoice:export` — rõ ràng, đơn trị và dễ kiểm toán.
+          - **3. Quan hệ Nhiều-Nhiều tách bạch (`User <-> Role` và `Role <-> Permission`):** Hỗ trợ gán role theo phạm vi (`tenant_id` / `org_unit`), lưu vết ai cấp và thời hạn nếu là quyền tạm thời.
+          - **4. Tách quản trị gán Role khỏi nghiệp vụ thường:** Chức năng gán/gỡ role phải nằm sau kiểm soát đặc quyền cao + audit log, không gộp chung vào API cập nhật hồ sơ user.
+
+          **Ví dụ minh họa (Schema RBAC gọn chuẩn):**
+          ```sql
+          users(id, ...)
+          roles(id, tenant_id, name)
+          permissions(id, code)                   -- e.g. 'invoice:read', 'invoice:approve'
+          role_permissions(role_id, permission_id)
+          user_roles(user_id, role_id, scope_id, expires_at)
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Hardcode `if (role == 'MANAGER')` rải rác khắp 50 file code — khi công ty cần tạo vai trò `AUDITOR` chỉ có quyền xem báo cáo tài chính mà không có quyền duyệt, lập trình viên phải đi sửa tay toàn bộ 50 chỗ rất dễ sót lỗi leo thang quyền! Luôn kiểm tra theo **fine-grained Permission** trong code.
         readmeRelated: {anchorList: []}
       - index: 1
         question: "Khi nào nên dùng phân cấp vai trò và làm sao kiểm soát quyền được kế thừa?"
         knowledge: "Cơ chế Role Hierarchy (kế thừa quyền từ vai trò con lên vai trò cấp trên): chỉ dùng khi mối quan hệ bao hàm nghiệp vụ thực sự ổn định; kiểm soát bằng cách giới hạn độ sâu cây kế thừa, tránh vòng lặp và ngoại trừ các quyền nhạy cảm không được kế thừa tự động."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          **Role Hierarchy (Phân cấp kế thừa vai trò)** chỉ nên dùng khi tập quyền của vai trò cấp trên *thực sự là tập cha ổn định* của vai trò cấp dưới (ví dụ `Editor` kế thừa toàn bộ quyền của `Viewer`). Khi sử dụng, phải **giới hạn độ sâu cây kế thừa (DAG không vòng lặp)** và **cấm tự động kế thừa các quyền đặc quyền hoặc quyền vi phạm SoD**.
+
+          **Khi nào nên vs không nên dùng Role Hierarchy:**
+          - **Nên dùng:** Quan hệ chức năng rõ ràng và ổn định lâu dài (`Viewer -> Editor -> Publisher`, hoặc `Support_L1 -> Support_L2`).
+          - **KHÔNG nên dùng theo sơ đồ nhân sự hành chính:** Trong doanh nghiệp, "Giám đốc kỹ thuật" KHÔNG mặc nhiên cần quyền "Phê duyệt giải ngân" của Kế toán, và "Trưởng phòng" cũng không mặc nhiên được tự duyệt đơn nghỉ phép/chi tiêu của chính mình hay đọc dữ liệu riêng tư của nhân viên!
+
+          **3 cơ chế kiểm soát kế thừa quyền an toàn:**
+          1. **Chống vòng lặp & Giới hạn độ sâu (Acyclic Graph + Max Depth):** Lưu cây phân cấp dạng DAG kiểm tra không cho phép chu trình (`A -> B -> A`) và giới hạn độ sâu (ví dụ 2–3 tầng) để dễ audit quyền hiệu lực.
+          2. **Explicit Exclusion / Non-Inheritable Permissions:** Đánh dấu các quyền cực nhạy cảm (như `audit:delete`, `security:break_glass`, `payout:execute`) là không kế thừa tự động hoặc bị chặn bởi quy tắc SoD.
+          3. **Hiển thị Quyền hiệu lực phẳng (Effective Permission Preview):** Trên màn hình quản trị, luôn tính toán và hiển thị rõ danh sách toàn bộ permission cuối cùng mà một role nhận được sau khi kế thừa để admin không cấp nhầm quyền ngầm ẩn.
+
+          **Ví dụ minh họa:**
+          ```text
+          Viewer [doc:read]  <-- kế thừa --  Editor [doc:write, doc:update]
+          Nhờ tách riêng: Manager có thể được gán [doc:approve] độc lập chứ KHÔNG mặc nhiên kế thừa quyền sửa nội dung gốc của Editor nếu chính sách SoD cấm vừa sửa vừa duyệt!
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Nghĩ rằng *"Sếp luôn phải có mọi quyền của nhân viên cộng thêm quyền quản lý"* — thực tế điều này **phá vỡ hoàn toàn nguyên tắc Least Privilege và Separation of Duties (SoD)**!
         readmeRelated: {anchorList: []}
       - index: 2
         question: "Bạn sẽ xác định quyền tối thiểu cho từng vai trò dựa trên nhiệm vụ công việc ra sao?"
         knowledge: "Nguyên lý Least Privilege trong thiết kế vai trò: phân tích quy trình công việc thực tế để chỉ cấp các permission bắt buộc, tách quyền đọc khỏi quyền ghi/phê duyệt/xóa, và định kỳ đối chiếu quyền đã cấp với quyền thực sự sử dụng."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Thiết kế vai trò theo **Least Privilege** bắt đầu từ việc lập **bản đồ tác vụ nghiệp vụ (Task-to-Permission Mapping)** — chỉ cấp đúng các hành động cần thiết để hoàn thành công việc hằng ngày, tách biệt rạch ròi **Read / Write / Approve / Delete / Admin**, và liên tục thu hẹp bằng dữ liệu sử dụng thực tế trong audit log (**Usage-based Right-sizing**).
+
+          **Quy trình 4 bước xác định quyền tối thiểu cho một Role:**
+          1. **Phỏng vấn & Liệt kê tác vụ công việc (Job Function Analysis):** Xác định nhân sự ở vị trí đó thực hiện những quy trình nào hàng ngày (ví dụ nhân viên CSKH tuyến 1 chỉ cần *xem trạng thái đơn*, *tạo ticket hoàn tiền nháp*, không cần *xuất toàn bộ danh sách khách hàng* hay *duyệt hoàn tiền*).
+          2. **Phân rã Permission theo độ mịn hành động & dữ liệu:** Tách quyền `READ`, `CREATE`, `UPDATE`, `APPROVE`, `DELETE`, `EXPORT`; không gom chung thành quyền `MANAGE_ALL`.
+          3. **Bắt đầu từ Zero (Empty Role) và cấp theo nhu cầu đã xác minh:** Không sao chép quyền của `Admin` rồi mới xóa bớt (rất dễ sót quyền nguy hiểm); luôn bắt đầu từ tập rỗng và thêm từng permission một.
+          4. **Đối chiếu thực tế sử dụng sau triển khai (Permission Telemetry):** Sau 30–90 ngày, kiểm tra audit log xem permission nào trong role có **`0` lượt sử dụng** -> gỡ bỏ khỏi role mặc định (nếu lâu lâu mới cần dùng 1 lần trong năm thì chuyển sang cơ chế JIT Elevation!).
+
+          **Ví dụ minh họa (Tách Role cho đội CSKH):**
+          - Thay vì gán `SUPPORT_ADMIN` có quyền `orders:*`:
+          - Role `CS_AGENT_L1` chỉ nhận `orders:read_summary`, `orders:add_note`, `refund:request_draft` (giới hạn xem tối đa theo ticket được gán, **không có** `customers:bulk_export` và `refund:approve`).
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Trade-off:* Chia permission quá vụn hàng nghìn mã rất khó hiểu cho quản trị viên, còn chia quá thô thì vi phạm Least Privilege — độ mịn hợp lý nhất là **gắn khớp với từng hành động nghiệp vụ thực thụ trên API (`resource:verb`)** và tách riêng các thao tác đặc quyền rủi ro cao (`export`, `approve`, `delete`, `config`).
         readmeRelated: {anchorList: []}
       - index: 3
         question: "Những dấu hiệu nào cho thấy hệ thống RBAC đang gặp role explosion?"
         knowledge: "Hiện tượng Role Explosion: số lượng vai trò tăng bùng nổ tiệm cận số người dùng hoặc tổ hợp phòng ban/dự án/khách hàng (ví dụ Editor_TeamA_RegionX), gây khó hiểu khi gán quyền, chồng chéo chính sách và cần chuyển các điều kiện ngữ cảnh sang ABAC hoặc quyền cấp đối tượng."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          **Role Explosion (Bùng nổ vai trò)** xảy ra khi bạn cố nhồi nhét thông tin **tài nguyên, dự án, khu vực hoặc điều kiện ngữ cảnh** vào tên của Role thuần RBAC, khiến số lượng vai trò phình to theo cấp số nhân và tiệm cận bằng số lượng người dùng.
+
+          **5 dấu hiệu nhận diện hệ thống đang bị Role Explosion:**
+          - **1. Tên Role bị ghép tích Đề-các của nhiều chiều ngữ cảnh:** Xuất hiện hàng trăm/nghìn role dạng `Editor_ProjectA_RegionVN_Tier1`, `Editor_ProjectB_RegionSG_Tier2`.
+          - **2. Số lượng Role gần bằng hoặc vượt số User:** Tạo một dự án mới hoặc thêm một chi nhánh mới lại phải sinh thêm hàng chục role tương ứng.
+          - **3. Role trùng lặp 95% và khó phân biệt:** Có rất nhiều role na ná nhau chỉ khác nhau 1–2 điều kiện nhỏ, quản trị viên không dám xóa và thường chọn đại một role có quyền rộng cho xong -> sinh **over-privilege**.
+          - **4. Phải liên tục sửa DB/Policy mỗi khi thêm dữ liệu kinh doanh mới:** Thêm một phòng ban hay một tenant mới là phải tạo bản ghi Role mới thay vì chính sách tự động khớp theo thuộc tính/quan hệ.
+          - **5. Mỗi người dùng mang hàng chục đến hàng trăm Role cùng lúc:** Dễ vượt quá giới hạn kích thước JWT claim nếu nhồi danh sách role vào token.
+
+          **Ví dụ minh họa:**
+          Công ty có `5` chức năng × `50` dự án × `4` khu vực = phải quản lý tới **`1.000` Role** khác nhau trong RBAC thuần!
+          - **Cách giải quyết chuẩn:** Chỉ giữ **`5` Role chức năng trong RBAC** (`Viewer`, `Editor`, `Approver`...) và đẩy chiều `project_id`, `region` sang **ABAC / Scoped Role Assignment / ReBAC** (`role = Editor` *trên* `project = ProjectA, region = VN`).
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Khi gặp Role Explosion, giải pháp sai là cố gắng "dọn bớt" bằng cách gom nhóm nhiều người dùng chung vào một Role to hơn (làm mất Least Privilege) — giải pháp đúng là **tách chiều Ngữ cảnh / Phạm vi tài nguyên ra khỏi Role** bằng mô hình lai **RBAC + ABAC / ReBAC**.
         readmeRelated: {anchorList: []}
       - index: 4
         question: "Bạn xử lý yêu cầu một người dùng có nhiều vai trò chồng lấn như thế nào?"
         knowledge: "Quy tắc kết hợp đa vai trò (Union vs Deny-Overrides): thông thường quyền hiệu lực là hợp của các vai trò đang kích hoạt nhưng mọi quy tắc deny tường minh luôn thắng; với vai trò nhạy cảm, hỗ trợ cơ chế chọn kích hoạt vai trò theo phiên (session-scoped role activation)."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Khi một người dùng nắm nhiều vai trò chồng lấn nhau, quyền hiệu lực mặc định là **phép hợp (Union) của các vai trò đang kích hoạt**, nhưng kết hợp quy tắc bất biến **Explicit Deny luôn thắng (Deny-Overrides)** để đảm bảo các giới hạn bảo mật không bị lách. Với các vai trò đặc quyền nhạy cảm, nên hỗ trợ **kích hoạt vai trò theo phiên (Session-scoped Role Activation)** thay vì bật sẵn toàn bộ quyền mọi lúc.
+
+          **3 nguyên tắc xử lý Multi-Role Overlap an toàn:**
+          - **1. Union of Allows + Deny-Overrides:** Nếu User X giữ `Sales_Reader` (Allow `orders:read`) và `Data_Mask_Restricted` (Deny `customers:view_ssn`), User X được xem đơn hàng nhưng vẫn bị chặn xem SSN vì **Explicit Deny ghi đè mọi Allow**.
+          - **2. Tách biệt Role theo Phạm vi (Scoped Roles):** Không hợp nhất mù quáng quyền trên mọi tài nguyên — ví dụ Role `Project_Admin` tại *Dự án A* và Role `Viewer` tại *Dự án B* phải được đánh giá trong đúng phạm vi đối tượng tương ứng (`Dự án B` vẫn chỉ có quyền `Viewer`!).
+          - **3. Session-Scoped Role Activation (Mô hình RBAC chuẩn NIST):** Một người dùng có thể sở hữu cả Role `Staff` hàng ngày lẫn Role `Security_Admin` đặc quyền, nhưng phiên đăng nhập thông thường chỉ kích hoạt `Staff`; khi cần xử lý sự cố mới chủ động nâng/kích hoạt `Security_Admin` cho phiên ngắn hạn kèm MFA step-up.
+
+          **Ví dụ minh họa:**
+          Nhân viên A được gán `Viewer` ở cấp toàn công ty và `Editor` ở riêng phòng Marketing, đồng thời bị chính sách tổ chức gắn `Deny export` cho mọi tài khoản chưa cài MDM. Kết quả khi A thao tác trên tài liệu Marketing: được sửa (từ `Editor`), nhưng không được export (Explicit Deny thắng Union).
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Khi đánh giá nhiều role chồng lấn ở cấp **tenant/resource khác nhau**, lỗi lập trình phổ biến là viết `user.getAllRoles()` thành 1 tập phẳng `["ADMIN", "VIEWER"]` rồi chỉ check `roles.contains("ADMIN")` — khiến người làm Admin của *Workspace thử nghiệm* bỗng dưng trở thành Admin của *Workspace công ty chính*! Luôn gắn `(role, scope_resource)` khi kiểm tra.
         readmeRelated: {anchorList: []}
       - index: 5
         question: "Bạn áp dụng separation of duties để ngăn một người vừa tạo vừa phê duyệt giao dịch ra sao?"
         knowledge: "Mô hình Separation of Duties (SoD): Static SoD (cấm một người giữ đồng thời hai vai trò xung đột như Creator và Approver) và Dynamic SoD (cho phép giữ hai vai trò ở cấp hệ thống nhưng cấm cùng một cá nhân thực hiện cả hai bước trên cùng một đối tượng giao dịch)."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Áp dụng **Separation of Duties (SoD)** qua hai mức độ tùy quy mô tổ chức: **Static SoD** (cấm một tài khoản giữ đồng thời hai vai trò xung đột như `Creator` và `Approver`), hoặc **Dynamic SoD** (cho phép giữ cả hai vai trò trên hệ thống nhưng **cấm cùng một cá nhân thực hiện cả tạo/sửa và phê duyệt trên cùng một đối tượng giao dịch**).
+
+          **So sánh Static SoD vs Dynamic SoD:**
+
+          | Tiêu chí | Static SoD (SoD Tĩnh) | Dynamic SoD (SoD Động / Theo đối tượng) |
+          |---|---|---|
+          | **Cách thực thi** | Cưỡng chế tại lúc **gán Role**: hệ thống từ chối gán `Approver` nếu user đã giữ `Creator` | Cho phép user giữ cả 2 role (hoặc 2 team khác nhau), nhưng kiểm tra ngay tại **thời điểm thực thi transition** |
+          | **Điều kiện kiểm tra** | `NOT (has_role(Creator) AND has_role(Approver))` | `actor.id != resource.created_by AND actor.id != resource.last_modified_by` |
+          | **Phù hợp khi nào?** | Ngân hàng lớn, tài chính, quy trình phân công nhân sự tách biệt rõ ràng | Team quy mô vừa/nhỏ nơi Trưởng nhóm vẫn có lúc tự tạo đề xuất (do người khác duyệt) và duyệt đề xuất của nhân viên |
+
+          **Ví dụ minh họa (Thực thi Dynamic SoD chống lách ở cả App & DB):**
+          ```sql
+          -- Tầng Domain/Policy kiểm tra trước, tầng Database giữ ràng buộc cuối cùng:
+          ALTER TABLE expense_requests
+            ADD CONSTRAINT chk_dynamic_sod
+            CHECK (approved_by IS NULL OR (approved_by <> created_by AND approved_by <> last_modified_by));
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Khi cài Dynamic SoD chỉ kiểm tra `actor != created_by` mà **quên `actor != last_modified_by`** — kẻ gian có thể nhờ đồng nghiệp tạo bản nháp đơn chi nhỏ hợp lệ, sau đó chính mình vào sửa số tiền từ 1 triệu lên 500 triệu rồi tự bấm duyệt! Và với Static SoD, cũng phải phòng trường hợp 1 nhân sự có **hai tài khoản khác nhau**.
         readmeRelated: {anchorList: []}
       - index: 6
         question: "Trong tình huống cần nâng quyền tạm thời, bạn sẽ thiết kế thời hạn và quy trình thu hồi như thế nào?"
         knowledge: "Nguyên tắc Just-in-Time (JIT) Privilege Elevation: yêu cầu phê duyệt có lý do rõ ràng, cấp vai trò hoặc token có TTL ngắn tự động hết hạn, tách biệt với quyền mặc định hàng ngày, ghi audit toàn bộ thao tác trong cửa sổ nâng quyền và hỗ trợ thu hồi thủ công sớm."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Thiết kế **Just-in-Time (JIT) Privilege Elevation**: tài khoản mặc định hàng ngày chỉ giữ quyền tối thiểu (Zero Standing Privilege cho tác vụ đặc quyền); khi cần xử lý sự cố hoặc bảo trì, người dùng phải gửi yêu cầu kèm lý do/ticket, qua phê duyệt (tùy độ nhạy cảm), nhận quyền trong **TTL ngắn tự động hết hạn**, được giám sát audit đầy đủ và có thể thu hồi sớm bất cứ lúc nào.
+
+          **Vòng đời chuẩn của một phiên Nâng quyền Tạm thời (JIT Access):**
+          1. **Yêu cầu có Ngữ cảnh (Justification & Scope Request):** User yêu cầu nâng lên role cụ thể (`PROD_DB_READONLY`) trong phạm vi hẹp (đúng 1 cụm/tài nguyên) kèm `ticket_id` (Jira/PagerDuty) và thời lượng xin cấp (tối đa ví dụ 1–4 giờ).
+          2. **Phê duyệt & Xác thực mạnh (Approval & Step-up MFA):** Yêu cầu phải được đồng nghiệp/quản lý độc lập duyệt (hoặc tự động duyệt nếu gắn với lịch trực on-call PagerDuty đã xác minh), và buộc người dùng thực hiện **Step-up Phishing-Resistant MFA**.
+          3. **Cấp phát Ngắn hạn & Tự động hết hạn (`Auto-Expiration`):** Ghi bản ghi cấp quyền tạm với `expires_at` ngắn hạn; phát hành token/session riêng cho cửa sổ nâng quyền (tách khỏi phiên thường).
+          4. **Giám sát chặt & Thu hồi chủ động/tự động:** Ghi Audit Log chi tiết mọi thao tác trong cửa sổ JIT; hết `expires_at` lập tức cắt quyền (kèm invalidation cache/session nếu cần), đồng thời cho phép user bấm *"Trả quyền sớm"* hoặc Security thu hồi cưỡng bức ngay.
+
+          **Ví dụ minh họa:**
+          Kỹ sư SRE trực ca lúc 2h sáng cần vào xem log nhạy cảm của cụm thanh toán: vào cổng PAM/JIT bấm xin `prod-payments-debug` trong `60 phút` gắn `INC-902` -> hệ thống tự đối chiếu đang trong ca trực on-call + yêu cầu chạm YubiKey -> cấp quyền có `expires_at = now + 60m` -> đến 3h sáng tự động thu hồi sạch không để lại quyền tồn dư.
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Khi thiết kế JIT hết hạn sau `60 phút` nhưng ứng dụng lại cấp cho user một **stateless JWT hay DB session sống 8 giờ** không kiểm tra lại `expires_at` của bảng quyền -> user hết hạn JIT lúc phút 60 nhưng vẫn dùng token cũ thao tác thêm 7 tiếng nữa! Mọi token cấp trong cửa sổ JIT phải có `exp <= jit_expires_at` và bị thu hồi phiên khi JIT kết thúc.
         readmeRelated: {anchorList: []}
       - index: 7
         question: "Bạn đánh giá việc gán vai trò theo nhóm tổ chức hoặc phòng ban có thể gây thừa quyền ở đâu?"
         knowledge: "Rủi ro Over-privileging từ Group-based Mapping: quyền theo phòng ban thường phản ánh vai trò rộng nhất trong nhóm thay vì nhiệm vụ từng cá nhân, và dễ sót quyền cũ khi nhân sự chuyển bộ phận hoặc kiêm nhiệm tạm thời (privilege creep)."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Gán vai trò gián tiếp qua nhóm tổ chức/phòng ban (`AD Group` / `Okta Group` -> `Role`) rất tiện quản trị, nhưng dễ dẫn tới hai lỗ hổng kinh điển: **thừa quyền theo mẫu số chung lớn nhất (Lowest Common Denominator Over-privileging)** và **tích lũy quyền khi chuyển việc (Privilege Creep)**.
+
+          **4 nguồn gây Thừa quyền từ Group-based Mapping & Cách khắc phục:**
+          - **1. Quyền nhóm bị phình theo người cần nhiều quyền nhất:** Cả nhóm `Engineering` có 200 người, chỉ 5 người làm hạ tầng cần quyền chỉnh DNS/Production nhưng mọi người lại cùng nằm trong một group `eng-all` -> 195 người còn lại bị thừa quyền nguy hiểm. -> *Khắc phục:* Tách nhóm theo **chức năng kỹ thuật/dịch vụ nhỏ (`team-billing-readonly`, `oncall-infra`)** thay vì nhóm sơ đồ tổ chức rộng (`department=Engineering`).
+          - **2. Privilege Creep khi chuyển phòng ban / dự án:** Nhân sự chuyển từ team Thanh toán sang team Marketing vẫn giữ nguyên group cũ do thiếu quy trình gỡ tự động -> sau 3 năm tích lũy quyền của 5 bộ phận. -> *Khắc phục:* Đồng bộ danh tính tự động từ hệ thống **HRIS (SCIM)** để tự động gỡ group cũ khi đổi `department/team` và chạy **Access Certification định kỳ**.
+          - **3. Nhóm lồng nhau (Nested Groups) thiếu minh bạch:** Group A nằm trong Group B nằm trong Group C -> Admin gán Group A mà không biết nó gián tiếp kế thừa quyền admin từ Group C.
+          - **4. Dùng Group tĩnh cho quyền đặc quyền thay vì JIT:** Không đưa quyền `PROD_ADMIN` vào nhóm AD tĩnh vĩnh viễn; chỉ cho phép nhóm đủ điều kiện *xin nâng quyền JIT* khi cần.
+
+          **Ví dụ minh họa:**
+          Nhân viên mới vào thực tập được thêm vào nhóm chung `sales-team`. Vì nhóm `sales-team` từng được gán cả quyền xuất toàn bộ danh sách khách hàng VIP để tiện cho Giám đốc kinh doanh năm ngoái, toàn bộ thực tập sinh mới đều vô tình có quyền export toàn bộ DB khách hàng ngay ngày đầu tiên!
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Khi tích hợp SSO/SCIM từ IdP xuống ứng dụng, nhớ tách **nhóm quản trị nhân sự (HR Groups)** khỏi **nhóm cấp quyền ứng dụng (App Entitlements)** hoặc buộc thực hiện tái chứng nhận định kỳ (Quarterly Access Review) đối với mọi group có quyền nhạy cảm.
         readmeRelated: {anchorList: []}
   - groupID: 3
     groupName: "Mô hình ABAC và đánh giá chính sách theo thuộc tính"
@@ -101,42 +419,195 @@ interviewQuestion:
       - index: 0
         question: "Bạn mô hình hóa ABAC bằng thuộc tính subject, resource, action và environment như thế nào?"
         knowledge: "Cơ chế Attribute-Based Access Control (ABAC): biểu diễn chính sách dưới dạng biểu thức logic so khớp thuộc tính của Subject (phòng ban, clearance), Resource (owner, classification, tenant), Action (read, approve) và Environment (IP, thời gian, mức rủi ro) để đánh giá linh hoạt mà không cần tạo hàng loạt vai trò tĩnh."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          **ABAC (Attribute-Based Access Control)** mô hình hóa quyết định truy cập bằng các **biểu thức logic điều kiện** đối chiếu thuộc tính của 4 thành phần `Subject × Resource × Action × Environment`, giúp diễn đạt chính xác chính sách động theo ngữ cảnh mà không phải tạo hàng nghìn vai trò tĩnh.
+
+          **Cấu trúc mô hình hóa chính sách ABAC:**
+          - **Thuộc tính Chủ thể (`Subject`):** `user_id`, `tenant_id`, `department`, `clearance_level`, `employment_type` (`fulltime` vs `contractor`).
+          - **Thuộc tính Tài nguyên (`Resource`):** `resource_type`, `owner_id`, `tenant_id`, `department`, `classification` (`PUBLIC`, `INTERNAL`, `RESTRICTED`), `status`.
+          - **Thuộc tính Hành động (`Action`):** `read`, `update`, `approve`, `export`.
+          - **Thuộc tính Môi trường (`Environment`):** `current_time_utc`, `client_ip`, `device_managed`, `mfa_age_seconds`.
+
+          **Ví dụ minh họa (Biểu thức chính sách Rego/Cedar):**
+          ```text
+          ALLOW IF
+            action == "document:read"
+            AND subject.tenant_id == resource.tenant_id
+            AND subject.clearance_level >= resource.classification_level
+            AND (resource.department == subject.department OR subject.id in resource.shared_with)
+            AND environment.device_managed == true
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Trade-off:* ABAC rất linh hoạt nhưng nếu lạm dụng viết hàng trăm rule điều kiện chéo nhau không có cấu trúc rõ ràng, việc trả lời câu hỏi kiểm toán *"Hiện tại User A đang vào được những tài nguyên nào?"* trở nên khó hơn RBAC. Thường nên dùng chuẩn **RBAC + ABAC kết hợp**.
         readmeRelated: {anchorList: []}
       - index: 1
         question: "Bạn xác định nguồn gốc, độ tin cậy và độ mới của thuộc tính dùng trong chính sách ABAC ra sao?"
         knowledge: "Quản trị chất lượng thuộc tính (Attribute Provenance & Freshness): phân loại thuộc tính tĩnh/chậm thay đổi (cache được với TTL ngắn) và thuộc tính nhạy cảm/biến động nhanh (lấy trực tiếp từ PIP tin cậy tại thời điểm đánh giá), kèm xác minh chữ ký hoặc nguồn nội bộ."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Độ an toàn của ABAC chỉ mạnh bằng độ tin cậy và độ tươi của thuộc tính đầu vào. Phải quy định rõ **Authoritative PIP (Policy Information Point)** cho từng thuộc tính và phân loại chúng theo **mức độ biến động** để quyết định lấy trực tiếp (fresh read) hay cho phép cache TTL ngắn.
+
+          **Bảng phân loại Nguồn gốc & Độ mới (Freshness) của Thuộc tính ABAC:**
+
+          | Nhóm thuộc tính | Độ biến động | Chính sách nguồn & Cache |
+          |---|---|---|
+          | **Thuộc tính ít đổi** (`employee_id`, `created_at`, `home_tenant`) | Rất thấp | Có thể lấy từ token đã ký hoặc cache TTL ngắn (vài phút) kèm invalidation |
+          | **Thuộc tính phân quyền/nhân sự** (`is_active`, `department`, `clearance_level`, `revoked_status`) | Trung bình nhưng nhạy cảm cao | Đọc từ IAM/DB nội bộ với cache cực ngắn hoặc **event invalidation tức thì** khi hạ quyền/offboard |
+          | **Thuộc tính tài nguyên & ngữ cảnh động** (`resource.status`, `resource.owner`, `device_posture`, `mfa_verified_at`) | Biến động tức thì | **Bắt buộc Fresh Read tại thời điểm thực thi** từ DB/MDM/Session store, tuyệt đối không dùng bản cũ |
+
+          **Ví dụ minh họa:**
+          Chính sách quy định *"Chặn truy cập nếu `subject.employment_status != 'ACTIVE'` hoặc `resource.status == 'ARCHIVED'`"*:
+          Nếu `employment_status` đọc từ JWT sống 8 giờ thì nhân viên vừa bị cho nghỉ việc sáng nay vẫn vào được đến chiều! Với thuộc tính nhạy cảm này, PIP phải tra cứu kho IAM/cache có invalidation tức thì.
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Khi một thuộc tính đến từ nguồn bên ngoài (như MDM thiết bị hoặc Risk Engine), cần xác định rõ **chữ ký/mTLS xác thực PIP** và cơ chế fallback an toàn nếu PIP timeout thay vì tự điền giá trị giả.
         readmeRelated: {anchorList: []}
       - index: 2
         question: "Khi một thuộc tính bắt buộc bị thiếu, chính sách ABAC nên phản ứng thế nào và vì sao?"
         knowledge: "Hành vi Fail-closed khi thiếu thuộc tính: biểu thức chính sách phải đánh giá về Deny (hoặc Indeterminate dẫn đến từ chối truy cập), tuyệt đối không ngầm suy diễn giá trị mặc định cho phép hoặc bỏ qua điều kiện kiểm tra."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Khi một thuộc tính bắt buộc bị thiếu (`null`, `undefined`) hoặc PIP trả lỗi không lấy được, chính sách ABAC phải phản ứng theo nguyên tắc **Fail-Closed -> đánh giá thành `DENY` (hoặc `Indeterminate` dẫn tới từ chối truy cập tại PEP)**. Tuyệt đối không suy diễn giá trị mặc định dễ dãi hay bỏ qua điều kiện so sánh.
+
+          **Rủi ro khi xử lý sai thuộc tính bị thiếu:**
+          - **Lỗi Null/Undefined Equality hoặc Coercion:** Ví dụ trong chính sách viết `allow if subject.tenant_id == resource.tenant_id` — nếu cả hai bản ghi lỗi cùng bị `null` (hoặc `""`), biểu thức `null == null` trong một số ngôn ngữ lỏng lẻo sẽ trả về **`true`**, mở toang quyền truy cập chéo!
+          - **Lỗi Default Permit trong rule phủ định:** Viết `deny if subject.clearance < resource.min_clearance` — nếu `resource.min_clearance` bị thiếu (`null`), phép so sánh trả về `false`/`undefined`, khiến rule `deny` không kích hoạt và cho phép xem tài liệu mật!
+
+          **Ví dụ minh họa (Bảo vệ chống Null/Missing Attribute):**
+          ```rego
+          # ĐÚNG: Xác nhận tường minh thuộc tính tồn tại, khác rỗng và đúng kiểu trước khi so sánh
+          allow if {
+            is_string(input.subject.tenant_id)
+            input.subject.tenant_id != ""
+            input.subject.tenant_id == input.resource.tenant_id
+            input.subject.clearance >= input.resource.required_clearance
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Khi viết chính sách bằng ngôn ngữ như Rego/OPA hoặc SQL/JS, cần có **unit test riêng cho bộ input thiếu field (`missing attribute`)** và trường giá trị `null`/`""` để đảm bảo 100% đều rơi vào `DENY`.
         readmeRelated: {anchorList: []}
       - index: 3
         question: "Bạn thiết kế thứ tự ưu tiên giữa các chính sách allow và deny khi nhiều rule cùng khớp ra sao?"
         knowledge: "Thuật toán kết hợp quyết định (Policy Combining Algorithms): phổ biến nhất là Deny-Overrides (chỉ cần một rule Deny khớp thì từ chối bất kể có Allow, kết hợp mặc định Deny nếu không rule nào khớp), giúp các rào cản bảo mật toàn cục luôn giữ quyền ưu tiên cao nhất."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Khi nhiều rule cùng khớp cho một yêu cầu, hệ thống phân quyền chuẩn (như AWS IAM, Cedar, OPA, XACML) sử dụng thuật toán kết hợp **Default Deny + Explicit Deny-Overrides**: mặc định từ chối nếu không có `Allow`, cho phép nếu có ít nhất một `Allow` VÀ **không có bất kỳ `Deny` nào** — chỉ cần một `Explicit Deny` khớp là lập tức từ chối bất kể bao nhiêu `Allow`.
+
+          **So sánh các thuật toán Policy Combining phổ biến:**
+
+          | Thuật toán kết hợp | Quy tắc quyết định | Phù hợp khi nào |
+          |---|---|---|
+          | **Deny-Overrides (Khuyên dùng chuẩn)** | Có >= 1 `Deny` -> **DENY**; không có `Deny` & >= 1 `Allow` -> **ALLOW**; không khớp gì -> **DENY** | Hầu hết hệ thống sản xuất — đảm bảo guardrail toàn cục (như *"Chặn truy cập ngoài VPN"*, *"Cấm tự duyệt"*) không bao giờ bị role nào ghi đè |
+          | **Permit-Overrides** | Chỉ cần >= 1 `Allow` -> ALLOW | Nguy hiểm cho rào cản bảo mật vì một rule lỏng lẻo có thể vô hiệu hóa rule chặn |
+          | **First-Applicable (Theo thứ tự viết)** | Rule khớp đầu tiên từ trên xuống quyết định (giống firewall ACL) | Phù hợp cho danh sách quy tắc tuyến tính nhỏ, nhưng rất dễ sai sót khi đội ngũ thêm rule sai vị trí |
+
+          **Ví dụ minh họa (Cách AWS IAM / Cedar đánh giá đa tầng):**
+          ```text
+          Rule 1 (Team Policy):       ALLOW action="db:export" nếu role=="DATA_ANALYST"
+          Rule 2 (Org Guardrail):     DENY  action="db:export" nếu device.is_managed == false
+          -> Nhân viên Data Analyst dùng máy cá nhân: khớp cả Rule 1 (Allow) & Rule 2 (Deny)
+          -> Với Deny-Overrides: Kết quả cuối cùng là DENY!
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Khi thiết kế bảng quy tắc dạng `First-Applicable` (dừng ngay ở rule đầu tiên khớp), một lập trình viên thêm rule `ALLOW` mới lên đầu file sẽ vô tình vượt qua toàn bộ rule `DENY` bên dưới — đó là lý do **Deny-Overrides độc lập với thứ tự khai báo** an toàn hơn hẳn cho doanh nghiệp.
         readmeRelated: {anchorList: []}
       - index: 4
         question: "Bạn xử lý xung đột giữa thuộc tính của người dùng và thuộc tính của tài nguyên như thế nào?"
         knowledge: "Nguyên tắc đánh giá quan hệ thuộc tính (ví dụ clearance level, nhãn dữ liệu, tenant, trạng thái sở hữu): xác định quy tắc so sánh rõ ràng giữa tập thuộc tính hai phía, tách bạch điều kiện bắt buộc (mandatory constraints như tenant/classification) với điều kiện cấp phép bổ sung."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Để giải quyết xung đột khi thuộc tính hai phía đối nghịch nhau (ví dụ User có role `Editor` ở phòng ban A, nhưng Resource lại gắn nhãn mật `TOP_SECRET` hoặc thuộc phòng ban B), cần **tách bạch Bất biến Bắt buộc (Mandatory Constraints / Guardrails)** khỏi **Điều kiện Cấp phép (Discretionary Allowances)** và áp dụng các phép so sánh thứ tự/tập hợp rõ ràng.
+
+          **3 quy tắc xử lý quan hệ & xung đột thuộc tính Subject vs Resource:**
+          - **1. Tách riêng Mandatory Constraints (Chạy trước, tính chất bắt buộc đồng thời):**
+            - *Tenant Boundary:* `subject.tenant_id == resource.tenant_id` (trừ trường hợp hỗ trợ đặc biệt có JIT approval rõ ràng).
+            - *Clearance / Classification (Mô hình Bell-LaPadula thực dụng):* `subject.clearance >= resource.classification` (không thể có quyền sửa/xem tài liệu mức `CONFIDENTIAL` nếu clearance chỉ ở mức `INTERNAL`, dù cùng phòng ban!).
+          - **2. Kiểm tra Tập giao Thuộc tính (Set Intersection / Ownership):**
+            - Với các nhãn dự án/khu vực (như `allowed_regions = ["VN", "SG"]` trên user vs `region = "EU"` trên resource): kiểm tra `resource.region in subject.allowed_regions` — không khớp tức là ngoài phạm vi.
+          - **3. Xung đột Trạng thái Tài nguyên (State Overrides Role):**
+            - Một `Owner` bình thường có quyền `UPDATE/DELETE` tài nguyên của mình, nhưng khi `resource.legal_hold == true` hoặc `resource.status == "LOCKED"`, thuộc tính bất biến của tài nguyên tạo ra `Explicit Deny` thắng quyền của `Owner`.
+
+          **Ví dụ minh họa:**
+          User Alice là `OWNER` của Hợp đồng `#12`, nhưng Hợp đồng `#12` vừa được gắn cờ `classification = "RESTRICTED"` và `status = "EXECUTED"`:
+          - Quy tắc sở hữu (`subject.id == resource.owner_id`) muốn cho sửa, nhưng **Mandatory Constraint** về phân loại bảo mật & trạng thái bất biến (`status != "DRAFT"`) xung đột -> Mandatory Constraint / Deny-Overrides thắng -> từ chối sửa!
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Khi thiết kế phân quyền chia sẻ (*"Ai là Owner thì luôn toàn quyền"*), rất hay quên đặt điều kiện chặn từ trạng thái tài nguyên (`legal_hold`, `frozen`, `completed`) hoặc phân loại bảo mật (`clearance`) ưu tiên cao hơn quyền sở hữu.
         readmeRelated: {anchorList: []}
       - index: 5
         question: "Trong trường hợp nào mô hình kết hợp RBAC và ABAC phù hợp hơn việc chỉ dùng một mô hình?"
         knowledge: "Kiến trúc lai RBAC + ABAC: dùng RBAC cho phân quyền chức năng thô dễ quản trị và kiểm toán (ai làm chức năng nào), đồng thời dùng ABAC cho điều kiện ngữ cảnh chi tiết (truy cập bản ghi thuộc dự án nào, trong giờ nào, dữ liệu trạng thái nào) để tránh role explosion."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Chỉ dùng RBAC thuần sẽ dẫn tới **Role Explosion** khi có nhiều chi nhánh, dự án, trạng thái và ngữ cảnh; còn chỉ dùng ABAC thuần lại **khó kiểm toán tổng thể** (*"Nhân viên X có những chức năng gì?"*). Mô hình lai **RBAC + ABAC** là lựa chọn tối ưu trong hầu hết hệ thống thực tế vừa cần quản trị đơn giản vừa cần kiểm soát ngữ cảnh mịn.
+
+          **So sánh RBAC thuần, ABAC thuần và Kiến trúc lai RBAC + ABAC:**
+
+          | Mô hình | Điểm mạnh | Điểm yếu khi đứng một mình | Cách kết hợp tối ưu |
+          |---|---|---|---|
+          | **RBAC thuần** | Dễ hiểu, dễ gán theo chức danh, dễ audit tuân thủ (SOX/ISO) | Bùng nổ vai trò khi gắn điều kiện dự án/tenant/trạng thái/thời gian | Dùng RBAC quản lý **quyền chức năng thô** (`Claims_Adjuster` được *xem/duyệt bồi thường*) |
+          | **ABAC thuần** | Siêu linh hoạt theo mọi thuộc tính đối tượng & môi trường | Khó nhìn tổng quan quyền của 1 user; viết hàng trăm rule rời rạc dễ sai sót | Dùng ABAC áp đặt **ràng buộc phạm vi & ngữ cảnh** (*chỉ duyệt hồ sơ thuộc vùng mình phụ trách, hạn mức <= 50M, trong giờ/VPN*) |
+
+          **Ví dụ minh họa (Hệ thống Bảo hiểm / SaaS Doanh nghiệp):**
+          - **Tầng RBAC:** Nhân viên được gán vai trò `CLAIMS_APPROVER` -> cấp các permission chức năng `claim:read`, `claim:approve`.
+          - **Tầng ABAC:** Áp dụng điều kiện thuộc tính ngay trên thực thể và môi trường:
+            `subject.region == resource.region AND resource.amount <= subject.approval_limit AND subject.id != resource.created_by`.
+          Chỉ cần **1 vai trò** duy nhất thay vì tạo `CLAIMS_APPROVER_NORTH_50M`, `CLAIMS_APPROVER_SOUTH_100M`...
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Nguyên tắc thực hành:* Khi trình bày kiến trúc lai trong phỏng vấn, mô tả rõ luồng: **RBAC làm cổng vào chức năng (Coarse-grained Gate)** -> **ABAC/Object-level lọc phạm vi bản ghi và ngữ cảnh (Fine-grained Guard)**.
         readmeRelated: {anchorList: []}
       - index: 6
         question: "Bạn kiểm soát rủi ro giả mạo thuộc tính môi trường như địa chỉ IP, thiết bị hoặc vị trí bằng cách nào?"
         knowledge: "Chống spoofing thuộc tính ngữ cảnh: không tin các header dễ giả mạo như X-Forwarded-For hoặc User-Agent thô từ client; chỉ đọc IP từ kết nối của reverse proxy tin cậy, xác thực thiết bị bằng chứng chỉ mTLS/MDM attestation và xem vị trí địa lý là tín hiệu bổ trợ thay vì bằng chứng duy nhất."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Thuộc tính môi trường như IP, thiết bị hay vị trí rất dễ bị client giả mạo nếu đọc từ HTTP header thô (`X-Forwarded-For`, `User-Agent`, GPS payload). Phải thu thập chúng từ **tầng hạ tầng và chứng thực mật mã được kiểm soát** (trusted proxy chain, mTLS/MDM device attestation), và chỉ dùng vị trí GeoIP làm tín hiệu bổ trợ chứ không làm bằng chứng tin cậy duy nhất.
+
+          **Cách chống giả mạo cho từng loại thuộc tính môi trường:**
+          - **1. Địa chỉ IP nguồn:**
+            - Không đọc `X-Forwarded-For` trực tiếp ở app nếu proxy biên không xóa/ghi đè header giả từ client.
+            - Cấu hình **Trusted Proxy CIDR list**: đọc chuỗi IP từ phải sang trái (`right-to-left`) bỏ qua đúng số hop proxy nội bộ tin cậy để lấy IP client thực từ socket biên.
+          - **2. Định danh & Tư thế Thiết bị (Device Trust):**
+            - Tuyệt đối không tin `User-Agent` hay `X-Device-Id` tự khai!
+            - Sử dụng **chứng chỉ thiết bị mTLS / MDM Device Attestation** (hoặc WebAuthn / Apple App Attest / Android Play Integrity) để thiết bị chứng minh bằng khóa phần cứng không xuất được rằng máy đang được quản lý và tuân thủ bảo mật.
+          - **3. Vị trí địa lý & Đồng hồ:**
+            - Vị trí GeoIP/GPS dễ bị qua mặt bằng VPN/giả lập -> xem là tín hiệu kích hoạt **Step-up MFA** chứ không thay thế xác thực mạnh. Thời gian luôn lấy theo **đồng hồ server UTC**.
+
+          **Ví dụ minh họa:**
+          Chính sách cho phép truy cập Admin Portal yêu cầu `device.managed == true AND source_ip in corp_vpn_cidr`:
+          - Client mang trình duyệt thường gửi thêm header `X-Device-Managed: true` và `X-Forwarded-For: 10.50.0.5` -> Reverse Proxy xóa header giả, kiểm tra mTLS handshake thiếu chứng thư thiết bị từ MDM -> chính sách đánh giá `device.managed = false` và chặn ngay!
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Để service nội bộ tin cậy `X-Forwarded-For` trong khi service đó lỡ mở public trực tiếp (bypass CDN/ALB) -> bất kỳ ai gọi thẳng IP server kèm `X-Forwarded-For: <IP_VPN_Công_Ty>` đều vượt qua IP allowlist! Phải khóa security group chỉ cho phép nhận traffic từ ALB/CDN tin cậy.
         readmeRelated: {anchorList: []}
       - index: 7
         question: "Bạn cân nhắc hiệu năng và khả năng cache khi đánh giá chính sách ABAC phức tạp ra sao?"
         knowledge: "Tối ưu hóa hiệu năng PDP cho ABAC: biên dịch chính sách trước, đẩy điều kiện lọc thuộc tính xuống truy vấn dữ liệu (partial evaluation) cho danh sách lớn, chỉ nạp các thuộc tính thực sự cần thiết từ PIP, và cache kết quả có kiểm soát TTL/invalidation cho thuộc tính ít đổi."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Đánh giá ABAC phức tạp qua mạng ở mọi request (đặc biệt là cho danh sách hàng nghìn bản ghi) có thể gây nút cổ chai độ trễ lớn. Để tối ưu hiệu năng mà không hy sinh tính đúng đắn, cần kết hợp **Local/Sidecar PDP biên dịch sẵn**, **Partial Evaluation đẩy bộ lọc xuống DB**, **Lazy Attribute Fetching**, và **Caching phân tầng có kiểm soát TTL/invalidation**.
+
+          **4 kỹ thuật tối ưu hóa hiệu năng ABAC ở quy mô lớn:**
+          - **1. Local / Embedded PDP thay cho Remote Network Call:** Chạy PDP (như OPA/Cedar bundle) ngay trong tiến trình ứng dụng hoặc sidecar localhost (độ trễ `< 1ms`) đồng bộ bundle policy nền định kỳ, tránh gọi HTTP xuyên mạng tới PDP trung tâm trên đường nóng.
+          - **2. Partial Evaluation cho Truy vấn Danh sách (Data Filtering):** Không thể load 10.000 dòng từ DB lên rồi gọi PDP kiểm tra 10.000 lần! Dùng kỹ thuật **Partial Evaluation** của PDP với input `(subject, action, context)` đã biết để sinh ra biểu thức điều kiện AST/SQL (`WHERE tenant_id = 'T1' AND (department = 'ENG' OR owner_id = 'u_42')`) đẩy thẳng xuống database index!
+          - **3. Lazy / Selective Attribute Fetching (PIP):** Chỉ gọi PIP lấy thuộc tính bổ sung khi rule áp dụng cho action đó thực sự cần dùng tới chúng.
+          - **4. Caching có phân loại độ nhạy cảm:** Chỉ cache các thuộc tính ổn định (metadata vai trò/phòng ban) với TTL ngắn + sự kiện xóa cache khi thay đổi quyền; không cache các điều kiện biến động nhanh như `resource.status` hay `session.auth_time`.
+
+          **Ví dụ minh họa (Partial Evaluation cho `GET /api/documents`):**
+          ```text
+          Input đã biết: subject={uid: 42, tenant: "T1", dept: "FIN"}, action="doc:read"
+          Input chưa biết: resource (từng dòng trong bảng documents)
+          -> PDP biên dịch ra điều kiện lọc SQL đẩy xuống DB:
+             SELECT * FROM documents WHERE tenant_id = 'T1' AND (dept = 'FIN' OR owner_id = 42) LIMIT 20;
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Khi cache quyết định phân quyền nguyên cả đối tượng `Allow/Deny` ở tầng API trong 5 phút nhưng quên gắn các điều kiện động (`resource.status`) vào cache key — ví dụ người dùng vừa bị gỡ quyền chia sẻ khỏi tài liệu mật nhưng vẫn tiếp tục tải xuống được thêm 5 phút nữa!
         readmeRelated: {anchorList: []}
   - groupID: 4
     groupName: "Phân quyền cấp đối tượng (BOLA/IDOR), Tenant Isolation và quan hệ chia sẻ"
@@ -144,52 +615,260 @@ interviewQuestion:
       - index: 0
         question: "Bạn kiểm tra quyền trên từng đối tượng dữ liệu như thế nào khi API nhận một object ID từ client?"
         knowledge: "Nguyên tắc Object-level Authorization: không bao giờ truy vấn theo mỗi object ID do client gửi rồi trả về; luôn ràng buộc điều kiện quyền sở hữu/tenant/chia sẻ cùng danh tính chủ thể đã xác thực từ server (trong truy vấn DB hoặc ngay sau khi tải bản ghi trước khi thao tác)."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Mọi API nhận `objectId` từ client (qua path `/orders/{id}`, query hay body) đều phải kiểm tra quyền sở hữu, tenant và chính sách chia sẻ của **`principal` đã xác thực phía server** đối với chính bản ghi `{id}` đó — tốt nhất là **ràng buộc trực tiếp điều kiện phạm vi vào câu truy vấn DB** hoặc qua PDP ngay trước khi đọc/trả dữ liệu hay ghi thay đổi.
+
+          **2 cách cài đặt Object-level Authorization chuẩn mực:**
+          - **Cách 1 — Scoped Database Query (An toàn & Gọn nhất cho Ownership/Tenant):** Truyền đồng thời `object_id`, `principal.tenant_id` và `principal.user_id` xuống tầng truy vấn dữ liệu (`WHERE id = :id AND tenant_id = :tid AND owner_id = :uid`). Bản ghi thuộc người khác hoàn toàn không được tải lên bộ nhớ ứng dụng.
+          - **Cách 2 — Load-then-Authorize với PDP/Domain Guard (Cho quan hệ chia sẻ/ABAC phức tạp):** Luôn lọc cứng theo `tenant_id` khi tải bản ghi, sau đó bắt buộc gọi `authz.authorize(principal, action, resource)` *trước* khi trả dữ liệu hoặc thực hiện bất kỳ hành động sửa/xóa nào.
+          - **Ẩn sự tồn tại ID ngoài phạm vi:** Trả về `404 Not Found` (hoặc thông báo đồng nhất) khi đối tượng không tồn tại hoặc không thuộc quyền truy cập để tránh attacker quét dò ID nào đang có thật.
+
+          **Ví dụ minh họa:**
+          ```python
+          # SAI (BOLA): order = repo.find_by_id(order_id); return order
+          # ĐÚNG:
+          order = repo.find_by_id_and_tenant(order_id, principal.tenant_id)
+          if not order or not policy.can_access(principal, "order:read", order):
+              raise NotFoundError("Order not found")
+          return to_response(order)
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Khi dùng các ORM có chức năng tìm kiếm theo ID chung (`findById(id)`), lập trình viên dễ quên kiểm tra quyền ở những endpoint phụ như `GET /orders/{id}/receipt.pdf` hay `POST /orders/{id}/resend-email` — mọi endpoint nhận `objectId` đều phải qua cùng một Domain Service / Policy Guard!
         readmeRelated: {anchorList: []}
       - index: 1
         question: "Một lỗi BOLA hoặc IDOR có thể xuất hiện trong luồng đọc và cập nhật tài nguyên ra sao?"
         knowledge: "Cơ chế phát sinh BOLA/IDOR (Broken Object Level Authorization): API chỉ kiểm tra người dùng đã đăng nhập hoặc có role hợp lệ (ví dụ GET/PATCH /orders/{id}) nhưng bỏ qua bước xác minh chủ thể hiện tại có liên kết hợp lệ với đối tượng {id} đó hay không, kể cả khi dùng UUID."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Lỗ hổng **BOLA (Broken Object Level Authorization — OWASP API1)** hay **IDOR** xảy ra khi API đã kiểm tra xác thực (`401`) và vai trò chung (`RBAC`), nhưng lại tra cứu DB bằng `id` từ client mà **không kiểm tra xem chủ thể hiện tại có quyền trên chính bản ghi đó không** — cho phép đọc trộm ở `GET` hoặc sửa/xóa dữ liệu người khác ở `PATCH/PUT/DELETE`.
+
+          **Phân tích BOLA trên cả hai luồng Đọc và Cập nhật:**
+          - **Trên luồng Đọc (`GET /api/invoices/{id}`):** Attacker đăng nhập tài khoản hợp lệ, đổi `{id}` từ `1005` sang `1004` (hoặc dùng UUID lấy được từ link/email/endpoint khác) -> API chỉ check `user.hasRole("CUSTOMER")` rồi gọi `SELECT * FROM invoices WHERE id = 1004` -> rò rỉ dữ liệu tài chính/PII của nạn nhân.
+          - **Trên luồng Cập nhật/Hành động (`PATCH /api/addresses/{id}`, `POST /orders/{id}/cancel`):** Attacker gửi request hủy đơn hàng hoặc đổi địa chỉ giao hàng sang nhà mình bằng `order_id` của người khác; API chạy `UPDATE addresses SET ... WHERE id = :id` thiếu `AND user_id = :auth_uid`.
+          - **Biến thể qua Foreign Key trong Body (`POST /comments` với `post_id` lạ):** Không nằm trên URL path mà nằm trong JSON body (`{"ticket_id": 999, "note": "..."}`) -> gắn nhầm dữ liệu hoặc đọc gián tiếp tài nguyên của tenant khác.
+
+          **Ví dụ minh họa:**
+          ```http
+          PATCH /api/v1/users/profile/8812 HTTP/1.1
+          Authorization: Bearer <token_cua_user_1001>
+          {"email": "attacker@evil.com"}
+          ```
+          Nếu backend cập nhật user `8812` mà không kiểm tra `target_id == principal.user_id` (lẽ ra endpoint profile cá nhân nên dùng `/me` lấy ID từ token luôn chứ không nhận ID từ URL!).
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* "Em đã đổi toàn bộ ID sang UUIDv4 ngẫu nhiên rồi nên attacker không đoán được số `1004` nữa, vậy đã hết BOLA chưa?" -> **Chưa!** UUID chỉ làm khó việc *đoán tuần tự* (defense-in-depth), hoàn toàn không sửa lỗi BOLA: UUID vẫn có thể rò rỉ qua URL `Referer`, log, danh sách public, thông báo email hoặc GraphQL response — bắt buộc phải luôn **kiểm tra phân quyền ở server trên mọi ID**.
         readmeRelated: {anchorList: []}
       - index: 2
         question: "Vì sao kiểm tra người dùng đã đăng nhập vẫn chưa đủ để chứng minh họ được truy cập một bản ghi cụ thể?"
         knowledge: "Phân biệt Coarse-grained Authentication/Role Check với Fine-grained Object Check: hai người dùng cùng vai trò Customer đều đã đăng nhập hợp lệ nhưng mỗi người chỉ được phép xem và sửa đơn hàng của chính mình; xác thực chỉ xác định họ là ai chứ không xác định tài nguyên thuộc về ai."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Đăng nhập thành công (Authentication) và có vai trò hợp lệ (RBAC mức endpoint) mới chỉ chứng minh người dùng thuộc *nhóm người được dùng tính năng đó*, hoàn toàn không trả lời được câu hỏi **"Bản ghi cụ thể này có thuộc quyền sở hữu hay phạm vi được phép của họ hay không"**. Thiếu lớp kiểm tra theo từng đối tượng sẽ mở toang lỗ hổng **Horizontal Privilege Escalation (leo thang ngang quyền)**.
+
+          **Phân biệt 3 tầng câu hỏi kiểm soát truy cập:**
+          1. **Authentication:** *"Anh là ai?"* -> Xác minh `user_id = Alice`, đã đăng nhập hợp lệ.
+          2. **Coarse-grained RBAC:** *"Vai trò `CUSTOMER` có được phép gọi chức năng `Xem chi tiết đơn hàng` không?"* -> Có (cả Alice và Bob đều có vai trò `CUSTOMER`).
+          3. **Fine-grained Object Authorization:** *"Alice có được phép xem `Đơn hàng #901` (vốn thuộc về Bob) không?"* -> **Không!** Chỉ có bước này mới phân định ranh giới dữ liệu giữa hai người dùng ngang hàng.
+
+          **Ví dụ minh họa:**
+          Trong ứng dụng ngân hàng số: mọi khách hàng (`Alice`, `Bob`, `Carol`) đều đã đăng nhập và đều có quyền gọi `GET /api/accounts/{accountId}/transactions`. Nếu thiếu kiểm tra `account.owner_id == principal.user_id`, bất kỳ khách hàng nào đã đăng nhập cũng rút sạch sao kê giao dịch của toàn bộ khách hàng khác trong ngân hàng!
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Trong các framework web, các decorator như `@LoginRequired` hay `@RolesAllowed("USER")` tạo cảm giác an toàn giả tạo trên các route chứa `{id}` — chúng chỉ giải quyết tầng 1 và tầng 2, còn tầng 3 bắt buộc phải gắn vào kiểm tra đối tượng/truy vấn dữ liệu theo chủ thể.
         readmeRelated: {anchorList: []}
       - index: 3
         question: "Bạn xác minh quyền sở hữu tài nguyên và quyền được chia sẻ cho người khác như thế nào?"
         knowledge: "Kiểm tra kết hợp Ownership và Access Control List (ACL)/Share Grants: đối chiếu owner_id hoặc tìm bản ghi chia sẻ khớp (resource_id, subject_id/group_id, permission_level, chưa hết hạn) tại server trước khi cho phép thực hiện hành động."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Để kiểm tra cả **Ownership (chủ sở hữu gốc)** lẫn **Explicit Sharing (chia sẻ cho người/nhóm khác)**, server phải xác minh từ nguồn DB theo thứ tự ưu tiên **cô lập Tenant -> Kiểm tra Ownership hoặc Share Grant hợp lệ -> Kiểm tra mức quyền (`VIEW`/`EDIT`) và trạng thái chia sẻ (`chưa thu hồi`, `chưa hết hạn`)**.
+
+          **Mô hình kiểm tra Ownership & Share Grants chuẩn:**
+          - **1. Ownership Check:** Đối chiếu trực tiếp `resource.tenant_id == principal.tenant_id AND resource.owner_id == principal.user_id`.
+          - **2. Share Grants / Resource ACL Table:** Lưu bảng `resource_shares(resource_id, grantee_type, grantee_id, permission_level, expires_at, revoked_at)`:
+            - `grantee_id` có thể là `user_id` trực tiếp hoặc `group_id` mà user đang là thành viên hiệu lực (tính ở server).
+            - Kiểm tra `permission_level` đáp ứng hành động yêu cầu (ví dụ `EDIT` bao gồm `VIEW`, nhưng `VIEW` bị chặn nếu gọi `PATCH/DELETE`).
+            - Bắt buộc kiểm tra `revoked_at IS NULL AND (expires_at IS NULL OR expires_at > NOW())`.
+
+          **Ví dụ minh họa:**
+          ```sql
+          SELECT 1 FROM documents d
+          LEFT JOIN resource_shares s
+            ON s.resource_id = d.id
+           AND s.revoked_at IS NULL
+           AND (s.expires_at IS NULL OR s.expires_at > NOW())
+           AND ((s.grantee_type = 'USER' AND s.grantee_id = :uid)
+                OR (s.grantee_type = 'GROUP' AND s.grantee_id IN (:user_group_ids)))
+          WHERE d.id = :doc_id AND d.tenant_id = :tid
+            AND (d.owner_id = :uid OR s.permission_level IN ('EDIT', 'ADMIN'));
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Khi một người dùng bị **gỡ quyền khỏi nhóm/tổ chức** hoặc chủ sở hữu **thu hồi chia sẻ**, nhưng ứng dụng vẫn dùng lại danh sách `shared_resource_ids` lưu trong JWT/cache cũ hoặc quên kiểm tra `revoked_at IS NULL` -> truy cập cũ vẫn lọt qua. Luôn kiểm tra trực tiếp trạng thái share grant còn hiệu lực.
         readmeRelated: {anchorList: []}
       - index: 4
         question: "Bạn lấy tenant context từ nguồn nào để tránh client tự đổi tenant ID trong request?"
         knowledge: "Xác lập Tenant Context tin cậy: rút trích tenant_id từ token/session đã xác thực ở server (hoặc đối chiếu người dùng thực sự thuộc tenant được chọn qua bảng membership trong DB nếu user thuộc nhiều tenant), tuyệt đối không tin tenant_id truyền qua body, query hay header chưa đối chiếu."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          `tenant_id` dùng để phân quyền **tuyệt đối không được lấy thô từ URL path, JSON body hay header `X-Tenant-Id` do client gửi**. Phải rút trích từ **token/session đã xác thực ở server**, hoặc nếu người dùng thuộc nhiều tổ chức và được chọn workspace trên UI thì bắt buộc **đối chiếu quyền thành viên (`tenant_memberships`) ngay tại server** trước khi chấp nhận `tenant_id` đó.
+
+          **2 mô hình xác lập Tenant Context an toàn:**
+          - **1. Single-Tenant Session / Tenant-Scoped Token (An toàn & Gọn nhất):** Khi user đăng nhập hoặc chọn workspace, server xác minh membership rồi **khóa cứng `tenant_id` vào session server-side hoặc claim đã ký của access token** (nếu user muốn đổi sang workspace B, phải gọi endpoint `switch-tenant` để server kiểm tra membership và cấp token/session mới). Mọi API nghiệp vụ chỉ đọc `principal.tenant_id` từ token/session và bỏ qua mọi `tenantId` trong body/query!
+          - **2. Multi-Tenant Switch qua Header / Path (`/orgs/{orgId}/projects`):** Khi API nhận `orgId` trong URL hoặc header `X-Tenant-Id`, middleware bắt buộc truy vấn kiểm tra `SELECT role FROM memberships WHERE user_id = :auth_uid AND tenant_id = :orgId AND status = 'ACTIVE'` trước khi gán `TenantContext` cho request.
+
+          **Ví dụ minh họa:**
+          ```python
+          # Mô hình 2: User có thể thuộc nhiều org, chọn org qua path /orgs/{org_id}/...
+          def resolve_tenant_context(principal: AuthPrincipal, requested_org_id: UUID):
+              membership = membership_repo.find_active(user_id=principal.user_id, tenant_id=requested_org_id)
+              if not membership:
+                  raise ForbiddenError("User does not belong to requested tenant")
+              return TenantContext(tenant_id=requested_org_id, tenant_role=membership.role)
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Khi thiết kế endpoint tạo mới tài nguyên (`POST /api/projects`) với DTO có chứa trường `tenantId` (hoặc `orgId`), lập trình viên đọc `principal.tenant_id` để kiểm tra quyền nhưng lúc `INSERT` xuống DB lại vô tình lấy `req.body.tenantId`! Hãy **xóa hoàn toàn `tenantId` khỏi mọi Input DTO** và luôn gán từ `TenantContext` của server.
         readmeRelated: {anchorList: []}
       - index: 5
         question: "Bạn thiết kế ranh giới cô lập dữ liệu giữa các tenant ở tầng API và tầng lưu trữ như thế nào?"
         knowledge: "Phòng vệ nhiều lớp cho Tenant Isolation: ở tầng ứng dụng/API bắt buộc gắn tenant_id tin cậy vào mọi truy vấn và kiểm tra chéo khóa ngoại; ở tầng lưu trữ áp dụng tách schema/DB hoặc Row-Level Security (RLS) theo tenant context để ngăn rò rỉ dữ liệu nếu code ứng dụng sót bộ lọc."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Cô lập dữ liệu đa khách hàng (Multi-tenant Isolation) cần thiết kế theo nguyên tắc **Defense-in-Depth ở cả tầng Ứng dụng/API lẫn tầng Lưu trữ (Storage/DB)**, sao cho ngay cả khi một lập trình viên viết sót điều kiện `WHERE tenant_id = ...` ở tầng code thì tầng DB vẫn chặn đứng truy cập chéo tenant.
+
+          **Kiến trúc cô lập Multi-Tenant theo 3 lớp:**
+          - **Lớp 1 — API & Domain Layer:**
+            - Mọi request đi qua `TenantContext` được xác thực tin cậy (không nhận từ client chưa kiểm tra).
+            - Dùng **Scoped Repository** tự động chèn `tenant_id` vào mọi truy vấn đọc/sửa/xóa và kiểm tra khóa ngoại cùng tenant (ngăn user Tenant A gắn `category_id` hoặc `user_id` của Tenant B vào bản ghi của mình!).
+          - **Lớp 2 — Database Schema & Row-Level Security (RLS) (Khi dùng Shared DB):**
+            - Mọi bảng nghiệp vụ đều có cột `tenant_id NOT NULL` (và tốt nhất dùng composite PK/FK `(tenant_id, id)` để ràng buộc toàn vẹn tham chiếu xuyên tenant ở ngay mức DB!).
+            - Bật **PostgreSQL Row-Level Security (RLS)**: ép policy kiểm tra `tenant_id = current_setting('app.tenant_id')::uuid` cho mọi câu lệnh `SELECT/INSERT/UPDATE/DELETE`.
+          - **Lớp 3 — Database / Schema-per-Tenant & KMS Isolation (Khi yêu cầu cách ly cao):**
+            - Với khách hàng Enterprise/Ngân hàng, tách riêng schema hoặc DB vật lý và mã hóa bằng KEK riêng từng tenant trong KMS.
+
+          **Ví dụ minh họa (Composite FK + RLS trong PostgreSQL):**
+          ```sql
+          -- Composite FK chặn gắn nhầm order của Tenant A vào invoice của Tenant B ngay tại DB:
+          ALTER TABLE invoices ADD CONSTRAINT fk_invoice_order_same_tenant
+            FOREIGN KEY (tenant_id, order_id) REFERENCES orders(tenant_id, id);
+
+          ALTER TABLE invoices ENABLE ROW LEVEL SECURITY;
+          CREATE POLICY p_tenant_iso ON invoices
+            USING (tenant_id = current_setting('app.tenant_id', true)::uuid);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Khi dùng **RLS kết hợp Connection Pool (PgBouncer / HikariCP)**, nếu set biến session `SET app.tenant_id = '...'` mà quên reset khi trả connection về pool, request tiếp theo của Tenant B có thể kế thừa nhầm biến phiên của Tenant A! Luôn dùng **`SET LOCAL app.tenant_id = '...'`** bên trong một database transaction để biến tự động xóa khi transaction kết thúc.
         readmeRelated: {anchorList: []}
       - index: 6
         question: "Với endpoint trả về danh sách, bạn bảo đảm mọi bản ghi trong kết quả đều thuộc phạm vi được phép ra sao?"
         knowledge: "Bảo mật truy vấn tập hợp (Collection Filtering): đẩy điều kiện lọc quyền/tenant/sở hữu trực tiếp vào câu truy vấn lưu trữ (query scoping) trước khi phân trang và đếm tổng số, tránh tải toàn bộ dữ liệu rồi lọc trên bộ nhớ vừa rò rỉ count/metadata vừa gây lỗi phân trang."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Với các endpoint trả về danh sách (`GET /orders`, `/search`), phải **đẩy điều kiện lọc quyền, tenant và phạm vi sở hữu/chia sẻ trực tiếp xuống câu truy vấn của tầng lưu trữ (Database / Search Engine) TRƯỚC khi đếm `totalCount` và phân trang (`LIMIT/OFFSET/Cursor`)** — tuyệt đối không load tất cả về RAM ứng dụng rồi mới `filter()`.
+
+          **Tại sao "Lấy tất cả rồi lọc ở bộ nhớ ứng dụng" gây lỗi bảo mật & vận hành:**
+          - **Rò rỉ metadata qua `totalCount` và Phân trang:** Nếu DB có 100 bản ghi nhưng user chỉ được xem 12 bản ghi, lọc ở RAM sau khi phân trang `LIMIT 20` có thể trả về một trang chỉ có 2 dòng, đồng thời vô tình tiết lộ tổng số bản ghi của cả hệ thống qua trường `totalElements: 100` hoặc lỗi `403` cho thấy trang có dữ liệu bị ẩn!
+          - **Lỗ hổng hiệu năng & OOM DoS:** Tải hàng trăm nghìn bản ghi không thuộc quyền về bộ nhớ chỉ để lọc bỏ làm sập ứng dụng.
+          - **Khác biệt Search Index / Cache:** Khi dùng Elasticsearch/OpenSearch, phải đồng bộ metadata quyền (`tenant_id`, `acl_principals`) vào document và ép filter bảo mật bắt buộc ở mọi query tìm kiếm.
+
+          **Ví dụ minh họa (Query Scoping chuẩn cho phân trang):**
+          ```sql
+          -- Lọc quyền ngay trong CTE/WHERE trước khi tính COUNT(*) OVER() và LIMIT/OFFSET
+          SELECT id, title, status, COUNT(*) OVER() AS total_authorized
+          FROM documents d
+          WHERE d.tenant_id = :tid
+            AND (d.owner_id = :uid OR EXISTS (
+              SELECT 1 FROM document_shares s
+              WHERE s.doc_id = d.id AND s.subject_id IN (:uid_and_groups) AND s.revoked_at IS NULL
+            ))
+          ORDER BY d.created_at DESC
+          LIMIT 20 OFFSET 0;
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Để sót **endpoint Export CSV / Search / GraphQL Connection / Aggregate Dashboard (`COUNT`, `SUM`)** không gắn chung bộ lọc collection scoping như endpoint `GET /list` — kẻ tấn công tuy không xem được bảng chi tiết nhưng lại đọc được biểu đồ thống kê doanh thu hoặc xuất CSV chứa sạch dữ liệu của người khác!
         readmeRelated: {anchorList: []}
       - index: 7
         question: "Bạn xử lý authorization cho thao tác hàng loạt khi một số object được phép và một số object bị từ chối như thế nào?"
         knowledge: "Nguyên tắc Bulk/Batch Authorization: phải đánh giá quyền độc lập cho từng object ID trong danh sách đầu vào; lựa chọn rõ ngữ nghĩa nguyên tử (atomic all-or-nothing từ chối toàn bộ batch nếu có ID trái phép) hoặc kết quả từng phần (partial success) mà không làm lộ thông tin tồn tại của ID bị từ chối."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Trong Bulk/Batch API (`POST /items/batch-delete` nhận `[id1, id2, ..., idN]`), **tuyệt đối không chỉ kiểm tra role ở đầu request hay chỉ kiểm tra phần tử đầu tiên**. Phải kiểm tra quyền (tenant, ownership, state) cho **từng phần tử một** và lựa chọn tường minh chính sách xử lý: **Atomic All-or-Nothing** (từ chối cả batch nếu bất kỳ ID nào trái phép) hoặc **Partial Success** (chỉ thực thi tập hợp hợp lệ và trả trạng thái chuẩn hóa không lộ tồn tại ID).
+
+          **So sánh hai chính sách xử lý Bulk Authorization:**
+
+          | Chính sách | Cơ chế thực thi | Khi nào nên chọn |
+          |---|---|---|
+          | **1. Atomic All-or-Nothing (Fail-All)** | Nạp toàn bộ danh sách theo scope (`WHERE id IN (:unique_ids) AND tenant_id = :tid`); nếu số bản ghi đủ quyền `< len(unique_ids)` -> **Rollback hoàn toàn** và trả `403`/`404` | Thao tác tài chính, phê duyệt, chuyển tiền, xóa dữ liệu nhạy cảm — không để trạng thái nửa vời và tránh dò quét ID hàng loạt |
+          | **2. Partial Success (Per-Item Evaluation)** | Lọc chạy riêng từng phần tử hợp lệ; trả `207 Multi-Status` hoặc danh sách kết quả từng item (`SUCCEEDED` / `NOT_FOUND_OR_DENIED`) | Thao tác đồng bộ/dọn dẹp lớn cần chịu lỗi từng phần (vẫn *không* được phân biệt `403` vs `404` cho item trái phép để chống enumeration!) |
+
+          **Ví dụ minh họa (Atomic All-or-Nothing chuẩn):**
+          ```python
+          unique_ids = list(dict.fromkeys(req.item_ids))
+          if len(unique_ids) > 100:
+              raise ValidationError("Max 100 items per batch")
+          authorized = repo.find_authorized_items(unique_ids, actor=principal, action="item:delete")
+          if len(authorized) != len(unique_ids):
+              raise ForbiddenOrNotFoundError("Một hoặc nhiều đối tượng không tồn tại hoặc không có quyền")
+          repo.delete_all_in_tx(authorized)
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Khi attacker gửi danh sách `[id_cua_minh, id_nan_nhan, id_cua_minh]` hoặc giới hạn max batch không kiểm tra trùng lặp, hoặc trong chế độ Partial Success lại trả `"id_nan_nhan": "FORBIDDEN"` khác với `"id_gia": "NOT_FOUND"` — cách trả lời khác nhau đó biến Bulk API thành công cụ **siêu quét enumeration 1.000 ID mỗi request**! Luôn gộp chung lỗi thành `DENIED_OR_NOT_FOUND`.
         readmeRelated: {anchorList: []}
       - index: 8
         question: "Bạn kiểm tra quyền trên tài nguyên con khi quyền truy cập tài nguyên cha đã được cấp ra sao?"
         knowledge: "Kiểm tra phân cấp cha-con (Hierarchical Resource Authorization): xác minh cả tính toàn vẹn quan hệ (child thực sự thuộc parent trong URL) lẫn quyền hiệu lực trên child, vì một số tài nguyên con nhạy cảm có thể có chính sách hạn chế riêng hoặc không kế thừa quyền ghi/xóa từ cha."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Có quyền trên tài nguyên cha (Parent) không tự động đồng nghĩa với toàn quyền trên mọi tài nguyên con (Child). Khi xử lý route lồng nhau (ví dụ `/projects/{pid}/secrets/{sid}` hoặc `/orders/{oid}/refunds/{rid}`), server phải kiểm tra **cả 2 điều kiện**: **(1) Toàn vẹn quan hệ cha-con (`child.parent_id == pid`)** để chống IDOR lồng ghép, và **(2) Quyền hiệu lực trên chính loại tài nguyên con** (vì quyền trên cha có thể không kế thừa hoặc bị chặn bởi chính sách riêng trên con).
+
+          **2 lỗ hổng kinh điển ở API cha-con & Cách phòng tránh:**
+          - **1. Bỏ qua kiểm tra liên kết `child.parent_id == parent_id` (Nested IDOR):** API kiểm tra user có quyền vào `Project A` (`pid=A`), nhưng khi tải tài nguyên con lại chạy `SELECT * FROM invoices WHERE id = :sid` mà **không kèm `AND project_id = :pid`**! Kẻ tấn công chỉ cần đưa `Project A` (hợp lệ) vào URL kèm `invoice_id` của `Project B` là đọc/sửa xuyên dự án ngay!
+          - **2. Mặc định kế thừa quá rộng từ Cha xuống Con:** Ví dụ người dùng có quyền `VIEW` hoặc `COMMENT` trên `Project` không được tự động kế thừa quyền xem tài nguyên con nhạy cảm như `Project Billing Invoices` hay `Project API Secrets` — cần quy định rõ quy tắc kế thừa một chiều và ngoại lệ bảo vệ tài nguyên con.
+
+          **Ví dụ minh họa:**
+          ```sql
+          -- Luôn ràng buộc đồng thời cả tenant_id, parent_id và id của tài nguyên con:
+          SELECT c.* FROM project_secrets c
+          WHERE c.id = :secret_id
+            AND c.project_id = :project_id
+            AND c.tenant_id = :auth_tenant_id;
+          -- Sau đó vẫn kiểm tra tiếp principal có permission `project_secrets:read` trên project này (chứ không chỉ `projects:read`)!
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Khi thiết kế cây thư mục lồng nhiều cấp (`Folder A -> Folder B -> File C`) nơi một subfolder bên trong có thể gắn quyền hạn chế riêng (break inheritance / explicit deny), đừng chỉ kiểm tra mỗi quyền trên root folder mà phải đánh giá đúng đường dẫn phân cấp hoặc chính sách ghi đè tại nút con.
         readmeRelated: {anchorList: []}
       - index: 9
         question: "Bạn mô hình hóa quyền chia sẻ theo quan hệ giữa người dùng, nhóm và tài nguyên như thế nào?"
         knowledge: "Mô hình Relationship-Based Access Control (ReBAC): biểu diễn đồ thị quan hệ (user -> group/team -> folder -> document với các cạnh owner, editor, viewer) để duyệt kiểm tra đường dẫn quyền động theo thời gian thực khi phân cấp nhóm hoặc chia sẻ lồng nhau thay đổi."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Khi quyền truy cập phụ thuộc vào các chuỗi quan hệ lồng nhau (ví dụ *User thuộc Team -> Team quản lý Folder -> Folder chứa Document -> Document kế thừa quyền chia sẻ cho Viewer*), RBAC hay ABAC phẳng sẽ trở nên cồng kềnh. Mô hình chuẩn nhất là **ReBAC (Relationship-Based Access Control — mô hình Google Zanzibar)** biểu diễn quyền thành **đồ thị quan hệ `(Object, Relation, Subject)`**.
+
+          **Cách mô hình hóa & Vận hành ReBAC:**
+          - **1. Lưu trữ dưới dạng các bộ ba quan hệ (Relation Tuples):** Thay vì gán cờ tĩnh, lưu trực tiếp các cạnh của đồ thị:
+            - `team:eng#member@user:alice` (Alice là thành viên Team Eng)
+            - `folder:f1#editor@team:eng#member` (Thành viên Team Eng là Editor của Folder f1)
+            - `doc:d9#parent@folder:f1` (Doc d9 nằm trong Folder f1)
+          - **2. Khai báo quy tắc suy diễn quyền theo đồ thị (Schema / Namespace Rules):**
+            - Định nghĩa: quyền `can_view` trên `doc` bao gồm `owner`, `editor`, `viewer` trực tiếp **HOẶC** kế thừa `can_view` từ `parent` folder!
+          - **3. Tự động phản ánh thay đổi tức thì:** Ngay khi xóa `user:alice` khỏi `team:eng` (hoặc chuyển `doc:d9` sang folder khác), chỉ cần xóa/sửa đúng **1 tuple**, toàn bộ quyền gián tiếp qua các tầng lồng nhau tự động cập nhật ngay lập tức mà không cần đi sửa lại từng tài liệu.
+
+          **Ví dụ minh họa (Chuỗi kiểm tra ReBAC `Check(user:alice, can_edit, doc:d9)`):**
+          ```text
+          doc:d9 --(parent)--> folder:f1 --(editor)--> team:eng#member <--(member)-- user:alice
+          => Tồn tại đường dẫn quan hệ hợp lệ: ALLOW!
+          (Khi gỡ Alice khỏi team:eng, đường dẫn đứt ngay lập tức -> DENY)
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Trade-off:* Truy vấn đồ thị đệ quy nhiều tầng trong SQL thông thường dễ gây chậm hoặc khó phân trang danh sách lớn (`LookupResources`); trong hệ thống lớn người ta dùng engine chuyên dụng như **OpenFGA / SpiceDB** (tối ưu bằng đồ thị bộ nhớ, caching và Zookies/consistency token tránh lỗi stale read sau khi vừa cấp/thu hồi quyền).
         readmeRelated: {anchorList: []}
   - groupID: 5
     groupName: "Kiến trúc thực thi ở Server (PEP, PDP, PAP, PIP), RLS và ngữ cảnh thực thi"
@@ -197,42 +876,192 @@ interviewQuestion:
       - index: 0
         question: "Vì sao giao diện ẩn nút hoặc menu không thể thay thế kiểm tra quyền ở server?"
         knowledge: "Nguyên tắc UI Authorization chỉ phục vụ trải nghiệm (UX), không phải bảo mật: kẻ tấn công có thể gọi trực tiếp API, sửa DOM/JavaScript hoặc thay đổi request HTTP qua proxy; mọi ranh giới tin cậy bắt buộc phải được cưỡng chế hoàn toàn ở phía server."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Việc ẩn nút bấm, khóa ô nhập liệu hay ẩn mục menu trên frontend/mobile chỉ phục vụ **trải nghiệm người dùng (UX)** cho gọn giao diện, hoàn toàn không có giá trị bảo mật vì code chạy trên thiết bị không đáng tin. Kẻ tấn công chỉ cần đọc file JS bundle hoặc dùng `curl`/Burp Suite gọi thẳng tới API backend là vượt qua 100% lớp ẩn UI.
+
+          **So sánh vai trò phân quyền giữa Client UI và Server:**
+
+          | Tiêu chí | UI Conditional Rendering (Client-side) | Server-side Authorization Enforcement |
+          |---|---|---|
+          | **Mục đích** | Giúp người dùng thật không bấm nhầm vào chức năng họ không có quyền | Bảo vệ dữ liệu, ngăn leo thang đặc quyền và hành động trái phép |
+          | **Khả năng vượt qua** | Rất dễ (mở DevTools hiện lại nút, gọi API trực tiếp bằng `curl`) | Không thể bỏ qua nếu kiểm tra đầy đủ ở ranh giới tin cậy backend |
+          | **Độ tin cậy** | Không tin cậy (Client có toàn quyền sửa DOM, JS, network request) | Bắt buộc là Nguồn chân lý (Source of Truth) |
+
+          **Ví dụ minh họa:**
+          Trên giao diện React, nút **"Xóa người dùng"** chỉ hiển thị khi `user.role === 'ADMIN'`. Tuy nhiên nếu API `DELETE /api/users/{id}` trên server không kiểm tra lại `principal.hasPermission('users:delete')`, bất kỳ user thường nào cũng xem tên endpoint trong code JS frontend rồi bắn thẳng lệnh `DELETE` vào backend!
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Để API trả về dư thừa thông tin nhạy cảm (ví dụ trường `salary` hoặc `ssn` nằm trong JSON response của `GET /employees`) rồi để frontend tự ẩn không hiển thị trên bảng UI — người dùng chỉ cần mở tab Network trong trình duyệt là đọc trọn vẹn mọi trường bí mật đó! Phải lọc cả **trường dữ liệu (Field-level Projection)** ngay ở server.
         readmeRelated: {anchorList: []}
       - index: 1
         question: "Bạn đặt enforcement point ở middleware, controller, service hay repository theo nguyên tắc nào?"
         knowledge: "Phân bổ lớp thực thi theo phạm vi dữ liệu sẵn có: kiểm tra thô theo route/scope/role ở tầng biên (gateway/middleware); kiểm tra logic nghiệp vụ và quyền cấp đối tượng gần với tầng domain/service hoặc data access nơi đã có đầy đủ bản ghi và ngữ cảnh thao tác."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Nguyên tắc đặt Enforcement Point là **đặt kiểm tra ở nơi có đủ thông tin ngữ cảnh cần thiết gần điểm thực thi nhất**: kiểm tra thô (authentication, OAuth scope, route-level RBAC) ở **Gateway/Middleware**; kiểm tra quyền cấp đối tượng, trạng thái và quan hệ nghiệp vụ ở **Domain Service**; và giữ lọc tenant/phạm vi làm chốt chặn cuối ở **Repository / DB**.
+
+          **Phân bổ Enforcement Point qua từng tầng kiến trúc:**
+
+          | Tầng thực thi | Dữ liệu sẵn có | Loại phân quyền đặt tại đây |
+          |---|---|---|
+          | **Gateway / Middleware** | Identity đã verify, Token `scope`, `roles`, HTTP path/method, IP | Chặn sớm yêu cầu chưa đăng nhập (`401`), thiếu `scope`/role thô, chặn route admin |
+          | **Controller / Resolver** | Input DTO, tham số URL | Chỉ chuyển đổi giao thức và truyền `AuthPrincipal` xuống; tránh nhồi logic quyền rời rạc ở từng controller |
+          | **Domain / Application Service** | Toàn bộ thực thể tài nguyên (`owner`, `status`, `tenant`), `action` nghiệp vụ | **Trọng tâm phân quyền:** Object-level AuthZ, Transition AuthZ, ABAC/ReBAC, SoD, Field-level |
+          | **Repository / Database** | `tenant_id`, `owner_id`, kết nối DB | **Scoped Query** (`WHERE tenant_id = ...`) và **Row-Level Security (RLS)** làm lưới an toàn cuối cùng |
+
+          **Ví dụ minh họa:**
+          Với `POST /api/invoices/{id}/approve`:
+          1. *Middleware:* Kiểm tra JWT hợp lệ, `scope` chứa `invoices:write`, `role` hợp lệ.
+          2. *Domain Service (`InvoiceService.approve`):* Nạp `Invoice` theo `(id, tenant_id)`, gọi PDP/Policy kiểm tra `actor != invoice.created_by`, `invoice.status == PENDING`, và `actor.approval_limit >= invoice.amount`.
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Đặt **toàn bộ** kiểm tra quyền chỉ ở **HTTP Controller** — khi hệ thống có thêm GraphQL resolver, gRPC endpoint, batch job hay message consumer gọi trực tiếp xuống `Domain Service`, các đường gọi mới đó sẽ bỏ qua kiểm tra quyền ở controller! Hãy đặt Object & Business AuthZ ngay trong **Domain Service** dùng chung.
         readmeRelated: {anchorList: []}
       - index: 2
         question: "Bạn giải thích vai trò của Policy Enforcement Point và Policy Decision Point trong một kiến trúc authorization như thế nào?"
         knowledge: "Tách biệt PEP và PDP: PEP (Policy Enforcement Point) nằm trên đường đi yêu cầu để chặn, thu thập ngữ cảnh, hỏi quyết định và cưỡng chế cho phép/từ chối; PDP (Policy Decision Point) đánh giá tập chính sách độc lập với code nghiệp vụ và trả về quyết định Allow/Deny."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Tách biệt **PEP (Policy Enforcement Point)** và **PDP (Policy Decision Point)** là mẫu kiến trúc chuẩn giúp tách rời *"chỗ chặn và thực thi quyền trong ứng dụng"* khỏi *"bộ não đánh giá luật phân quyền"*. Nhờ đó, chính sách có thể thay đổi tập trung và đồng bộ qua nhiều microservice mà không phải sửa rải rác logic `if/else` trong code nghiệp vụ.
+
+          **Vai trò phối hợp giữa PEP và PDP:**
+          - **PEP (Điểm thực thi chính sách — "Người gác cổng"):**
+            - Nằm trực tiếp trên luồng xử lý yêu cầu (API Gateway, Service Middleware, Domain Guard, hoặc Sidecar Proxy).
+            - Nhiệm vụ: chặn yêu cầu lại, đóng gói ngữ cảnh `(Subject, Action, Resource, Context)` thành truy vấn chuẩn, gửi hỏi PDP, và **cưỡng chế quyết định** (cho đi tiếp nếu `ALLOW`; từ chối `403` + ghi audit nếu `DENY` hoặc lỗi).
+          - **PDP (Điểm quyết định chính sách — "Thẩm phán"):**
+            - Chạy độc lập với logic nghiệp vụ (như OPA, Cedar, OpenFGA, hoặc AuthZ Service nội bộ).
+            - Nhiệm vụ: nhận câu hỏi từ PEP, đối chiếu với tập Policy từ PAP (và thuộc tính bổ sung từ PIP nếu cần), chạy thuật toán kết hợp rule, rồi trả về quyết định thuần túy (`ALLOW` / `DENY` + `reason/obligations`).
+
+          **Ví dụ minh họa (Luồng PEP <-> PDP):**
+          ```text
+          Client -> [PEP tại OrderService]: gom {sub: "u1", action: "refund", res: {id: 50, tenant: "T1", amt: 500}}
+                         | (hỏi local/sidecar PDP)
+                         v
+                    [PDP Engine (OPA/Cedar)]: đối chiếu policy -> trả về {decision: "DENY", reason: "EXCEEDS_LIMIT"}
+                         |
+          [PEP] <--- cưỡng chế trả HTTP 403 Forbidden và không chạm vào DB
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Khi PEP chỉ hỏi PDP một câu chung chung ở mức endpoint nhưng vẫn phải tự chạy filter SQL cho danh sách hàng nghìn dòng — cần phối hợp **PEP + PDP hỗ trợ Partial Evaluation / Data Filtering** (PDP trả về điều kiện lọc hoặc danh sách ID hợp lệ để PEP gắn vào truy vấn DB), nếu không PEP rất dễ bỏ sót ở các API liệt kê danh sách.
         readmeRelated: {anchorList: []}
       - index: 3
         question: "Policy Administration Point và Policy Information Point có thể tham gia quy trình quản lý chính sách ra sao?"
         knowledge: "Vai trò hỗ trợ trong kiến trúc chuẩn XACML/NIST: PAP (Policy Administration Point) là nơi soạn thảo, kiểm duyệt, quản lý phiên bản và phân phối chính sách cho PDP; PIP (Policy Information Point) cung cấp thuộc tính bổ sung về chủ thể, tài nguyên hoặc môi trường mà yêu cầu ban đầu chưa mang đủ."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Bên cạnh cặp **PEP–PDP** xử lý trực tiếp trên luồng request, kiến trúc phân quyền chuẩn (NIST / XACML) cần **PAP (Policy Administration Point)** để quản trị, kiểm duyệt và phát hành chính sách tập trung, và **PIP (Policy Information Point)** để cung cấp thuộc tính tin cậy mà bản thân request ban đầu chưa mang theo.
+
+          **Vai trò của 4 thành phần chuẩn (PEP, PDP, PAP, PIP):**
+
+          | Thành phần | Vai trò chính | Ví dụ thực tế |
+          |---|---|---|
+          | **PAP (Administration)** | Soạn thảo, kiểm thử, phê duyệt (Policy-as-Code / UI quản trị), gắn version và phân phối bundle chính sách xuống cho PDP | Git repo chứa file Rego/Cedar + CI pipeline kiểm tra + Bundle Server đẩy xuống các OPA sidecar |
+          | **PIP (Information)** | Nguồn dữ liệu tin cậy cung cấp thuộc tính bị thiếu của Subject, Resource hoặc Environment cho PDP lúc đánh giá | DB hồ sơ nhân sự, bảng `tenant_memberships`, dịch vụ MDM kiểm tra tình trạng thiết bị, DB tài nguyên |
+          | **PDP (Decision)** | Đánh giá rule (từ PAP) trên dữ liệu (từ PEP + PIP) để ra quyết định `ALLOW`/`DENY` | OPA / Cedar / OpenFGA Engine |
+          | **PEP (Enforcement)** | Chặn request trên đường đi, gọi PDP và cưỡng chế kết quả | API Gateway filter, Domain Service guard, Database RLS |
+
+          **Ví dụ minh họa (Cách PIP bổ sung dữ liệu thiếu cho PDP):**
+          Request đến chỉ mang mỗi `JWT(sub="u_42")` và `POST /documents/99/approve`. PEP gọi PDP -> PDP nhận thấy policy yêu cầu kiểm tra `user.department`, `user.clearance` và `doc.classification` không có sẵn trong JWT -> **PIP** truy vấn DB tài nguyên và IAM store cung cấp kịp thời các thuộc tính tin cậy mới nhất để PDP kết luận chính xác.
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Trade-off hiệu năng:* Nếu PDP phải gọi đồng bộ ra quá nhiều PIP bên ngoài qua mạng ở mỗi request sẽ gây tăng độ trễ và điểm lỗi (SPOF). Trong thực tế, nên để **PEP hoặc dữ liệu đồng bộ trước vào local store/bundle** (như PIP đồng bộ thuộc tính ít đổi về sidecar, còn thuộc tính tài nguyên thì PEP nạp sẵn cùng bản ghi từ DB chính).
         readmeRelated: {anchorList: []}
       - index: 4
         question: "Bạn bảo đảm mọi đường gọi API, gồm REST, GraphQL và RPC, đều thực thi cùng một chính sách như thế nào?"
         knowledge: "Nguyên tắc Single Source of Truth cho Authorization: không viết lặp lại logic kiểm tra quyền riêng lẻ ở từng controller/resolver; tập trung hóa quyết định qua service/PDP dùng chung hoặc tầng domain/use-case bên dưới để cả REST, GraphQL field resolver và RPC handler cùng đi qua một cơ chế kiểm soát."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Để tránh tình trạng REST kiểm tra chặt nhưng GraphQL hay gRPC bị lọt quyền, phải áp dụng nguyên tắc **Single Source of Enforcement**: đẩy việc kiểm tra phân quyền ra khỏi các lớp adapter giao thức riêng lẻ (HTTP Controller, GraphQL Resolver, gRPC Handler) vào **cùng một tầng Application/Domain Service (kết nối cùng một PDP)** và giữ **DB RLS** làm chốt chặn chung bên dưới.
+
+          **Kiến trúc đồng nhất kiểm soát qua mọi giao thức:**
+          - **1. Thin Protocol Adapters:** REST controller, GraphQL mutation/query resolver, gRPC handler và cả async message handler chỉ làm nhiệm vụ giải mã input và trích xuất **`AuthPrincipal` chuẩn hóa**, sau đó gọi chung một `UseCase` / `DomainService` duy nhất.
+          - **2. Tập trung Policy tại một PDP / AuthZ Guard dùng chung:** Mọi đường vào đều kiểm tra cùng tên hành động nghiệp vụ (ví dụ `invoice:read`, `invoice:approve`) với cùng tập policy từ PAP.
+          - **3. Xử lý đặc thù của GraphQL & Batching:** Trong GraphQL, một query có thể lồng nhiều đối tượng con (`order { customer { privateNotes } }`) — ngoài kiểm tra ở UseCase cấp query, phải gắn AuthZ guard ở **từng Field/Type Resolver nhạy cảm** (kèm DataLoader giữ ngữ cảnh tenant/quyền) để tránh rò rỉ dữ liệu qua quan hệ lồng nhau.
+          - **4. Kiểm thử đối chiếu chéo giao thức:** Viết integration test chạy cùng ma trận Allow/Deny lên cả REST, GraphQL và gRPC.
+
+          **Ví dụ minh họa:**
+          ```text
+          [REST GET /orders/{id}]     ---\
+          [GraphQL query order(id)]   ----> [OrderDomainService.getOrder(id, principal)] ----> [Shared PDP + Scoped DB/RLS]
+          [gRPC GetOrder(id)]         ---/
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Để endpoint REST `GET /users/{id}` ẩn trường `salary` nhưng quên ẩn ở GraphQL type `User { salary }` hoặc gRPC protobuf response dùng chung cho nội bộ! Bảo vệ **field-level** cũng phải thống nhất tại tầng Domain Output Mapping hoặc GraphQL field policy.
         readmeRelated: {anchorList: []}
       - index: 5
         question: "Bạn sử dụng row-level security ở cơ sở dữ liệu như một lớp phòng vệ bổ sung ra sao?"
         knowledge: "Cơ chế Row-Level Security (RLS) làm lớp Defense-in-Depth: gắn tenant_id hoặc subject_id tin cậy vào session/transaction context của kết nối DB và định nghĩa policy ở mức bảng để chính engine CSDL từ chối đọc/ghi hàng ngoài phạm vi ngay cả khi tầng ứng dụng quên điều kiện WHERE."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          **Row-Level Security (RLS)** (như trong PostgreSQL) đóng vai trò lớp **Defense-in-Depth ở tầng Database**: ứng dụng truyền ngữ cảnh đã xác thực (`tenant_id`, `user_id`) vào biến phiên cục bộ của transaction DB, còn chính engine DB tự động áp điều kiện lọc lên mọi câu `SELECT`, `INSERT`, `UPDATE`, `DELETE` — ngăn rò rỉ dữ liệu ngay cả khi code ứng dụng viết thiếu `WHERE`.
+
+          **Cách triển khai RLS chuẩn & An toàn với Connection Pool:**
+          - **1. Bật RLS & `FORCE ROW LEVEL SECURITY`:** Bật trên tất cả bảng chứa dữ liệu multi-tenant hoặc thuộc quyền sở hữu; bảo đảm tài khoản kết nối của ứng dụng **không phải `SUPERUSER` và không mang thuộc tính `BYPASSRLS`** (nếu dùng role chủ bảng, cần `FORCE ROW LEVEL SECURITY`!).
+          - **2. Dùng `SET LOCAL` bên trong Transaction:** Luôn chạy `SET LOCAL app.current_tenant_id = :tid` ngay đầu mỗi DB transaction thay cho `SET` toàn phiên, để biến tự động xóa sạch khi `COMMIT/ROLLBACK` và không bao giờ bị rò sang request khác trong connection pool.
+          - **3. Kết hợp `USING` (lọc đọc/sửa/xóa) và `WITH CHECK` (chặn ghi chéo):** `USING` chặn đọc/sửa dòng tenant khác, còn `WITH CHECK` chặn việc cố tình `INSERT` hay `UPDATE tenant_id` sang một tenant khác!
+
+          **Ví dụ minh họa (PostgreSQL RLS + `SET LOCAL`):**
+          ```sql
+          ALTER TABLE orders ENABLE ROW LEVEL SECURITY;
+          ALTER TABLE orders FORCE ROW LEVEL SECURITY;
+          CREATE POLICY tenant_isolation ON orders
+            USING (tenant_id = current_setting('app.current_tenant_id', true)::uuid)
+            WITH CHECK (tenant_id = current_setting('app.current_tenant_id', true)::uuid);
+          ```
+          *Nếu `app.current_tenant_id` chưa được set (`NULL`), phép so sánh trả về false -> Fail-closed chặn 0 dòng!*
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Khi dùng **Migration / Admin Job / Cross-tenant Analytics**, giữ tách riêng một DB role đặc quyền cho tác vụ nền có kiểm soát chặt, còn role ứng dụng web thông thường vĩnh viễn không có `BYPASSRLS`. Cũng lưu ý thêm index chứa `tenant_id` để RLS không làm chậm truy vấn.
         readmeRelated: {anchorList: []}
       - index: 6
         question: "Với background job chạy thay mặt người dùng, bạn truyền và xác minh quyền gốc như thế nào?"
         knowledge: "Ngữ cảnh ủy quyền cho Async/Background Jobs: không chạy job bằng quyền siêu quản trị mù quáng; đính kèm danh tính chủ thể và phạm vi hẹp lúc khởi tạo, và tại thời điểm job thực thi phải kiểm tra lại quyền hiện hành của chủ thể trong DB xem còn hợp lệ hay đã bị thu hồi."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Background job (xuất báo cáo, gửi batch email, xử lý workflow bất đồng bộ) **tuyệt đối không được chạy dưới quyền `SYSTEM_ADMIN` toàn cục bỏ qua phân quyền**. Khi đưa job vào hàng đợi (enqueue), phải đính kèm **danh tính gốc (`initiator_user_id`, `tenant_id`, `delegated_scope`)**, và tại thời điểm worker thực thi phải **kiểm tra lại quyền hiện hành** của chủ thể đó trước khi đọc/ghi dữ liệu.
+
+          **Quy trình ủy quyền an toàn cho Background Job 3 pha:**
+          1. **Lúc Enqueue (Thời điểm khởi tạo):** Người dùng đã qua AuthZ -> đẩy message vào queue chỉ chứa tham chiếu ID tối thiểu (`job_id`, `initiator_user_id`, `tenant_id`, `target_resource_id`, `requested_action`) — tránh nhét token sống dài hoặc toàn bộ danh sách quyền tĩnh vào payload queue.
+          2. **Lúc Worker Bắt đầu chạy (Re-Verification):** Worker nạp trạng thái hiện tại của `initiator_user_id` từ DB/IAM: nếu user đã bị khóa tài khoản, bị gỡ khỏi tenant hoặc mất quyền truy cập tài nguyên đích trong lúc job đang xếp hàng chờ -> **hủy job và ghi audit từ chối**.
+          3. **Lúc Thực thi hành động xuống DB/Service khác:** Worker tái lập `TenantContext` / `ExecutionContext` mang đúng danh tính của `initiator_user_id` (kết hợp `act = worker_service`) và gọi qua **cùng tầng Domain Service / RLS** như luồng đồng bộ.
+
+          **Ví dụ minh họa:**
+          Nhân viên A bấm *"Xuất toàn bộ báo cáo tài chính Quý 4"* lúc 16:59 (job xếp hàng chờ 15 phút vì hàng đợi dài). Lúc 17:05, nhân viên A bị thu hồi quyền truy cập báo cáo tài chính (hoặc nghỉ việc). Lúc 17:14 worker nhận job xử lý -> bước **Re-Verification** thấy quyền `finance_report:export` của A không còn hợp lệ -> hủy xuất file thay vì vẫn gửi báo cáo mật cho A!
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Khi chạy job trên kiến trúc microservice qua Kafka/RabbitMQ, một số dev tin tưởng mọi message trong queue là "nội bộ sạch" rồi chạy bằng quyền admin của worker — nếu một service upstream có bug hoặc queue nhận message cấu trúc lệch `tenant_id`, worker sẽ trở thành lỗ hổng leo thang đặc quyền toàn hệ thống!
         readmeRelated: {anchorList: []}
       - index: 7
         question: "Bạn thiết kế danh tính và quyền tối thiểu cho giao tiếp giữa các service như thế nào?"
         knowledge: "Phân quyền Service-to-Service (Zero Trust): cấp workload identity riêng cho từng microservice (qua mTLS/OIDC/IAM), phân biệt rõ quyền của chính service với quyền ủy quyền thay mặt người dùng (token exchange / OBO) và giới hạn chặt các endpoint/action mỗi service được phép gọi."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Theo nguyên tắc **Zero Trust**, không mặc nhiên tin tưởng mọi traffic nằm trong cùng VPC/Kubernetes cluster. Mỗi microservice phải có **Workload Identity riêng biệt** (mTLS SPIFFE cert hoặc OIDC/IAM token ngắn hạn), được cấp quyền **chỉ gọi đúng các endpoint/action cần thiết**, và phải **tách bạch quyền tự thân của service với ngữ cảnh người dùng gốc** khi gọi thay mặt user.
+
+          **4 nguyên tắc thiết kế Service-to-Service Authorization:**
+          - **1. Định danh riêng cho từng Service (Per-Service Identity):** Tuyệt đối không dùng chung một shared API key hay một `service_role` chung cho toàn bộ cluster; mỗi microservice có định danh riêng (`spiffe://prod/ns/shop/sa/order-svc`).
+          - **2. Least Privilege giữa các Service (`Service-to-Service Policy`):** Dùng Service Mesh AuthorizationPolicy (Istio/Envoy) hoặc API policy quy định rõ: `order-svc` chỉ được gọi `POST /inventory/reserve` của `inventory-svc`, **cấm** `order-svc` gọi `DELETE /users/*` hay `POST /payouts/execute`.
+          - **3. Truyền Ngữ cảnh User theo cơ chế Token Exchange / OBO:** Khi Service A gọi Service B thay mặt User X, dùng chứng thực định danh Service A (mTLS) **kèm** user context JWT/OBO token có `sub = User X`, `tenant_id` và `aud = Service B` để Service B tự kiểm tra quyền của User X trên dữ liệu của mình (ngăn **Confused Deputy**).
+          - **4. Không tin Header danh tính thô nếu thiếu xác thực Peer Service:** Chỉ chấp nhận header chuyển tiếp danh tính khi đã xác minh danh tính mật mã của service gọi trực tiếp qua mTLS/JWT.
+
+          **Ví dụ minh họa (Istio AuthorizationPolicy minh họa nguyên tắc):**
+          ```yaml
+          # Chỉ cho phép đúng ServiceAccount `order-svc` gọi đúng đường dẫn dự trữ tồn kho
+          rules:
+            - from:
+                - source:
+                    principals: ["cluster.local/ns/shop/sa/order-svc"]
+              to:
+                - operation:
+                    methods: ["POST"]
+                    paths: ["/internal/v1/inventory/reserve"]
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Trong giao tiếp nội bộ, nhiều đội chỉ bật **mTLS xác thực (PeerAuthentication STRICT)** mà quên viết **AuthorizationPolicy** — khi đó bất kỳ pod nào trong cùng mesh (dù là dịch vụ phụ `image-resizer` ít quan trọng) có chứng thư hợp lệ đều gọi được thẳng tới các API nội bộ nhạy cảm của `payment-svc`! Bắt buộc phải có cả **mTLS Identity + Service Authorization Policy**.
         readmeRelated: {anchorList: []}
   - groupID: 6
     groupName: "Cache quyền, Token cũ, Fail-closed và ánh xạ Permission"
@@ -240,42 +1069,198 @@ interviewQuestion:
       - index: 0
         question: "Cache quyết định authorization có thể tạo ra lỗi bảo mật nào khi quyền người dùng vừa bị thu hồi?"
         knowledge: "Lỗ hổng Time-of-Check to Time-of-Use / Stale Cache Window: người dùng đã bị hạ quyền, khóa tài khoản hoặc rút khỏi tenant nhưng vẫn tiếp tục truy cập được tài nguyên trong suốt khoảng TTL còn lại của cache quyết định hoặc cache thuộc tính."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Cache quyết định phân quyền (hoặc cache danh sách vai trò/nhóm) tạo ra **Cửa sổ dữ liệu cũ (Stale Cache Window / TOCTOU)**: ngay sau khi quản trị viên hạ quyền, khóa tài khoản hoặc gỡ thành viên khỏi tổ chức/tài liệu, người dùng đó **vẫn tiếp tục vượt qua kiểm tra quyền** cho tới khi TTL của cache hết hạn.
+
+          **Các tác động bảo mật khi Cache quyền bị cũ & Cách kiểm soát:**
+          - **Hậu quả thực tế:** Nhân viên vừa bị sa thải, user vừa bị thu hồi quyền xem tài liệu mật hoặc tenant vừa bị đình chỉ vẫn đọc/tải dữ liệu hoặc phê duyệt giao dịch trong suốt khoảng thời gian cache còn sống (có thể từ vài phút đến hàng giờ nếu đặt TTL dài).
+          - **4 biện pháp kiểm soát Stale Authorization Cache:**
+            1. **Phân tầng Cache theo Độ nhạy cảm:** Tác vụ đọc danh mục thông thường có thể cache TTL ngắn (30–60s); còn các tác vụ đặc quyền, tài chính, thay đổi bảo mật hoặc kiểm tra bị khóa/thu hồi **không được dùng stale cache**.
+            2. **Event-Driven Invalidation (Publish/Subscribe):** Ngay khi xảy ra sự kiện `RoleRevoked`, `ShareRemoved`, `UserDisabled`, đẩy ngay sự kiện xóa cache (hoặc tăng `authz_epoch` của `user_id`/`tenant_id`) tới Redis/các node.
+            3. **Cache Key chuẩn hóa đầy đủ:** Khóa cache quyết định phải bao gồm `(tenant_id, user_id, authz_epoch, action, resource_id, resource_version)` để khi phiên bản user hoặc tài nguyên tăng lên, mục cache cũ tự động bị bỏ qua ngay!
+            4. **TTL ngắn làm Lưới an toàn (Safety Net):** Giữ TTL ngắn để nếu event invalidation có lỡ rớt mạng, sai lệch cũng tự hội tụ rất nhanh.
+
+          **Ví dụ minh họa (Epoch-based Instant Cache Invalidation):**
+          ```text
+          Cache key: authz:{user_id}:{user_authz_epoch}:{action}:{resource_id}:{resource_version}
+          Khi gỡ quyền User 42 -> INCR "epoch:user:42" trên Redis (hoặc cập nhật DB version)
+          -> Mọi bản ghi cache cũ mang epoch cũ lập tức bị miss không cần quét xóa từng key!
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Dùng **Local In-Memory Cache** trên 20 pod khác nhau với TTL 10 phút mà chỉ gọi `cache.evict()` trên đúng **1 pod** vừa xử lý request gỡ quyền — 19 pod còn lại vẫn giữ nguyên quyền cũ cho user đó! Với dữ liệu thu hồi quyền trên cụm đa pod, bắt buộc dùng **Pub/Sub broadcast** hoặc **Centralized Redis epoch check**.
         readmeRelated: {anchorList: []}
       - index: 1
         question: "Bạn xử lý việc role hoặc permission trong JWT đã cũ trước thời điểm token hết hạn như thế nào?"
         knowledge: "Giải quyết Stale Claims trong Stateless Token: giữ TTL của access token thật ngắn kết hợp kiểm tra lại quyền mới nhất cho thao tác nhạy cảm; hoặc dùng token tham chiếu (opaque/introspection), danh sách thu hồi/permission_version lưu trong cache phân tán để vô hiệu hóa sớm."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Nhúng `roles` và `permissions` trực tiếp vào **stateless JWT** tạo ra rủi ro không thu hồi được ngay khi quyền thay đổi trước lúc `exp`. Có 4 giải pháp chuẩn để khắc phục: **rút ngắn Access Token TTL (5–15 phút)**, **dùng Opaque Token / Token Introspection**, **kiểm tra `permission_version`/`revoked_before` qua Redis**, và **không nhồi quyền vào JWT mà nạp ở PEP/PIP**.
+
+          **So sánh các phương án xử lý Stale Claims trong JWT:**
+
+          | Phương án | Cách hoạt động | Đánh đổi (Security vs Scalability) |
+          |---|---|---|
+          | **1. Short-lived Access Token (5–15p) + Refresh Token check** | Khi refresh token đổi access token mới, Auth Server đọc lại quyền mới nhất từ DB (nếu bị hạ quyền -> từ chối cấp mới hoặc hạ claim) | Rất dễ làm; vẫn còn cửa sổ trễ tối đa bằng 1 TTL access token (5–15p) |
+          | **2. Thin JWT (chỉ chứa `sub`, `jti`, `sid`) + tra quyền tại PIP/Redis** | JWT chỉ mang danh tính; service/PDP đọc quyền hiện hành từ cache phân tán có invalidation | Tránh JWT quá to & tránh stale claims tức thì; tốn 1 tra cứu Redis cực nhẹ |
+          | **3. `permission_version` / `revoked_before` trong Redis** | JWT mang `perm_ver: 3`; khi đổi quyền -> tăng `perm_ver` user lên `4` ở Redis; middleware thấy token `3 < 4` -> từ chối `401` ép refresh | Đạt **instant revocation** mà vẫn giữ xác minh JWT cục bộ phần lớn thời gian |
+          | **4. Re-check DB cho thao tác nhạy cảm** | Mọi hành động duyệt chi, xóa dữ liệu, đổi quyền luôn truy vấn quyền trực tiếp từ DB | Độ trễ thêm 1 query nhỏ nhưng chính xác 100% ở điểm quyết định quan trọng |
+
+          **Ví dụ minh họa:**
+          ```python
+          # Middleware kiểm tra độ tươi quyền của JWT qua permission_version trên Redis:
+          current_ver = int(redis.get(f"user_perm_ver:{claims['sub']}") or 0)
+          if claims.get("perm_ver", 0) < current_ver:
+              raise UnauthorizedError("Permissions changed, please refresh token")
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Nhồi hàng trăm permission chi tiết của từng dự án vào payload JWT (`roles`, `permissions`, `tenants`) khiến **HTTP Header `Authorization` phình to quá 8KB–16KB** (gây lỗi `431 Request Header Fields Too Large` trên Nginx/ALB) đồng thời không thể cập nhật nóng! Chỉ nên giữ JWT gọn nhẹ (`sub`, `tenant_id`, `scope`, `perm_ver`).
         readmeRelated: {anchorList: []}
       - index: 2
         question: "Bạn phân biệt OAuth scope với role nội bộ của ứng dụng trong quyết định cấp quyền ra sao?"
         knowledge: "Hai chiều kiểm tra bổ sung nhau: OAuth Scope giới hạn những gì ứng dụng client bên thứ ba/frontend được phép làm thay mặt user, còn Internal Role/Permission xác định những gì bản thân user được phép làm trong hệ thống; một thao tác chỉ hợp lệ khi cả hai đều cho phép."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          **OAuth Scope** trả lời câu hỏi *"Ứng dụng client này được phép đại diện người dùng làm gì?"* (Client Delegation Limit), còn **Role/Permission nội bộ** trả lời câu hỏi *"Bản thân người dùng (hoặc service) này có thẩm quyền gì trong hệ thống?"* (User Entitlement). Một hành động chỉ được phép khi thỏa mãn **phép giao của cả hai: `User Permissions ∩ Token Scopes`**.
+
+          **Bảng phân biệt OAuth Scope vs Internal Role/Permission:**
+
+          | Tiêu chí | OAuth 2.0 Scope | Internal Role / Permission |
+          |---|---|---|
+          | **Đối tượng bị giới hạn** | **Ứng dụng Client** (Third-party app, Mobile app, SPA) khi hành động thay mặt user | **Chủ thể người dùng cuối (User)** hoặc chính tài khoản dịch vụ đó |
+          | **Ai quyết định?** | Người dùng chấp thuận trên màn hình Consent + Chính sách giới hạn cho Client | Quản trị viên tổ chức / Hệ thống RBAC-ABAC nội bộ |
+          | **Hậu quả nếu chỉ kiểm tra 1 chiều** | Chỉ check Scope -> User thường không có quyền Admin vẫn gọi được API nếu lỡ xin được scope rộng! | Chỉ check Role -> Một ứng dụng tích hợp chỉ xin quyền `read` lại âm thầm sửa/xóa được dữ liệu của Admin! |
+
+          **Ví dụ minh họa:**
+          - Admin hệ thống (có đủ quyền `users:read`, `users:write`, `billing:admin`) kết nối một app xem biểu đồ bên thứ ba và chỉ cấp OAuth token có `scope = "users:read"`.
+          - Khi app biểu đồ đó gọi `DELETE /api/users/5`: tầng check Role thấy Admin có quyền, nhưng tầng check **OAuth Scope** thấy thiếu `users:write` -> **từ chối `403 insufficient_scope`**.
+          - Ngược lại, một Nhân viên thường (chỉ có quyền `users:read`) dùng app nội bộ có `scope = "users:read users:write"` gọi `DELETE /api/users/5`: **Scope** đủ nhưng **Internal Permission** thiếu -> **từ chối `403`**.
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Khi thiết kế hệ thống **Client Credentials (`grant_type=client_credentials`)** không có người dùng cuối tham gia (machine-to-machine), không được mặc nhiên coi mọi client đều có toàn quyền nếu token có scope — vẫn phải kiểm tra quyền gắn với chính **`client_id` / Workload Identity** đó trên từng tenant/tài nguyên mục tiêu.
         readmeRelated: {anchorList: []}
       - index: 3
         question: "Khi cấp signed URL cho tải tệp, bạn giới hạn tài nguyên, hành động và thời hạn sử dụng như thế nào?"
         knowledge: "Nguyên tắc Pre-signed / Signed URL an toàn: chỉ phát hành sau khi server xác minh quyền sở hữu/truy cập tệp, khóa chặt chữ ký với đúng object key, đúng HTTP method (ví dụ chỉ GET), kích thước/Content-Type (nếu upload) và đặt TTL thật ngắn."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Pre-signed / Signed URL (S3/GCS hoặc CDN signed URL) là một **bearer capability ngắn hạn** vì bất kỳ ai có URL đều truy cập thẳng xuống storage bỏ qua AuthZ của backend. Do đó, backend phải **kiểm tra đủ quyền trên file trước khi ký**, rồi khóa chặt chữ ký vào **đúng `object_key` cụ thể**, **đúng hành động (`GET` vs `PUT`)**, ràng buộc **Content-Type/kích thước**, và đặt **TTL thật ngắn**.
+
+          **5 ràng buộc bắt buộc khi cấp phát Signed URL an toàn:**
+          - **1. Kiểm tra AuthZ trước khi ký (`Sign-after-AuthZ`):** Endpoint `POST /files/{fileId}/download-url` phải xác minh người dùng thuộc đúng tenant và có quyền `file:read` trên đúng `fileId` đó trước khi tạo chữ ký.
+          - **2. Khóa chặt vào duy nhất 1 tài nguyên (`Exact Object Key`):** Không ký prefix wildcard cả thư mục tenant; URL chỉ mở khóa đúng 1 file cụ thể (`tenants/T1/invoices/inv_99.pdf`).
+          - **3. Khóa chặt Hành động HTTP & Điều kiện Upload:** URL tải về chỉ ký với method **`GET`** (tuyệt đối không dùng chung quyền `PUT/DELETE`). URL tải lên (`PUT/POST Policy`) phải ký kèm điều kiện **`content-length-range` (chống upload file rác 10GB)** và **`Content-Type` allowlist** (cộng ép `Content-Disposition: attachment` khi tải file user upload để chống Stored XSS).
+          - **4. Thời hạn cực ngắn (`Short TTL`):** Đặt TTL 60 giây – 5 phút (với tải về chỉ vừa đủ để trình duyệt bắt đầu tải ngay).
+          - **5. Không ghi Signed URL vào log & Dùng `Referrer-Policy`:** Do chữ ký nằm trong query string, tránh ghi toàn bộ query URL vào access log công cộng và tắt rò rỉ qua `Referer`.
+
+          **Ví dụ minh họa (Upload/Download Signed URL an toàn):**
+          ```python
+          # Kiểm tra quyền sở hữu/tenant xong -> ký đúng 1 object, chỉ GET, TTL 120s, ép download attachment
+          url = s3.generate_presigned_url(
+              "get_object",
+              Params={"Bucket": BUCKET, "Key": f"{tenant_id}/{file.storage_key}",
+                      "ResponseContentDisposition": 'attachment; filename="report.pdf"'},
+              ExpiresIn=120,
+          )
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Khi nhân viên vừa bị thu hồi quyền xem tài liệu mật nhưng họ kịp xin trước một Signed URL có TTL tới **7 ngày** — bạn không thể thu hồi chữ ký S3 URL đơn lẻ một cách dễ dàng nếu chưa xoay khóa ký (IAM role/signing key)! Giữ TTL thật ngắn (1–5 phút) là biện pháp giảm cửa sổ rủi ro hiệu quả nhất.
         readmeRelated: {anchorList: []}
       - index: 4
         question: "Bạn thiết kế hành vi fail-closed khi policy engine không phản hồi hoặc trả kết quả không xác định ra sao?"
         knowledge: "Nguyên tắc Fail-closed ở PEP: mọi trạng thái ngoại lệ từ PDP (lỗi parse, kết quả Indeterminate/NotApplicable, hoặc exception mạng) đều phải ánh xạ về quyết định Deny (từ chối truy cập), tuyệt đối không mặc định cho qua để giữ uptime."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Theo nguyên tắc **Fail-Closed**, bất kỳ kết quả nào từ PDP **không phải là `ALLOW` tường minh** — bao gồm `DENY`, `NOT_APPLICABLE`, `INDETERMINATE`, lỗi parse JSON/schema, lỗi timeout hay exception kết nối — đều phải được PEP cưỡng chế thành **từ chối truy cập (`403` hoặc `503`)**, tuyệt đối không bao giờ cho phép lọt qua vì mục đích giữ uptime.
+
+          **Cách cài đặt Fail-Closed đúng tại PEP:**
+          - **Kiểm tra theo Allowlist tường minh:** Viết `if result.decision == Decision.ALLOW: proceed()` chứ **không** viết `if result.decision != Decision.DENY: proceed()` (vì viết phủ định như vậy sẽ vô tình cho qua cả `NOT_APPLICABLE`, `INDETERMINATE`, `null` hoặc lỗi!).
+          - **Phân biệt mã lỗi trả về hợp lý:**
+            - `DENY` / `NOT_APPLICABLE` (chính sách không cho phép) -> trả **`403 Forbidden`**.
+            - PDP lỗi mạng / timeout / sập dịch vụ -> trả **`503 Service Unavailable`** (hoặc `500` chung không lộ cấu trúc) để client hiểu đây là lỗi hạ tầng tạm thời có thể retry chứ không phải user bị tước quyền vĩnh viễn!
+          - **Cảnh báo tức thời & Bảo toàn Audit:** Ghi log sự cố PDP error để SRE xử lý ngay thay vì im lặng.
+
+          **Ví dụ minh họa:**
+          ```python
+          def enforce(subject, action, resource, context):
+              try:
+                  res = pdp_client.evaluate(subject, action, resource, context, timeout_ms=100)
+              except Exception as err:
+                  audit.log_pdp_error(subject, action, resource, err)
+                  raise ServiceUnavailableError("Authorization check unavailable")  # Fail-closed 503!
+
+              if res is None or res.decision != "ALLOW":  # Bắt cả NOT_APPLICABLE / INDETERMINATE / DENY
+                  raise ForbiddenError("Access denied")
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Khi tích hợp một thư viện/agent OPA mới, một lỗi cấu hình hay gặp là **để đường dẫn query trong OPA bị sai tên package/rule** (ví dụ gọi `/v1/data/authz/alow` gõ nhầm chính tả -> OPA trả về `200 OK` với body `{}` rỗng!) — nếu code PEP chỉ kiểm tra `if resp.get("deny") == True` thì mọi request đều lọt qua hết! Luôn kiểm tra chính xác trường `result == True` (strict equality).
         readmeRelated: {anchorList: []}
       - index: 5
         question: "Bạn xử lý timeout hoặc lỗi kết nối tới dịch vụ quyết định chính sách mà vẫn bảo vệ tài nguyên như thế nào?"
         knowledge: "Cân bằng Availability và Security khi PDP gặp sự cố: đặt timeout ngắn và circuit breaker trả về từ chối an toàn (fail-closed), giảm phụ thuộc mạng bằng cách chạy PDP cục bộ dạng sidecar/embedded bundle đồng bộ định kỳ cho các chính sách đọc thường xuyên."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Để vừa **không để lọt quyền (Fail-Closed)** vừa **tránh phụ thuộc mạng làm sập toàn hệ thống khi PDP trung tâm gặp sự cố**, giải pháp kiến trúc chuẩn nhất là **mang PDP lại gần PEP (Embedded/Sidecar Local PDP)** đồng bộ policy bundle định kỳ, kết hợp **Timeout ngắn + Circuit Breaker Fail-Closed** và **tách riêng dữ liệu khẩn cấp cho đường đọc an toàn**.
+
+          **4 chiến lược kết hợp cân bằng Security & Availability cho PDP:**
+          - **1. Local / Sidecar PDP (OPA Sidecar / Embedded Cedar Engine):** Thay vì mỗi request phải gọi HTTP xuyên mạng tới một cụm PDP trung tâm (dễ nghẽn hoặc sập dây chuyền), nhúng engine đánh giá ngay cạnh ứng dụng (in-process hoặc localhost sidecar). Các thay đổi policy được đẩy dạng bundle có chữ ký số; nếu server phân phối bundle sập tạm thời, Local PDP vẫn đánh giá chính xác bằng bundle đã ký gần nhất mà không mất bảo mật!
+          - **2. Timeout ngắn + Bounded Retry + Circuit Breaker:** Nếu bắt buộc gọi Remote PDP/PIP qua mạng (như ReBAC graph lớn), đặt timeout rất ngắn (50–150ms), retry tối đa 1 lần cho tác vụ idempotent, và khi Circuit Breaker mở thì trả `503 Service Unavailable` (Fail-Closed, tránh làm cạn connection pool/thread của ứng dụng).
+          - **3. Khả dụng cao (Multi-AZ Replicas) cho Remote PIP/PDP:** Triển khai PDP/PIP ở nhiều AZ độc lập.
+          - **4. Degraded Read-Only Policy rõ ràng (nếu kiến trúc cho phép):** Không bao giờ chuyển sang "cho qua tất cả"; nếu có fallback cục bộ, chỉ được phép áp dụng **tập rule hẹp bảo thủ hơn** (như cho phép tự kiểm tra sở hữu trực tiếp trong DB `owner_id == uid` và từ chối mọi quyền chia sẻ/đặc quyền cho tới khi PIP phục hồi).
+
+          **Ví dụ minh họa:**
+          Cụm 100 pod microservice dùng **OPA Sidecar** nhận bundle policy từ S3 qua Envoy/Bundle Service mỗi 30 giây. Khi Bundle Control Plane bảo trì 10 phút, 100 pod vẫn đánh giá policy cục bộ trong `< 0.5ms` với 100% tính đúng đắn bảo mật mà không hề bị downtime.
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Khi dùng **Sidecar PDP giữ bundle policy trong RAM**, nhớ thiết lập **ngưỡng thời gian tối đa của bundle (`max_bundle_age`)** cho các hệ thống có độ nhạy cảm cao — nếu sidecar mất đồng bộ với PAP suốt nhiều ngày liền (không nhận được bản vá thu hồi/chính sách chặn mới), hệ thống nên cảnh báo đỏ hoặc chuyển sang chế độ hạn chế quyền nhạy cảm.
         readmeRelated: {anchorList: []}
       - index: 6
         question: "Bạn bảo đảm quyền được kiểm tra lại khi một tác vụ bất đồng bộ chạy lâu sau khi người dùng khởi tạo ra sao?"
         knowledge: "Tái xác minh trước khi ghi kết quả (Re-authorization at Execution/Commit): không chỉ kiểm tra quyền ở thời điểm xếp hàng (enqueue); trước mỗi pha xử lý nặng hoặc trước bước ghi dữ liệu/xuất kết quả cuối cùng cần xác minh lại trạng thái chủ thể và quyền trên tài nguyên."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Với các tác vụ chạy lâu (xuất báo cáo lớn, xử lý hàng loạt, workflow nhiều bước mất hàng chục phút hoặc hàng giờ), quyền người dùng hoặc trạng thái chia sẻ tài nguyên có thể bị thu hồi ngay sau khi tác vụ đã bắt đầu. Phải thực hiện **Re-authorization ở các điểm kiểm soát: lúc khởi tạo, trước các pha tốn tài nguyên lớn, và ngay trong transaction ghi/xuất kết quả cuối cùng**.
+
+          **Chiến lược Tái xác minh Quyền cho Long-Running Async Workflows:**
+          - **1. Tác vụ chỉ lưu Ngữ cảnh gốc, không lưu Kết quả AuthZ tĩnh:** Không đóng dấu `"authorized: true"` vào payload hàng đợi lúc bấm nút để rồi tin mù quáng ở mọi bước sau.
+          - **2. Re-authorize tại 3 mốc thời gian:**
+            - *Mốc 1 (Enqueue):* Kiểm tra quyền ngay để từ chối nhanh `403` cho user không hợp lệ.
+            - *Mốc 2 (Before Heavy Processing):* Trước khi worker bắt đầu đọc dữ liệu nhạy cảm hay gọi API tốn phí, kiểm tra lại tài khoản `active`, thành viên tenant và quyền hiện hành.
+            - *Mốc 3 (At Commit / Before Result Delivery):* Trước khi ghi kết quả chính thức vào DB hoặc trả link tải báo cáo cho user, xác minh lại một lần nữa xem user còn quyền truy cập bản ghi/báo cáo đó không (nếu đã mất quyền -> hủy bỏ kết quả, không cho tải!).
+          - **3. Hỗ trợ Hủy tác vụ đang chạy (`Cancellation on Revocation`):** Gắn `execution_id` để khi nhận sự kiện offboard hoặc thu hồi quyền khẩn cấp, hệ thống có thể ngắt luôn các tác vụ đang chạy của user đó.
+
+          **Ví dụ minh họa:**
+          Lúc 10:00, User X yêu cầu tạo file xuất toàn bộ dữ liệu dự án mật (mất 20 phút). Lúc 10:08, Admin xóa User X khỏi dự án. Lúc 10:20, worker tổng hợp xong chuẩn bị tạo Signed URL và gửi thông báo tải -> **bước kiểm tra trước giao kết quả (Mốc 3)** phát hiện User X không còn là thành viên dự án -> hủy bỏ file tạm và không cấp link tải!
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Để worker lấy dữ liệu ở phút thứ 1 rồi cấp sẵn `download_link` công khai không check quyền lúc tải về — dù Mốc 3 kiểm tra xong nhưng nếu link tồn tại sẵn ở URL công khai đoán được thì vẫn lộ; do đó **cả bước tải file kết quả cuối cùng cũng phải kiểm tra lại quyền sở hữu của người gọi**!
         readmeRelated: {anchorList: []}
       - index: 7
         question: "Bạn ánh xạ HTTP method và hành động nghiệp vụ thành permission như thế nào để tránh cấp quyền quá rộng?"
         knowledge: "Phân tách Action-level Permission theo ngữ nghĩa nghiệp vụ: tránh dùng wildcard hoặc chỉ gán theo HTTP verb chung chung (ví dụ mọi POST đều là write); đặt permission gắn rõ tài nguyên và hành động cụ thể (ví dụ invoice:approve tách khỏi invoice:create và invoice:refund)."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Không được ánh xạ thô kiểu `GET -> read`, `POST/PUT/PATCH -> write`, `DELETE -> delete`, vì cùng một phương thức `POST` trên một tài nguyên có thể mang các mức độ rủi ro hoàn toàn khác nhau (*tạo nháp* vs *phê duyệt giải ngân* vs *hoàn tiền*). Mỗi endpoint hoặc RPC phải được ánh xạ tường minh tới một **Action-level Permission gắn ngữ nghĩa nghiệp vụ cụ thể** (`resource:business_action`).
+
+          **Cách ánh xạ chuẩn từ API Endpoint sang Business Permission:**
+
+          | Endpoint / HTTP Method | Cách ánh xạ THÔ (Nguy hiểm) | Cách ánh xạ CHUẨN (Action-level Business Permission) |
+          |---|---|---|
+          | `POST /orders` | `orders:write` | `orders:create` (người mua được tạo đơn nháp) |
+          | `POST /orders/{id}/submit` | `orders:write` | `orders:submit` (người tạo gửi đơn đi duyệt) |
+          | `POST /orders/{id}/approve` | `orders:write` | `orders:approve` (**chỉ Approver, kèm SoD**) |
+          | `POST /orders/{id}/refund` | `orders:write` | `orders:refund` (**chỉ Finance/Support L2, kèm hạn mức**) |
+          | `POST /orders/export` | `orders:read` | `orders:bulk_export` (**tách khỏi `orders:read` thường để chống rút dữ liệu hàng loạt**) |
+
+          **Ví dụ minh họa:**
+          Nếu hệ thống chỉ phân `orders:read` và `orders:write` (ánh xạ `GET` -> read, `POST/PATCH` -> write): khi bạn cấp `orders:write` cho nhân viên kho để họ gọi `POST /orders/{id}/mark-shipped`, họ vô tình có quyền gọi luôn `POST /orders/{id}/refund` hoặc `POST /orders/{id}/approve`! Khi tách tường minh `orders:fulfill`, `orders:approve`, `orders:refund`, mỗi vai trò chỉ làm đúng việc của mình.
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Khi thiết kế `GET /orders` vs `POST /orders/search` (nhiều API dùng `POST` cho truy vấn tìm kiếm phức tạp có body JSON dài!) hoặc `POST /orders/export`: đừng vì nó là `POST` mà gán `write`, và cũng đừng gán chung `read` bình thường cho thao tác `bulk_export` nhạy cảm — luôn đặt tên permission theo **tác động nghiệp vụ thực tế**.
         readmeRelated: {anchorList: []}
   - groupID: 7
     groupName: "Quản lý chính sách (Policy-as-Code), Kiểm toán và Thu hồi quyền"
@@ -283,42 +1268,195 @@ interviewQuestion:
       - index: 0
         question: "Bạn quản lý policy-as-code qua review, version control và quy trình phê duyệt như thế nào?"
         knowledge: "Vòng đời Policy-as-Code: lưu trữ chính sách phân quyền dưới dạng mã khai báo trong Git, bắt buộc peer review/security sign-off qua pull request, chạy unit test tự động cho rule Allow/Deny trước khi đóng gói và gắn phiên bản cho từng bản phát hành chính sách."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Áp dụng **Policy-as-Code** bằng cách quản lý toàn bộ file chính sách phân quyền (Rego, Cedar, OpenFGA model, RBAC mappings) trong **Git như mã nguồn ứng dụng**, bắt buộc qua quy trình **Pull Request + CI Test tự động + Phê duyệt chéo (Codeowners/Security)** và đóng gói thành các bundle có **Semantic Version + chữ ký số**.
+
+          **Vòng đời Policy-as-Code 5 bước chuẩn:**
+          1. **Khai báo tập trung trong Git (Single Source of Truth):** Tách policy ra khỏi logic ứng dụng và không sửa trực tiếp trên giao diện UI production.
+          2. **Kiểm tra Tự động trên CI (`Policy Linting & Unit Tests`):** Chạy bộ test tự động kiểm chứng cả test tích cực (Allow) lẫn test đối kháng (Deny cross-tenant, thiếu thuộc tính, SoD) ngay khi mở PR.
+          3. **Peer Review & Phê duyệt bảo mật (`CODEOWNERS`):** Thay đổi policy nhạy cảm (đặc biệt rule `Allow` toàn cục hoặc quyền Admin/Production) buộc phải có kỹ sư bảo mật hoặc chủ sở hữu miền duyệt.
+          4. **Build Bundle có Version & Chữ ký:** Đóng gói chính sách kèm version (`v1.12.0`), ký xác thực nguồn gốc và lưu artifact truy vết được.
+          5. **Triển khai & Rollback tức thì:** Đẩy xuống PDP theo từng giai đoạn; nếu có lỗi logic, revert commit và phát hành lại bản cũ trong vài phút.
+
+          **Ví dụ minh họa (`opa test` trong CI pipeline):**
+          ```text
+          PR sửa file `policies/invoice_authz.rego`
+            -> CI chạy: `opa check` (syntax) + `opa test` (120 test cases Allow/Deny + Missing attribute)
+            -> Security Reviewer duyệt PR -> Build & Sign Policy Bundle v2.4.1 -> Deploy
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Lưu policy trong Git rất tốt cho **cấu trúc luật (Rules)**, nhưng với **dữ liệu gán quyền động thay đổi liên tục** (ví dụ *Alice chia sẻ file X cho Bob*, hoặc *mời thành viên vào Workspace*) thì không thể đẩy qua Git PR từng giây — hãy tách rõ **Schema/Policy Rules** quản lý qua Git (Policy-as-Code) và **Relationship/Assignment Data** quản lý qua API có Audit Trail chặt chẽ!
         readmeRelated: {anchorList: []}
       - index: 1
         question: "Bạn triển khai thay đổi chính sách theo từng giai đoạn để phát hiện tác động ngoài dự kiến ra sao?"
         knowledge: "Chiến lược Safe Policy Rollout: chạy chế độ Shadow/Dry-run (so sánh quyết định giữa policy cũ và policy mới trên lưu lượng thật mà chưa chặn), kết hợp Canary release và cảnh báo tỷ lệ Deny tăng đột biến trước khi bật cưỡng chế toàn hệ thống."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Đẩy thẳng một policy mới lên 100% production rất dễ gây outage diện rộng nếu rule mới vô tình chặn nhầm luồng hợp lệ. Cần triển khai theo 3 bước an toàn: **Shadow / Dry-Run Mode (đánh giá song song trên traffic thật nhưng chưa cưỡng chế) -> Canary Rollout (bật thật cho 1–5% hoặc một tenant thử nghiệm) -> Full Enforcement kèm Rollback tức thì**.
+
+          **Quy trình Safe Policy Rollout từng giai đoạn:**
+          - **Giai đoạn 1 — Shadow / Dry-Run Evaluation:** PDP đánh giá đồng thời **cả Policy cũ lẫn Policy mới** trên request thật: quyết định trả về cho user vẫn theo *Policy cũ*, còn mọi **sai khác (`old=ALLOW vs new=DENY` hoặc `old=DENY vs new=ALLOW`)** đều được ghi log + metric so sánh (`policy_shadow_diff_total`).
+          - **Giai đoạn 2 — Phân tích tác động & Tinh chỉnh:** Rà soát các request bị `old=ALLOW -> new=DENY` xem đó là quyền thừa cần chặn đúng ý đồ, hay là luồng hợp lệ bị thiếu ngoại lệ.
+          - **Giai đoạn 3 — Canary & Progressive Rollout:** Bật cưỡng chế thật cho nhóm nội bộ / 1% lưu lượng / một vài tenant beta, theo dõi tỷ lệ `403` và lỗi người dùng; nếu ổn định mới nâng lên 100%.
+
+          **Ví dụ minh họa:**
+          Khi muốn siết quy tắc *"Từ chối API token không có claim `aud` khớp"*: chạy **Shadow Mode 7 ngày** phát hiện ngay một `cron-billing-worker` cũ đang gửi token thiếu `aud` (`1.200` lần `old=ALLOW, new=DENY`) -> đội ngũ cập nhật `worker` đó xong hết (`diff = 0`) rồi mới bật **Enforce** mà không gây bất kỳ downtime nào!
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Chỉ chạy **Shadow Mode** cho việc *thêm quyền chặn (siết bảo mật)* thì an toàn, còn khi **nới rộng quyền mới**, Shadow Mode lại phát hiện được `old=DENY -> new=ALLOW` để rà soát xem có vô tình mở cửa cho lỗ hổng BOLA không! Đồng thời cẩn thận **không để bước đánh giá Shadow làm chậm timeout request chính** (chạy bất đồng bộ hoặc giới hạn timeout cực thấp).
         readmeRelated: {anchorList: []}
       - index: 2
         question: "Bạn ghi audit event cho quyết định allow hoặc deny với những trường thông tin nào?"
         knowledge: "Cấu trúc Audit Event chuẩn cho Authorization: ghi lại timestamp UTC, subject/principal (và actor nếu ủy quyền), tenant_id, action, resource type/ID, decision (allow/deny), policy/rule_id khớp, correlation_id và nguồn yêu cầu để phục vụ truy vết và kiểm toán."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Audit event phân quyền phải trả lời đầy đủ câu hỏi **"Ai đã yêu cầu làm gì, lên đối tượng nào, thuộc tenant nào, trong ngữ cảnh nào, và tại sao hệ thống cho phép hay từ chối"** thông qua cấu trúc JSON có cấu trúc chuẩn, đồng bộ giờ UTC và gắn `correlation_id`.
+
+          **Bộ trường thông tin chuẩn trong Authorization Audit Event:**
+          - **Thời gian & Truy vết:** `timestamp` (ISO-8601 UTC), `event_id`, `correlation_id` / `trace_id`.
+          - **Chủ thể & Ủy quyền:** `subject_id`, `subject_type` (`user`/`service`), `actor_id` (nếu có OBO/delegation/impersonation), `tenant_id`, `session_id_hash`.
+          - **Hành động & Tài nguyên:** `action` (ví dụ `invoice:approve`), `resource_type`, `resource_id`, `resource_owner_id` (nếu có).
+          - **Quyết định & Lý do Chính sách:** `decision` (`ALLOW` / `DENY`), `matched_policy_id` / `rule_id`, `deny_reason_code` (ví dụ `TENANT_MISMATCH`, `MISSING_MFA`, `SOD_VIOLATION`).
+          - **Ngữ cảnh mạng & Client:** `source_ip`, `user_agent`, `device_id`, `api_endpoint`.
+
+          **Ví dụ minh họa:**
+          ```json
+          {
+            "ts": "2026-12-01T08:15:40.123Z",
+            "traceId": "tr_991a02",
+            "subject": {"id": "u_42", "type": "user"},
+            "tenantId": "tnt_acme",
+            "action": "payout:approve",
+            "resource": {"type": "Payout", "id": "pay_505"},
+            "decision": "DENY",
+            "policyVersion": "v2.4.1",
+            "reasonCode": "SOD_SELF_APPROVAL_BLOCKED",
+            "sourceIp": "203.0.113.10"
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Trade-off lưu lượng log:* Hệ thống có 100.000 QPS đọc công khai nếu ghi full audit event cho *mọi* `ALLOW` thông thường sẽ cực tốn chi phí SIEM. Thực tế chuẩn là **ghi 100% mọi sự kiện `DENY`**, **100% mọi sự kiện `ALLOW` trên thao tác thay đổi dữ liệu/đặc quyền/tài nguyên nhạy cảm**, còn `ALLOW` đọc thông thường có thể lấy mẫu hoặc tổng hợp metric tùy yêu cầu tuân thủ.
         readmeRelated: {anchorList: []}
       - index: 3
         question: "Bạn thiết kế audit log để hỗ trợ điều tra mà không vô tình lưu token hoặc dữ liệu nhạy cảm như thế nào?"
         knowledge: "Cân bằng giữa Khả năng điều tra và Bảo mật nhật ký: chỉ ghi định danh tham chiếu (user_id, token_id/jti, resource_id) và lý do quyết định; tuyệt đối redaction/loại bỏ access token thô, session cookie, bí mật người dùng hay nội dung PII nhạy cảm trong payload."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Thiết kế Audit Log theo nguyên tắc **Reference-Only & Strict Allowlist**: chỉ ghi **mã định danh tham chiếu** (`user_id`, `jti`/`token_id`, `resource_id`, `reason_code`) chứ tuyệt đối **không dump nguyên HTTP header, raw token, session cookie hay nội dung tài liệu/PII**, đồng thời cài đặt lớp **Redaction / Scrubbing** tự động trước khi log rời ứng dụng.
+
+          **4 quy tắc giữ Audit Log sạch bí mật mà vẫn điều tra được đầy đủ:**
+          - **1. Ghi Reference ID thay cho Secret Value:** Muốn truy vết một JWT hay API key bị lạm dụng, chỉ cần ghi **`jti` (JWT ID)** hoặc **`public_key_id` / `SHA-256(token)[:12]`** — vừa đối chiếu chéo chính xác phiên đó trên mọi dịch vụ, vừa vô hại nếu có người đọc được log.
+          - **2. Dùng Schema Allowlist cho Audit Event:** Tạo cấu trúc đối tượng Audit tường minh chỉ nhận các trường cho phép (`action`, `resourceId`, `decision`, `reasonCode`), không bao giờ làm kiểu `audit.log(req.headers, req.body)`.
+          - **3. Che giấu PII & Payload nhạy cảm (Field Masking):** Với các API cập nhật (như đổi email hay tên tài liệu), chỉ ghi *tên trường đã thay đổi* hoặc giá trị đã che/mask thay vì ghi toàn bộ nội dung tài liệu y tế/tài chính vào log phân quyền.
+          - **4. Kiểm soát Truy cập & Tính toàn vẹn của Log:** Tách quyền đọc log bảo mật khỏi quyền sửa code/DB ứng dụng; đẩy log sang kho Append-only/SIEM.
+
+          **Ví dụ minh họa:**
+          ```text
+          KHÔNG AN TOÀN: "Denied access for Authorization: Bearer eyJhbG... on /users/alice@corp.com/ssn=123-45-6789"
+          AN TOÀN:       "decision=DENY subject=u_42 jti=jti_8821 tenant=t1 action=ssn:read resource=user:u_99 reason=FORBIDDEN"
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Ngay cả **URL query string** khi ghi audit cũng dễ dính secret hoặc PII (ví dụ `?token=...` hoặc `?email=...`) -> luôn cấu hình logger chỉ ghi **`route_template`** (`/api/v1/orders/{id}`) hoặc bóc tách/mask query parameter nhạy cảm!
         readmeRelated: {anchorList: []}
       - index: 4
         question: "Bạn tổ chức quy trình break-glass cho truy cập khẩn cấp và kiểm soát hậu kiểm ra sao?"
         knowledge: "Kiểm soát Break-glass Access: tài khoản/vai trò khẩn cấp được cô lập mặc định khóa, chỉ kích hoạt khi có sự cố nghiêm trọng với lý do/ticket bắt buộc và phê duyệt kép hoặc cảnh báo tức thì tới bảo mật, giới hạn TTL ngắn, ghi audit toàn bộ thao tác và bắt buộc hậu kiểm sau sự cố."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          **Break-Glass Access** cung cấp quyền khẩn cấp vượt quy trình chuẩn khi hệ thống gặp sự cố sống còn (hoặc IdP/PAP bị sập), nhưng phải được khóa mặc định ở trạng thái ngủ (**Disabled/Unassigned**), chỉ mở khóa khi có **ticket sự cố + phê duyệt kép hoặc cảnh báo P1 tức thời**, giới hạn **TTL cực ngắn**, ghi **audit toàn phần** và bắt buộc **hậu kiểm (Post-Incident Review)**.
+
+          **Quy trình Break-Glass 4 pha có kiểm soát chặt:**
+          - **1. Chuẩn bị an toàn (Pre-Provisioned & Dormant):** Tài khoản/role Break-glass tách riêng khỏi tài khoản làm việc hàng ngày; không dùng cho vận hành thường nhật; credential gốc lưu trong két mật mã/Secret Manager tách biệt yêu cầu MFA cứng hoặc tách mảnh quorum.
+          - **2. Kích hoạt có điều kiện & Báo động tức thời:**
+            - Yêu cầu nhập `incident_id` + `reason` bắt buộc; ưu tiên duyệt kép (hoặc mở tự động có kiểm soát nếu sập hoàn toàn IdP nhưng lập tức phát **Alert P1 tới Security, Engineering Lead và Audit Channel**).
+            - Cấp quyền với **`expires_at` rất ngắn** (1–2 giờ) tự động thu hồi.
+          - **3. Giám sát & Ghi vết 100% lúc sử dụng:** Toàn bộ câu lệnh, truy vấn dữ liệu và thay đổi policy thực hiện dưới phiên Break-glass phải được stream ra SIEM bất biến.
+          - **4. Đóng phiên, Xoay vòng & Hậu kiểm bắt buộc (Post-Review):** Ngay khi xử lý xong sự cố -> thu hồi phiên, xoay vòng lại credential break-glass, và trong vòng 24–48h đội Bảo mật + Người duyệt độc lập phải rà soát lại mọi hành động đã thực hiện đối chiếu với ticket sự cố.
+
+          **Ví dụ minh họa:**
+          Lúc 02:30 sáng, lỗi cấu hình policy khóa toàn bộ đội vận hành không vào sửa được cluster -> kỹ sư trực kích hoạt role `breakglass-iam-recovery` gắn `INC-404` -> Slack `#security-alerts` và PagerDuty lập tức reo báo động cho Security On-call -> SRE khôi phục policy trong 20 phút -> hết 60 phút quyền tự thu hồi và ngày hôm sau Security đối chiếu từng dòng audit log của 20 phút đó.
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Biến Break-glass thành thói quen tiện tay dùng mỗi tuần để "né quy trình review mất thời gian" — mỗi lần dùng Break-glass không thuộc sự cố khẩn cấp thật sự đều là **vi phạm kiểm toán cần chấn chỉnh và tự động hóa lại quy trình JIT chuẩn**!
         readmeRelated: {anchorList: []}
       - index: 5
         question: "Bạn thiết kế delegation để người dùng ủy quyền hành động cho người khác mà vẫn giữ được dấu vết trách nhiệm như thế nào?"
         knowledge: "Nguyên lý Delegation & Accountability: phát hành ủy quyền giới hạn phạm vi (scope/action cụ thể) và thời hạn rõ ràng thay vì chia sẻ mật khẩu; lưu và kiểm tra đồng thời cả người ủy quyền (delegator) lẫn người thực hiện (delegate/actor) trong ngữ cảnh yêu cầu và audit log."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Khi một người cần ủy quyền cho đồng nghiệp (ví dụ đi nghỉ phép cần người duyệt thay) hoặc CSKH cần thao tác hỗ trợ trên tài khoản khách hàng, tuyệt đối không chia sẻ mật khẩu hay đăng nhập chung tài khoản. Phải thiết kế **Scoped & Time-bounded Delegation** ghi nhận tường minh **cả người ủy quyền (`delegator/sub`) lẫn người trực tiếp bấm nút (`actor/act`)** trong suốt quá trình kiểm tra quyền lẫn audit log.
+
+          **4 nguyên tắc thiết kế Delegation an toàn và minh bạch trách nhiệm:**
+          - **1. Bảng Ủy quyền có Phạm vi & Thời hạn (`delegations`):** Lưu `(delegator_id, delegate_id, tenant_id, allowed_actions, starts_at, expires_at, revoked_at)` — chỉ ủy quyền đúng các hành động cần thiết (ví dụ `expense:approve <= 20M`), không ủy quyền quyền đổi mật khẩu, đổi MFA hay tự gia hạn ủy quyền tiếp cho người thứ ba (**non-transitive delegation**).
+          - **2. Tuân thủ SoD trên Cả hai Danh tính:** Kiểm tra `actor_id != resource.created_by AND delegator_id != resource.created_by` — không thể lách SoD bằng cách tạo đơn rồi nhờ người được chính mình ủy quyền duyệt hộ!
+          - **3. Dual-Identity trong Execution Context & Audit Log:** Request context mang rõ `subject = delegator` (người sở hữu thẩm quyền) và `actor = delegate` (người thực sự bấm thực thi); audit log ghi cả hai để không bao giờ chối bỏ trách nhiệm.
+          - **4. Thông báo & Quyền Thu hồi tức thì:** Chủ sở hữu có thể thu hồi ủy quyền chỉ bằng 1 chạm bất cứ lúc nào.
+
+          **Ví dụ minh họa (Audit Record cho hành động Ủy quyền / Impersonation):**
+          ```json
+          {
+            "action": "leave_request:approve",
+            "effectiveSubject": "mgr_linh",
+            "actualActor": "lead_tuan",
+            "delegationId": "del_771",
+            "resourceId": "req_302",
+            "decision": "ALLOW"
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Tính năng **Admin Impersonation ("Đăng nhập dưới danh nghĩa khách hàng" để hỗ trợ debug)** nếu chỉ đổi `current_user_id = customer_id` mà làm mất dấu `admin_id` gốc sẽ xóa sạch dấu vết trách nhiệm pháp lý và cho phép admin âm thầm thực hiện hành động nhạy cảm như đổi tiền/xóa tài khoản! Luôn bắt buộc có **sự đồng ý/ticket + giới hạn chỉ xem (read-only) khi impersonate + ghi kép `(actor=admin, sub=customer)`**.
         readmeRelated: {anchorList: []}
       - index: 6
         question: "Bạn thu hồi quyền khẩn cấp trên nhiều service và cache trong hệ thống phân tán ra sao?"
         knowledge: "Cơ chế Distributed Revocation Propagation: phát sự kiện thu hồi qua pub/sub hoặc stream để xóa/cập nhật ngay cache phân tán ở mọi PEP/PDP, kết hợp tăng epoch/version trong bảng quyền và giữ TTL cache/token đủ ngắn làm lưới an toàn."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Trong kiến trúc microservice phân tán có nhiều PEP/PDP và cache cục bộ, thu hồi quyền khẩn cấp đòi hỏi kết hợp **3 cơ chế đồng thời**: **(1) Event-driven Broadcast (Pub/Sub / Kafka)** để xóa/cập nhật cache ngay trên mọi node, **(2) Central Epoch/Version Stamp trong Redis** cho các luồng nhạy cảm, và **(3) Short TTL cho Token & Local Cache** làm lưới an toàn tối đa nếu một node lỡ rớt thông điệp.
+
+          **Kiến trúc Distributed Revocation 3 tầng:**
+          1. **Cập nhật Nguồn chân lý & Tăng `authz_epoch` nguyên tử:** Khi thu hồi quyền User X (hoặc tắt Role/Tenant), cập nhật DB và tăng `INCR authz_epoch:user:X` trên Redis trong quy trình nhất quán (hoặc Transactional Outbox).
+          2. **Phát tán tức thời qua Pub/Sub / Event Stream:** Phát sự kiện `EntitlementRevoked(user_id, tenant_id, epoch, revoked_before_ts)` tới toàn bộ Local PEP/PDP (OPA/App instances) để xóa local cache ngay trong dưới 1–2 giây.
+          3. **Cắt đứt Token & Thực thi nhạy cảm:**
+             - Ghi `revoked_before:user:X = now` vào Redis -> Gateway/Auth middleware từ chối mọi JWT cũ có `iat < revoked_before`.
+             - Các endpoint đặc quyền/tài chính buộc kiểm tra `epoch` trên Redis hoặc DB trực tiếp (chấp nhận 1 tra cứu siêu nhẹ < 1ms).
+             - Nếu Pub/Sub bị trễ ở 1 pod vừa mất kết nối, Short TTL của local cache & access token (ví dụ 60s–5p) bảo đảm hệ thống tự đồng bộ hoàn toàn trong cửa sổ tối đa rất nhỏ.
+
+          **Ví dụ minh họa:**
+          ```text
+          Admin bấm "Thu hồi quyền nhân viên U_99":
+            -> DB xóa role + Outbox phát sự kiện `AuthzRevoked(U_99)`
+            -> Redis SET `revoked_before:U_99 = 1764576900` (EX 900) & INCR `authz_epoch:U_99`
+            -> Tất cả 30 pods nhận Pub/Sub evict cache cục bộ trong < 1s -> Mọi request tiếp theo từ U_99 bị chặn `401`/`403` ngay!
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Chỉ dựa vào **Pub/Sub fire-and-forget** (như Redis Pub/Sub vốn không lưu lại message nếu một pod đang tạm mất mạng 2 giây lúc broadcast!) — nếu một pod bị rớt kết nối đúng mili-giây phát tin nhắn thu hồi, pod đó sẽ giữ cache cũ mãi tới khi hết TTL! Vì vậy luôn phải giữ **TTL cache ngắn** và **epoch/version check trên Redis/DB** làm chốt chặn bảo đảm.
         readmeRelated: {anchorList: []}
       - index: 7
         question: "Bạn tổ chức rà soát định kỳ quyền của nhân viên, service account và nhóm đặc quyền như thế nào?"
         knowledge: "Quy trình Access Certification / Entitlement Review: định kỳ đối chiếu danh sách vai trò và quyền đang nắm giữ của nhân sự, service account và nhóm đặc quyền với nhu cầu công việc hiện tại (so sánh cả nhật ký sử dụng thực tế) để thu hồi kịp thời quyền dư thừa (privilege creep)."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          **Access Certification (Entitlement Review)** là quy trình tái chứng nhận quyền định kỳ nhằm triệt tiêu hiện tượng **Privilege Creep** (tích lũy quyền dư thừa theo thời gian). Phải thực hiện theo chu kỳ phân tầng rủi ro (ví dụ hàng quý cho nhóm đặc quyền/production/service account, 6 tháng cho nhân viên thường) dựa trên **dữ liệu sử dụng thực tế** thay vì chỉ bấm "Approve All" cho xong.
+
+          **Quy trình Access Certification hiệu quả (Tránh "Rubber-Stamping"):**
+          - **1. Phân loại tần suất rà soát theo rủi ro:**
+            - *Hàng tháng / Hàng quý:* Nhóm đặc quyền (`Prod Admin`, `Security`, `Finance Approver`), Break-glass, Service Accounts & API Keys có phạm vi rộng.
+            - *Mỗi 6 tháng / Năm:* Quyền truy cập ứng dụng chuẩn của toàn thể nhân viên.
+          - **2. Cung cấp Ngữ cảnh Sử dụng thực tế (Usage Telemetry):** Trên màn hình duyệt, hiển thị rõ cạnh từng quyền: *"Lần cuối sử dụng: 185 ngày trước"* hoặc *"Quyền chưa từng dùng 90 ngày qua -> Đề xuất: REVOKE"*. Nhờ vậy người duyệt (Manager / Service Owner) ra quyết định chính xác thay vì nhắm mắt bấm đồng ý hàng loạt.
+          - **3. Nguyên tắc Default-Revoke khi quá hạn Review:** Nếu Manager không hoàn thành phê duyệt chứng nhận trong hạn định (ví dụ 14 ngày + nhắc nhở), hệ thống tự động thu hồi quyền không thiết yếu (hoặc escalate lên cấp trên) thay vì giữ nguyên mặc định.
+          - **4. Bao gồm cả Non-Human Identities (Service Accounts / OAuth Apps):** Kiểm tra các service account không còn chủ sở hữu (orphan) hoặc không có traffic trong 60–90 ngày để vô hiệu hóa.
+
+          **Ví dụ minh họa:**
+          Chiến dịch rà soát quý Q4 liệt kê danh sách quyền của nhóm kỹ sư Backend: 12 kỹ sư vẫn giữ vai trò `PROD_DB_ADMIN` từ một đợt migration 8 tháng trước và 9 người trong số đó có `0` lượt sử dụng trong 90 ngày qua -> hệ thống đánh dấu gợi ý `REVOKE`, Manager xác nhận gỡ bỏ ngay 9 tài khoản thừa và chuyển sang luồng JIT khi cần.
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Để chính người sở hữu quyền **tự chứng nhận (self-certify)** cho chính bản thân mình — hoàn toàn mất ý nghĩa kiểm soát nội bộ! Người phê duyệt tái chứng nhận phải là **Quản lý trực tiếp hoặc Chủ sở hữu tài nguyên/dịch vụ (Resource/App Owner) độc lập** và toàn bộ quyết định giữ/gỡ đều được ghi audit cho kiểm toán.
         readmeRelated: {anchorList: []}
   - groupID: 8
     groupName: "Kiểm thử lỗ hổng phân quyền và Giám sát Telemetry"
@@ -326,30 +1464,151 @@ interviewQuestion:
       - index: 0
         question: "Bạn xây dựng ma trận kiểm thử authorization theo chủ thể, hành động, tài nguyên và ngữ cảnh ra sao?"
         knowledge: "Thiết kế Authorization Test Matrix: lập bảng đối chiếu chéo giữa các vai trò/chủ thể đại diện (ẩn danh, user thường, thành viên tenant khác, admin, service) với từng endpoint/hành động và trạng thái tài nguyên/ngữ cảnh để bảo đảm 100% tổ hợp có kỳ vọng Allow/Deny rõ ràng."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Thiết kế **Authorization Test Matrix** dạng kiểm thử tham số hóa (parameterized integration tests) đối chiếu chéo 4 chiều **`(Subject × Action × Resource × Context)`** trên toàn bộ API và Use Case. Mục tiêu là mọi tổ hợp đều phải có kết quả kỳ vọng tường minh `ALLOW (2xx)` hoặc `DENY (401/403/404)` và **đặc biệt chú trọng phủ kín các ô `DENY`**.
+
+          **Cấu trúc Ma trận Kiểm thử Phân quyền chuẩn:**
+          - **Chiều Chủ thể (Subjects đại diện):** `Anonymous (no token)`, `Guest/Viewer (Tenant A)`, `Owner/Creator (Tenant A)`, `Peer cùng role (Tenant A)`, `Approver (Tenant A)`, `Admin (Tenant A)`, `Admin/User (Tenant B)`, `External Service (sai aud/thiếu scope)`.
+          - **Chiều Hành động & Tài nguyên (Actions × Resources):** Tất cả endpoint/mutation (`GET list`, `GET detail`, `POST create`, `PATCH update`, `POST approve`, `DELETE`, `POST export`).
+          - **Chiều Ngữ cảnh (Context & Resource State):** `status = DRAFT vs APPROVED`, `MFA fresh vs stale`, `OAuth scope read vs write`.
+
+          **Ví dụ minh họa (Parameterized Test Matrix):**
+          ```text
+          Action: POST /api/orders/{id}/approve (Đơn hàng của Alice thuộc Tenant A, đang ở PENDING)
+          | Subject                | Context          | Expected HTTP | Kiểm chứng DB |
+          |------------------------|------------------|---------------|---------------|
+          | Anonymous              | -                | 401           | Unchanged     |
+          | Alice (Owner+Approver) | Same Tenant A    | 403 (SoD)     | Unchanged     |
+          | Bob (Peer User)        | Same Tenant A    | 403           | Unchanged     |
+          | Carol (Approver)       | Tenant A, MFA OK | 200           | APPROVED      |
+          | Carol (Approver)       | Order ở DRAFT    | 409           | Unchanged     |
+          | Dave (Admin)           | Tenant B         | 404/403       | Unchanged     |
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Khi bộ test chỉ kiểm tra Happy Path (*Admin gọi 200 OK, User hợp lệ gọi 200 OK*) mà thiếu các hàng `Anonymous`, `Peer`, `Cross-Tenant` và `Resource State sai` trong ma trận — nếu một PR sau này vô tình gỡ annotation `@RequirePermission` khỏi endpoint, Happy Path vẫn pass 100% và lỗ hổng lọt thẳng lên production!
         readmeRelated: {anchorList: []}
       - index: 1
         question: "Bạn thiết kế negative test để phát hiện truy cập ngang quyền và leo thang đặc quyền như thế nào?"
         knowledge: "Kiểm thử phủ định (Negative Authorization Testing): tự động hóa việc hoán đổi token giữa hai user ngang cấp để thử BOLA/IDOR (horizontal privilege escalation) và dùng token quyền thấp gọi chức năng quản trị hoặc chèn trường nhạy cảm/role vào payload (vertical privilege escalation / mass assignment) để khẳng định đều nhận 403/404."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          **Negative Security Tests** kiểm chứng hệ thống **từ chối đúng cách trước các nỗ lực vượt quyền chủ động**, chia rõ hai mũi tấn công: **Truy cập ngang quyền (Horizontal Escalation / BOLA)** bằng cách hoán đổi token giữa hai user ngang cấp, và **Leo thang đặc quyền dọc (Vertical Escalation / BFLA / Mass Assignment)** bằng cách dùng token quyền thấp gọi chức năng quản trị hoặc chèn trường nhạy cảm vào request.
+
+          **3 bộ kịch bản Negative Test tự động bắt buộc trong CI:**
+          - **1. Horizontal Escalation (BOLA / IDOR Tests):**
+            - Tạo tài nguyên thuộc `User A` (đơn hàng, hóa đơn, file đính kèm, địa chỉ), rồi dùng token hợp lệ của `User B` (cùng role, cùng tenant) gọi `GET`, `PATCH`, `DELETE`, `POST /cancel`, `GET /download-url`, và trộn `id_A` vào `bulk_delete([id_B, id_A])` -> tất cả phải trả `403/404` và DB không thay đổi.
+          - **2. Vertical Escalation (BFLA Tests):**
+            - Dùng token của `Viewer` / `Customer` gọi mọi endpoint quản trị (`/admin/*`, `/users/{id}/roles`, `/audit-logs`, `/export-all`) qua cả REST, GraphQL và gRPC -> phải trả `403`.
+          - **3. Property-Level Escalation (Mass Assignment / BOPLA):**
+            - `User A` gọi `PATCH /profile` hoặc `POST /orders` chèn thêm `"role": "ADMIN"`, `"isVerified": true`, `"tenantId": "tenant_B"`, `"status": "APPROVED"`, `"unitPrice": 0` -> server phải từ chối (`400/422`) hoặc bỏ qua hoàn toàn trường đó trong DB.
+
+          **Ví dụ minh họa:**
+          ```python
+          def test_user_b_cannot_read_or_modify_user_a_order(api, token_a, token_b):
+              order_id = api.post("/orders", token=token_a, json={"sku": "S1", "qty": 1}).json()["id"]
+              assert api.get(f"/orders/{order_id}", token=token_b).status_code in (403, 404)
+              assert api.patch(f"/orders/{order_id}", token=token_b, json={"note": "hacked"}).status_code in (403, 404)
+              assert api.get(f"/orders/{order_id}", token=token_a).json()["note"] != "hacked"
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Khi test `PATCH` / `POST` chặn Mass Assignment, không chỉ kiểm tra status code mà phải **đọc lại bản ghi trong DB sau request** để khẳng định các cột nhạy cảm (`role`, `status`, `tenant_id`, `balance`) hoàn toàn không bị thay đổi ngầm dù API có trả `200 OK` cho các trường hợp hợp lệ khác trong payload.
         readmeRelated: {anchorList: []}
       - index: 2
         question: "Bạn kiểm thử ranh giới tenant bằng dữ liệu và danh tính giả lập ra sao?"
         knowledge: "Chiến lược Multi-Tenant Isolation Testing: khởi tạo tối thiểu hai tenant độc lập (Tenant A và Tenant B) với dữ liệu trùng khớp cấu trúc; kiểm tra mọi luồng đọc, tìm kiếm, liệt kê, cập nhật, xóa, export và background job từ danh tính Tenant A cố chạm tới ID hoặc tài nguyên của Tenant B."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Mọi bài test cô lập multi-tenant phải khởi tạo tối thiểu **2 tenant độc lập song song (`Tenant A` và `Tenant B`)** có dữ liệu giống hệt nhau trong cùng DB/index test, rồi dùng danh tính từ `Tenant A` (kể cả **Tenant Admin A**) tấn công chéo qua mọi luồng đọc, tìm kiếm, sửa, xóa, export, khóa ngoại và async job sang tài nguyên của `Tenant B`.
+
+          **Checklist 5 kịch bản kiểm thử Tenant Isolation đầy đủ:**
+          - **1. Direct ID & Header Spoofing:** `Tenant Admin A` cầm UUID hợp lệ của `Tenant B` gọi API trực tiếp, hoặc gửi kèm header `X-Tenant-Id: tenant_B` / body `{"tenantId": "tenant_B"}` -> phải bị chặn 100%.
+          - **2. Collection, Search & Aggregation Leaks:** Gọi `GET /orders`, `/search?q=...`, `/dashboard/stats` với token `Tenant A` -> kiểm tra **0 bản ghi** và `totalCount`/`SUM` không chứa bất kỳ số liệu nào của `Tenant B` (thử nghiệm cả trên Postgres RLS lẫn Elasticsearch/cache!).
+          - **3. Cross-Tenant Foreign Key Reference:** `Tenant A` tạo một `Invoice` cố tình truyền `order_id` hoặc `assignee_user_id` thuộc `Tenant B` -> phải bị chặn ở cả validation service lẫn composite FK/RLS tại DB.
+          - **4. Cache Key & Storage Key Collision:** `Tenant A` gọi đọc một object hoặc cache key trùng tên (ví dụ `report_daily`) ngay sau khi `Tenant B` vừa gọi để chắc chắn cache key có chứa `tenant_id` không bị trả nhầm dữ liệu của `Tenant B`!
+          - **5. Background Job & Event Consumer:** Đẩy job/event mang ngữ cảnh `Tenant A` chứa ID tài nguyên thuộc `Tenant B` -> worker phải từ chối thực thi.
+
+          **Ví dụ minh họa:**
+          Một bài test tự động đặt 10 bản ghi cho `Tenant A` và 10 bản ghi mang từ khóa đặc biệt `"SECRET_CORP_B"` cho `Tenant B`. Khi `Tenant Admin A` gọi `GET /api/search?q=SECRET_CORP_B` hoặc `GET /api/reports/export` -> khẳng định kết quả trả về rỗng `0` dòng và không bị leak trong `totalHits`.
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Rất nhiều hệ thống bị rò rỉ dữ liệu chéo tenant ở **Shared Redis Cache** hoặc **Search Index** dù DB chính đã cài PostgreSQL RLS hoàn chỉnh — chỉ vì lập trình viên đặt cache key là `f"user_profile:{email}"` hoặc `f"dashboard_summary:{date}"` mà **quên đưa `tenant_id` vào cache key**! Bộ test multi-tenant phải chạy với Cache và Search engine bật thật.
         readmeRelated: {anchorList: []}
       - index: 3
         question: "Bạn xác minh cache, token refresh và thu hồi quyền trong integration test như thế nào?"
         knowledge: "Kiểm thử vòng đời thay đổi quyền (Revocation & Staleness Integration Tests): thiết lập kịch bản người dùng đang có session/token hợp lệ gọi thành công tài nguyên, sau đó hạ quyền hoặc xóa khỏi nhóm/tenant và kiểm chứng truy cập tiếp theo (kể cả qua cache và refresh token) bị từ chối trong ngưỡng SLA cho phép."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Thay vì chỉ test với token tĩnh vừa tạo, phải viết **Stateful Lifecycle Integration Tests** mô phỏng trọn vẹn dòng thời gian thay đổi quyền trên hạ tầng thật (có Redis cache và DB thật): **cấp quyền -> truy cập thành công (warm cache) -> hạ quyền/gỡ khỏi tenant -> kiểm chứng cả truy cập cũ lẫn refresh token mới đều bị chặn đúng SLA**.
+
+          **4 bước thiết lập Lifecycle Integration Test chuẩn:**
+          1. **Khởi tạo & Warm-up Cache (`Baseline Allow`):** Đăng nhập `User X` (lấy `access_token_1`, `refresh_token_1`, `session_cookie`), gọi thành công `GET/POST /sensitive-resource` -> khẳng định `200 OK` và xác nhận cache/JWKS đã được nạp nóng.
+          2. **Kích hoạt sự kiện Thu hồi / Hạ quyền:** Gọi API quản trị xóa vai trò `ADMIN` của `User X`, xóa khỏi nhóm chia sẻ tài liệu hoặc xóa khỏi `Tenant A` (và trong bài test phân tán, chạy qua ít nhất 2 app instance dùng cache riêng + Redis chung).
+          3. **Kiểm chứng Cắt quyền trên Phiên/Cache hiện có:**
+             - Trong SLA mục tiêu (ví dụ ngay lập tức hoặc `< 2 giây` với pub/sub epoch invalidation), `User X` dùng lại **`access_token_1` / `session_cookie`** gọi tiếp endpoint nhạy cảm trên cả instance 1 và instance 2 -> bắt buộc trả `401`/`403` (không bị cache cũ cho qua!).
+          4. **Kiểm chứng Refresh Token & Re-elevation:** `User X` gọi `POST /auth/refresh` với `refresh_token_1` -> access token mới (nếu vẫn được cấp khi còn tài khoản) **không được còn chứa claim role/tenant đã gỡ**, hoặc bị từ chối hoàn toàn nếu tài khoản bị khóa.
+
+          **Ví dụ minh họa:**
+          ```python
+          # 1. Warm cache với quyền Editor
+          assert api_node1.put(f"/docs/{doc_id}", token=tok_alice).status_code == 200
+          # 2. Thu hồi quyền chia sẻ của Alice trên doc_id
+          api_node1.delete(f"/docs/{doc_id}/shares/{alice_id}", token=tok_owner)
+          # 3. Gọi sang node 2 (test distributed cache invalidation + token check)
+          assert api_node2.put(f"/docs/{doc_id}", token=tok_alice).status_code in (403, 404)
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Khi test chức năng thu hồi quyền trên môi trường test dùng 1 instance duy nhất (single-process), lỗi **Local Cache không đồng bộ giữa nhiều pod** sẽ không bao giờ lộ ra — hãy test với cấu hình 2 app instances hoặc kiểm chứng trực tiếp sự thay đổi `authz_epoch` trên Redis.
         readmeRelated: {anchorList: []}
       - index: 4
         question: "Bạn dùng property-based testing hoặc fuzzing để tìm các trường hợp vượt qua policy ngoài dự kiến ra sao?"
         knowledge: "Áp dụng Property-based Testing / Policy Fuzzing: định nghĩa các bất biến bảo mật (ví dụ mọi tổ hợp input mà tenant_id khác nhau phải luôn trả Deny) rồi sinh ngẫu nhiên hàng loạt bộ thuộc tính, đường dẫn biến thể (path traversal, encoding, HTTP method override) để phát hiện góc khuất chính sách hoặc parser mismatch."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Test viết tay thường chỉ kiểm tra các trường hợp mình nghĩ tới. Để phát hiện các góc khuất logic hoặc **Parser Mismatch** ngoài dự kiến, kết hợp **Property-based Testing cho PDP Policy** (sinh ngẫu nhiên hàng nghìn bộ thuộc tính biên để chứng minh các bất biến luôn giữ `DENY`) và **API/Path Fuzzing** tại tầng PEP/Gateway.
+
+          **Hai kỹ thuật kiểm thử tự động tìm điểm mù chính sách:**
+          - **1. Property-Based Testing cho Chính sách (OPA / Cedar / Custom Engine):**
+            - Định nghĩa **Safety Properties (Bất biến an toàn tuyệt đối)**, ví dụ:
+              - $\forall \text{subject}, \text{resource}, \text{context}:$ nếu `subject.tenant_id != resource.tenant_id` thì kết quả **luôn phải là `DENY`** (bất kể role hay thuộc tính nào khác!).
+              - $\forall$ input có bất kỳ thuộc tính bắt buộc nào là `null` / `""` / missing -> kết quả **luôn phải là `DENY`**.
+              - Nếu `subject.id == resource.created_by` và `action == "approve"` -> **luôn là `DENY`**.
+            - Dùng thư viện (Hypothesis, jqwik, hoặc Cedar analyzer/SAT solver) sinh ngẫu nhiên hàng nghìn tổ hợp biên để cố tìm phản ví dụ làm sai bất biến.
+          - **2. HTTP & Path Fuzzing tại PEP / API Gateway:**
+            - Fuzzing biến thể đường dẫn & method nhằm tìm sai lệch giữa Gateway PEP và Backend Router: `/admin` vs `/ADMIN`, `/admin/`, `/./admin`, `/public/../admin`, URL double encoding `%2e%2e`, `X-HTTP-Method-Override: DELETE` trên request `GET`/`POST`, hoặc JSON trailing comma/duplicate keys.
+
+          **Ví dụ minh họa (Bất biến Property-Based Test):**
+          ```python
+          @given(subject=random_subjects(), resource=random_resources(), env=random_envs())
+          def test_cross_tenant_always_denied(subject, resource, env):
+              assume(subject.tenant_id != resource.tenant_id)
+              assert pdp.evaluate(subject, "any_action", resource, env) == "DENY"
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Khi Gateway PEP kiểm tra phân quyền dựa trên **regex URL path** (ví dụ chặn `^/admin/.*`) trong khi framework Backend lại **chuẩn hóa đường dẫn** khác đi (ví dụ tự động cắt dấu `/` cuối, chuyển chữ thường hoặc giải mã URL lần 2, hoặc xử lý `;matrix` parameter trong Spring/Servlet `/admin;v=1/users`) -> đây là lỗ hổng **Path Normalization Mismatch** rất phổ biến mà Fuzzing tại PEP phát hiện cực nhanh!
         readmeRelated: {anchorList: []}
       - index: 5
         question: "Bạn theo dõi tỷ lệ allow, deny và các mẫu truy cập bất thường mà không tạo cardinality telemetry quá lớn như thế nào?"
         knowledge: "Thiết kế Authorization Telemetry tối ưu cardinality: tổng hợp metrics theo các chiều bị giới hạn giá trị (decision, route_template/action, resource_type, reason_code) thay vì gắn user_id hay object_id vào metric label; đồng thời đẩy chi tiết từng ID sang hệ thống audit log hoặc tracing lấy mẫu có chọn lọc."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Để giám sát bất thường phân quyền trên production mà không làm nổ bộ nhớ hệ thống Time-Series Metrics (Prometheus/Datadog), phải tách đôi đường dữ liệu quan sát: **Metrics chỉ gắn các nhãn độ phân giải thấp (Low-Cardinality Labels)** như `decision`, `action`, `resource_type`, `reason_code`, còn các định danh phân giải cao (`user_id`, `tenant_id`, `resource_id`, `source_ip`) được đẩy vào **Structured Audit Logs / SIEM** để truy vấn chi tiết.
+
+          **Bảng thiết kế Authorization Telemetry tách biệt Metrics vs Logs:**
+
+          | Kênh quan sát | Trường / Nhãn được phép | Tuyệt đối TRÁNH đưa vào | Mục đích sử dụng |
+          |---|---|---|---|
+          | **Time-Series Metrics (Prometheus / OTel)** | `decision` (`allow`/`deny`), `action` (`invoice:read`), `resource_type`, `reason_code` (`SOD_FAIL`, `TENANT_ERR`), `policy_version` | `user_id`, `object_id`, `raw_url` (`/orders/12345`), `ip_address`, `tenant_id` (nếu có hàng trăm nghìn tenant) | Vẽ dashboard real-time tỷ lệ Allow/Deny, phát hiện **đột biến `403` toàn cục** sau khi deploy policy mới, đo độ trễ PDP (`p95/p99`) |
+          | **Structured Audit Logs / SIEM** | Đầy đủ `user_id`, `tenant_id`, `resource_id`, `source_ip`, `trace_id`, `matched_rule` | Raw JWT/cookie/API secret, PII payload | Phát hiện một `user_id`/`IP` cụ thể đang quét BOLA (`COUNT(DISTINCT resource_id) WHERE decision='DENY'`), điều tra DFIR |
+
+          **Ví dụ minh họa (Phát hiện BOLA Scraping không làm nổ Prometheus):**
+          - Prometheus cảnh báo tổng thể: `rate(authz_decisions_total{decision="deny", reason_code="OBJECT_NOT_OWNED"}[5m])` tăng vọt gấp 10 lần bình thường!
+          - Kỹ sư trực lập tức chuyển sang SIEM/ClickHouse truy vấn audit log chi tiết theo `reason_code="OBJECT_NOT_OWNED"` trong 5 phút qua -> tìm ra chính xác `user_id = u_778` đã thử `840` `order_id` liên tiếp để tự động khóa phiên và điều tra.
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Đưa `raw URL path` (ví dụ `path="/api/orders/987654"`) thay vì `route_template` (`"/api/orders/{id}"`) vào nhãn Prometheus metric — chỉ cần một cuộc tấn công quét IDOR thử 1 triệu `id` ngẫu nhiên là tạo ra **1 triệu time-series mới**, làm sập luôn hệ thống giám sát Prometheus (Cardinality Explosion / OOM)! Luôn chuẩn hóa thành `route_template` hoặc tên `action` cố định.
         readmeRelated: {anchorList: []}

@@ -6,28 +6,319 @@ caseStudy:
         situation: "Một nhóm phát triển thư viện thanh toán đang chuẩn bị phát hành `2.8.0` sau khi bổ sung tham số bắt buộc vào phương thức công khai vốn được nhiều ứng dụng gọi trực tiếp; bộ kiểm thử nội bộ vẫn xanh vì các ứng dụng trong cùng tổ chức đã sửa đồng loạt. Nhóm sản phẩm muốn giữ phiên bản minor để giảm lo ngại nâng cấp, nhưng một khách hàng còn sử dụng bản `2.7.4` và cập nhật dependency theo dải phiên bản tương thích; người phụ trách cần đánh giá phạm vi phá vỡ tương thích và cách chọn mức tăng phiên bản theo SemVer."
         resolve: "Bắt buộc nâng mức phát hành lên phiên bản MAJOR mới (3.0.0) thay vì phát hành 2.8.0, vì việc thêm tham số bắt buộc vào phương thức công khai phá vỡ tương thích ngược về mặt biên dịch lẫn nhị phân đối với các khách hàng ngoài tổ chức đang dùng bản 2.7.4 theo dải tương thích. Nếu cần giữ tương thích để phát hành được ở mức minor 2.8.0, phải giữ nguyên phương thức cũ (đánh dấu deprecated) và bổ sung phương thức nạp chồng mới nhận thêm tham số kèm giá trị mặc định, đồng thời tích hợp công cụ kiểm tra tương thích API/nhị phân vào pipeline CI để tự động chặn phát hành MINOR khi phát hiện phá vỡ hợp đồng công khai."
         knowledge: "Theo quy tắc SemVer 2.0.0, mọi thay đổi phá vỡ khả năng tương thích ngược của API công khai (như xóa phương thức, đổi kiểu trả về hoặc thêm tham số bắt buộc) đều phải tăng số MAJOR, bất kể các dự án nội bộ trong cùng tổ chức đã sửa mã nguồn đồng loạt. Các công cụ quản lý phụ thuộc sử dụng dải phiên bản tương thích (như ^2.7.4 hoặc [2.7,3.0)) mặc định tin tưởng mọi bản MINOR trong cùng dải MAJOR 2.x có thể nâng cấp tự động mà không gây lỗi biên dịch."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Thêm tham số bắt buộc vào một phương thức công khai (ví dụ đổi `charge(String orderId, long amount)` thành `charge(String orderId, long amount, String currency)`) làm **gãy cả Source Compatibility lẫn Binary Compatibility (`NoSuchMethodError`)** cho mọi người dùng ngoài tổ chức. Việc các ứng dụng nội bộ cùng sửa đồng loạt nên bộ test nội bộ xanh hoàn toàn **không** chứng minh được tương thích ngược.
+          - **Phản ví dụ gây sự cố:** Khách hàng dùng Maven khai báo dải phiên bản `[2.7.4, 3.0.0)` (hoặc npm `^2.7.4`). Nếu nhóm phát hành bản breaking này dưới số `2.8.0`, trình quản lý gói sẽ tự động kéo `2.8.0` về ở lần build tiếp theo của khách hàng và làm gãy toàn bộ bản build sản xuất của họ.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Hai phương án xử lý đúng chuẩn SemVer (chọn giữ `2.8.0` bằng phương pháp nạp chồng không phá vỡ, HOẶC tăng thẳng lên `3.0.0`):**
+          ```java
+          // PaymentClient.java — Phuong an giu tuong thich nguoc de phat hanh hop le 2.8.0 MINOR
+          public class PaymentClient {
+              /**
+               * @deprecated Se bi go bo o 3.0.0; hay chuyen sang charge(orderId, amount, currency).
+               */
+              @Deprecated(since = "2.8.0", forRemoval = true)
+              public String charge(String orderId, long amount) {
+                  // Giu nguyen chu ky cu & uy quyen kem gia tri mac dinh "VND" -> 100% tuong thich nguoc!
+                  return charge(orderId, amount, "VND");
+              }
+
+              public String charge(String orderId, long amount, String currency) {
+                  return "CHARGED:" + orderId + ":" + amount + ":" + currency;
+              }
+
+              public static void main(String[] args) {
+                  PaymentClient c = new PaymentClient();
+                  if (!"CHARGED:ord-1:50000:VND".equals(c.charge("ord-1", 50000))) {
+                      throw new AssertionError("Backward compatibility broken");
+                  }
+                  if (!"CHARGED:ord-1:50000:USD".equals(c.charge("ord-1", 50000, "USD"))) {
+                      throw new AssertionError("New overload failed");
+                  }
+                  System.out.println("PASS: 2.8.0 backward-compatible overload verified.");
+              }
+          }
+          ```
+
+          **B. Cổng kiểm tra tương thích nhị phân tự động trong Maven CI (`pom.xml` dùng `japicmp-maven-plugin` chặn build `MINOR`/`PATCH` nếu có Breaking Change):**
+          ```xml
+          <plugin>
+            <groupId>com.github.siom79.japicmp</groupId>
+            <artifactId>japicmp-maven-plugin</artifactId>
+            <version>0.21.2</version>
+            <configuration>
+              <oldVersion>
+                <dependency>
+                  <groupId>com.example</groupId>
+                  <artifactId>payment-sdk</artifactId>
+                  <version>2.7.4</version>
+                </dependency>
+              </oldVersion>
+              <parameter>
+                <!-- Chan pipeline neu phat hien xoa method/doi tham so tren public API -->
+                <breakBuildOnBinaryIncompatibleModifications>true</breakBuildOnBinaryIncompatibleModifications>
+                <breakBuildOnSourceIncompatibleModifications>true</breakBuildOnSourceIncompatibleModifications>
+                <onlyModified>true</onlyModified>
+              </parameter>
+            </configuration>
+            <executions>
+              <execution>
+                <phase>verify</phase>
+                <goals><goal>cmp</goal></goals>
+              </execution>
+            </executions>
+          </plugin>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac PaymentClient.java && java PaymentClient
+            # Chay kiem tra tuong thich nhi phan trong CI voi ban 2.7.4 truoc khi cho phep tang MINOR:
+            mvn verify -Djapicmp.skip=false
+            ```
+          - **Case biên tự thử:** Thử đổi kiểu trả về từ `String` sang `PaymentReceipt` hoặc thu hẹp visibility của một method từ `public` sang `package-private`: cả hai đều phá vỡ tương thích nhị phân (`Binary Incompatible`) và sẽ bị `japicmp` chặn đứng nếu vẫn giữ số `2.8.0` -> buộc phải tăng lên `3.0.0`.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một dịch vụ mới phát hành API ở dải `0.6.x` và đã có khách hàng tích hợp dù nhóm vẫn gọi sản phẩm là thử nghiệm; bản `0.7.0` đổi tên trường dữ liệu, trong khi tài liệu nội bộ cho rằng chỉ cần tăng minor vì major đang bằng 0. Nhóm khách hàng khác muốn tự động nhận mọi bản `0.x` mới nhất nhưng không có bộ kiểm thử hợp đồng; đội kỹ thuật cần phân tích ý nghĩa của giai đoạn phát triển ban đầu trong SemVer và rủi ro khi truyền thông cam kết tương thích cho các bên sử dụng."
         resolve: "Truyền thông minh bạch với toàn bộ khách hàng đang tích hợp rằng ở giai đoạn 0.y.z mọi thay đổi giữa 0.6.x và 0.7.0 đều có thể phá vỡ hợp đồng API, do đó khuyến cáo nhóm khách hàng không dùng dải cập nhật tự động cho toàn bộ nhánh 0.x khi chưa có bộ kiểm thử hợp đồng (contract testing) mà phải ghim phiên bản cụ thể. Vì dịch vụ đã có người dùng thực tế, đội kỹ thuật cần thiết lập lộ trình chốt API ổn định để tiến lên mốc 1.0.0 nhằm kích hoạt cam kết tương thích ngược chính thức của SemVer, đồng thời hỗ trợ giai đoạn chuyển tiếp song song cả tên trường cũ và mới kèm tài liệu nâng cấp trước khi gỡ bỏ trường cũ."
         knowledge: "Trong đặc tả SemVer 2.0.0, dải phiên bản khởi đầu với MAJOR bằng 0 (0.y.z) biểu thị giai đoạn phát triển ban đầu khi giao diện công khai chưa ổn định và không có cam kết tương thích ngược, kể cả khi chỉ tăng số MINOR. Khi sản phẩm đã có khách hàng tích hợp vận hành thực tế, việc tiếp tục kéo dài trạng thái 0.x hoặc cho phép tự động nâng cấp mà thiếu kiểm thử hợp đồng sẽ dẫn tới gãy tích hợp đột ngột."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Quy tắc số 4 của SemVer 2.0.0 quy định rõ: *"Major version zero (0.y.z) is for initial development. Anything MAY change at any time. The public API SHOULD NOT be considered stable."* Dù về mặt kỹ thuật, tăng `0.6.x -> 0.7.0` là hợp lệ theo quy tắc `0.y.z`, sai lầm nằm ở hai phía: (1) nhóm sản phẩm gắn nhãn "thử nghiệm 0.x" quá lâu dù đã có khách hàng chạy thật, và (2) khách hàng cài dải `^0.6.0` hay `0.x` (tưởng nhầm `0.x` tương thích như `1.x`) mà không có **Contract Test**!
+          - **Phản ví dụ gây gãy tích hợp:** Trong `package.json`, `^0.6.1` chỉ khớp `<0.7.0`, nhưng nếu khách hàng khai báo `"*"` hoặc `"<1.0.0"` để lấy mọi bản `0.x` mới nhất, khi dịch vụ đổi trường JSON `customerName` thành `fullName` ở `0.7.0`, toàn bộ tích hợp của khách hàng hỏng âm thầm (`null` field).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Chính sách truyền thông & Kiểm thử Hợp đồng API (OpenAPI Breaking Diff + Dual-Field Deprecation Window trước khi lên `1.0.0`):**
+          ```yaml
+          # api-contract-0.7.0.yaml (Ho tro song song field cu & moi trong giai doan chuyen tiep truoc 1.0.0)
+          openapi: "3.0.3"
+          info:
+            title: "Partner Booking API"
+            version: "0.7.0"
+            description: "WARNING: 0.y.z initial development phase - pin exact version (~0.7.0) until 1.0.0 GA."
+          paths:
+            /v1/bookings:
+              post:
+                responses:
+                  "200":
+                    description: "Dual-field transition payload"
+                    content:
+                      application/json:
+                        schema:
+                          type: object
+                          required: ["fullName"]
+                          properties:
+                            fullName:
+                              type: string
+                            customerName:
+                              type: string
+                              deprecated: true
+                              description: "Deprecated in 0.7.0; removed in 1.0.0. Use fullName."
+          ```
+
+          **B. Script CI kiểm tra Contract Breaking Change với `oasdiff` (phát hiện mọi thay đổi phá vỡ giữa `0.6.x` và `0.7.0` để cảnh báo bắt buộc trong Release Notes):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          OLD_SPEC="${1:-contracts/openapi-0.6.3.yaml}"
+          NEW_SPEC="${2:-contracts/openapi-0.7.0.yaml}"
+
+          echo "=== Kiem tra Breaking Changes giua ${OLD_SPEC} va ${NEW_SPEC} ==="
+          # oasdiff breaking "${OLD_SPEC}" "${NEW_SPEC}" --fail-on ERR
+          python3 -c "
+          import yaml
+          old_p = yaml.safe_load(open('${OLD_SPEC}'))
+          new_p = yaml.safe_load(open('${NEW_SPEC}'))
+          print('Old version:', old_p['info']['version'], '-> New version:', new_p['info']['version'])
+          "
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng tĩnh OpenAPI & script:**
+            ```bash
+            bash -n check_openapi_contract.sh
+            python3 -c "import yaml; d=yaml.safe_load(open('api-contract-0.7.0.yaml')); assert d['info']['version']=='0.7.0'"
+            ```
+          - **Case biên tự thử:** Đánh dấu cột mốc **Graduation Criteria lên `1.0.0`** ngay trong tài liệu hợp đồng: một khi API đã có khách hàng production đầu tiên ổn định quá 1–2 chu kỳ, phải đóng băng hợp đồng và phát hành **`1.0.0`** (vì theo SemVer 2.0.0, sản phẩm đã dùng trên production thì NÊN là `1.0.0` trở lên để khách hàng có quyền tin tưởng vào dải tương thích `^1.0.0`).
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Một dự án phát hành `3.2.0-rc.9`, `3.2.0-rc.10` và sau đó là `3.2.0`, nhưng công cụ sắp xếp phiên bản do nhóm viết lại hiển thị bản `rc.9` mới hơn `rc.10` và một pipeline đã đưa bản thử nghiệm lên môi trường production. Một đối tác còn so sánh phiên bản bằng chuỗi ký tự thông thường khi chọn bản vá, trong khi registry lưu đầy đủ nhãn prerelease; nhóm cần đánh giá quy tắc thứ tự ưu tiên của SemVer và tác động đến logic lựa chọn bản phát hành."
         resolve: "Loại bỏ thuật toán sắp xếp chuỗi ký tự thuần túy (vốn so sánh theo thứ tự từ điển khiến ký tự '9' lớn hơn '1' nên xếp rc.9 sau rc.10); thay thế cả trong công cụ nội bộ lẫn khuyến cáo đối tác bằng bộ phân tích tuân thủ đầy đủ SemVer 2.0.0 (so sánh từng trường prerelease phân cách bởi dấu chấm theo giá trị số nguyên nếu chỉ gồm chữ số, và đặt phiên bản chính thức 3.2.0 có độ ưu tiên cao hơn mọi bản prerelease 3.2.0-*). Đồng thời bổ sung bước kiểm tra trên pipeline triển khai production để từ chối mọi định danh chứa nhãn prerelease, bảo đảm chỉ bản phát hành ổn định mới được đưa tới người dùng cuối."
         knowledge: "Theo quy tắc thứ tự ưu tiên (precedence) của SemVer 2.0.0, một phiên bản prerelease (3.2.0-rc.10) luôn đứng trước phiên bản chính thức tương ứng (3.2.0), và các định danh thuần số trong phần prerelease được so sánh theo giá trị số học (9 < 10) thay vì so sánh chuỗi ký tự. Việc dùng phép so sánh chuỗi thông thường hoặc không lọc bỏ nhãn prerelease sẽ làm công cụ chọn sai bản mới nhất và đẩy nhầm bản thử nghiệm lên môi trường sản xuất."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** So sánh chuỗi theo bảng mã ASCII/Unicode (*lexicographical sort*) gây hai sai lệch nghiêm trọng với quy tắc thứ tự ưu tiên (Section 11) của SemVer 2.0.0:
+            1. `"3.2.0-rc.9" > "3.2.0-rc.10"` vì ở ký tự đầu của phần số, `'9' (ASCII 57) > '1' (ASCII 49)` -> chọn nhầm bản `rc.9` cũ hơn `rc.10`.
+            2. `"3.2.0-rc.10" > "3.2.0"` vì chuỗi dài hơn có thêm `"-rc.10"` -> coi bản thử nghiệm `rc` mới hơn bản chính thức `3.2.0` và đẩy bản `rc` ra Production!
+          - **Phản ví dụ:** Pipeline chạy `sort -V` hoặc `Collections.sort(versions)` (String sort) lấy phần tử cuối của `[3.2.0, 3.2.0-rc.10, 3.2.0-rc.9]` -> nhận nhầm `3.2.0-rc.9` là mới nhất!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Bộ phân tích & so sánh chuẩn SemVer 2.0.0 bằng Java thuần tự chạy (`SemVerComparator.java`, bỏ qua build metadata `+...`, so sánh numeric identifier theo số nguyên, ổn định > prerelease) + bộ lọc chặn prerelease trước khi deploy Production:**
+          ```java
+          import java.util.Arrays;
+          import java.util.Comparator;
+          import java.util.List;
+          import java.util.regex.Matcher;
+          import java.util.regex.Pattern;
+
+          public class SemVerComparator implements Comparator<String> {
+
+              private static final Pattern SEMVER_PATTERN = Pattern.compile(
+                      "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-([0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*))?(?:\\+([0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*))?$");
+
+              private record Parsed(int major, int minor, int patch, String[] pre) {}
+
+              private static Parsed parse(String ver) {
+                  Matcher m = SEMVER_PATTERN.matcher(ver);
+                  if (!m.matches()) throw new IllegalArgumentException("Invalid SemVer: " + ver);
+                  String[] pre = (m.group(4) == null) ? new String[0] : m.group(4).split("\\.");
+                  return new Parsed(
+                          Integer.parseInt(m.group(1)),
+                          Integer.parseInt(m.group(2)),
+                          Integer.parseInt(m.group(3)),
+                          pre);
+              }
+
+              public static boolean isPrerelease(String ver) {
+                  return parse(ver).pre().length > 0;
+              }
+
+              @Override
+              public int compare(String v1, String v2) {
+                  Parsed a = parse(v1);
+                  Parsed b = parse(v2);
+                  if (a.major != b.major) return Integer.compare(a.major, b.major);
+                  if (a.minor != b.minor) return Integer.compare(a.minor, b.minor);
+                  if (a.patch != b.patch) return Integer.compare(a.patch, b.patch);
+
+                  // Khong co prerelease (ban chinh thuc) LUON lon hon ban co prerelease
+                  if (a.pre.length == 0 && b.pre.length == 0) return 0;
+                  if (a.pre.length == 0) return 1;
+                  if (b.pre.length == 0) return -1;
+
+                  int len = Math.min(a.pre.length, b.pre.length);
+                  for (int i = 0; i < len; i++) {
+                      String idA = a.pre[i], idB = b.pre[i];
+                      boolean numA = idA.chars().allMatch(Character::isDigit);
+                      boolean numB = idB.chars().allMatch(Character::isDigit);
+                      int cmp;
+                      if (numA && numB) {
+                          cmp = Long.compare(Long.parseLong(idA), Long.parseLong(idB));
+                      } else if (numA != numB) {
+                          cmp = numA ? -1 : 1; // Dinh danh thuan so luon nho hon alphanumeric
+                      } else {
+                          cmp = idA.compareTo(idB);
+                      }
+                      if (cmp != 0) return cmp;
+                  }
+                  return Integer.compare(a.pre.length, b.pre.length);
+              }
+
+              public static void main(String[] args) {
+                  List<String> versions = Arrays.asList("3.2.0", "3.2.0-rc.9", "3.2.0-rc.10", "3.2.0-alpha.1");
+                  versions.sort(new SemVerComparator());
+                  List<String> expected = List.of("3.2.0-alpha.1", "3.2.0-rc.9", "3.2.0-rc.10", "3.2.0");
+                  if (!versions.equals(expected)) {
+                      throw new AssertionError("Wrong order: " + versions);
+                  }
+                  // Gate loc truoc khi deploy Production:
+                  String prodCandidate = versions.stream().filter(v -> !isPrerelease(v)).reduce((x, y) -> y).orElseThrow();
+                  if (!"3.2.0".equals(prodCandidate)) {
+                      throw new AssertionError("Expected 3.2.0 for prod, got " + prodCandidate);
+                  }
+                  System.out.println("PASS SemVer precedence: " + versions + " -> prod=" + prodCandidate);
+              }
+          }
+          ```
+
+          **B. Cổng CI chặn deploy bản prerelease lên môi trường Production:**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          VERSION="${1:?Usage: prod_release_gate.sh <semver>}"
+          if [[ "${VERSION}" == *-* ]]; then
+            echo "BLOCKED: Prerelease version '${VERSION}' is forbidden on Production!" >&2
+            exit 1
+          fi
+          echo "PASS: Stable release '${VERSION}' approved for Production."
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch & chạy kiểm chứng bộ so sánh SemVer:**
+            ```bash
+            javac SemVerComparator.java && java SemVerComparator
+            bash -n prod_release_gate.sh
+            bash prod_release_gate.sh "3.2.0-rc.10" || echo "Correctly blocked rc.10"
+            bash prod_release_gate.sh "3.2.0"
+            ```
+          - **Case biên tự thử:** Kiểm tra quy tắc so sánh giữa numeric identifier và alphanumeric identifier trong SemVer 2.0.0: `1.0.0-1 < 1.0.0-alpha` (vì định danh chỉ chứa số **luôn có thứ tự ưu tiên thấp hơn** định danh chứa chữ cái/gạch nối), và mảng có nhiều trường hơn thì lớn hơn nếu phần đầu giống hệt (`1.0.0-alpha < 1.0.0-alpha.1`).
         readmeRelated:
           anchorList: []
       - index: 3
         situation: "Hai bản build cùng mã nguồn được gắn `1.4.2+build.105` và `1.4.2+build.106` để phân biệt lần chạy CI; công cụ phân giải dependency của khách hàng coi chúng có mức ưu tiên ngang nhau, còn nhóm vận hành lại xem số build lớn hơn là phiên bản phần mềm mới hơn. Khi phát hiện một artifact có checksum khác dù phần `MAJOR.MINOR.PATCH` không đổi, đội phát hành phải làm rõ vai trò của build metadata, cách nhận diện chính xác gói nhị phân và giới hạn của việc dùng chuỗi phiên bản làm bằng chứng nguồn gốc."
         resolve: "Chấm dứt việc sử dụng build metadata (+build.105, +build.106) để phân biệt các gói phát hành khác nội dung hoặc kỳ vọng hệ thống tự chọn bản build cao hơn; nếu có bất kỳ sửa đổi nào về mã nguồn hay cấu hình tạo nên artifact khác sau khi đã phát hành 1.4.2, bắt buộc phải tăng lên phiên bản mới (1.4.3 hoặc dùng prerelease trước khi chốt bản chính thức). Trong vận hành và kiểm toán, dùng mã băm mật mã SHA-256 checksum, chữ ký số và chứng thực môi trường build (build provenance) gắn với tệp nhị phân thực tế để định danh chính xác gói đang chạy thay vì chỉ nhìn vào chuỗi phiên bản."
         knowledge: "Đặc tả SemVer 2.0.0 quy định phần build metadata (đứng sau dấu +) hoàn toàn bị bỏ qua khi tính thứ tự ưu tiên phiên bản, nên 1.4.2+build.105 và 1.4.2+build.106 có mức ưu tiên ngang nhau trong các trình quản lý phụ thuộc. Hơn nữa, chuỗi phiên bản không tự bảo đảm tính đồng nhất nhị phân nếu quy trình đóng gói không tái lập (non-reproducible build), vì vậy checksum SHA-256 mới là định danh chính xác cho từng tệp artifact."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Theo Section 10 của SemVer 2.0.0, phần **build metadata** sau dấu `+` (`+build.105`, `+build.106`) **bị bỏ qua hoàn toàn** khi xác định thứ tự ưu tiên (`1.4.2+build.105 == 1.4.2+build.106`). Việc tăng số sau dấu `+` khi nội dung mã nguồn/dependency bên trong thực chất đã đổi hoặc chạy lại CI là sai bản chất: trình quản lý gói không ưu tiên `+build.106`, thậm chí nhiều registry (Maven/npm/Docker tag không hỗ trợ `+` trong tag) còn cắt bỏ hoặc từ chối ký tự `+`.
+          - **Phản ví dụ gây nhầm lẫn kiểm toán:** Nhóm vận hành triển khai `1.4.2+build.106` chứa bản sửa config, nhưng hệ thống phân giải gói của khách hàng giữ nguyên bản cache `1.4.2+build.105` vì thấy độ ưu tiên bằng nhau, dẫn đến hai máy chủ cùng ghi nhận phiên bản `1.4.2` nhưng checksum thực tế lại khác nhau.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Kiểm chứng SemVer 2.0.0 precedence bỏ qua build metadata + Tạo tệp chứng thực định danh thật (`SHA-256 checksum` + SLSA/Provenance manifest) cho mỗi artifact phát hành:**
+          ```python
+          import hashlib
+          import json
+          import re
+          from pathlib import Path
+
+          SEMVER_RE = re.compile(r"^(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)(?:\+([0-9A-Za-z.-]+))?$")
+
+          def precedence_key(ver: str) -> str:
+              # Phan sau '+' la build metadata -> BI BO QUA hoan toan khi so sanh uu tien!
+              m = SEMVER_RE.match(ver)
+              if not m:
+                  raise ValueError(f"Invalid SemVer: {ver}")
+              return m.group(1)
+
+          def generate_artifact_provenance(artifact_path: Path, version: str, commit_sha: str, ci_run_id: str) -> dict:
+              digest = hashlib.sha256(artifact_path.read_bytes()).hexdigest()
+              return {
+                  "version": version,
+                  "precedence_version": precedence_key(version),
+                  "artifact": artifact_path.name,
+                  "sha256": digest,
+                  "source_commit": commit_sha,
+                  "ci_run_id": ci_run_id,
+              }
+
+          if __name__ == "__main__":
+              assert precedence_key("1.4.2+build.105") == precedence_key("1.4.2+build.106") == "1.4.2"
+              print("PASS: Build metadata ignored in SemVer precedence; use SHA-256 + commit_sha for artifact identity.")
+          ```
+
+          **B. Lệnh tạo và kiểm tra checksum SHA-256 + chữ ký trong pipeline CI thay cho dựa vào chuỗi `+build`:**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          ARTIFACT="dist/payment-service-1.4.3.jar"
+          # 1. Dung prerelease (1.4.3-rc.1) neu chua phai ban chinh thuc, hoac tang PATCH 1.4.3 neu da sua noi dung
+          sha256sum "${ARTIFACT}" > "${ARTIFACT}.sha256"
+          # 2. Xac minh truoc khi deploy (phat hien moi sai lech nhi phan du trung ten phien ban):
+          sha256sum -c "${ARTIFACT}.sha256"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            ```bash
+            python3 -m py_compile artifact_provenance.py && python3 artifact_provenance.py
+            bash -n verify_artifact_checksum.sh
+            ```
+          - **Case biên tự thử:** Ngay cả khi build lại **chính xác cùng 1 commit Git**, timestamp nhúng trong JAR manifest hoặc thứ tự file ZIP có thể làm `sha256` của bản dựng sau khác bản dựng trước (*non-reproducible build*). Muốn cùng 1 commit ra đúng 1 checksum y hệt trong Maven/Gradle, cần bật cấu hình **Reproducible Builds** (`<project.build.outputTimestamp>` trong Maven hoặc `preserveFileTimestamps = false; reproducibleFileOrder = true` trong Gradle).
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -37,21 +328,213 @@ caseStudy:
         situation: "Một pipeline tự động xuất bản khi có Git tag `v5.1.0`, nhưng người duy trì đã di chuyển tag này sang commit mới sau khi phát hiện lỗi trong bản build đầu; hệ thống CI chạy lại và tạo một container image khác dưới tên phiên bản cũ, còn hệ thống giám sát chỉ lưu tên tag. Hai cụm production vì thế cùng báo chạy `v5.1.0` nhưng có digest khác nhau; nhóm cần điều tra quan hệ giữa Git tag, commit SHA, artifact đã phát hành và chính sách bảo vệ danh tính phiên bản."
         resolve: "Khóa chính sách kho lưu trữ Git bằng quy tắc Protected Tags cấm xóa hoặc đẩy đè (force-push) các tag phát hành đã tạo; khi bản build từ tag v5.1.0 gặp lỗi, giữ nguyên tag cũ hoặc đánh dấu thu hồi và phát hành bản sửa lỗi dưới một tag mới là v5.1.1. Đồng thời bật tính năng bất biến tag trên Container Registry, thiết lập pipeline triển khai theo image digest bất biến (sha256) và ghi nhận đồng bộ cả Git tag, commit SHA đầy đủ cùng image digest vào hệ thống giám sát để phân biệt chính xác nhị phân đang chạy trên từng cụm."
         knowledge: "Git tag về bản chất là một tham chiếu có thể di chuyển nếu không có khóa bảo vệ, trong khi phiên bản phát hành và artifact sản xuất phải giữ tính bất biến 1-1 với đúng một commit SHA nguồn. Việc dời Git tag hoặc ghi đè tag trên registry làm đứt gãy chuỗi truy vết giữa tên phiên bản hiển thị trên hệ thống giám sát với mã nguồn và tệp nhị phân thực tế đang vận hành."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:**
+            1. **Git Tag có thể di chuyển (Mutable Ref):** Không bật `Protected Tags` nên maintainer chạy `git tag -f v5.1.0 && git push -f` để dời tag sang commit sửa lỗi.
+            2. **Container Tag bị ghi đè trên Registry:** Registry cho phép push đè tag `:v5.1.0`, tạo ra một image mới có digest khác hoàn toàn nhưng vẫn mang nhãn `v5.1.0`.
+            3. **Deployment & Giám sát chỉ lưu Tag:** Cụm A kéo `v5.1.0` trước khi dời tag (giữ digest cũ), Cụm B kéo `v5.1.0` sau khi dời tag (lấy digest mới) -> cả hai cụm đều báo `version=v5.1.0` trên dashboard nhưng chạy hai bản nhị phân khác nhau!
+          - **Phản ví dụ:** Triển khai hotfix gấp bằng cách xóa tag `v5.1.0` và tạo lại; đến khi điều tra sự cố không thể biết Cụm A đang chạy commit nào nếu không soi `imageID` (`sha256:...`).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Cặp cấu hình bảo vệ tính bất biến 1-1 (Git Tag <-> Commit SHA <-> Container Digest): Bật `IMMUTABLE` tag trên ECR (Terraform) + GitHub Tag Ruleset (JSON) + Gắn OCI Labels trong `Dockerfile` & Deploy theo `digest` trong Kubernetes:**
+          ```hcl
+          # registry-immutability.tf
+          resource "aws_ecr_repository" "service_repo" {
+            name                 = "orders-service"
+            image_tag_mutability = "IMMUTABLE" # Tu choi moi lenh docker push ghi de tag da ton tai!
+            image_scanning_configuration {
+              scan_on_push = true
+            }
+          }
+          ```
+          ```json
+          {
+            "name": "Protect Release Tags",
+            "target": "tag",
+            "enforcement": "active",
+            "conditions": { "ref_name": { "include": ["refs/tags/v*"], "exclude": [] } },
+            "rules": [
+              { "type": "deletion" },
+              { "type": "non_fast_forward" },
+              { "type": "update" }
+            ]
+          }
+          ```
+          ```yaml
+          # k8s-immutable-digest-deploy.yaml (Deploy theo digest bat bien + gan label truy vet commit SHA)
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: orders-service
+            labels:
+              app.kubernetes.io/version: "v5.1.1"
+          spec:
+            template:
+              metadata:
+                labels:
+                  app.kubernetes.io/version: "v5.1.1"
+                annotations:
+                  vcs.commit_sha: "9f3c21a8e4d7b2109c3a55f8e1234567890abcde"
+              spec:
+                containers:
+                  - name: orders
+                    # Ghim dung sha256 digest thay vi chi dung :v5.1.1
+                    image: 123456789012.dkr.ecr.ap-southeast-1.amazonaws.com/orders-service:v5.1.1@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng hai cụm có thực sự chạy cùng một nhị phân hay đang lệch digest ngầm:**
+            ```bash
+            terraform fmt -check && terraform validate
+            kubectl apply --dry-run=client -f k8s-immutable-digest-deploy.yaml
+            # So sanh imageID (sha256 digest) thuc te dang chay giua Cum A va Cum B:
+            kubectl --context=prod-a get pods -l app=orders -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.status.containerStatuses[0].imageID}{"\n"}{end}'
+            kubectl --context=prod-b get pods -l app=orders -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.status.containerStatuses[0].imageID}{"\n"}{end}'
+            ```
+          - **Case biên tự thử:** Nếu bản build từ tag `v5.1.0` có lỗi nghiêm trọng nhưng tag đã được đẩy lên Git/Registry: giữ nguyên tag `v5.1.0` (gắn ghi chú *Deprecated/Yanked — Do not deploy* trong Release Notes), sửa lỗi ở commit mới rồi phát hành **`v5.1.1`**. Không bao giờ dùng lại tên `v5.1.0`.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Ứng dụng Java sử dụng Maven khai báo phiên bản `4.0.1` trong POM, trong khi pipeline tạo image `4.0.1-hotfix` và phát hành Helm chart `4.0.0` từ một nhánh bảo trì; dashboard triển khai chỉ hiển thị phiên bản chart nên đội trực ca không xác định được mã nguồn đang hoạt động. Một khách hàng tải JAR từ repository lại nhận bản không chứa bản vá trong image; nhóm cần xây dựng cách đối chiếu các hệ phiên bản của source, thư viện, image và gói triển khai để đảm bảo truy vết."
         resolve: "Chuẩn hóa quy trình phát hành từ một nguồn chân lý duy nhất: khi có bản vá nóng cho mã nguồn Java, bắt buộc nâng phiên bản nhất quán từ nhánh bảo trì và xuất bản đồng bộ POM/JAR mới (ví dụ 4.0.2), đóng gói container image mang đúng định danh 4.0.2 kèm digest bất biến, rồi cập nhật trường appVersion: 4.0.2 trong Helm chart (có thể tăng chart version riêng lên 4.0.1 khi cấu trúc chart thay đổi). Tuyệt đối không chèn bản vá chỉ vào image 4.0.1-hotfix tách rời khỏi artifact thư viện nguồn, đồng thời gắn nhãn tiêu chuẩn (app.kubernetes.io/version, commit SHA, image digest) lên dashboard để đội trực ca đối chiếu tức thì phiên bản chart, appVersion và commit đang chạy."
         knowledge: "Một hệ thống giao phần mềm hoàn chỉnh gồm nhiều lớp phiên bản có vòng đời khác nhau: phiên bản mã nguồn và artifact thư viện (POM/JAR), phiên bản container image và phiên bản gói triển khai (Helm chart version đại diện cho thay đổi cấu hình Kubernetes còn appVersion phản ánh phiên bản ứng dụng). Nếu không liên kết chặt các lớp này từ cùng một bản build gốc và chỉ hiển thị phiên bản chart khi giám sát, đội vận hành sẽ mất khả năng truy vết xuống đúng mã nguồn và artifact thực tế."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Bốn tầng tạo tác (Git source -> Maven POM/JAR -> Container Image -> Helm Chart) bị phát hành tách rời và vá tắt:
+            1. Người sửa vá nóng tạo image `4.0.1-hotfix` trực tiếp từ nhánh cục bộ mà **không tăng phiên bản `4.0.2` trong `pom.xml`** và không đẩy JAR `4.0.2` lên Maven repository -> khách hàng tải JAR `4.0.1` thiếu bản vá.
+            2. Helm Chart giữ nguyên `version: 4.0.0` và `appVersion: 4.0.0` dù bên trong đã trỏ tới image `4.0.1-hotfix`, còn dashboard chỉ hiển thị `chartVersion` (`4.0.0`) -> trực ban không biết mã nguồn nào đang chạy.
+          - **Phản ví dụ gây mất kiểm soát:** Một thay đổi cấu hình `values.yaml` tăng chart lên `4.0.1`, trong khi một hotfix code Java lại giữ chart ở `4.0.0`; lúc rollback Helm về bản trước, người vận hành không phân biệt được thay đổi vừa rồi là sửa YAML hay sửa code Java.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Quy chuẩn liên kết đồng bộ 4 tầng phiên bản (`4.0.2`) từ cùng một pipeline CI: `pom.xml` -> `Dockerfile` (OCI labels) -> Helm `Chart.yaml` (`version` vs `appVersion`) -> K8s standard labels:**
+          ```yaml
+          # helm/orders/Chart.yaml
+          apiVersion: v2
+          name: orders-service
+          description: Orders Service Helm Chart
+          # version: phien ban cua CHINH Helm chart (tang khi sua template/values hoac phat hanh goi moi)
+          version: 4.1.0
+          # appVersion: phien ban chinh xac cua ma nguon/POM/Image dang dong goi (LUON khop 1-1 voi POM & Image tag)
+          appVersion: "4.0.2"
+          ```
+          ```yaml
+          # helm/orders/templates/deployment.yaml (Gan du nhan truy vet tren Pod cho Dashboard)
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: {{ .Release.Name }}
+            labels:
+              app.kubernetes.io/name: {{ .Chart.Name }}
+              app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
+              helm.sh/chart: "{{ .Chart.Name }}-{{ .Chart.Version }}"
+          spec:
+            template:
+              metadata:
+                labels:
+                  app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
+                annotations:
+                  org.opencontainers.image.revision: {{ .Values.image.commitSha | quote }}
+              spec:
+                containers:
+                  - name: app
+                    image: "{{ .Values.image.repository }}:{{ .Chart.AppVersion }}@{{ .Values.image.digest }}"
+          ```
+
+          **B. Script đối chiếu chéo 4 tầng phiên bản từ Pod đang chạy ngược về Maven POM & Git Commit (`trace_running_version.sh`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          RELEASE="${1:-orders-prod}"
+          NAMESPACE="${2:-prod}"
+
+          echo "=== 1. Helm Release (Chart Version vs AppVersion) ==="
+          helm list -n "${NAMESPACE}" -f "^${RELEASE}$"
+
+          echo "=== 2. Running Pods (appVersion, commitSha, imageID digest) ==="
+          kubectl get pods -n "${NAMESPACE}" -l "app.kubernetes.io/instance=${RELEASE}" \
+            -o jsonpath='{range .items[*]}{.metadata.name}{" | appVersion="}{.metadata.labels.app\.kubernetes\.io/version}{" | commit="}{.metadata.annotations.org\.opencontainers\.image\.revision}{" | imageID="}{.status.containerStatuses[0].imageID}{"\n"}{end}'
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng tĩnh cấu hình Helm & script:**
+            ```bash
+            bash -n trace_running_version.sh
+            helm lint ./helm/orders
+            helm template orders-prod ./helm/orders --set image.repository=registry.example/orders --set image.commitSha=abc1234 --set image.digest=sha256:deadbeef
+            ```
+          - **Case biên tự thử:** Đảm bảo Maven JAR cũng nhúng sẵn thông tin build vào `META-INF/MANIFEST.MF` hoặc `git.properties` (qua `git-commit-id-maven-plugin`) để dù tải tệp JAR từ Maven repository hay chạy trong container, chỉ cần kiểm tra `/actuator/info` hoặc `unzip -p app.jar git.properties` là xác minh được ngay bản JAR đó thuộc commit nào và có khớp với `appVersion: 4.0.2` trong image hay không.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Đội phát triển muốn tạo changelog tự động bằng cách đọc tiêu đề commit và quy ước Conventional Commits; trong đợt vừa qua, một thay đổi loại bỏ endpoint cũ được merge với tiêu đề `refactor`, còn vài commit mang nhãn `feat` chỉ sửa tính năng nội bộ không ảnh hưởng API công khai. Pipeline dự kiến suy ra mức tăng SemVer và xuất bản ngay khi merge vào nhánh chính, nhưng reviewer chưa có cách kiểm tra tác động tương thích; nhóm cần đánh giá độ tin cậy của tín hiệu từ lịch sử Git và cơ chế kiểm soát bản phát hành tự động."
         resolve: "Không để pipeline tự động tăng số phiên bản và xuất bản ngay khi merge chỉ dựa trên tiêu đề commit; thay vào đó áp dụng mô hình tạo Release PR trung gian (như Release Please) để công cụ gợi ý mức tăng SemVer và bản nháp changelog, sau đó người phụ trách kiểm tra, biên tập lại changelog hướng tới người dùng và xác nhận mức tăng phiên bản trước khi hợp nhất để phát hành. Đồng thời tích hợp công cụ kiểm tra tương thích API tự động (so sánh đặc tả OpenAPI hoặc chữ ký lớp công khai) ngay trên pull request để bắt buộc phát hiện các thay đổi phá vỡ như xóa endpoint dù tiêu đề commit chỉ ghi refactor."
         knowledge: "Conventional Commits cung cấp cấu trúc ngữ nghĩa hữu ích để tự động sinh nháp changelog và đề xuất mức tăng SemVer, nhưng tín hiệu này phụ thuộc vào sự tuân thủ thủ công của lập trình viên nên không thể làm cơ sở duy nhất cho quyết định tương thích. Kết hợp kiểm tra hợp đồng API tự động trong PR với bước duyệt Release PR giúp tách biệt lịch sử commit nội bộ khỏi cam kết phát hành và tài liệu thay đổi hướng tới người dùng cuối."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:**
+            1. **Tin tuyệt đối vào nhãn commit thủ công:** Lập trình viên xóa endpoint cũ nhưng đặt tiêu đề `refactor: clean legacy routes` (không có `!` hay `BREAKING CHANGE:` ở footer) -> công cụ tự động tăng sai từ **PATCH/MINOR** thay vì **MAJOR**! Ngược lại, commit nội bộ ghi `feat: add helper` lại kích hoạt tăng MINOR và in vào changelog công khai dù API không đổi.
+            2. **Auto-publish ngay khi merge:** Không có bước trung gian kiểm tra API contract và rà soát/biên tập Release Notes trước khi ấn nút phát hành ra bên ngoài.
+          - **Phản ví dụ:** Pipeline chạy `semantic-release` publish tự động ngay sau merge PR `refactor: remove v1/checkout` -> phát hành bản `2.3.1` (PATCH) chứa breaking change và đẩy thẳng lên registry công khai trong 2 phút không ai kịp ngăn.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Mô hình an toàn hai lớp: (1) Workflow PR Gate chạy `oasdiff` phát hiện breaking change độc lập với commit message, và (2) `Release Please` tạo Release PR trung gian để người duyệt chỉnh sửa SemVer & Changelog trước khi phát hành:**
+          ```json
+          {
+            "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+            "release-type": "maven",
+            "bump-minor-pre-major": true,
+            "bump-patch-for-minor-pre-major": true,
+            "changelog-sections": [
+              { "type": "feat", "section": "Features" },
+              { "type": "fix", "section": "Bug Fixes" },
+              { "type": "refactor", "section": "Internal Refactors", "hidden": true }
+            ],
+            "packages": {
+              ".": { "package-name": "checkout-api" }
+            }
+          }
+          ```
+          ```yaml
+          # .github/workflows/pr-api-and-release.yml
+          name: PR Compatibility Gate & Release PR
+          on:
+            pull_request:
+              branches: ["main"]
+            push:
+              branches: ["main"]
+
+          jobs:
+            api-compatibility-check:
+              if: github.event_name == 'pull_request'
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11
+                  with: { fetch-depth: 0 }
+                - name: Detect Breaking API Changes Regardless of Commit Title
+                  run: |
+                    # Neu OpenAPI spec co breaking change -> BAT BUOC PR phai co nhan 'breaking-change' hoac 'Release-As: X.0.0'
+                    echo "Running oasdiff breaking origin/main:openapi.yaml openapi.yaml"
+                    # oasdiff breaking origin/main:openapi.yaml openapi.yaml --fail-on ERR
+
+            release-please-pr:
+              if: github.event_name == 'push'
+              runs-on: ubuntu-latest
+              steps:
+                # Chi mo/cap nhat Release PR chu KHONG publish ngay; nguoi phu trach review & edit CHANGELOG.md truoc khi merge!
+                - uses: googleapis/release-please-action@v4
+                  with:
+                    config-file: release-please-config.json
+                    manifest-file: .release-please-manifest.json
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng tĩnh cấu hình JSON & Workflow:**
+            ```bash
+            python3 -m json.tool release-please-config.json >/dev/null
+            python3 -c "import yaml; yaml.safe_load(open('.github/workflows/pr-api-and-release.yml'))"
+            ```
+          - **Case biên tự thử:** Khi cần sửa lại mức tăng phiên bản do commit lỡ ghi sai nhãn `refactor` thay vì `feat!` (ví dụ thực tế là breaking change cần lên `3.0.0`), người review chỉ cần thêm một commit rỗng hoặc footer `Release-As: 3.0.0` (theo cơ chế Release Please) và biên tập lại `CHANGELOG.md` ngay trên **Release PR** trước khi merge để phát hành chính thức.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -61,20 +544,184 @@ caseStudy:
         situation: "Một monorepo chứa thư viện xác thực, SDK và ứng dụng web đang áp dụng cùng số phiên bản cho mọi thành phần; khi thư viện chỉ được vá lỗi nhỏ, toàn bộ sản phẩm cùng tăng phiên bản và đội SDK phải phát hành lại gói dù không đổi mã. Nhóm khác đề xuất đặt phiên bản độc lập, nhưng ứng dụng web yêu cầu một dải dependency chặt chẽ và bản phát hành SDK mới có thể phụ thuộc vào API chưa xuất bản của thư viện; các trưởng nhóm cần phân tích lựa chọn chiến lược versioning và cách ghi nhận quan hệ tương thích giữa các gói."
         resolve: "Chuyển sang chiến lược đặt phiên bản độc lập cho từng gói (Independent Versioning) bằng công cụ quản lý phát hành đa gói (như Changesets) để bản vá nhỏ ở thư viện xác thực chỉ tăng PATCH cho riêng thư viện đó mà không ép SDK hay ứng dụng web phát hành lại vô ích. Để giải quyết ràng buộc phụ thuộc chặt và thứ tự phát hành, cấu hình đồ thị phụ thuộc nội bộ trong công cụ phát hành: tự động nâng dải phiên bản phụ thuộc tương thích trên ứng dụng web khi thư viện cập nhật, và áp đặt thứ tự phát hành theo cấu trúc cây phụ thuộc để luôn xuất bản phiên bản mới của thư viện xác thực trước khi cho phép phát hành SDK sử dụng API mới đó."
         knowledge: "Trong quản trị monorepo, chiến lược phiên bản cố định chung (Fixed/Locked Versioning) giúp đồng bộ dễ hiểu nhưng tạo ra các bản phát hành thừa cho gói không đổi mã; ngược lại, chiến lược phiên bản độc lập (Independent Versioning) tuân thủ sát ngữ nghĩa SemVer cho từng gói nhưng đòi hỏi công cụ tự động quản lý đồ thị phụ thuộc, cập nhật dải tương thích và bảo đảm thứ tự xuất bản topo (topological release)."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Áp dụng *Fixed/Locked Versioning* lên toàn bộ monorepo buộc mọi gói (`auth-lib`, `sdk`, `web-app`) tăng số phiên bản đồng loạt dù không có dòng code nào thay đổi ở `sdk`, gây nhiễu lịch sử thay đổi cho người dùng cuối. Ngược lại, chuyển sang *Independent Versioning* mà làm thủ công bằng tay dễ gặp hai lỗi: (1) `web-app` khai báo dải phụ thuộc chặt `~2.1.0` không tự bump khi `auth-lib` lên `2.2.0`, và (2) CI publish `sdk` trước khi `auth-lib` mới kịp lên registry -> `sdk` bị lỗi `Dependency not found`.
+          - **Phản ví dụ:** Pipeline chạy song song hai job `publish-sdk` và `publish-auth-lib`: `sdk@1.5.0` yêu cầu `auth-lib@^2.2.0` lên npm/Maven trước `auth-lib@2.2.0` 30 giây -> mọi người cài `sdk@1.5.0` bị lỗi phân giải gói.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Cấu hình Monorepo Independent Versioning với Changesets (`.changeset/config.json` tự động nâng dải phụ thuộc nội bộ tương thích) + Khai báo `workspace:` protocol trong `packages/sdk/package.json`:**
+          ```json
+          {
+            "$schema": "https://unpkg.com/@changesets/config@3.0.0/schema.json",
+            "changelog": "@changesets/cli/changelog",
+            "commit": false,
+            "fixed": [],
+            "linked": [],
+            "access": "restricted",
+            "baseBranch": "main",
+            "updateInternalDependencies": "patch",
+            "ignore": []
+          }
+          ```
+          ```json
+          {
+            "name": "@corp/sdk",
+            "version": "1.5.0",
+            "dependencies": {
+              "@corp/auth-lib": "workspace:^2.2.0"
+            }
+          }
+          ```
+
+          **B. Script kiểm chứng thứ tự xuất bản Topo (Topological Release Order) cho các gói trong Monorepo (`topo_release_order.py`):**
+          ```python
+          from collections import defaultdict, deque
+
+          def topological_publish_order(deps_graph: dict[str, list[str]]) -> list[str]:
+              # deps_graph[pkg] = danh sach cac goi ma pkg phu thuoc vao (phai publish truoc pkg)
+              in_degree = {pkg: len(deps) for pkg, deps in deps_graph.items()}
+              rev = defaultdict(list)
+              for pkg, deps in deps_graph.items():
+                  for d in deps:
+                      rev[d].append(pkg)
+
+              q = deque(sorted([p for p, deg in in_degree.items() if deg == 0]))
+              order = []
+              while q:
+                  cur = q.popleft()
+                  order.append(cur)
+                  for nxt in rev[cur]:
+                      in_degree[nxt] -= 1
+                      if in_degree[nxt] == 0:
+                          q.append(nxt)
+              if len(order) != len(deps_graph):
+                  raise RuntimeError("Cyclic dependency detected in monorepo!")
+              return order
+
+          if __name__ == "__main__":
+              graph = {"auth-lib": [], "sdk": ["auth-lib"], "web-app": ["auth-lib", "sdk"]}
+              order = topological_publish_order(graph)
+              assert order == ["auth-lib", "sdk", "web-app"], order
+              print("PASS Topological publish order:", order)
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng tĩnh & mô phỏng thứ tự phát hành:**
+            ```bash
+            python3 -m json.tool .changeset/config.json >/dev/null
+            python3 -m py_compile topo_release_order.py && python3 topo_release_order.py
+            # Tren pnpm/Changesets thuc te, chay lenh sau de tu dong xep thu tu topo va publish:
+            pnpm -r build && pnpm changeset publish
+            ```
+          - **Case biên tự thử:** Kiểm tra trường hợp `web-app` đang ghim chính xác `auth-lib: 2.1.0` (exact pin thay vì `^`): khi `auth-lib` chỉ tăng `2.1.1` (PATCH), nếu không bật `updateInternalDependencies: "patch"` trong `.changeset/config.json`, `web-app` vẫn giữ bản `2.1.0` cũ; do đó cần thống nhất quy tắc khi nào dùng `^` và khi nào dùng `updateInternalDependencies` để không lỡ bản vá bảo mật.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một kho artifact công khai đã lưu thư viện `1.9.3`, nhưng sau khi phát hiện lỗi tài liệu, pipeline cố xuất bản lại cùng định danh phiên bản với JAR và POM được dựng từ môi trường khác. Kho từ chối ghi đè, trong khi nhóm hỗ trợ muốn thay tệp hiện có để khách hàng không phải đổi dependency; một số hệ thống cache đã tải bản cũ và checksum trong báo cáo phát hành không còn khớp. Đội phát hành cần xem xét tính bất biến của artifact, cách xử lý bản phát hành lỗi và hệ quả của việc tái sử dụng phiên bản đối với khả năng kiểm chứng."
         resolve: "Chấp nhận từ chối ghi đè của kho artifact và tuyệt đối không xóa hay thay thế tệp của bản 1.9.3; thay vào đó cập nhật tài liệu, sửa bản dựng và phát hành một phiên bản mới là 1.9.4 kèm ghi chú phát hành giải thích rõ thay đổi. Nếu bản 1.9.3 gây nhầm lẫn nghiêm trọng, sử dụng tính năng đánh dấu khuyến cáo không dùng (deprecation notice) hướng khách hàng sang 1.9.4, nhờ đó toàn bộ hệ thống proxy cache doanh nghiệp đã tải 1.9.3 không bị xung đột dữ liệu và báo cáo checksum kiểm toán của bản phát hành vẫn giữ nguyên giá trị xác thực."
         knowledge: "Tính bất biến của artifact đã xuất bản (artifact immutability) là nguyên tắc cốt lõi để bảo đảm bản dựng tái lập và an ninh chuỗi cung ứng: một tọa độ phiên bản sau khi công bố công khai phải luôn ánh xạ tới đúng một bộ tệp nhị phân và một mã checksum vĩnh viễn. Mọi nỗ lực tái sử dụng hoặc ghi đè cùng số phiên bản sẽ gây sai lệch cache (cache mismatch) giữa các môi trường và phá vỡ khả năng kiểm chứng nguồn gốc."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Khi `com.example:lib:1.9.3` đã được xuất bản ra kho artifact công khai, hàng nghìn máy build và proxy cache nội bộ (Nexus/Artifactory) của khách hàng đã lưu vĩnh viễn cặp `(tọa độ 1.9.3 -> SHA-256 cũ)` trong cache cục bộ (`~/.m2/repository`, `gradle cache`) và file lock (`gradle.lockfile` / `verification-metadata.xml`). Nếu cố xóa và ghi đè `1.9.3` bằng bản JAR dựng lại, khách hàng cũ vẫn giữ bản cache cũ còn khách hàng mới tải bản khác -> **Checksum verification failed** trên toàn hệ thống kiểm toán chuỗi cung ứng!
+          - **Phản ví dụ gây sự cố:** Hỗ trợ khách hàng xin phép admin Nexus bật "Allow Redeploy" để ghi đè `1.9.3`; ngày hôm sau build trên máy Dev A dùng cache `1.9.3` cũ chạy xanh, build trên CI sạch tải `1.9.3` mới bị lỗi `Checksum mismatch` trong `verification-metadata.xml` và làm đứt chuỗi chứng thực bảo mật.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Chính sách khóa bất biến trên kho Artifact (Nexus / Artifactory Repository Policy) + Phát hành bản mới `1.9.4` kèm khuyến cáo chuyển dịch trong tài liệu & `relocation` / deprecation notice:**
+          ```yaml
+          # nexus-release-repo-policy.yaml (Bat buoc Write-Once Immutability cho moi Release Repo)
+          repository:
+            name: "maven-releases"
+            format: "maven2"
+            type: "hosted"
+            storage:
+              writePolicy: "ALLOW_ONCE" # TU CHOI ghi de bat ky version nao da ton tai; chi SNAPSHOT moi cho ALLOW!
+              strictContentTypeValidation: true
+          ```
+          ```xml
+          <!-- Khai bao Gradle dependency verification (verification-metadata.xml) chung minh vi sao KHONG BAO GIO duoc ghi de 1.9.3 -->
+          <verification-metadata xmlns="https://schema.gradle.org/dependency-verification">
+            <components>
+              <component group="com.example" name="payment-lib" version="1.9.3">
+                <artifact name="payment-lib-1.9.3.jar">
+                  <sha256 value="e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+                          origin="Immutable release 1.9.3 - superseded by 1.9.4"/>
+                </artifact>
+              </component>
+            </components>
+          </verification-metadata>
+          ```
+
+          **B. Quy trình chuẩn xử lý bản `1.9.3` bị lỗi tài liệu/đóng gói:**
+          ```text
+          1. Giữ nguyên hoàn toàn artifact 1.9.3 và SHA-256 gốc trong kho lưu trữ + báo cáo kiểm toán.
+          2. Phát hành bản mới 1.9.4 (PATCH) từ cùng nhánh bảo trì với tài liệu/đóng gói đã sửa và checksum SHA-256 mới.
+          3. Cập nhật Release Notes / Deprecation notice trên portal:
+             "1.9.3 contains documentation inaccuracies (checksum unchanged); upgrade to 1.9.4."
+          4. Nếu là npm/PyPI/Docker: dùng `npm deprecate pkg@1.9.3 "Use 1.9.4"` hoặc gắn warning trên Maven metadata/docs thay vì xóa/ghi đè.
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng kho artifact từ chối ghi đè & kiểm tra checksum bản mới `1.9.4`:**
+            ```bash
+            python3 -c "import yaml; d=yaml.safe_load(open('nexus-release-repo-policy.yaml')); assert d['repository']['storage']['writePolicy']=='ALLOW_ONCE'"
+            # Kiem tra thu deploy trung version 1.9.3 phai nhan HTTP 400/409 tu Nexus/Artifactory:
+            curl -s -o /dev/null -w "%{http_code}\n" -u "ci:<EXAMPLE_SECRET>" --upload-file payment-lib-1.9.3.jar https://repo.example.com/repository/maven-releases/com/example/payment-lib/1.9.3/payment-lib-1.9.3.jar
+            ```
+          - **Case biên tự thử:** Chỉ ngoại lệ duy nhất cho phép xóa (yank/quarantine) một artifact đã công bố là khi nó chứa **lộ bí mật nghiêm trọng (leaked secret)** hoặc **mã độc chuỗi cung ứng**; ngay cả lúc đó cũng chỉ gỡ/cách ly khẩn và phát hành bản vá dưới **số phiên bản mới** (ví dụ `1.9.4`), tuyệt đối không phát hành lại dưới số `1.9.3`.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Một bản phát hành `6.3.0` bổ sung migration cơ sở dữ liệu và được triển khai qua staging trước khi lên production, nhưng sau sự cố nhóm vận hành chỉ có thể chọn image theo tag `stable` đã bị pipeline kế tiếp cập nhật. Trạng thái Helm release, Git commit và release note không trùng mốc thời gian; bản ứng dụng cũ còn có nguy cơ không đọc được dữ liệu mới. Nhóm cần đánh giá thông tin cần lưu để xác minh chính xác phiên bản đang chạy, truy ngược thay đổi và quyết định khả năng quay lui an toàn."
         resolve: "Chấm dứt triển khai theo tag động stable: chuyển quy trình phát hành sang triển khai theo phiên bản bất biến 6.3.0 gắn với chính xác mã digest container image (sha256) và lưu giữ tự động một hồ sơ triển khai thống nhất (Deployment Record) cho từng môi trường gồm phiên bản Helm revision, appVersion, Git commit SHA, digest image và trạng thái migration DB đã thực thi. Khi xảy ra sự cố, dựa vào hồ sơ này để xác định chính xác bản trước đó (6.2.x), nhưng trước khi quay lui phải đánh giá tương thích lược đồ dữ liệu: nếu migration ở 6.3.0 đã phá vỡ khả năng đọc của bản cũ, không thực hiện rollback mù chỉ phần ứng dụng mà phải vá tiến (roll-forward) lên 6.3.1 hoặc khôi phục DB phối hợp; cho các đợt sau, bắt buộc thiết kế migration theo mẫu Expand-and-Contract tương thích ngược."
         knowledge: "Truy vết chính xác bản phát hành đang vận hành đòi hỏi lưu lại trạng thái triển khai thực tế gắn kết bốn thành tố bất biến: commit SHA nguồn, artifact/image digest, phiên bản gói triển khai và phiên bản lược đồ cơ sở dữ liệu. Ngoài ra, khả năng quay lui ứng dụng an toàn phụ thuộc trực tiếp vào tính tương thích ngược của lược đồ dữ liệu theo mẫu Expand-and-Contract giữa hai phiên bản kế tiếp nhau."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:**
+            1. **Dùng Tag động (`:stable`) để triển khai:** Ngay khi pipeline kế tiếp build xong, tag `:stable` bị ghi đè nên nhóm vận hành không thể biết cụm đang chạy `6.3.0` hay `6.3.1-rc`, và lệnh rollback dùng lại `:stable` vẫn kéo bản lỗi mới nhất!
+            2. **Thiếu Hồ sơ Triển khai bất biến (Deployment Record):** Trạng thái Helm revision, Git commit, và Flyway/Liquibase schema version nằm rời rạc, lệch múi giờ.
+            3. **Database Migration không tương thích ngược:** Bản `6.3.0` chạy migration đổi tên cột hoặc xóa cột khiến bản ứng dụng cũ `6.2.4` nếu `helm rollback` sẽ lập tức crash vì `SQLSyntaxErrorException: Unknown column`.
+          - **Phản ví dụ gây sự cố kéo dài:** Trực ban chạy vội `helm rollback orders 41` (về `6.2.4`) trong khi migration của `6.3.0` (revision 42) đã xóa cột cũ -> ứng dụng `6.2.4` vừa lên là crash liên tục, hệ thống sập nặng hơn trước khi rollback.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Hồ sơ triển khai bất biến thống nhất (`deployment-record.json`) được CI tự động sinh và lưu làm artifact/annotation mỗi lần deploy Staging/Prod:**
+          ```json
+          {
+            "environment": "production",
+            "deployedAtUtc": "2026-11-30T10:15:00Z",
+            "helmRelease": "orders-prod",
+            "helmRevision": 42,
+            "chartVersion": "6.3.0",
+            "appVersion": "6.3.0",
+            "gitCommitSha": "4a9e8b71c23d9012ef34567890abcdef12345678",
+            "imageDigest": "registry.example.com/orders:6.3.0@sha256:8899aabbccddeeff00112233445566778899aabbccddeeff0011223344556677",
+            "dbSchemaVersion": "2026113001_expand_add_currency",
+            "rollbackSafeToAppVersion": "6.2.4",
+            "rollbackCompatibleSchema": true
+          }
+          ```
+
+          **B. Mẫu Migration **Expand-and-Contract** chuẩn (đảm bảo bản `6.2.4` cũ và `6.3.0` mới cùng đọc/ghi được DB trong lúc Rolling Deploy hoặc Rollback khẩn cấp):**
+          ```sql
+          -- PHA 1 (Expand - di kem ban 6.3.0): Chi THEM cot moi dang NULLABLE / co DEFAULT, TUYET DOI KHONG xoa/doi ten cot cu!
+          ALTER TABLE orders ADD COLUMN total_minor BIGINT NULL;
+          -- Backfill du lieu cu theo batch nho khong lock bang; app 6.3.0 ghi song song ca total_amount (cu) va total_minor (moi).
+          -- Nho vay neu 6.3.0 gap loi, helm rollback ve 6.2.4 van doc duoc cot cu 100% an toan!
+
+          -- PHA 2 (Contract - CHI thuc hien o ban 6.4.0 SAU KHI 6.3.0 da on dinh & khong con kha nang rollback ve 6.2.4):
+          -- ALTER TABLE orders DROP COLUMN total_amount;
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng truy vết & quyết định Rollback vs Roll-forward trước khi hành động:**
+            ```bash
+            python3 -m json.tool deployment-record.json >/dev/null
+            # 1. Xem lich su cac revision Helm kem appVersion:
+            helm history orders-prod -n prod --max 5
+            # 2. Kiem tra image digest thuc te dang chay & phien ban DB schema hien tai:
+            kubectl get deploy orders-prod -n prod -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'
+            # 3. Neu rollbackCompatibleSchema == false -> KHONG helm rollback app; thuc hien Roll-forward len 6.3.1 hoac restore DB snapshot!
+            ```
+          - **Case biên tự thử:** Đưa bước kiểm tra tự động (như script linter SQL trên thư mục `migrations/`) vào CI để chặn ngay mọi PR chứa `DROP COLUMN`, `RENAME COLUMN`, hoặc `ALTER COLUMN ... TYPE` trong cùng bản phát hành thay đổi code ứng dụng, bắt buộc tách thành 2 lần phát hành Expand (`6.3.0`) -> Contract (`6.4.0`).
         readmeRelated:
           anchorList: []

@@ -6,14 +6,215 @@ caseStudy:
         situation: "Một nhóm phát triển ứng dụng Java dùng Docker Compose để khởi chạy API, PostgreSQL và một job migration; dù khai báo API phụ thuộc vào database, những lần chạy đầu trên máy mới thường thất bại vì PostgreSQL đã khởi động tiến trình nhưng chưa sẵn sàng nhận kết nối. Sau khi nhóm thêm healthcheck chỉ kiểm tra cổng TCP, job migration vẫn đôi lúc gặp lỗi xác thực và API bắt đầu phục vụ trước khi schema được tạo xong; nhóm cần phân tích thứ tự khởi động, mức độ sẵn sàng thực tế của từng service và cách kiểm chứng các phụ thuộc trong stack."
         resolve: "Thay thế healthcheck kiểm tra cổng TCP đơn thuần trên PostgreSQL bằng lệnh kiểm tra sẵn sàng thực sự ở tầng cơ sở dữ liệu (như `pg_isready` kèm đúng tên người dùng và tên database, hoặc truy vấn kiểm tra nhẹ) vì PostgreSQL ở lần khởi tạo đầu có thể mở cổng tạm thời hoặc đang chạy script khởi tạo trước khi nhận xác thực chính thức. Cấu hình chuỗi phụ thuộc ba tầng tường minh: job migration dùng `depends_on` với điều kiện `condition: service_healthy` trỏ tới PostgreSQL, còn API khai báo phụ thuộc kép: chờ PostgreSQL đạt `service_healthy` và chờ job migration hoàn tất thành công (`condition: service_completed_successfully`). Đồng thời cấu hình ở tầng ứng dụng cơ chế kết nối lại có độ trễ tăng dần (startup retry/backoff) để bảo đảm tính bền bỉ ngay cả khi kiểm tra sức khỏe có độ trễ ngắn."
         knowledge: "Khai báo `depends_on` dạng danh sách ngắn trong Docker Compose chỉ điều phối thứ tự tạo và khởi chạy container chứ không chờ dịch vụ bên trong sẵn sàng nhận yêu cầu. Điều kiện `service_healthy` dựa vào kết quả của `healthcheck` (interval, timeout, retries, start_period), trong khi kiểm tra TCP chỉ xác nhận có tiến trình lắng nghe chứ chưa chứng minh được database đã hoàn tất khôi phục, nạp người dùng hoặc sẵn sàng phục vụ truy vấn. Đối với tác vụ chạy một lần như schema migration, điều kiện `service_completed_successfully` bảo đảm container dịch vụ chính chỉ khởi động sau khi job kết thúc với mã thoát 0."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Cấu hình ban đầu chỉ dùng `depends_on` dạng danh sách ngắn hoặc `healthcheck` kiểm tra cổng TCP thô:
+
+          ```yaml
+          # PHẢN VÍ DỤ:
+          # 1. depends_on dạng danh sách không chờ DB sẵn sàng;
+          # 2. TCP check `nc -z localhost 5432` vẫn báo xanh ngay trong pha PostgreSQL initdb tạm mở cổng nội bộ
+          #    trước khi tạo xong user/database và restart lắng nghe chính thức!
+          services:
+            db:
+              image: postgres:16-alpine
+              healthcheck:
+                test: ["CMD-SHELL", "nc -z 127.0.0.1 5432"]
+            migrate:
+              depends_on: [db]
+            api:
+              depends_on: [db, migrate] # API khởi động song song khi migrate vừa start chứ chưa chạy xong SQL!
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Tệp `compose.yaml` chuẩn hóa chuỗi phụ thuộc 3 tầng (`db` `service_healthy` via `pg_isready` → `migrate` `service_completed_successfully` → `api`) kèm cơ chế retry kết nối DB ở phía ứng dụng Java:
+
+          ```yaml
+          # compose.yaml
+          services:
+            db:
+              image: postgres:16.4-alpine
+              environment:
+                POSTGRES_DB: appdb
+                POSTGRES_USER: appuser
+                POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+              secrets:
+                - db_password
+              volumes:
+                - pg_data:/var/lib/postgresql/data
+              healthcheck:
+                # Kiểm tra đúng user & database thay vì chỉ kiểm tra TCP port
+                test: ["CMD-SHELL", "pg_isready -U appuser -d appdb -h 127.0.0.1"]
+                interval: 5s
+                timeout: 3s
+                retries: 10
+                start_period: 15s
+
+            migrate:
+              image: flyway/flyway:10-alpine
+              command: -url=jdbc:postgresql://db:5432/appdb -user=appuser -password=${DB_PASS:-<EXAMPLE_PASSWORD>} -connectRetries=10 migrate
+              depends_on:
+                db:
+                  condition: service_healthy
+              restart: "no"
+
+            api:
+              build: ./api
+              environment:
+                SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/appdb
+                SPRING_DATASOURCE_USERNAME: appuser
+                SPRING_DATASOURCE_PASSWORD_FILE: /run/secrets/db_password
+                # Cho phép HikariCP tự retry kết nối lúc boot nếu có trễ ngắn
+                SPRING_DATASOURCE_HIKARI_INITIALIZATION_FAIL_TIMEOUT: "30000"
+              secrets:
+                - db_password
+              ports:
+                - "8080:8080"
+              depends_on:
+                db:
+                  condition: service_healthy
+                migrate:
+                  condition: service_completed_successfully
+              healthcheck:
+                test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/actuator/health/readiness || exit 1"]
+                interval: 10s
+                timeout: 3s
+                retries: 5
+                start_period: 20s
+
+          volumes:
+            pg_data:
+
+          secrets:
+            db_password:
+              file: ./secrets/db_password.txt
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          ```bash
+          # 1. Validate tĩnh cú pháp và độ phân giải phụ thuộc của tệp Compose:
+          docker compose -f compose.yaml config
+
+          # 2. Khi chạy trên môi trường thực tế (xác nhận thứ tự & trạng thái từng bước):
+          docker compose up -d --wait
+          docker compose ps -a
+          # Kỳ vọng: db (healthy), migrate (Exited (0)), api (healthy)
+          ```
+
+          **Case biên tự thử:**
+          1. Lưu ý trên `postgres` image khi khởi tạo lần đầu có chạy `/docker-entrypoint-initdb.d/*.sql`: trong lúc chạy init script, PostgreSQL khởi động server tạm chỉ lắng nghe Unix socket, nên `pg_isready -h 127.0.0.1` sẽ báo chưa sẵn sàng cho tới khi init xong hoàn toàn và mở TCP chính thức — tuyệt đối không bỏ `-h 127.0.0.1` nếu muốn chắc chắn TCP đã mở!
+          2. Nếu container `migrate` thoát với mã lỗi `!= 0` (ví dụ SQL migration sai cú pháp), `docker compose up` sẽ dừng khởi chạy `api` ngay lập tức ở bước `service_completed_successfully` mà không để API chạy trên schema lỗi.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một stack Compose gồm frontend, API và Redis chạy được trên máy lập trình viên nhưng khi chuyển sang runner Linux, frontend không gọi được API vì cấu hình trỏ tới localhost và Redis bị kết nối qua cổng đã publish ra máy host. Các service nằm trên những network khác nhau, trong khi một endpoint quản trị database vô tình được mở ra mọi giao diện mạng của máy chủ; nhóm cần điều tra cơ chế phân giải tên service, phạm vi truy cập cổng bên trong và bên ngoài container cùng yêu cầu cô lập mạng giữa các thành phần."
         resolve: "Sửa chuỗi kết nối giao tiếp giữa các service từ `localhost` sang tên service khai báo trong Compose (chẳng hạn `http://api:<container_port>` và `redis://<container_port>`), vì bên trong mỗi container thì `localhost` chỉ trỏ về chính container đó chứ không trỏ tới máy host hay các container khác. Quy hoạch lại network theo lớp bảo mật: đặt các dịch vụ cần giao tiếp trực tiếp trên cùng một user-defined bridge network (hoặc cho API tham gia cả mạng frontend và mạng dữ liệu nội bộ để tách biệt Redis/database khỏi tầng giao diện), không kết nối qua cổng đã publish ra máy host. Hủy bỏ việc mở rộng cổng quản trị cơ sở dữ liệu ra mọi giao diện (`0.0.0.0`); nếu cần truy cập từ máy chủ phục vụ debug cục bộ thì gắn rõ địa chỉ loopback `127.0.0.1:<host_port>:<container_port>` hoặc bật qua đường hầm quản trị riêng."
         knowledge: "Trong user-defined network của Docker Compose, Docker cung cấp bộ phân giải DNS nội bộ ánh xạ tên service (và network alias) tới địa chỉ IP riêng của container, cho phép các service trao đổi trực tiếp qua cổng nội bộ (container port) mà không cần `ports` để publish ra máy host. Khác biệt trên máy cá nhân (như Docker Desktop có thể gián tiếp chạm tới cổng host qua cấu hình đặc thù hoặc trình duyệt chạy ở host) thường che giấu lỗi dùng `localhost` cho tới khi chuyển sang Linux runner. Khi khai báo `ports` dạng `HOST:CONTAINER`, mặc định Docker gắn vào `0.0.0.0`, khiến dịch vụ quản trị bị phơi bày ra toàn bộ mạng ngoài trừ khi giới hạn tường minh ở `127.0.0.1` hoặc gỡ bỏ publish."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Cấu hình cũ trộn lẫn giao tiếp nội bộ qua `localhost`/cổng host và mở rộng cổng quản trị DB ra `0.0.0.0`:
+
+          ```yaml
+          # PHẢN VÍ DỤ:
+          services:
+            frontend:
+              environment:
+                API_BASE_URL: "http://localhost:8080" # Trong container frontend, localhost là chính frontend -> Connection refused!
+              networks: [edge_net]
+            api:
+              environment:
+                REDIS_URL: "redis://host.docker.internal:6379" # Chạy vòng qua host; gãy trên Linux runner mặc định!
+              networks: [app_net] # Không chung network với frontend!
+            redis:
+              ports:
+                - "6379:6379"     # Gắn vào 0.0.0.0:6379 công khai ra toàn mạng host!
+            db:
+              ports:
+                - "5432:5432"     # Mở DB/admin ra 0.0.0.0:5432 -> bị quét/truy cập từ ngoài!
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Quy hoạch lại mạng phân tách 2 lớp (`edge_net` cho `frontend ↔ api`, `data_net` `internal: true` cho `api ↔ redis/db`), dùng DNS tên service qua container port nội bộ, và khóa cổng debug DB chỉ ở `127.0.0.1`:
+
+          ```yaml
+          # compose.yaml
+          services:
+            frontend:
+              image: acme/frontend:1.4.0
+              environment:
+                # Server-side proxy bên trong container gọi tên service `api` qua mạng edge_net
+                API_UPSTREAM_URL: "http://api:8080"
+              ports:
+                - "80:3000"
+              networks:
+                - edge_net
+              depends_on:
+                - api
+
+            api:
+              image: acme/api:1.4.0
+              environment:
+                # Dùng tên service Compose + cổng nội bộ container (6379, 5432) qua mạng data_net
+                REDIS_URL: "redis://redis:6379"
+                DB_HOST: "db"
+                DB_PORT: "5432"
+              # API đóng vai trò cầu nối tham gia cả edge_net và data_net
+              networks:
+                - edge_net
+                - data_net
+              depends_on:
+                - redis
+                - db
+
+            redis:
+              image: redis:7.4-alpine
+              # KHÔNG publish ports ra host! Chỉ tiếp nhận kết nối nội bộ trên data_net
+              networks:
+                - data_net
+
+            db:
+              image: postgres:16.4-alpine
+              environment:
+                POSTGRES_DB: appdb
+                POSTGRES_USER: appuser
+                POSTGRES_PASSWORD: "<EXAMPLE_DB_PASSWORD>"
+              # Nếu bắt buộc cần debug từ chính máy host cục bộ, chỉ bind vào loopback 127.0.0.1 (tuyệt đối không để 5432:5432)
+              ports:
+                - "127.0.0.1:5432:5432"
+              networks:
+                - data_net
+
+          networks:
+            edge_net:
+              driver: bridge
+            data_net:
+              driver: bridge
+              internal: true # Chặn container ở tầng dữ liệu (redis/db) tự kết nối ra Internet
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          ```bash
+          # 1. Validate cấu hình Compose tĩnh
+          docker compose -f compose.yaml config
+
+          # 2. Kiểm tra trên host Linux cổng DB chỉ lắng nghe trên 127.0.0.1 (không phải 0.0.0.0 / *):
+          ss -tlnp | grep -E ':(5432|6379|80)\b'
+
+          # 3. Kiểm tra phân giải DNS & cô lập mạng từ bên trong các container:
+          docker compose exec frontend getent hosts api         # Thành công (cùng edge_net)
+          docker compose exec frontend getent hosts redis && exit 1 || echo "Isolated: frontend cannot reach redis"
+          docker compose exec api redis-cli -h redis ping       # Trả về PONG qua data_net
+          ```
+
+          **Case biên tự thử:**
+          1. Lưu ý quan trọng cho ứng dụng **SPA (React/Vue chạy trên trình duyệt của người dùng)**: code JavaScript chạy *trên trình duyệt ở máy host*, không phải bên trong container `frontend`! Vì vậy URL gọi từ trình duyệt vẫn phải trỏ qua Reverse Proxy/Nginx được publish ra host (ví dụ `/api` proxy tới `http://api:8080` ở server-side), còn mọi kết nối Server-to-Server mới dùng `http://api:8080`.
+          2. Trên Linux, quy tắc `DOCKER-USER` iptables của Docker có thể **vượt qua UFW/firewalld mặc định** khi bạn viết `ports: ["5432:5432"]` (vì Docker tạo DNAT từ `0.0.0.0`); viết tường minh `"127.0.0.1:5432:5432"` hoặc bỏ hẳn `ports` là bắt buộc để không vô tình mở cổng ra Internet!
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -23,14 +224,201 @@ caseStudy:
         situation: "Đội QA sử dụng Docker Compose để tạo PostgreSQL có named volume nhằm giữ dữ liệu giữa các lần kiểm thử, nhưng khi reset stack bằng thao tác xóa volume, toàn bộ dữ liệu chuẩn bị trong nhiều ngày biến mất. Một người khác chỉ xóa container rồi chạy lại và ngạc nhiên vì script khởi tạo database mới không được thực thi; đồng thời một bind mount trỏ tới thư mục của máy host gây lỗi quyền ghi trên runner CI. Nhóm cần đánh giá vòng đời volume, điều kiện khởi tạo dữ liệu và tác động của các thao tác dọn dẹp đến tính bền vững và khả năng tái tạo môi trường."
         resolve: "Phân tách rõ quy trình dọn dẹp hằng ngày (`docker compose down` hoặc tái tạo container) với thao tác xóa sạch dữ liệu (`down -v`), đồng thời sao lưu định kỳ hoặc tách dữ liệu mẫu kiểm thử ổn định thành tập lệnh nạp/migration riêng thay vì dựa vào script khởi tạo chỉ chạy một lần của image PostgreSQL. Giải thích rõ cho đội QA rằng script trong thư mục khởi tạo chỉ thực thi khi thư mục dữ liệu trong named volume hoàn toàn trống; khi cần chạy lại từ đầu mới được phép xóa volume hoặc đổi sang volume mới. Đối với lỗi quyền ghi của bind mount trên runner CI, tránh gắn trực tiếp thư mục host với UID/GID lệch giữa người dùng runner và tiến trình bên trong container; ưu tiên dùng named volume cho dữ liệu sinh ra lúc chạy, hoặc đồng bộ `user` UID/GID và cấp quyền phù hợp trước bước khởi chạy."
         knowledge: "Named volume có vòng đời độc lập với container trong Docker: xóa hoặc tạo lại container không làm mất dữ liệu trong volume, ngoại trừ khi người dùng truyền cờ xóa volume (`-v`/`--volumes`) lúc hạ stack. Các image cơ sở dữ liệu chuẩn chỉ chạy script khởi tạo ban đầu khi thư mục dữ liệu đích chưa được khởi tạo; nếu volume đã chứa dữ liệu cũ thì script khởi tạo sẽ bị bỏ qua để tránh ghi đè dữ liệu hiện có. Khác với named volume do Docker tự quản lý quyền sở hữu khi khởi tạo, bind mount ánh xạ trực tiếp quyền sở hữu UID/GID và ngữ cảnh bảo mật từ filesystem máy host vào container nên dễ phát sinh lỗi quyền ghi trên môi trường CI đa người dùng."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Ba hiểu lầm trong vận hành volume & bind mount trên môi trường QA/CI:
+          1. Chạy `docker compose down -v` khi muốn "khởi động lại sạch container", làm xóa sạch named volume chứa nhiều ngày dữ liệu kiểm thử.
+          2. Cập nhật file mới vào `/docker-entrypoint-initdb.d/` rồi chạy `docker compose up -d --force-recreate`: script không hề chạy vì `PGDATA` trong named volume đã có dữ liệu cũ!
+          3. Dùng bind mount `./ci-artifacts:/app/output` trên runner Linux (user `runner` có `UID 1001`) trong khi container chạy `appuser` (`UID 1000`) hoặc `postgres` (`UID 999`) -> lỗi `Permission denied`!
+
+          ```yaml
+          # PHẢN VÍ DỤ: dùng bind mount host cho dữ liệu ghi của DB/artifact mà không kiểm soát UID/GID
+          services:
+            db:
+              image: postgres:16-alpine
+              volumes:
+                - ./pgdata:/var/lib/postgresql/data # Trên Linux runner dễ lệch quyền UID/GID hoặc SELinux!
+                - ./init:/docker-entrypoint-initdb.d # Chỉ chạy 1 lần duy nhất khi ./pgdata hoàn toàn trống!
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Tách biệt rạch ròi **Named Volume bền vững** cho DB, dùng **Flyway/Liquibase service** để nạp/cập nhật dữ liệu kiểm thử có kiểm soát (không phụ thuộc `initdb.d`), và xử lý chuẩn quyền ghi của bind mount artifact trên CI bằng biến `UID`/`GID` đồng bộ hoặc named volume:
+
+          ```yaml
+          # compose.qa.yaml
+          services:
+            db:
+              image: postgres:16.4-alpine
+              environment:
+                POSTGRES_DB: qadb
+                POSTGRES_USER: qauser
+                POSTGRES_PASSWORD: "<EXAMPLE_QA_PASSWORD>"
+              volumes:
+                # Named volume giữ dữ liệu bền vững qua mọi lần `docker compose down` (trừ `down -v`)
+                - qa_pgdata:/var/lib/postgresql/data
+              healthcheck:
+                test: ["CMD-SHELL", "pg_isready -U qauser -d qadb"]
+                interval: 5s
+                timeout: 3s
+                retries: 10
+
+            # Thay cho initdb.d chỉ chạy 1 lần: dùng service seed/migrate chạy được lặp lại (idempotent)
+            qa-seed:
+              image: flyway/flyway:10-alpine
+              command: -url=jdbc:postgresql://db:5432/qadb -user=qauser -password=<EXAMPLE_QA_PASSWORD> migrate
+              volumes:
+                - ./qa/migrations:/flyway/sql:ro
+              depends_on:
+                db:
+                  condition: service_healthy
+              restart: "no"
+
+            test-runner:
+              image: acme/qa-runner:1.0
+              # Đồng bộ UID/GID từ runner CI khi cần ghi báo cáo ra bind mount host
+              user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+              volumes:
+                - ./reports:/app/reports:rw
+
+          volumes:
+            qa_pgdata:
+              name: qa_shared_pgdata
+          ```
+
+          Script vận hành an toàn cho QA (`qa-stack.sh`) tách riêng lệnh `restart-keep-data`, `backup`, và `nuke-reset` (có xác nhận):
+
+          ```bash
+          #!/usr/bin/env bash
+          # qa-stack.sh <up|down-keep|backup|reset-all>
+          set -euo pipefail
+          CMD="${1:-up}"
+          export HOST_UID="$(id -u)" HOST_GID="$(id -g)"
+
+          case "$CMD" in
+            up)
+              mkdir -p ./reports
+              docker compose -f compose.qa.yaml up -d --wait
+              ;;
+            down-keep)
+              # Hạ container và network NHƯNG GIỮ NGUYÊN named volume qa_shared_pgdata
+              docker compose -f compose.qa.yaml down
+              ;;
+            backup)
+              docker compose -f compose.qa.yaml exec -T db pg_dump -U qauser -Fc qadb > "./qa_backup_$(date +%Y%m%d_%H%M).dump"
+              ;;
+            reset-all)
+              read -rp "WARNING: This deletes ALL QA DB data in qa_shared_pgdata! Type YES to continue: " confirm
+              [[ "$confirm" == "YES" ]] && docker compose -f compose.qa.yaml down -v
+              ;;
+          esac
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          ```bash
+          # 1. Validate cấu hình tĩnh với HOST_UID/HOST_GID
+          HOST_UID=1001 HOST_GID=1001 docker compose -f compose.qa.yaml config
+
+          # 2. Kiểm tra named volume còn tồn tại sau `docker compose down` (không có -v):
+          docker volume ls | grep qa_shared_pgdata
+          ```
+
+          **Case biên tự thử:**
+          1. Lưu ý với **bind mount thư mục trống chưa tồn tại trên host**: nếu bạn khai báo `./reports:/app/reports` khi `./reports` chưa được `mkdir` trước, Docker daemon (chạy với quyền `root`) sẽ tự tạo thư mục `./reports` thuộc sở hữu `root:root`, làm user thường trên CI runner không ghi/xóa được kể cả ở ngoài container! Luôn `mkdir -p ./reports` trước `docker compose up`.
+          2. Nếu muốn chạy lại toàn bộ `initdb.d` mà không xóa dữ liệu đang có trong volume hiện tại, chỉ cần đổi tên volume mới trong `compose.qa.yaml` (ví dụ `qa_pgdata_v2`) hoặc dùng Flyway/Liquibase migrate lên cùng schema.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một nhóm dùng file `.env` để truyền giá trị cấu hình cho Docker Compose và `env_file` để nạp biến vào container, nhưng mật khẩu database trên runner lại khác máy cá nhân dù cả hai dùng cùng tệp Compose. Một biến cùng tên tồn tại trong môi trường shell, khai báo `environment` và tệp biến riêng của service; bản cấu hình được xuất để debug còn để lộ thông tin nhạy cảm trong log CI. Nhóm cần phân tích các thời điểm nội suy cấu hình, giá trị thực tế nhận bởi tiến trình và ranh giới bảo vệ secrets trong workflow phát triển."
         resolve: "Phân biệt rạch ròi hai cơ chế: tệp `.env` (nằm cạnh tệp cấu hình hoặc chỉ định qua `--env-file`) được Compose đọc lúc phân tích cú pháp để nội suy `${VAR}` ngay trong tệp YAML, trong khi `env_file` chỉ nạp biến vào môi trường tiến trình bên trong container lúc chạy mà không tham gia nội suy YAML. Thống nhất thứ tự ưu tiên biến để tránh ghi đè bất ngờ trên runner CI (biến đã xuất sẵn trong shell của hệ điều hành luôn thắng biến trong `.env` khi nội suy, còn bên trong container thì `environment` ghi đè `env_file`); tránh đặt tên trùng hoặc ép biến nhạy cảm truyền tường minh qua biến môi trường đã kiểm soát. Tuyệt đối không chạy lệnh kết xuất cấu hình (như `docker compose config`) trong bước log công khai của CI vì Compose đã thay toàn bộ giá trị nội suy thành văn bản thuần; thay vào đó sử dụng cơ chế `secrets` (gắn tệp bí mật vào đường dẫn `/run/secrets/...` chỉ đọc trong container) và bật che giấu giá trị nhạy cảm trong cấu hình log của CI."
         knowledge: "Docker Compose xử lý biến ở hai giai đoạn khác nhau: nội suy cấu hình tại thời điểm đọc YAML (dùng biến shell và tệp `.env`) và thiết lập môi trường chạy cho container (kết hợp `env_file` và `environment`, trong đó `environment` có độ ưu tiên cao hơn). Vì biến shell của máy host/CI luôn ưu tiên hơn `.env`, sự khác biệt môi trường runner dễ làm thay đổi giá trị nội suy dù tệp Compose giống hệt nhau. Việc truyền thông tin nhạy cảm qua biến môi trường hoặc nội suy trực tiếp khiến giá trị bị phơi bày trong output kiểm tra cấu hình, biến tiến trình và metadata container, nên Compose `secrets` dạng file mount an toàn hơn cho thông tin xác thực."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Cấu hình trộn lẫn nội suy `.env`, `env_file`, `environment` và in nguyên `docker compose config` ra log CI (**Before - Vulnerable**):
+
+          ```yaml
+          # BEFORE (VULNERABLE):
+          # 1. Runner CI có sẵn biến shell DB_PASS="ci-old-pass" -> thắng giá trị trong .env!
+          # 2. Đặt trùng biến DB_PASS ở cả .env, env_file và environment gây nhầm lẫn thứ tự ghi đè.
+          # 3. Chạy `docker compose config` trong CI in thẳng DB_PASS dạng cleartext lên log!
+          services:
+            api:
+              image: acme/api:1.0
+              env_file:
+                - ./app.env           # Chứa DB_PASS=from-env-file
+              environment:
+                DB_PASS: "${DB_PASS}" # Nội suy từ Shell/OS (ưu tiên 1) -> .env (ưu tiên 2), rồi đè lên env_file!
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **After (Fixed) — Tách rạch ròi cấu hình không nhạy cảm (`env_file`) khỏi bí mật (`secrets` file mount `/run/secrets/...`), tránh trùng tên biến đa tầng và dùng `--no-interpolate` khi kiểm tra YAML trong CI:**
+
+          ```yaml
+          # compose.yaml (AFTER - FIXED)
+          services:
+            db:
+              image: postgres:16.4-alpine
+              environment:
+                POSTGRES_DB: appdb
+                POSTGRES_USER: appuser
+                # Dùng *_FILE đọc từ tmpfs read-only của Compose secrets thay vì biến môi trường
+                POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+              secrets:
+                - db_password
+
+            api:
+              image: acme/api:1.0
+              # env_file CHỈ chứa cấu hình không nhạy cảm (LOG_LEVEL, PORT, TIMEOUT)
+              env_file:
+                - ./config/app.common.env
+              environment:
+                # Chỉ truyền đường dẫn file secret, KHÔNG truyền giá trị bí mật qua ENV!
+                DB_HOST: db
+                DB_PASSWORD_FILE: /run/secrets/db_password
+              secrets:
+                - source: db_password
+                  target: db_password
+                  mode: 0400
+
+          secrets:
+            db_password:
+              # Nạp từ biến môi trường CI secret hoặc tệp cục bộ chmod 0400 (không commit vào Git!)
+              environment: CI_DB_PASSWORD
+          ```
+
+          *(Lưu ý: Trên Compose >= 2.18, khai báo `secrets: db_password: { environment: CI_DB_PASSWORD }` cho phép nạp giá trị từ CI Secret nhưng gắn vào container dưới dạng file `/run/secrets/db_password` thay vì phơi qua `env` bên trong container! Nếu dùng file cục bộ ở máy dev, dùng `file: ./secrets/db_password.txt` và đưa `secrets/` vào `.gitignore`.)*
+
+          Mẫu bước debug an toàn trong CI (`.github/workflows/ci-compose-check.yml`):
+
+          ```yaml
+          # Kiểm tra cú pháp Compose an toàn mà không làm lộ biến nội suy nhạy cảm ra log CI:
+          - name: Validate Compose Syntax Safely (Without Secret Interpolation Leak)
+            run: |
+              docker compose -f compose.yaml config --no-interpolate --quiet
+              echo "Compose YAML syntax valid."
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          ```bash
+          # 1. Xác nhận cú pháp YAML hợp lệ mà không in secret đã nội suy ra màn hình:
+          docker compose -f compose.yaml config --no-interpolate --quiet
+
+          # 2. Trên môi trường chạy thực tế, xác minh secret KHÔNG nằm trong `env` hay `docker inspect` Env,
+          #    mà chỉ tồn tại dưới dạng tệp chỉ đọc trong /run/secrets/:
+          docker compose exec api env | grep -i PASSWORD || echo "Safe: only path or absent"
+          docker compose exec api ls -l /run/secrets/db_password
+          ```
+
+          **Case biên tự thử:**
+          1. Bảng thứ tự ưu tiên chính xác của Docker Compose để nhớ khi debug:
+             - **Giai đoạn 1 (Nội suy `${VAR}` trong file YAML):** `Shell/OS environment` > `--env-file` (hoặc `.env`).
+             - **Giai đoạn 2 (Biến bên trong Container lúc chạy):** `docker compose run -e` > `environment:` trong YAML > `env_file:` trong YAML > `ENV` trong `Dockerfile`.
+          2. Không dùng `docker compose config` (không có `--no-interpolate` / `--quiet`) trong log CI công khai hoặc chia sẻ output đó lên ticket chat, vì mọi giá trị `${VAR}` đã nội suy sẽ hiện rõ 100%.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -40,21 +428,276 @@ caseStudy:
         situation: "Một dự án chia cấu hình Compose thành tệp nền và tệp override đặt trong thư mục khác cho môi trường kiểm thử, đồng thời dùng profile để bật công cụ giả lập dịch vụ bên ngoài; nhóm giả định đường dẫn bind mount tương đối sẽ được tính từ vị trí tệp override nên Compose lại gắn một thư mục không như dự kiến, còn một service quan trọng không được tạo vì profile chưa kích hoạt. Máy của một lập trình viên vẫn chạy image đã có trong local cache, trong khi CI kéo phiên bản mới từ tag có thể thay đổi. Nhóm cần đánh giá cách kết hợp nhiều tệp, cách xác định đường dẫn tài nguyên, lựa chọn service theo profile và tính tái tạo của stack."
         resolve: "Khi ghép nhiều tệp bằng `-f base.yml -f env/test.yml`, lưu ý Docker Compose mặc định giải quyết mọi đường dẫn tương đối (`volumes`, `build.context`, `env_file`) dựa trên thư mục chứa tệp cấu hình đầu tiên (tệp nền) trừ khi chỉ định tường minh `--project-directory`; vì vậy cần đặt cấu trúc thư mục nhất quán hoặc truyền `--project-directory` rõ ràng để không bị lệch đường dẫn bind mount. Chỉ gắn `profiles` cho các công cụ phụ trợ tùy chọn (như giả lập bên ngoài hoặc giao diện debug), tuyệt đối không gắn `profiles` lên dịch vụ lõi bắt buộc phải luôn chạy, và bật cờ `--profile` tương ứng trong kịch bản chạy kiểm thử. Để bảo đảm tính tái tạo giữa máy dev và CI, thay thế tag trôi nổi (như `latest` hoặc tag nhánh ghi đè được) bằng phiên bản bất biến hoặc `image@sha256:<digest>`, đồng thời quy định `pull_policy: always` (hoặc `--pull`) trong pipeline CI để tránh dùng nhầm bản lưu đệm cũ."
         knowledge: "Cơ chế hợp nhất đa tệp (multi-file merge) của Docker Compose trộn cấu hình theo thứ tự tham số `-f`, nhưng thư mục gốc cho đường dẫn tương đối mặc định neo theo tệp đầu tiên (hoặc `--project-directory`), không tính cục bộ theo từng tệp override nằm ở thư mục con. Tính năng `profiles` giúp loại trừ các service tùy chọn khỏi vòng đời mặc định `up` nếu người dùng không kích hoạt đúng profile, dễ gây thiếu thành phần nếu gắn nhầm cho dịch vụ cốt lõi. Ngoài ra, vì Docker ưu tiên sử dụng image đã lưu cục bộ khi tag khớp tên, việc dựa vào tag có thể ghi đè mà không ghim digest hoặc chính sách kéo image sẽ phá vỡ tính đồng nhất giữa môi trường phát triển và CI."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi chia tệp cấu hình thành `compose.base.yaml` (ở gốc dự án) và `env/test/compose.test.yaml` (ở thư mục con):
+          1. Đường dẫn tương đối `./fixtures:/fixtures` viết trong `env/test/compose.test.yaml` lại được Compose giải quyết theo thư mục của tệp đầu tiên (`./` ở gốc repo thay vì `env/test/fixtures`), dẫn tới mount nhầm thư mục rỗng!
+          2. Gắn `profiles: ["core"]` lên chính service `api` hoặc `db`, nên khi chạy `docker compose up` thông thường service lõi bị bỏ qua hoàn toàn.
+          3. Dùng `image: acme/mock-gateway:latest` không có `pull_policy` khiến máy dev chạy bản cache cũ từ tháng trước trong khi CI kéo bản mới.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Cấu trúc đa tệp chuẩn hóa đường dẫn qua `--project-directory .`, chỉ gắn `profiles` cho công cụ giả lập tùy chọn và ghim digest + `pull_policy`:
+
+          ```yaml
+          # compose.base.yaml (nằm ở gốc project)
+          services:
+            db:
+              image: postgres:16.4-alpine@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+              # KHÔNG gắn profiles lên dịch vụ lõi -> luôn chạy ở mọi lệnh up!
+              environment:
+                POSTGRES_DB: appdb
+                POSTGRES_USER: appuser
+                POSTGRES_PASSWORD: "<EXAMPLE_PASSWORD>"
+
+            api:
+              build:
+                context: .
+                dockerfile: Dockerfile
+              depends_on:
+                - db
+
+            # Chỉ gắn profiles cho dịch vụ giả lập bên ngoài / công cụ debug tùy chọn
+            wiremock:
+              image: wiremock/wiremock:3.9.1
+              pull_policy: always
+              profiles: ["mocks", "integration"]
+              volumes:
+                # Đường dẫn tính từ project directory gốc (.) bất kể override nằm ở thư mục con nào
+                - ./env/test/wiremock-mappings:/home/wiremock/mappings:ro
+          ```
+
+          ```yaml
+          # env/test/compose.test.yaml (override cho môi trường kiểm thử)
+          services:
+            api:
+              pull_policy: always
+              environment:
+                EXTERNAL_GATEWAY_URL: "http://wiremock:8080"
+                APP_ENV: "test"
+          ```
+
+          Lệnh chạy chuẩn cố định `--project-directory .` và bật đúng `--profile`:
+
+          ```bash
+          docker compose \
+            --project-directory . \
+            -f compose.base.yaml \
+            -f env/test/compose.test.yaml \
+            --profile integration \
+            up -d --pull always --wait
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          ```bash
+          # 1. Xác nhận chính xác đường dẫn volume sau khi merge nhiều tệp đã trỏ đúng vào <project_root>/env/test/wiremock-mappings:
+          docker compose --project-directory . -f compose.base.yaml -f env/test/compose.test.yaml --profile integration config | grep -A 4 'mappings'
+
+          # 2. Xác nhận `api` và `db` vẫn chạy bình thường ngay cả khi KHÔNG truyền --profile:
+          docker compose --project-directory . -f compose.base.yaml config --services
+          ```
+
+          **Case biên tự thử:**
+          1. Lưu ý với quy tắc hợp nhất mảng (`ports`, `volumes`) khi merge nhiều tệp `-f`: Docker Compose **nối thêm** phần tử vào mảng chứ không ghi đè thay thế, còn thuộc tính khóa đơn (`image`, `environment` cùng key) sẽ ghi đè theo tệp sau; từ Compose v2.20+ có hỗ trợ `!override` / `!reset` nếu muốn xóa sạch danh sách kế thừa từ file nền.
+          2. Thận trọng với `include:` trong Compose mới: khi dùng `include` một file con ở thư mục khác, đường dẫn tương đối trong file được `include` lại có quy tắc giữ ngữ cảnh thư mục của file con đó — khác với `-f` nối tầng truyền thống; luôn kiểm chứng bằng `docker compose config`.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một nhóm muốn chạy ba bản sao của service API trong Docker Compose để mô phỏng tải, nhưng cấu hình hiện gán `container_name` cố định và ánh xạ cùng một cổng host cho từng bản sao. Sau khi sửa tên container, việc mở rộng vẫn gặp xung đột cổng, trong khi mỗi bản sao ghi tệp phiên làm việc vào filesystem cục bộ và cho kết quả khác nhau khi chuyển yêu cầu. Nhóm cần phân tích giới hạn của cách đặt tên, ánh xạ cổng, dữ liệu có trạng thái và tiêu chí kiểm chứng hành vi khi tăng số instance trong môi trường phát triển."
         resolve: "Xóa bỏ thuộc tính `container_name` cố định để Compose tự sinh tên duy nhất theo quy ước `<project>-<service>-<index>` khi mở rộng số bản sao (`--scale` hoặc `deploy.replicas`). Giải quyết xung đột cổng host bằng một trong hai cách: bỏ ánh xạ cổng host trực tiếp trên service API và đặt một reverse proxy / load balancer (chỉ mở một cổng host duy nhất) điều phối lưu lượng nội bộ tới tên service API qua DNS round-robin của Compose network, hoặc dùng dải cổng động trên host nếu chỉ cần truy cập thử nghiệm riêng lẻ. Quan trọng nhất là chuyển trạng thái phiên làm việc ra khỏi filesystem cục bộ của từng container sang bộ nhớ dùng chung như Redis để ba bản sao trở thành không trạng thái (stateless), sau đó kiểm chứng hành vi bằng cách gửi chuỗi yêu cầu nối tiếp nhau qua load balancer và xác nhận phản hồi đồng nhất bất kể bản sao nào xử lý."
         knowledge: "Một tên container và một cặp `IP:Port` trên máy host là tài nguyên duy nhất toàn cục, do đó bất kỳ cấu hình nào gán cứng `container_name` hoặc ánh xạ cứng một cổng host duy nhất đều không thể nhân bản quá 1 instance trên cùng máy chủ. Khi chạy nhiều bản sao của cùng một service trên mạng bridge nội bộ, bộ DNS tích hợp của Docker trả về danh sách IP của các container khỏe mạnh để phân tải cơ bản (hoặc qua proxy điều phối). Tuy nhiên, mở rộng ngang chỉ hoạt động đúng khi ứng dụng không lưu trạng thái phiên cục bộ trong container, vì lưu trữ riêng lẻ sẽ khiến yêu cầu rơi vào các bản sao khác nhau cho kết quả mâu thuẫn."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Cấu hình cũ dính 3 xung đột chặn đứng việc scale `replicas: 3`:
+
+          ```yaml
+          # PHẢN VÍ DỤ:
+          services:
+            api:
+              image: acme/api:1.0
+              container_name: my-api-single # LỖI 1: Tên container cố định -> không thể tạo bản sao thứ 2!
+              ports:
+                - "8080:8080"               # LỖI 2: Cổng host 8080 bị chiếm ngay ở bản sao 1 -> bản sao 2, 3 lỗi Bind!
+              # LỖI 3: Lưu session vào /tmp/sessions bên trong container -> 3 replica có 3 tập session lệch nhau!
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **1) Tệp `compose.yaml` chuẩn Stateless Horizontal Scaling (3 bản sao `api`, Reverse Proxy Nginx làm cổng vào duy nhất, và Redis làm session store dùng chung):**
+
+          ```yaml
+          # compose.yaml
+          services:
+            nginx:
+              image: nginx:1.27-alpine
+              ports:
+                - "8080:80" # Chỉ duy nhất proxy publish cổng 8080 ra host
+              volumes:
+                - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+              depends_on:
+                api:
+                  condition: service_healthy
+
+            api:
+              image: acme/api:1.0
+              # KHÔNG đặt container_name và KHÔNG publish ports trực tiếp ra host!
+              deploy:
+                replicas: 3
+              expose:
+                - "8080"
+              environment:
+                SESSION_STORE: "redis"
+                REDIS_URL: "redis://redis:6379"
+              healthcheck:
+                test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/healthz || exit 1"]
+                interval: 5s
+                timeout: 2s
+                retries: 5
+              depends_on:
+                - redis
+
+            redis:
+              image: redis:7.4-alpine
+          ```
+
+          **2) Cấu hình Nginx (`nginx/default.conf`) dùng Docker embedded DNS (`127.0.0.11`) để cân bằng tải động qua cả 3 IP của `api`:**
+
+          ```nginx
+          # nginx/default.conf
+          resolver 127.0.0.11 valid=5s ipv6=off;
+
+          server {
+              listen 80;
+              location / {
+                  set $api_upstream http://api:8080;
+                  proxy_pass $api_upstream;
+                  proxy_set_header Host $host;
+                  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          ```bash
+          # 1. Validate tĩnh cú pháp Compose
+          docker compose -f compose.yaml config
+
+          # 2. Khởi chạy 3 bản sao (hoặc scale động bằng --scale api=3) và kiểm tra tên container tự sinh:
+          docker compose up -d --wait
+          docker compose ps api
+
+          # 3. Kiểm thử phân tải & tính nhất quán session qua 10 request liên tiếp tới Nginx http://localhost:8080:
+          # (Login 1 lần lấy cookie -> gọi /profile 10 lần liên tiếp, xác nhận mọi bản sao trả cùng user session từ Redis)
+          curl -c /tmp/cookies.txt -X POST http://127.0.0.1:8080/login
+          for i in $(seq 1 10); do
+            curl -fsS -b /tmp/cookies.txt http://127.0.0.1:8080/profile
+          done
+          ```
+
+          **Case biên tự thử:**
+          1. Lưu ý bẫy `proxy_pass http://api:8080;` viết cứng trong Nginx `upstream` mà **không** dùng biến `$api_upstream` kèm `resolver 127.0.0.11`: Nginx chỉ phân giải DNS `api` một lần duy nhất lúc khởi động và giữ chặt IP cũ (hoặc gửi toàn bộ về 1 IP đầu tiên khi scale lên sau đó); dùng `resolver 127.0.0.11 valid=5s` + biến `$api_upstream` buộc Nginx phân giải lại IP động cho mọi replica.
+          2. Nếu chỉ muốn test trực tiếp từng replica mà không dựng Nginx, có thể dùng dải cổng động `ports: ["8081-8083:8080"]` — nhưng cách đặt proxy phía trước vẫn là chuẩn mô phỏng production chính xác nhất.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Ứng dụng Node.js được đóng gói trong image với dependency đã cài đặt lúc build, nhưng Docker Compose trên máy lập trình viên gắn bind mount toàn bộ thư mục nguồn vào đường dẫn ứng dụng trong container; sau khi cập nhật lockfile, có người chạy được bình thường, có người gặp lỗi thiếu module dù tất cả đã build image lại. Trên CI không dùng mount này nên lỗi không tái hiện, còn một thay đổi Dockerfile và build context khiến tệp cấu hình cần thiết không được đưa vào image. Nhóm cần xác định ảnh hưởng của mount lên filesystem image, ranh giới build và khác biệt giữa quy trình phát triển với môi trường kiểm thử."
         resolve: "Chấm dứt việc gắn bind mount trùm lên thư mục đã cài sẵn `node_modules` trong image mà không có lớp bảo vệ: tách riêng cấu hình phát triển qua tệp override dùng bind mount mã nguồn kèm một volume riêng cho đường dẫn `node_modules` (hoặc đồng bộ chạy cài đặt gói theo lockfile trong chính môi trường container phát triển), còn tệp cấu hình kiểm thử CI không gắn bind mount mã nguồn để kiểm tra đúng artifact đóng gói trong image. Kiểm tra lại đường dẫn `build.context`, `dockerfile` và tệp `.dockerignore` để bảo đảm tệp cấu hình bắt buộc không bị đặt ngoài vùng build context hoặc bị loại trừ nhầm khi đóng gói image. Chuẩn hóa pipeline CI sao cho bước kiểm thử tích hợp luôn build sạch và chạy trực tiếp từ image đóng gói hoàn chỉnh nhằm phát hiện sớm thiếu sót của `Dockerfile` và lockfile."
         knowledge: "Trong hệ thống tập tin phân lớp của container, một bind mount gắn vào thư mục đích (như `/app`) sẽ che khuất (shadow) toàn bộ nội dung gốc tại đường dẫn đó bên trong image—bao gồm cả thư mục `node_modules` vừa được cài đặt lúc `docker build`. Vì vậy, việc rebuild image không thay đổi được dependency mà container nhìn thấy nếu thư mục cục bộ trên máy host đang đè lên nó với trạng thái cũ hoặc thiếu thư mục cài đặt. Ngoài ra, lệnh `COPY` trong `Dockerfile` chỉ truy cập được các tệp nằm trong phạm vi `build.context` và không bị chặn bởi `.dockerignore`, nên sự khác biệt giữa môi trường dev dùng mount và môi trường CI chạy image thuần rất dễ làm lọt lỗi đóng gói nếu không đồng nhất quy trình kiểm tra trên image thật."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Tệp `compose.yaml` gốc gắn bind mount `.:/app` trực tiếp lên thư mục chứa `node_modules` đã cài trong image, đồng thời `.dockerignore` hoặc `build.context` làm sót file cấu hình khi build thuần trên CI:
+
+          ```yaml
+          # PHẢN VÍ DỤ:
+          services:
+            web:
+              build:
+                context: ./src   # LỖI 1: Tệp config ở ./config/default.json nằm NGOÀI context ./src -> Dockerfile không COPY được!
+              volumes:
+                - .:/app         # LỖI 2: Bind mount trên máy dev che khuất hoàn toàn /app/node_modules trong image!
+          ```
+
+          Người đã chạy `npm install` trên máy host thấy chạy được (vì host có `./node_modules` đè vào), người chưa chạy (hoặc chạy trên OS khác có native addon như `bcrypt`/`sharp`) thì báo thiếu module dù đã `docker compose build --no-cache`!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **1) Cấu trúc `.dockerignore`, `Dockerfile` và phân tách `compose.yaml` (Image thuần cho CI/Prod) vs `compose.dev.yaml` (Override cho Dev):**
+
+          ```text
+          # .dockerignore (đặt ở gốc build context `.`)
+          node_modules
+          .git
+          .env
+          *.log
+          # Không chặn thư mục config/ cần thiết cho image!
+          ```
+
+          ```dockerfile
+          # Dockerfile (build context là thư mục gốc `.` chứa cả package-lock.json, src/ và config/)
+          FROM node:22-alpine AS deps
+          WORKDIR /app
+          COPY package.json package-lock.json ./
+          RUN npm ci --omit=dev
+
+          FROM node:22-alpine AS runtime
+          WORKDIR /app
+          ENV NODE_ENV=production
+          COPY --from=deps /app/node_modules ./node_modules
+          COPY package.json ./
+          COPY src/ ./src/
+          COPY config/ ./config/
+          USER node
+          CMD ["node", "src/server.js"]
+          ```
+
+          ```yaml
+          # compose.yaml (Mặc định dùng image đóng gói hoàn chỉnh — CI chạy file này!)
+          services:
+            web:
+              build:
+                context: .
+                dockerfile: Dockerfile
+              ports:
+                - "3000:3000"
+          ```
+
+          ```yaml
+          # compose.dev.yaml (Override riêng cho Dev: bind mount CHỈ vào src/ và config/, KHÔNG đè lên /app/node_modules!)
+          services:
+            web:
+              build:
+                target: runtime
+              volumes:
+                - ./src:/app/src:ro
+                - ./config:/app/config:ro
+                # Hoặc nếu mount cả `.`, phải gắn anonymous/named volume riêng bảo vệ /app/node_modules:
+                # - .:/app
+                # - node_modules_cache:/app/node_modules
+              command: ["node", "--watch", "src/server.js"]
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          ```bash
+          # 1. Validate cấu hình thuần cho CI (không có bind mount mã nguồn):
+          docker compose -f compose.yaml config
+
+          # 2. Kiểm tra chính xác các tệp thực sự được COPY vào image khi build (test clean image, không mount):
+          docker compose -f compose.yaml build --no-cache
+          docker compose -f compose.yaml run --rm --no-deps web ls -la /app /app/config /app/node_modules
+
+          # 3. Khi dev cần chạy kèm hot-reload mà vẫn giữ node_modules chuẩn của image:
+          docker compose -f compose.yaml -f compose.dev.yaml up --build
+          ```
+
+          **Case biên tự thử:**
+          1. Bẫy kinh điển với **anonymous/named volume che `/app/node_modules` (`- node_modules_cache:/app/node_modules`)**: khi `package-lock.json` thay đổi và bạn rebuild image, Docker giữ nguyên volume `node_modules_cache` cũ trừ khi chạy `down -v` hoặc `up --renew-anon-volumes` (`-V`)! Do đó giải pháp sạch nhất là **chỉ bind mount `./src:/app/src` và `./config:/app/config`**, không mount trùm toàn bộ `/app`.
+          2. Nếu bắt buộc cần kiểm thử rằng `Dockerfile` không bỏ sót tệp nào, pipeline CI phải chạy `docker compose -f compose.yaml up` (không nạp `compose.dev.yaml`) và chạy integration test trực tiếp trên container đó.
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -64,20 +707,355 @@ caseStudy:
         situation: "Pipeline kiểm thử tích hợp sử dụng Docker Compose để dựng API, database và message broker cho nhiều merge request chạy song song trên cùng runner; các job vô tình dùng chung tên project nên một pipeline dọn stack đã xóa container và network của pipeline khác. Ngoài ra job CI vẫn được đánh dấu thành công khi container thực thi bộ kiểm thử kết thúc với lỗi, còn một số container và volume bị bỏ lại sau khi job bị hủy. Nhóm cần phân tích cơ chế cô lập tài nguyên giữa các lần chạy, cách xác định kết quả kiểm thử từ container và trách nhiệm thu hồi tài nguyên khi pipeline thất bại."
         resolve: "Cấp phát tên project duy nhất cho mỗi lượt chạy CI bằng cờ `-p` hoặc biến môi trường `COMPOSE_PROJECT_NAME` gắn theo mã pipeline/job (kèm loại bỏ các tên container/network/volume tĩnh dùng chung và tránh gán cứng cổng host trùng nhau) để mọi container, network và volume của từng merge request được cô lập hoàn toàn trên cùng runner. Thực thi bộ kiểm thử bằng lệnh hỗ trợ bắt mã thoát chính xác của container kiểm thử (như chạy trực tiếp dịch vụ kiểm thử qua `docker compose run --rm` hoặc dùng `up --abort-on-container-exit --exit-code-from <test_service>`) để job CI lập tức thất bại nếu container kiểm thử kết thúc với mã khác 0. Đặt tác vụ dọn dẹp (`docker compose down -v --remove-orphans`) vào khối đảm bảo luôn chạy dù thành công, thất bại hay bị hủy (`after_script` / `always()` / `trap`) để thu hồi triệt để container, network và volume tạm."
         knowledge: "Docker Compose sử dụng tên project (project name) làm không gian tên để gán nhãn sở hữu cho toàn bộ container, network và volume thuộc một stack; nếu hai tiến trình song song dùng chung tên project mặc định theo tên thư mục, lệnh `up` hoặc `down` sẽ xung đột và phá hủy tài nguyên của nhau. Lệnh `docker compose up` thông thường có thể trả về mã thoát 0 ngay cả khi một container bên trong gặp lỗi rồi dừng, trừ khi chỉ định `--exit-code-from` (hoặc chạy kiểm thử độc lập qua `run`) để phản ánh đúng trạng thái của container kiểm thử về trình điều phối CI. Quy trình CI bền bỉ phải luôn gắn cơ chế thu hồi tài nguyên bắt buộc (idempotent teardown) ở pha kết thúc mọi trạng thái để tránh rò rỉ dung lượng đĩa và mạng trên runner dùng chung."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Pipeline CI chạy song song nhiều MR trên cùng runner dùng cấu hình thiếu cô lập:
+
+          ```yaml
+          # PHẢN VÍ DỤ:
+          # 1. Không truyền -p / COMPOSE_PROJECT_NAME -> mọi job dùng chung tên thư mục repo -> down() của MR này xóa sạch DB của MR khác!
+          # 2. Chạy `docker compose up --abort-on-container-exit` thiếu `--exit-code-from` -> trả về 0 kể cả khi container test fail!
+          # 3. Không có `if: always()` / `after_script` -> job bị cancel để lại container/volume rác vĩnh viễn!
+          services:
+            postgres:
+              container_name: ci-postgres # Xung đột tên toàn cục trên runner!
+              ports: ["5432:5432"]        # Xung đột cổng host giữa các job song song!
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **1) Cấu hình `compose.ci.yaml` không tên tĩnh, không publish host port:**
+
+          ```yaml
+          # compose.ci.yaml
+          services:
+            db:
+              image: postgres:16.4-alpine
+              environment:
+                POSTGRES_DB: testdb
+                POSTGRES_USER: testuser
+                POSTGRES_PASSWORD: "<EXAMPLE_CI_PASSWORD>"
+              healthcheck:
+                test: ["CMD-SHELL", "pg_isready -U testuser -d testdb"]
+                interval: 3s
+                timeout: 2s
+                retries: 15
+
+            broker:
+              image: rabbitmq:3.13-alpine
+              healthcheck:
+                test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+                interval: 5s
+                timeout: 3s
+                retries: 15
+
+            api:
+              build: .
+              environment:
+                DB_HOST: db
+                RABBIT_HOST: broker
+              depends_on:
+                db: { condition: service_healthy }
+                broker: { condition: service_healthy }
+              healthcheck:
+                test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/healthz || exit 1"]
+                interval: 3s
+                timeout: 2s
+                retries: 15
+
+            integration-tests:
+              build:
+                context: .
+                dockerfile: Dockerfile.tests
+              environment:
+                API_BASE_URL: "http://api:8080"
+              depends_on:
+                api: { condition: service_healthy }
+          ```
+
+          **2) Workflow GitHub Actions cô lập tuyệt đối theo `COMPOSE_PROJECT_NAME`, bắt chính xác exit code của `integration-tests` và luôn dọn dẹp ở bước `if: always()`:**
+
+          ```yaml
+          # .github/workflows/ci-integration.yml
+          name: Isolated Compose Integration Tests
+          on: [pull_request]
+
+          jobs:
+            integration:
+              runs-on: ubuntu-latest
+              env:
+                COMPOSE_PROJECT_NAME: ci-${{ github.run_id }}-${{ github.run_attempt }}
+                COMPOSE_FILE: compose.ci.yaml
+              steps:
+                - uses: actions/checkout@v4
+
+                - name: Run Stack & Capture Integration Test Exit Code
+                  run: |
+                    docker compose up -d --wait db broker api
+                    # Chạy bộ test trực tiếp và trả nguyên exit code của container test về cho CI
+                    docker compose run --rm --no-deps integration-tests
+                    # (Hoặc: docker compose up --abort-on-container-exit --exit-code-from integration-tests)
+
+                - name: Always Teardown Project Resources (on Success, Failure, or Cancel)
+                  if: always()
+                  run: |
+                    docker compose down -v --remove-orphans
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          ```bash
+          # 1. Validate tĩnh cấu hình CI Compose
+          docker compose -f compose.ci.yaml config --quiet
+
+          # 2. Mô phỏng 2 project chạy song song cục bộ để kiểm chứng không xung đột:
+          COMPOSE_PROJECT_NAME=mr-101 docker compose -f compose.ci.yaml up -d --wait db
+          COMPOSE_PROJECT_NAME=mr-102 docker compose -f compose.ci.yaml up -d --wait db
+          docker ps --filter "label=com.docker.compose.project"
+          COMPOSE_PROJECT_NAME=mr-101 docker compose -f compose.ci.yaml down -v
+          COMPOSE_PROJECT_NAME=mr-102 docker compose -f compose.ci.yaml down -v
+          ```
+
+          **Case biên tự thử:**
+          1. Lưu ý với **`docker compose up --abort-on-container-exit --exit-code-from integration-tests`** vs **`docker compose run --rm`**: nếu `api` bị crash giữa chừng trước khi `integration-tests` kịp kết thúc, `--abort-on-container-exit` dừng cả stack và trả về exit code của `integration-tests` (có thể là `137` vì bị SIGKILL) chứ không im lặng trả `0`. Luôn kiểm tra log cả `api` bằng `docker compose logs` trước bước `down -v` khi job thất bại!
+          2. Trên runner self-hosted có nhiều job bị tắt đột ngột (ví dụ mất điện runner), bổ sung cron dọn định kỳ các stack CI quá hạn dựa trên label `com.docker.compose.project`.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một nhóm dùng Docker Compose để dựng môi trường demo nội bộ và cho service web chạy privileged, gắn Docker socket của máy host cùng thư mục chứa khóa SSH để tiện debug; sau khi tài khoản thử nghiệm bị chiếm quyền, đội bảo mật phát hiện tiến trình trong container có thể tác động tới tài nguyên vượt quá phạm vi ứng dụng. Nhóm khác cho rằng chỉ cần đặt service trên network riêng và chuyển mật khẩu sang Compose secrets là đủ để an toàn. Người phụ trách cần đánh giá bề mặt tấn công từ cấu hình container, quyền truy cập host và giới hạn của các biện pháp cô lập trong môi trường Compose."
         resolve: "Gỡ bỏ ngay lập tức cấu hình `privileged: true`, bỏ mount Docker socket (`/var/run/docker.sock`) và thư mục khóa SSH khỏi container web—vì quyền đọc ghi Docker socket tương đương quyền quản trị cao nhất (root) trên toàn bộ máy host, còn `privileged` tắt gần như toàn bộ cơ chế cô lập nhân hệ điều hành. Áp dụng nguyên tắc đặc quyền tối thiểu cho container: bỏ mọi Linux capability thừa (`cap_drop: [ALL]` rồi chỉ cấp lại phần thực sự cần), bật `no-new-privileges`, chạy bằng người dùng không phải root và gắn hệ thống tệp gốc chỉ đọc (`read_only: true`) nếu phù hợp. Giải thích rõ cho đội ngũ rằng network riêng và Compose `secrets` chỉ bảo vệ đường truyền giữa các service và cách lưu mật khẩu của ứng dụng, hoàn toàn không thể ngăn kẻ tấn công thoát ra ngoài máy host nếu container vẫn còn giữ quyền `privileged` hoặc gắn socket/thư mục nhạy cảm của host."
         knowledge: "Ranh giới cô lập của container phụ thuộc vào Linux namespaces, cgroups, capabilities và bộ lọc lời gọi hệ thống (seccomp/AppArmor); bật `privileged: true` vô hiệu hóa các rào chắn này và mở đường cho container tương tác trực tiếp với thiết bị phần cứng và nhân của máy chủ. Tương tự, gắn `/var/run/docker.sock` cho phép tiến trình bên trong tạo container mới gắn toàn bộ ổ đĩa gốc của host, phá vỡ mọi lớp bảo vệ khác bất kể container đang nằm trên network nội bộ hay sử dụng Compose `secrets`. Bảo mật runtime hiệu quả phải giảm thiểu bề mặt tấn công ở cả cấp quyền tiến trình, khả năng hệ thống (capabilities) lẫn các điểm gắn kết từ máy chủ."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Cấu hình demo ban đầu cho phép leo thang toàn quyền máy chủ host chỉ từ một lỗ hổng trong container web (**Before - Vulnerable**):
+
+          ```yaml
+          # BEFORE (VULNERABLE): Kẻ tấn công chiếm được shell trong `web` sẽ thoát ra làm root trên máy HOST!
+          services:
+            web:
+              image: acme/demo-web:1.0
+              privileged: true                        # Tắt seccomp/AppArmor/cgroups isolation & cấp toàn bộ capabilities!
+              volumes:
+                - /var/run/docker.sock:/var/run/docker.sock # Cho phép gọi Docker API tạo container mount `/` của host!
+                - ~/.ssh:/root/.ssh:ro                      # Phơi bày private SSH key của host cho tiến trình web!
+          ```
+
+          Kể cả khi đặt `web` trong network riêng và dùng Compose `secrets`, chỉ với `/var/run/docker.sock`, kẻ tấn công vẫn chạy một lệnh `docker run -v /:/host alpine chroot /host` ngay từ trong container để chiếm trọn máy chủ host!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **After (Fixed) — Hardening toàn diện trong `compose.yaml` (Non-root user, `cap_drop: ALL`, `no-new-privileges`, `read_only`, `tmpfs`, cô lập network và Compose `secrets`):**
+
+          ```yaml
+          # AFTER (FIXED): compose.hardened.yaml
+          services:
+            web:
+              image: acme/demo-web:1.0
+              # KHÔNG privileged, KHÔNG docker.sock, KHÔNG mount ~/.ssh!
+              user: "10001:10001"
+              read_only: true
+              cap_drop:
+                - ALL
+              security_opt:
+                - no-new-privileges:true
+              tmpfs:
+                - /tmp:rw,noexec,nosuid,size=64m
+                - /var/run:rw,noexec,nosuid,size=16m
+              pids_limit: 128
+              mem_limit: 512m
+              cpus: "1.0"
+              ports:
+                - "8080:8080"
+              secrets:
+                - source: demo_api_token
+                  target: api_token
+                  mode: 0400
+              networks:
+                - app_net
+              depends_on:
+                db:
+                  condition: service_healthy
+
+            db:
+              image: postgres:16.4-alpine
+              user: postgres
+              cap_drop:
+                - ALL
+              cap_add:
+                - CHOWN
+                - DAC_OVERRIDE
+                - SETGID
+                - SETUID
+              security_opt:
+                - no-new-privileges:true
+              environment:
+                POSTGRES_DB: demodb
+                POSTGRES_USER: demouser
+                POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+              secrets:
+                - db_password
+              volumes:
+                - demo_pgdata:/var/lib/postgresql/data
+              networks:
+                - data_net
+              healthcheck:
+                test: ["CMD-SHELL", "pg_isready -U demouser -d demodb"]
+                interval: 5s
+                timeout: 3s
+                retries: 10
+
+          networks:
+            app_net:
+              driver: bridge
+            data_net:
+              driver: bridge
+              internal: true
+
+          volumes:
+            demo_pgdata:
+
+          secrets:
+            demo_api_token:
+              file: ./secrets/api_token.txt
+            db_password:
+              file: ./secrets/db_password.txt
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          ```bash
+          # 1. Validate tĩnh file hardened Compose & kiểm tra không còn privileged / docker.sock / .ssh:
+          docker compose -f compose.hardened.yaml config
+          grep -nE 'privileged:\s*true|docker\.sock|\.ssh' compose.hardened.yaml && exit 1 || echo "Clean"
+
+          # 2. Kiểm tra runtime thực tế trên container đang chạy:
+          docker compose -f compose.hardened.yaml exec web id                        # -> uid=10001 gid=10001
+          docker compose -f compose.hardened.yaml exec web grep CapEff /proc/self/status # -> 0000000000000000 (0 capabilities)
+          docker inspect --format '{{.HostConfig.Privileged}} {{.HostConfig.ReadonlyRootfs}} {{.HostConfig.SecurityOpt}}' "$(docker compose -f compose.hardened.yaml ps -q web)"
+          ```
+
+          **Case biên tự thử:**
+          1. Nếu tài khoản demo đã bị chiếm quyền trước khi gỡ `~/.ssh` và `docker.sock`: ngoài việc vá `compose.yaml`, bắt buộc phải **xoay vòng toàn bộ khóa SSH trên host**, rà soát `docker ps -a` / `crontab` / authorized_keys trên máy host để chắc chắn kẻ tấn công chưa cài backdoor ở ngoài container!
+          2. Nếu đặt `read_only: true` mà ứng dụng web cần bind cổng 80: hoặc cho app bind cổng `8080` (không cần `CAP_NET_BIND_SERVICE`) hoặc chỉ thêm đúng `cap_add: [NET_BIND_SERVICE]` thay vì chạy bằng `root`.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Một stack Docker Compose chạy API, worker và RabbitMQ trên máy chủ kiểm thử dài hạn; khi broker ngừng phản hồi, healthcheck chuyển sang trạng thái unhealthy nhưng container không tự được tạo lại, còn API vẫn nhận yêu cầu và tích lũy công việc chưa xử lý. Đội vận hành đặt restart policy cho mọi service nhưng nhận thấy chính sách có tác dụng khác nhau giữa tiến trình thoát và tiến trình treo; sau lần reboot máy chủ, một số service lên lại nhưng ứng dụng chưa phục hồi giao dịch tồn đọng. Nhóm cần phân tích tín hiệu sức khỏe, vòng đời tiến trình, phụ thuộc vận hành và tiêu chí xác nhận stack thực sự trở lại trạng thái sử dụng được."
         resolve: "Hiểu rõ giới hạn của `docker compose`: Docker Engine chỉ kích hoạt `restart: unless-stopped` hoặc `on-failure` khi tiến trình chính PID 1 trong container thực sự thoát, chứ không tự động khởi động lại hay tạo mới container chỉ vì trạng thái `healthcheck` chuyển sang `unhealthy`. Để xử lý tiến trình bị treo hoặc mất kết nối kéo dài: bổ sung cơ chế giám sát sức khỏe chủ động từ bên ngoài (hoặc chuyển sang bộ điều phối có khả năng tự chữa lành như Kubernetes/Swarm) để cảnh báo và tái tạo container khi `unhealthy` kéo dài quá ngưỡng, đồng thời thiết lập chính sách ở API kiểm tra trạng thái kết nối broker trước khi nhận giao dịch mới (trả 503/tạm ngưng nhận thay vì tích tụ công việc vô hạn khi RabbitMQ hỏng). Sau khi máy chủ khởi động lại, không chỉ kiểm tra container ở trạng thái `running/healthy`, mà phải xác minh kết nối AMQP từ API/worker tới broker, kiểm tra worker đang tiêu thụ bình thường và đo độ trễ xả hết giao dịch tồn đọng trước khi kết luận hệ thống sẵn sàng phục vụ."
         knowledge: "Trong Docker Compose đơn nút, `healthcheck` chỉ cập nhật nhãn trạng thái quan sát (`healthy`/`unhealthy`) và điều phối lúc khởi động (`service_healthy`), không tự động kích hoạt khởi động lại container bị treo (liveness remediation) như cơ chế `livenessProbe` trong các hệ thống điều phối cụm. Chính sách `restart` chỉ theo dõi mã thoát của tiến trình chính, nên các lỗi treo kết nối, kẹt luồng hoặc rò rỉ tài nguyên mà tiến trình chưa sập vẫn cần tác nhân giám sát hoặc cơ chế tự thoát có kiểm soát (fail-fast) kết hợp kiểm tra sức khỏe phụ thuộc ở lớp ứng dụng. Phục hồi sau sự cố reboot đòi hỏi xác nhận ở cả tầng container, kênh kết nối liên dịch vụ và tiến độ xử lý tồn đọng nghiệp vụ."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Cấu hình cũ tin rằng `restart: unless-stopped` + `healthcheck` sẽ tự chữa lành mọi lỗi treo như Kubernetes `livenessProbe`:
+
+          ```yaml
+          # PHẢN VÍ DỤ:
+          services:
+            rabbitmq:
+              image: rabbitmq:3.13-management-alpine
+              restart: unless-stopped
+              # Khi Erlang VM bên trong rabbitmq bị treo/deadlock nhưng PID 1 chưa exit -> status chuyển `unhealthy`,
+              # nhưng Docker Engine KHÔNG BAO GIỜ restart container!
+            api:
+              restart: unless-stopped
+              # Không kiểm tra kết nối AMQP trước khi nhận request -> vẫn nhận 200/202 và chất đống vào RAM/tạo mất đồng bộ!
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **1) Cấu hình `compose.yaml` chuẩn hóa bền vững dữ liệu RabbitMQ (`volumes`), `restart: unless-stopped`, kiểm tra AMQP sâu (`rabbitmq-diagnostics check_running`) và gắn cơ chế auto-heal từ bên ngoài (hoặc nâng cấp sang Kubernetes cho production):**
+
+          ```yaml
+          # compose.yaml
+          services:
+            rabbitmq:
+              image: rabbitmq:3.13-management-alpine
+              restart: unless-stopped
+              hostname: rabbitmq-node1 # Giữ hostname ổn định để Mnesia DB của RabbitMQ không mất dữ liệu sau reboot!
+              volumes:
+                - rabbit_data:/var/lib/rabbitmq
+              healthcheck:
+                test: ["CMD", "rabbitmq-diagnostics", "-q", "check_running"]
+                interval: 10s
+                timeout: 5s
+                retries: 6
+                start_period: 25s
+              labels:
+                autoheal: "true"
+
+            api:
+              image: acme/order-api:1.5.0
+              restart: unless-stopped
+              environment:
+                RABBITMQ_URI: "amqp://appuser:<EXAMPLE_PASSWORD>@rabbitmq:5672/"
+                # Ứng dụng tự từ chối request mới (HTTP 503) khi AMQP channel mất kết nối / hàng đợi nội bộ đầy
+                FAIL_FAST_ON_BROKER_DOWN: "true"
+              depends_on:
+                rabbitmq:
+                  condition: service_healthy
+              healthcheck:
+                # Readiness kiểm tra cả AMQP connection thay vì chỉ trả 200 tĩnh
+                test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/readyz || exit 1"]
+                interval: 10s
+                timeout: 3s
+                retries: 3
+
+            worker:
+              image: acme/order-worker:1.5.0
+              restart: unless-stopped
+              environment:
+                RABBITMQ_URI: "amqp://appuser:<EXAMPLE_PASSWORD>@rabbitmq:5672/"
+              depends_on:
+                rabbitmq:
+                  condition: service_healthy
+
+            # Tác nhân phụ trợ (hoặc cron systemd trên host) tự khởi động lại container mang nhãn autoheal=true khi unhealthy
+            autoheal:
+              image: willfarrell/autoheal:1.2.0
+              restart: unless-stopped
+              environment:
+                AUTOHEAL_CONTAINER_LABEL: autoheal
+                AUTOHEAL_INTERVAL: 15
+              volumes:
+                - /var/run/docker.sock:/var/run/docker.sock
+
+          volumes:
+            rabbit_data:
+          ```
+
+          **2) Script kiểm chứng phục hồi toàn diện sau Reboot (`verify-stack-recovery.sh`) — không chỉ kiểm tra container `running`, mà kiểm tra cả kết nối AMQP và tiến độ xả backlog hàng đợi:**
+
+          ```bash
+          #!/usr/bin/env bash
+          # verify-stack-recovery.sh
+          set -euo pipefail
+
+          echo "=== 1. Check Container Running & Health Status ==="
+          docker compose ps --format "table {{.Service}}\t{{.State}}\t{{.Health}}"
+
+          echo "=== 2. Check RabbitMQ Queues, Active Consumers & Backlog ==="
+          docker compose exec -T rabbitmq rabbitmqctl list_queues name messages_ready messages_unacknowledged consumers
+
+          echo "=== 3. Verify API Readiness (includes live AMQP channel check) ==="
+          curl -fsS --max-time 3 http://127.0.0.1:8080/readyz
+          echo ""
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          ```bash
+          # 1. Validate tĩnh cú pháp YAML
+          docker compose -f compose.yaml config --quiet
+
+          # 2. Sau khi máy chủ reboot hoặc khôi phục broker, chạy kiểm tra end-to-end:
+          chmod +x verify-stack-recovery.sh && ./verify-stack-recovery.sh
+          # Phải xác nhận: consumers >= 1 trên các queue chính và messages_ready đang giảm dần về 0!
+          ```
+
+          **Case biên tự thử:**
+          1. **Bẫy `hostname` của RabbitMQ sau reboot / recreate:** RabbitMQ lưu dữ liệu queue vào thư mục phụ thuộc tên node (`rabbit@<hostname>`). Nếu không cố định `hostname: rabbitmq-node1` trong `compose.yaml`, khi container bị recreate với Container ID ngẫu nhiên mới, RabbitMQ sẽ tạo node database mới rỗng hoàn toàn dù vẫn mount đúng volume `rabbit_data`!
+          2. Với môi trường yêu cầu cao hơn mức demo/test dài hạn: tránh gắn `/var/run/docker.sock` cho `autoheal` nếu có thể quản lý bằng **systemd timer kiểm tra health** ở tầng host hoặc chuyển sang **Kubernetes** có `livenessProbe` gốc không cần chia sẻ Docker socket.
         readmeRelated:
           anchorList: []

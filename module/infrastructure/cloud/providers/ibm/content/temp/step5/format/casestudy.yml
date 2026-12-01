@@ -6,21 +6,289 @@ caseStudy:
         situation: "Một công ty tư vấn có ba nhóm phát triển ứng dụng trên IBM Cloud đang dùng chung tài khoản quản trị để tạo Virtual Server for VPC, Cloud Object Storage và dịch vụ cơ sở dữ liệu; một khóa API của nhà thầu vừa xuất hiện trong kho mã nguồn công khai, trong khi phòng tài chính không xác định được chi phí của từng dự án. Công ty yêu cầu tách môi trường phát triển và sản xuất, chỉ cấp quyền cần thiết cho mỗi nhóm, thu hồi quyền ngay khi hợp đồng kết thúc và truy vết được thay đổi cấu hình. Đội nền tảng phải đánh giá cách tổ chức resource group, IAM access group, danh tính dịch vụ, khóa truy cập và phân bổ chi phí khi nhiều nhóm cùng sử dụng tài khoản IBM Cloud."
         resolve: "Thu hồi và xóa ngay API key bị lộ trên IBM Cloud IAM, đồng thời kiểm tra IBM Cloud Activity Tracker để rà soát mọi hành động đã thực thi bằng khóa đó và xoay vòng các thông tin kết nối liên quan. Chấm dứt dùng chung tài khoản quản trị: bật MFA cho toàn bộ người dùng, tách môi trường phát triển và sản xuất bằng các Resource Group riêng (hoặc các tài khoản con trong IBM Cloud Enterprise nếu cần cô lập thanh toán và hạn mức mạnh hơn), gắn tag dự án bắt buộc để phòng tài chính lọc báo cáo chi phí theo nhóm. Tạo IAM Access Group gắn chính sách đặc quyền tối thiểu theo từng nhóm và từng Resource Group, chuyển ứng dụng/pipeline sang dùng Service ID (hoặc Trusted Profile cho khối lượng công việc trên VPC/Kubernetes) thay vì dùng API key cá nhân, và thiết lập quy trình gỡ bỏ người dùng/thu hồi quyền theo nhóm ngay khi nhà thầu kết thúc hợp đồng."
         knowledge: "Trên IBM Cloud, Resource Group đóng vai trò thùng chứa logic giúp nhóm tài nguyên theo dự án/môi trường để gán quyền IAM đồng loạt và tách chi phí sử dụng (kết hợp cùng Tags hoặc cấu trúc Enterprise Account). IAM Access Group gom nhiều người dùng hoặc Service ID vào một tập quyền thống nhất, giúp thu hồi quyền nhanh chóng khi nhân sự nghỉ hoặc hết hợp đồng mà không cần chỉnh từng tài khoản. Service ID và Trusted Profile tách danh tính chạy máy chủ/tự động hóa khỏi tài khoản cá nhân, còn IBM Cloud Activity Tracker ghi nhận nhật ký kiểm toán các sự kiện cấu hình và truy cập tài nguyên."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:**
+            1. **Dùng chung tài khoản quản trị & API key cá nhân trong code:** Khi nhà thầu gắn API key cá nhân có quyền Administrator vào repo công khai, bất kỳ ai đọc được repo đều tạo/xóa VPC, tải dữ liệu COS và đọc DB trên toàn bộ tài khoản — đồng thời không thể tắt quyền nhà thầu mà không làm gián đoạn ứng dụng đang dùng chung khóa đó.
+            2. **Không phân tách Resource Group & Tags:** Toàn bộ hạ tầng 3 dự án (cả Dev và Prod) đổ chung vào `Default` Resource Group, khiến phòng tài chính không tách được chi phí theo dự án/môi trường, và cấp quyền IAM bị lan tràn trên toàn bộ tài khoản.
+          - **Phản ví dụ xử lý sai:** Chỉ tạo một khóa API mới thay cho khóa bị lộ mà vẫn giữ mọi nhóm dùng chung tài khoản admin hoặc cấp quyền `Administrator` ở phạm vi `All resource groups`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Playbook Ứng cứu Sự cố lộ API Key & Kiểm tra Activity Tracker (`ibmcloud` CLI):**
+
+          ```bash
+          # 1. Xac dinh va xoa ngay API key bi lo tren IBM Cloud IAM
+          ibmcloud iam api-keys --all
+          ibmcloud iam api-key-delete <COMPROMISED_API_KEY_ID> -f
+
+          # 2. Khoa/go quyen tai khoan nha thau va bat MFA cho toan tai khoan
+          ibmcloud account users
+          ibmcloud iam access-group-user-remove <GROUP_NAME> <CONTRACTOR_EMAIL>
+          ibmcloud iam account-settings-update --mfa LEVEL3
+
+          # 3. Chuyen pipeline sang Service ID / Trusted Profile va kiem tra Activity Tracker
+          # Tim kiem su kien IAM / VPC / COS trong IBM Cloud Activity Tracker Event Routing hoac Cloud Logs:
+          ibmcloud at target ls
+          ```
+
+          **B. Terraform (IBM Cloud Provider) tổ chức Resource Groups tách Dev/Prod theo 3 dự án + IAM Access Groups + Service ID + Trusted Profile:**
+
+          ```hcl
+          terraform {
+            required_providers {
+              ibm = {
+                source  = "IBM-Cloud/ibm"
+                version = ">= 1.65.0"
+              }
+            }
+          }
+
+          locals {
+            projects = ["alpha", "beta", "gamma"]
+            envs     = ["dev", "prod"]
+            rg_matrix = {
+              for pair in setproduct(local.projects, local.envs) :
+              "${pair[0]}-${pair[1]}" => {
+                project = pair[0]
+                env     = pair[1]
+              }
+            }
+          }
+
+          # 1. Tach Resource Group rieng cho tung du an & moi truong
+          resource "ibm_resource_group" "project_rgs" {
+            for_each = local.rg_matrix
+            name     = "rg-${each.key}"
+          }
+
+          # 2. Tao Access Group cho tung nhom phat trien tren moi truong Dev (chi duoc thao tac trong RG cua minh)
+          resource "ibm_iam_access_group" "dev_groups" {
+            for_each    = toset(local.projects)
+            name        = "ag-${each.key}-developers"
+            description = "Quyen phat trien cho nhom ${each.key} trong Resource Group dev"
+          }
+
+          resource "ibm_iam_access_group_policy" "dev_vpc_cos_policy" {
+            for_each        = toset(local.projects)
+            access_group_id = ibm_iam_access_group.dev_groups[each.key].id
+            roles           = ["Editor", "Operator"]
+            resources {
+              resource_group_id = ibm_resource_group.project_rgs["${each.key}-dev"].id
+            }
+          }
+
+          # 3. Trusted Profile cho workload VPC/IKS (khong can luu static API key trong ma nguon!)
+          resource "ibm_iam_trusted_profile" "app_workload_profile" {
+            for_each    = toset(local.projects)
+            name        = "tp-${each.key}-prod-app"
+            description = "Danh tinh khong khoa cho compute workload du an ${each.key}"
+          }
+
+          resource "ibm_iam_trusted_profile_policy" "cos_reader" {
+            for_each   = toset(local.projects)
+            profile_id = ibm_iam_trusted_profile.app_workload_profile[each.key].id
+            roles      = ["Reader"]
+            resources {
+              service           = "cloud-object-storage"
+              resource_group_id = ibm_resource_group.project_rgs["${each.key}-prod"].id
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra cấu hình Terraform và báo cáo phân bổ chi phí theo Resource Group & Tag:**
+            ```bash
+            terraform init -backend=false && terraform validate
+            # Truy van chi phi theo Resource Group cho phong Tai chinh:
+            ibmcloud billing account-usage --month 2026-11 --output json
+            ```
+          - **Thu hồi quyền nhà thầu trong 1 bước:** Khi hợp đồng kết thúc, chỉ cần xóa user khỏi tài khoản IBM Cloud (`ibmcloud account user-remove <USER_ID>`) hoặc gỡ khỏi `ag-<project>-developers`; các ứng dụng chạy bằng **Service ID / Trusted Profile** hoàn toàn không bị gián đoạn!
+          - **Case biên tự thử:** Khi một trong 3 dự án phát triển thành công ty con hoặc đòi hỏi cô lập hạn mức thẻ tín dụng/hóa đơn riêng biệt hoàn toàn, nâng cấp sang **IBM Cloud Enterprise Account** để tách thành các Account độc lập thay vì chỉ dùng Resource Group trong một tài khoản.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một nhà bán lẻ triển khai website đặt hàng trên IBM Cloud Virtual Server for VPC; hiện máy chủ web và cơ sở dữ liệu nằm trong cùng subnet, đều có thể truy cập từ Internet và hệ thống ngừng phục vụ khi một máy ảo được bảo trì. Cửa hàng yêu cầu chỉ cổng HTTPS công khai cho khách, cơ sở dữ liệu chỉ nhận kết nối từ ứng dụng, quản trị viên chỉ truy cập từ mạng văn phòng và dịch vụ vẫn hoạt động khi một vùng sẵn sàng gặp sự cố. Nhóm hạ tầng cần phân tích cấu trúc VPC, subnet theo zone, security group, network ACL, bộ cân bằng tải, đường truy cập ra Internet và các điểm nghẽn còn lại."
         resolve: "Tái cấu trúc IBM Cloud VPC theo các subnet tách biệt ở ít nhất hai hoặc ba Availability Zone: đặt tầng cân bằng tải ở subnet công khai, đặt máy chủ web (Virtual Server for VPC) và tầng cơ sở dữ liệu ở các subnet riêng tư tách biệt không gắn Floating IP. Triển khai Application Load Balancer (ALB) cho VPC mở duy nhất cổng HTTPS (443) ra Internet, thực hiện health check và phân phối lưu lượng sang các máy ảo web trải đều trên nhiều zone để bảo trì hoặc mất một zone không gây gián đoạn. Thiết lập Security Group có trạng thái (chỉ cho phép inbound HTTPS từ ALB tới web, và từ Security Group của web tới cổng cơ sở dữ liệu) kết hợp Network ACL không trạng thái ở mức subnet làm lớp phòng thủ biên; cấu hình Public Gateway trên subnet ứng dụng nếu máy chủ web cần gọi ra Internet một chiều, và bắt buộc quản trị viên kết nối qua VPN for VPC hoặc Bastion Host chỉ mở cho dải IP văn phòng. Lưu ý điểm nghẽn còn lại: nếu cơ sở dữ liệu vẫn chạy đơn lẻ một máy ảo thì vẫn là điểm lỗi đơn (SPOF) khi bảo trì hoặc mất zone, cần nâng lên cụm đa zone hoặc dịch vụ quản lý có dự phòng."
         knowledge: "IBM Cloud VPC là mạng riêng ảo ở cấp Region, trong đó mỗi subnet gắn chặt với một Zone cụ thể nên kiến trúc sẵn sàng cao phải trải tài nguyên trên nhiều subnet thuộc nhiều zone khác nhau. Security Group lọc lưu lượng có trạng thái ở mức giao diện mạng (vNIC) và hỗ trợ tham chiếu nhóm nguồn, trong khi Network ACL áp dụng không trạng thái ở ranh giới subnet (cần mở cả cổng ephemeral trả về). Public Gateway cung cấp kết nối SNAT ra Internet cho subnet riêng tư mà không cấp Floating IP trực tiếp cho từng máy ảo, giúp cô lập bề mặt tấn công."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:**
+            1. **Flat single-subnet + Floating IP trực tiếp:** Đặt cả Web và DB trong cùng một subnet ở 1 Availability Zone và gắn Floating IP công khai khiến kẻ tấn công có thể quét thẳng cổng DB (`5432`/`3306`) và SSH (`22`) từ Internet.
+            2. **Single Point of Failure (SPOF):** Toàn bộ nằm trong 1 Zone trên 1 máy ảo web và 1 máy ảo DB nên cứ bảo trì hay sự cố zone là website sập hoàn toàn.
+            3. **Nhầm lẫn Subnet vs Zone trong IBM Cloud VPC:** Trong IBM Cloud VPC, một **Subnet chỉ thuộc về duy nhất 1 Availability Zone** (khác với một số kiến niệm mạng khu vực), nên bắt buộc tạo các cặp subnet riêng rẽ ở ít nhất `zone-1` (`jp-tok-1`/`us-south-1`) và `zone-2`.
+          - **Phản ví dụ cấu hình mạng sai:** Mở Network ACL stateless chỉ cho cổng `443` inbound mà quên mở cổng ephemeral `1024-65535` outbound/return -> mất kết nối hoàn toàn!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Terraform (IBM Cloud VPC) dựng kiến trúc Multi-Zone 3-Tier (ALB Public -> Web Private + Public Gateway -> DB Private) kèm Security Group tham chiếu chéo & Network ACL:**
+
+          ```hcl
+          resource "ibm_is_vpc" "retail_vpc" {
+            name = "retail-prod-vpc"
+          }
+
+          # Public Gateway cho phep Web subnet o Zone 1 & Zone 2 goi ra Internet 1 chieu (SNAT, khong Floating IP)
+          resource "ibm_is_public_gateway" "pgw" {
+            for_each = toset(["us-south-1", "us-south-2"])
+            name     = "pgw-${each.key}"
+            vpc      = ibm_is_vpc.retail_vpc.id
+            zone     = each.key
+          }
+
+          # Subnet theo tung Zone va tung Tang (Public ALB, Private Web, Private DB)
+          resource "ibm_is_subnet" "alb_subnets" {
+            for_each        = { "us-south-1" = "10.10.1.0/24", "us-south-2" = "10.10.2.0/24" }
+            name            = "snet-alb-${each.key}"
+            vpc             = ibm_is_vpc.retail_vpc.id
+            zone            = each.key
+            ipv4_cidr_block = each.value
+          }
+
+          resource "ibm_is_subnet" "web_subnets" {
+            for_each        = { "us-south-1" = "10.10.11.0/24", "us-south-2" = "10.10.12.0/24" }
+            name            = "snet-web-${each.key}"
+            vpc             = ibm_is_vpc.retail_vpc.id
+            zone            = each.key
+            ipv4_cidr_block = each.value
+            public_gateway  = ibm_is_public_gateway.pgw[each.key].id
+          }
+
+          resource "ibm_is_subnet" "db_subnets" {
+            for_each        = { "us-south-1" = "10.10.21.0/24", "us-south-2" = "10.10.22.0/24" }
+            name            = "snet-db-${each.key}"
+            vpc             = ibm_is_vpc.retail_vpc.id
+            zone            = each.key
+            ipv4_cidr_block = each.value
+          }
+
+          # Security Groups (Stateful) tham chieu theo nhom nguon
+          resource "ibm_is_security_group" "sg_alb" {
+            name = "sg-retail-alb"
+            vpc  = ibm_is_vpc.retail_vpc.id
+          }
+          resource "ibm_is_security_group_rule" "alb_https_in" {
+            group     = ibm_is_security_group.sg_alb.id
+            direction = "inbound"
+            remote    = "0.0.0.0/0"
+            tcp { port_min = 443; port_max = 443 }
+          }
+
+          resource "ibm_is_security_group" "sg_web" {
+            name = "sg-retail-web"
+            vpc  = ibm_is_vpc.retail_vpc.id
+          }
+          resource "ibm_is_security_group_rule" "web_from_alb" {
+            group     = ibm_is_security_group.sg_web.id
+            direction = "inbound"
+            remote    = ibm_is_security_group.sg_alb.id
+            tcp { port_min = 8443; port_max = 8443 }
+          }
+          resource "ibm_is_security_group_rule" "web_ssh_from_office" {
+            group     = ibm_is_security_group.sg_web.id
+            direction = "inbound"
+            remote    = "<OFFICE_PUBLIC_CIDR>" # Hoac Security Group cua Bastion/VPN for VPC
+            tcp { port_min = 22; port_max = 22 }
+          }
+
+          resource "ibm_is_security_group" "sg_db" {
+            name = "sg-retail-db"
+            vpc  = ibm_is_vpc.retail_vpc.id
+          }
+          resource "ibm_is_security_group_rule" "db_from_web_only" {
+            group     = ibm_is_security_group.sg_db.id
+            direction = "inbound"
+            remote    = ibm_is_security_group.sg_web.id
+            tcp { port_min = 5432; port_max = 5432 }
+          }
+
+          # Application Load Balancer Multi-Zone
+          resource "ibm_is_lb" "retail_alb" {
+            name            = "alb-retail-prod"
+            subnets         = [for s in ibm_is_subnet.alb_subnets : s.id]
+            security_groups = [ibm_is_security_group.sg_alb.id]
+            type            = "public"
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Xác minh sơ đồ subnet, security group và kiểm tra không còn Floating IP gắn lên DB:**
+            ```bash
+            terraform validate
+            ibmcloud is floating-ips --output json
+            ibmcloud is load-balancers
+            ```
+          - **Xử lý điểm nghẽn cuối cùng (DB SPOF):** Trong câu chuyện tình huống, dù Web đã chạy trên 2 zone sau ALB, nếu DB vẫn là 1 Virtual Server đơn lẻ ở `us-south-1`, khi bảo trì/mất `us-south-1` hệ thống vẫn sập! Phải chuyển tầng DB sang **IBM Cloud Databases for PostgreSQL (Multi-Zone HA)** hoặc cụm DB có Replication + Auto-Failover trải qua cả 2 zone.
+          - **Case biên tự thử:** Khi cấu hình thêm **Network ACL** không trạng thái cho `db_subnets`, bắt buộc khai báo thêm rule cho phép cổng ephemeral `1024-65535` chiều trả về từ `db_subnets` tới `web_subnets` để phản hồi truy vấn SQL không bị drop ở ranh giới subnet.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Một doanh nghiệp logistics chuẩn bị chuyển hệ thống điều phối xe lên IBM Cloud; thành phần xử lý chính là ứng dụng cũ chạy trên Linux có thư viện hệ thống đặc thù, còn dịch vụ tra cứu đơn hàng mới nhận lưu lượng biến động mạnh và nhóm kỹ thuật chỉ có ba người quản trị. Doanh nghiệp cần quyền kiểm soát hệ điều hành cho phần mềm cũ, phát hành tính năng mới hằng tuần, tự mở rộng khi có chiến dịch và không duy trì nhiều máy nhàn rỗi. Nhóm kiến trúc phải đánh giá việc phân chia thành phần giữa IBM Cloud Virtual Server for VPC, IBM Cloud Kubernetes Service và IBM Cloud Code Engine theo yêu cầu tương thích, độ trễ khởi tạo, vận hành và chi phí."
         resolve: "Áp dụng kiến trúc kết hợp theo đặc tính từng thành phần thay vì ép toàn bộ lên một nền tảng duy nhất: đưa ứng dụng điều phối xe cũ có thư viện Linux đặc thù lên IBM Cloud Virtual Server for VPC để giữ toàn quyền kiểm soát hệ điều hành, nhân Linux và cấu hình tệp cục bộ mà không tốn công tái kiến trúc rủi ro. Đưa dịch vụ tra cứu đơn hàng mới (nhận lưu lượng biến động mạnh và phát hành hằng tuần) lên IBM Cloud Code Engine để tận dụng khả năng đóng gói container, triển khai nhanh, tự động mở rộng theo yêu cầu và thu về 0 (scale-to-zero) khi không có tải, giảm tối đa chi phí máy nhàn rỗi và gánh nặng vận hành cho đội 3 người. Không nên chọn IBM Cloud Kubernetes Service (IKS) ở giai đoạn này vì chi phí vận hành worker node cố định và độ phức tạp quản lý cụm lớn hơn nhu cầu thực tế của một dịch vụ tra cứu biến động tải; cần lưu ý xử lý độ trễ khởi tạo nguội (cold start) của Code Engine bằng cách đặt tối thiểu 1 instance trong giờ cao điểm chiến dịch."
         knowledge: "Virtual Server for VPC cung cấp máy ảo IaaS kiểm soát hoàn toàn hệ điều hành, phù hợp phần mềm kế thừa phụ thuộc thư viện nhân nhưng đòi hỏi tự vá lỗi và duy trì chi phí chạy nền. IBM Cloud Kubernetes Service (IKS) phù hợp hệ thống nhiều vi dịch vụ cần điều phối phức tạp và kiểm soát mạng/scheduling sâu, nhưng vẫn cần quản lý worker node và cấu hình cụm. IBM Cloud Code Engine là nền tảng serverless container được quản lý hoàn toàn, tự co giãn theo số lượng request (kể cả về 0 để tối ưu chi phí nhàn rỗi), đánh đổi bằng giới hạn tùy biến tầng hệ điều hành và hiện tượng cold start khi khởi tạo từ trạng thái 0."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Ép cả 2 workload trái ngược vào một lựa chọn duy nhất đều gây lãng phí hoặc gãy vận hành cho đội 3 người:
+            - Nếu đưa ứng dụng cũ phụ thuộc kernel module/thư viện OS đặc thù vào container trên **Code Engine**: sẽ không tương thích hoặc không can thiệp được hệ điều hành.
+            - Nếu dựng **IKS (Kubernetes)** chỉ cho 1–2 dịch vụ mới có tải thất thường: đội 3 người phải gánh vận hành node pool, nâng cấp Kubernetes version, ingress, CNI và trả tiền worker node 24/7 khi nhàn rỗi.
+            - Nếu đặt dịch vụ tra cứu đơn hàng biến động mạnh lên **Virtual Server for VPC** cố định: luôn phải giữ dư công suất cho chiến dịch, lãng phí chi phí ban đêm.
+          - **Phản ví dụ kiến trúc:** Chọn IKS cho toàn bộ hoặc ép phần mềm legacy chưa container hóa được vào serverless.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Ma trận quyết định Kiến trúc Hybrid Compute (Virtual Server for VPC + Code Engine):**
+
+          ```markdown
+          | Tiêu chí | Phần mềm Điều phối Xe cũ (Legacy) | Dịch vụ Tra cứu Đơn hàng mới |
+          |---|---|---|
+          | **Dịch vụ IBM Cloud chọn** | **Virtual Server for VPC (IaaS)** | **IBM Cloud Code Engine (Serverless Container)** |
+          | **Kiểm soát OS / Kernel** | Toàn quyền cài thư viện Linux đặc thù | Đóng gói Dockerfile chuẩn, không cần chạm OS |
+          | **Co giãn & Chi phí nhàn rỗi** | Chạy ổn định 24/7 theo tải điều phối | Tự động scale `0..20` theo HTTP concurrency, ban đêm scale về `0` |
+          | **Cold Start & SLA** | Không có cold start (luôn chạy) | Đặt `--min-scale 1` trong giờ hành chính/chiến dịch để loại bỏ cold start |
+          | **Gánh nặng đội 3 người** | Tự động hóa vá OS bằng Ansible/Image | Zero node management, deploy mỗi tuần chỉ 1 lệnh CLI/CI |
+          ```
+
+          **B. Terraform & CLI triển khai dịch vụ tra cứu trên Code Engine (`min-scale = 1` ban ngày / `0` ban đêm, giới hạn `max-scale = 20`):**
+
+          ```hcl
+          resource "ibm_code_engine_project" "logistics_ce" {
+            name              = "ce-logistics-prod"
+            resource_group_id = var.prod_rg_id
+          }
+
+          resource "ibm_code_engine_app" "order_lookup" {
+            project_id          = ibm_code_engine_project.logistics_ce.project_id
+            name                = "order-lookup-api"
+            image_reference     = "icr.io/logistics/order-lookup:1.4.0"
+            scale_min_instances = 0   # Scale-to-zero ngoai gio cao diem; tang len 1 khi chay chien dich
+            scale_max_instances = 20
+            scale_concurrency   = 50
+            scale_cpu_limit     = "1"
+            scale_memory_limit  = "2G"
+            managed_domain_mappings = "local_public" # Hoac dung private/custom domain qua VPC
+          }
+          ```
+
+          ```bash
+          # Trien khai cap nhat hang tuan trong CI/CD va bat min-scale=1 truoc gio chien dich:
+          ibmcloud ce project select -n ce-logistics-prod
+          ibmcloud ce app update --name order-lookup-api --image icr.io/logistics/order-lookup:1.5.0 --min-scale 1
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Xác minh cấu hình Code Engine & Virtual Server trên cùng VPC:**
+            ```bash
+            terraform validate
+            ibmcloud ce app get --name order-lookup-api
+            ```
+          - **Kết nối an toàn từ Code Engine vào DB/Legacy trên VPC:** Sử dụng **IBM Cloud Private Service Endpoints / Code Engine Private Network** hoặc mở kết nối nội bộ có TLS + Trusted Profile, không phơi bày cổng phần mềm điều phối cũ ra Internet công cộng.
+          - **Case biên tự thử:** Đo thời gian khởi động container (thường 2–5 giây với JVM nếu không tối ưu; `< 500ms` với native/Go/Node) để quyết định giữa `--min-scale 0` (chấp nhận cold start lần đầu sau thời gian nhàn rỗi) và `--min-scale 1` (chỉ trả tiền 1 instance nhỏ trong khung giờ kinh doanh cao điểm).
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -30,28 +298,393 @@ caseStudy:
         situation: "Một nền tảng SaaS triển khai 24 vi dịch vụ bằng container trên IBM Cloud Kubernetes Service, dùng IBM Cloud Container Registry để lưu ảnh; các lần cập nhật gần đây khiến API gián đoạn vì một pod lỗi liên tục và một dịch vụ chiếm hết CPU của node. Khách hàng doanh nghiệp yêu cầu phân lập quyền truy cập giữa các dịch vụ, bảo vệ thông tin kết nối cơ sở dữ liệu và duy trì khả năng phục vụ khi một zone mất kết nối, trong khi đội vận hành chỉ có bốn người. Nhóm cần phân tích kiến trúc cụm, phân phối workload, giới hạn tài nguyên, kiểm soát truy cập, quản lý bí mật, chiến lược triển khai và theo dõi sức khỏe ứng dụng."
         resolve: "Cấu hình cụm IBM Cloud Kubernetes Service (IKS) với control plane do IBM quản lý để giảm tải cho đội 4 người và phân bố worker pool trải đều trên nhiều vùng sẵn sàng (multi-zone worker pool) kèm PodDisruptionBudget và topologySpreadConstraints để dịch vụ tiếp tục chạy khi mất một zone. Khắc phục tình trạng chiếm hết CPU và gián đoạn API khi cập nhật bằng cách bắt buộc khai báo CPU/memory requests và limits (kèm ResourceQuota theo namespace) cho toàn bộ 24 vi dịch vụ, thiết lập readinessProbe/livenessProbe chính xác và dùng chiến lược RollingUpdate (maxUnavailable: 0) để không cắt lưu lượng sang pod lỗi. Quản lý ảnh an toàn qua IBM Cloud Container Registry có quét lỗ hổng Vulnerability Advisor và tham chiếu ảnh theo digest bất biến; tách quyền dịch vụ bằng Kubernetes RBAC, Kubernetes NetworkPolicy (chỉ cho phép các cặp dịch vụ hợp lệ giao tiếp) kết hợp Trusted Profile hoặc Secret tích hợp IBM Secrets Manager / Key Protect để bảo vệ thông tin kết nối cơ sở dữ liệu."
         knowledge: "IBM Cloud Kubernetes Service (IKS) cung cấp Kubernetes được quản lý phần control plane và tích hợp sâu với VPC subnet đa zone, IBM Cloud IAM và Container Registry (ICR). Trong vận hành sản xuất nhiều vi dịch vụ, Resource Requests/Limits ngăn hiệu ứng noisy neighbor làm cạn CPU của node, còn Readiness Probe kết hợp RollingUpdate đảm bảo bộ cân bằng tải chỉ gửi lưu lượng đến pod đã sẵn sàng. NetworkPolicy áp dụng kiểm soát lưu lượng lớp 3/4 giữa các Pod (micro-segmentation), trong khi tích hợp Secrets Manager hoặc KMS giữ bí mật kết nối tách biệt khỏi cấu hình triển khai và được mã hóa tập trung."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:**
+            1. **Thiếu `requests`/`limits` & `ResourceQuota`:** Một vi dịch vụ khi tăng tải ngốn sạch CPU của worker node (`noisy neighbor`), làm các dịch vụ khác trên cùng node bị đói CPU và sập healthcheck.
+            2. **RollingUpdate thiếu `readinessProbe` và `maxUnavailable: 0`:** Kubernetes chuyển trạng thái pod mới sang `Running` ngay khi process vừa khởi chạy (dù app chưa nạp xong hay crash liên tục) và cắt pod cũ trước khi pod mới sẵn sàng, làm API trả 502/503 hàng loạt lúc deploy.
+            3. **Thiếu Multi-Zone, NetworkPolicy & Secret Isolation:** Pod nằm dồn trên 1 zone, mọi pod gọi ngang hàng không kiểm soát, và chuỗi kết nối DB nằm dạng plain env hoặc thiếu KMS encryption.
+          - **Phản ví dụ cấu hình sai:** Dùng tag `:latest` từ Container Registry không qua digest/Vulnerability Advisor, bỏ trống `resources`, và để 1 replica hoặc `maxUnavailable: 1` trong RollingUpdate.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Terraform dựng Multi-Zone IKS Cluster trên VPC + Worker Pool trải 3 Zone + KMS Encryption (`Key Protect`):**
+
+          ```hcl
+          resource "ibm_container_vpc_cluster" "saas_iks" {
+            name              = "iks-saas-prod"
+            vpc_id            = var.vpc_id
+            flavor            = "bx2.4x16"
+            worker_count      = 2   # 2 nodes moi zone x 3 zones = 6 worker nodes
+            resource_group_id = var.prod_rg_id
+            disable_public_service_endpoint = true
+
+            zones {
+              name      = "us-south-1"
+              subnet_id = var.private_subnets["us-south-1"]
+            }
+            zones {
+              name      = "us-south-2"
+              subnet_id = var.private_subnets["us-south-2"]
+            }
+            zones {
+              name      = "us-south-3"
+              subnet_id = var.private_subnets["us-south-3"]
+            }
+
+            kms_config {
+              instance_id      = var.key_protect_instance_id
+              crk_id           = var.etcd_root_key_id
+              private_endpoint = true
+            }
+          }
+          ```
+
+          **B. Bộ Manifest Kubernetes chuẩn sản xuất (Deployment multi-zone + RollingUpdate `maxUnavailable: 0` + PDB + NetworkPolicy Default-Deny):**
+
+          ```yaml
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: billing-api
+            namespace: saas-core
+          spec:
+            replicas: 3
+            strategy:
+              type: RollingUpdate
+              rollingUpdate:
+                maxUnavailable: 0
+                maxSurge: 1
+            selector:
+              matchLabels:
+                app: billing-api
+            template:
+              metadata:
+                labels:
+                  app: billing-api
+              spec:
+                serviceAccountName: billing-api-sa
+                topologySpreadConstraints:
+                  - maxSkew: 1
+                    topologyKey: topology.kubernetes.io/zone
+                    whenUnsatisfiable: DoNotSchedule
+                    labelSelector:
+                      matchLabels:
+                        app: billing-api
+                containers:
+                  - name: api
+                    # Tham chieu anh bat bien theo SHA256 digest tu IBM Cloud Container Registry
+                    image: us.icr.io/saas-ns/billing-api@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+                    resources:
+                      requests:
+                        cpu: "250m"
+                        memory: "512Mi"
+                      limits:
+                        cpu: "1000m"
+                        memory: "1Gi"
+                    readinessProbe:
+                      httpGet:
+                        path: /readyz
+                        port: 8080
+                      initialDelaySeconds: 10
+                      periodSeconds: 5
+                      failureThreshold: 3
+                    livenessProbe:
+                      httpGet:
+                        path: /livez
+                        port: 8080
+                      initialDelaySeconds: 25
+                      periodSeconds: 10
+          ---
+          apiVersion: policy/v1
+          kind: PodDisruptionBudget
+          metadata:
+            name: billing-api-pdb
+            namespace: saas-core
+          spec:
+            minAvailable: 2
+            selector:
+              matchLabels:
+                app: billing-api
+          ---
+          apiVersion: networking.k8s.io/v1
+          kind: NetworkPolicy
+          metadata:
+            name: billing-api-allow-gateway-only
+            namespace: saas-core
+          spec:
+            podSelector:
+              matchLabels:
+                app: billing-api
+            policyTypes: ["Ingress"]
+            ingress:
+              - from:
+                  - podSelector:
+                      matchLabels:
+                        app: api-gateway
+                ports:
+                  - protocol: TCP
+                    port: 8080
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra trạng thái quét lỗ hổng ICR, phân bổ pod đa zone và xác thực manifest:**
+            ```bash
+            ibmcloud cr va us.icr.io/saas-ns/billing-api@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+            kubectl get pods -n saas-core -o wide
+            kubectl get pdb -n saas-core
+            ```
+          - **Bảo vệ Secret DB nâng cao:** Kết hợp **External Secrets Operator (ESO)** hoặc **IBM Cloud Secrets Manager CSI Driver** để nạp credential động từ IBM Secrets Manager vào Pod thông qua **Trusted Profile** của `billing-api-sa`, thay vì lưu static credential trong YAML Git.
+          - **Case biên tự thử:** Mô phỏng drain toàn bộ worker node của `us-south-1` (`kubectl drain <node> --ignore-daemonsets`): nhờ `topologySpreadConstraints` + `PodDisruptionBudget (minAvailable: 2)` + `maxUnavailable: 0`, API vẫn giữ tối thiểu 2 pod ở 2 zone còn lại mà không rớt request nào.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một công ty truyền thông lưu 22 TB video gốc và ảnh quảng cáo trên IBM Cloud Object Storage; khách hàng tại nhiều quốc gia tải các bản phát hành thường xuyên, nhưng hơn 80% dữ liệu gốc không được mở lại sau sáu tháng. Gần đây một liên kết chia sẻ nhầm đã cho phép người ngoài tải tài liệu chưa công bố, còn nhân viên từng xóa nhầm tệp cần lưu trữ trong bảy năm. Nhóm phụ trách phải đánh giá quyền truy cập bucket và đối tượng, phương thức cấp quyền tải tạm thời, mã hóa bằng khóa được quản lý, phiên bản hoặc bản sao phục hồi, lựa chọn lớp lưu trữ và chính sách vòng đời để đáp ứng bảo mật lẫn ngân sách."
         resolve: "Chặn toàn bộ truy cập công khai ở cấp bucket trên IBM Cloud Object Storage (COS), áp dụng chính sách IAM theo nguyên tắc đặc quyền tối thiểu để chỉ các dịch vụ và nhóm được phép mới truy cập tài liệu chưa công bố. Thay vì dùng đường dẫn công khai dễ bị chia sẻ nhầm, cấp quyền tải tạm thời cho khách hàng qua Pre-signed URL (dùng cặp HMAC credentials của Service ID có thời hạn ngắn) và tích hợp CDN cho các bản phát hành công khai đa quốc gia để tối ưu độ trễ và băng thông. Kích hoạt mã hóa bằng khóa khách hàng tự quản lý trên IBM Key Protect hoặc Hyper Protect Crypto Services (KP/HPCS), bật Object Versioning kết hợp chính sách Immutable Object Storage (WORM với thời hạn lưu giữ 7 năm) cho kho dữ liệu tuân thủ nhằm chặn hoàn toàn xóa nhầm hoặc ghi đè trước hạn. Thiết lập Lifecycle Policy (Archive rule) chuyển hơn 80% video gốc sau 6 tháng sang lớp Archive/Accelerated Archive, còn bản phát hành dùng lớp Standard hoặc Smart Tier để cân đối chi phí."
         knowledge: "IBM Cloud Object Storage hỗ trợ nhiều lớp lưu trữ (Standard, Vault, Cold Vault, Smart Tier và Archive) cùng chính sách vòng đời tự động chuyển dữ liệu ít truy cập sang tầng Archive nhằm giảm mạnh chi phí lưu giữ dài hạn. Pre-signed URL ký bằng khóa HMAC cho phép chia sẻ đối tượng riêng tư trong khoảng thời gian giới hạn mà không cần mở bucket công khai. Bảo vệ dữ liệu toàn diện kết hợp mã hóa bằng khóa do khách hàng quản lý (BYOK/KYOK qua Key Protect hoặc HPCS), Object Versioning (khôi phục khi ghi đè/xóa logic) và Immutable Object Storage (WORM) ngăn xóa sửa bắt buộc trong suốt 7 năm."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:**
+            1. **Public Access / Static Link không hết hạn:** Mở public ACL hoặc chia sẻ URL tĩnh không có chữ ký thời hạn trên COS cho tài liệu chưa phát hành khiến bất kỳ ai nhận được link đều tải được vĩnh viễn.
+            2. **Thiếu WORM (Immutable Object Storage) & Versioning:** Nhân viên có quyền `Writer` chỉ cần 1 lệnh xóa nhầm là mất vĩnh viễn tệp tuân thủ 7 năm.
+            3. **Chi phí phình trên 22 TB:** Giữ toàn bộ 22 TB (trong đó > 80% ~17.6 TB là video gốc sau 6 tháng không mở lại) ở lớp `Standard` làm hóa đơn lưu trữ đắt gấp nhiều lần so với `Archive` / `Cold Vault`, đồng thời phục vụ đa quốc gia trực tiếp từ 1 region tốn phí egress và chậm!
+          - **Phản ví dụ cấu hình sai:** Đặt tất cả trong 1 bucket có Public Access, không bật Versioning/Retention, và dùng chung 1 lớp `Standard`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Terraform cấu hình COS Bucket riêng tư + Mã hóa Key Protect (BYOK) + Versioning + Immutable Retention (7 năm = 2555 ngày) + Archive Lifecycle sau 180 ngày:**
+
+          ```hcl
+          # 1. Kho luu tru tuan thu & video goc (Private, BYOK, WORM 7 nam, Archive sau 6 thang)
+          resource "ibm_cos_bucket" "raw_media_vault" {
+            bucket_name          = "media-raw-compliance-vault"
+            resource_instance_id = var.cos_instance_id
+            region_location      = "us-south"
+            storage_class        = "smart" # Tu dong toi uu cho du lieu moi trong 6 thang dau
+            key_protect          = var.kp_root_key_crn
+
+            object_versioning {
+              enable = true
+            }
+
+            retention_rule {
+              default   = 2555   # Mac dinh giu bat bien 7 nam (WORM)
+              maximum   = 3650
+              minimum   = 365
+              permanent = false  # Dat true neu muon khoa cung policy khong the tat (Compliance mode)
+            }
+
+            archive_rule {
+              enable = true
+              days   = 180       # Chuyen >80% video goc sang Archive sau 6 thang
+              type   = "Archive"
+            }
+          }
+
+          # 2. Service ID chi duoc doc de sinh Pre-signed URL (khong duoc ghi/xoa)
+          resource "ibm_iam_service_id" "presigner_svc" {
+            name = "svc-media-presigner"
+          }
+          resource "ibm_resource_key" "presigner_hmac" {
+            name                 = "key-media-presigner-hmac"
+            role                 = "Object Reader"
+            resource_instance_id = var.cos_instance_id
+            parameters           = { "HMAC" = true }
+          }
+          ```
+
+          **B. Lệnh CLI tạo Pre-signed URL hết hạn sau 15 phút (900 giây) qua S3-compatible endpoint của IBM COS (thay thế hoàn toàn link public):**
+
+          ```bash
+          # Sinh URL tam thoi co chu ky HMAC (chi co hieu luc 15 phut) cho khach hang tai ban xem truoc rieng tu
+          aws --endpoint-url https://s3.us-south.cloud-object-storage.appdomain.cloud \
+            s3 presign s3://media-raw-compliance-vault/unreleased/teaser-v2.mp4 \
+            --expires-in 900
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Xác minh cấu hình bảo vệ bucket (không public, đã bật versioning/retention/archive) & kiểm tra CDN cho bản phát hành công khai:**
+            ```bash
+            terraform validate
+            ibmcloud cos bucket-get --bucket media-raw-compliance-vault
+            # Ban phat hanh cong khai (public releases) dat o bucket rieng phia sau IBM Cloud Internet Services (CIS/CDN)
+            # de cache toan cau, giam egress cost va tang toc tai cho khach hang nhieu quoc gia!
+            ```
+          - **Case biên tự thử:**
+            1. Thử thực hiện lệnh `ibmcloud cos object-delete` lên một đối tượng vừa tải vào `media-raw-compliance-vault`: xác nhận COS trả lỗi chặn xóa trong suốt 2555 ngày nhờ **Immutable Object Storage (WORM)**.
+            2. Lưu ý bài toán chi phí khôi phục (`Restore Fee` & thời gian chờ vài giờ của `Archive`): nếu nhóm dựng phim thỉnh thoảng cần đọc ngay video sau 6 tháng trong vài giây mà không muốn chờ restore, chọn lớp **`Cold Vault`** hoặc **`Smart Tier`** thay vì `Archive`.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Một ứng dụng đặt lịch khám dùng IBM Cloud Databases for PostgreSQL, tiếp nhận 3.000 thao tác đặt lịch mỗi phút vào giờ cao điểm và chạy báo cáo phân tích lớn vào cuối ngày; khi báo cáo hoạt động, thời gian ghi tăng và một số bệnh nhân nhận thông báo lỗi dù lịch đã được tạo. Bệnh viện yêu cầu tránh đặt trùng khung giờ, khôi phục được giao dịch với mức mất dữ liệu tối đa năm phút, kiểm soát truy cập dữ liệu bệnh nhân và duy trì hoạt động khi một thành phần cơ sở dữ liệu gặp lỗi. Nhóm kỹ thuật phải phân tích thiết kế truy vấn và giao dịch, quy mô tài nguyên, kết nối ứng dụng, sao lưu, tính sẵn sàng và chi phí của phương án dữ liệu được quản lý."
         resolve: "Sử dụng cụm IBM Cloud Databases for PostgreSQL cấu hình đa vùng sẵn sàng (High Availability mặc định gồm thành phần chính và dự phòng tự động chuyển đổi khi có sự cố) kết hợp kết nối qua Private Endpoint và TLS trong VPC để bảo vệ dữ liệu bệnh nhân. Để tách tải báo cáo phân tích cuối ngày khỏi 3.000 thao tác đặt lịch/phút, tạo Read-Only Replica phục vụ riêng truy vấn báo cáo nhằm tránh tranh chấp I/O và bộ nhớ đệm trên nút ghi chính. Khắc phục hiện tượng đặt trùng khung giờ bằng ràng buộc loại trừ (`EXCLUDE USING gist` hoặc `UNIQUE` constraint trên cặp bác sĩ-khung giờ) và transaction trên nút chính, đồng thời xử lý lỗi timeout/trùng thông báo bằng mẫu idempotency key từ phía ứng dụng và cơ chế connection pooling (như PgBouncer) để giữ kết nối ổn định. Bật Point-in-Time Recovery (PITR) với sao lưu nhật ký WAL liên tục để đáp ứng RPO <= 5 phút, và điều chỉnh IOPS/RAM theo mức tải thực tế nhằm kiểm soát chi phí."
         knowledge: "IBM Cloud Databases for PostgreSQL là dịch vụ cơ sở dữ liệu được quản lý cung cấp kiến trúc High Availability đa zone tự động failover, mã hóa tại chỗ và hỗ trợ Point-in-Time Recovery (PITR) dựa trên bản sao lưu kết hợp chuỗi WAL log liên tục. Tách truy vấn đọc phân tích nặng sang Read-Only Replica giúp bảo toàn IOPS và lock của nút chính phục vụ giao dịch OLTP, trong khi tính toàn vẹn tránh đặt trùng lịch khám được bảo đảm ở mức cơ sở dữ liệu bằng ràng buộc duy nhất/loại trừ trong giao dịch ACID. Sử dụng connection pooler và idempotency key ngăn hiện tượng cạn kết nối hoặc ghi nhận sai trạng thái khi độ trễ mạng tăng."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:**
+            1. **Tranh chấp I/O & Buffer Pool:** Chạy báo cáo phân tích quét hàng triệu dòng trên cùng nút Primary đang nhận `3.000 writes/phút (50 TPS)` làm đẩy sạch hot pages khỏi `shared_buffers`, bão hòa IOPS và kéo thời gian commit lên vượt ngưỡng timeout của client.
+            2. **Timeout nhưng Transaction đã Commit + Thiếu Idempotency:** Khi độ trễ ghi vượt timeout của HTTP/app (`3s`), client báo lỗi cho bệnh nhân nhưng DB thực tế đã commit xong -> bệnh nhân bấm đặt lại gây trùng lịch hoặc mất nhất quán!
+            3. **Kiểm tra trùng lịch bằng `SELECT` ở tầng app:** Hai request đồng thời cùng đọc thấy khung giờ 09:00 trống rồi cùng `INSERT` -> race condition đặt trùng lịch khám.
+          - **Phản ví dụ thiết kế sai:** Mở rộng RAM/CPU thật to cho nút Primary để gánh cả báo cáo thay vì tách Read-Only Replica, hoặc chỉ bắt trùng lịch trong code Java/Node mà không đặt constraint trên PostgreSQL.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Terraform triển khai IBM Cloud Databases for PostgreSQL (Multi-Zone HA + Private Endpoint + Key Protect + Read-Only Replica tách báo cáo):**
+
+          ```hcl
+          resource "ibm_database" "clinic_pg_primary" {
+            name              = "pg-clinic-bookings-prod"
+            plan              = "standard" # Mac dinh Multi-Zone HA (2 data members + auto failover)
+            service           = "databases-for-postgresql"
+            version           = "16"
+            location          = "us-south"
+            resource_group_id = var.prod_rg_id
+            service_endpoints = "private"  # Chi cho phep truy cap qua Private Endpoint trong VPC
+            key_protect_instance = var.kp_instance_crn
+            key_protect_key      = var.kp_key_crn
+
+            group {
+              group_id = "member"
+              memory { allocation_mb = 8192 }
+              disk   { allocation_mb = 102400 }
+              cpu    { allocation_count = 4 }
+            }
+          }
+
+          # Tach rieng Read-Only Replica cho bao cao phan tich cuoi ngay (khong anh huong nut ghi chinh)
+          resource "ibm_database" "clinic_pg_analytics_replica" {
+            name                 = "pg-clinic-bookings-ro"
+            plan                 = "standard"
+            service              = "databases-for-postgresql"
+            location             = "us-south"
+            resource_group_id    = var.prod_rg_id
+            service_endpoints    = "private"
+            remote_leader_id     = ibm_database.clinic_pg_primary.id
+          }
+          ```
+
+          **B. Script SQL chống đặt trùng khung giờ bằng `EXCLUDE USING gist` + Bảng Idempotency chống gửi lặp khi retry timeout:**
+
+          ```sql
+          CREATE EXTENSION IF NOT EXISTS btree_gist;
+
+          CREATE TABLE doctor_appointments (
+              appointment_id  UUID PRIMARY KEY,
+              doctor_id       UUID NOT NULL,
+              patient_id      UUID NOT NULL,
+              slot_range      TSTZRANGE NOT NULL,
+              idempotency_key VARCHAR(128) NOT NULL UNIQUE,
+              created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+              -- Chan tuyet doi 2 lich kham chong cheo thoi gian cua cung 1 bac si o tang ACID DB!
+              CONSTRAINT no_overlapping_doctor_slot EXCLUDE USING gist (
+                  doctor_id WITH =,
+                  slot_range WITH &&
+              )
+          );
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Xác minh PITR (RPO <= 5 phút) & kiểm tra trạng thái HA Replica qua IBM Cloud CLI:**
+            ```bash
+            terraform validate
+            ibmcloud cdb deployment-backups-list pg-clinic-bookings-prod
+            # Khoi phuc thu theo moc thoi gian PITR tren moi truong staging:
+            # ibmcloud cdb deployment-create pg-clinic-restore standard us-south --source-id <CRN> --point-in-time-recovery-time "2026-11-30T10:15:00Z"
+            ```
+          - **Kết nối ổn định qua PgBouncer + TLS:** Với `3.000 writes/phút` và nhiều pod ứng dụng, bật connection pool (PgBouncer hoặc HikariCP kích thước gọn) kèm `sslmode=verify-full` dùng CA cert của IBM Cloud Databases.
+          - **Case biên tự thử:** Chạy đồng thời 2 transaction `INSERT` trùng `doctor_id` và khoảng `[09:00, 09:30)` / `[09:15, 09:45)` vào `doctor_appointments`: PostgreSQL sẽ cho phép đúng 1 giao dịch commit và từ chối giao dịch còn lại với mã lỗi `23P01 (exclusion_violation)` — không bao giờ trùng lịch dù có race condition hay retry!
         readmeRelated:
           anchorList: []
       - index: 3
         situation: "Một công ty bảo hiểm nhận trung bình 5.000 hồ sơ PDF mỗi ngày vào IBM Cloud Object Storage nhưng có thể nhận 160.000 hồ sơ trong vài giờ cuối quý; mỗi hồ sơ cần kiểm tra định dạng, trích xuất thông tin rồi cập nhật trạng thái cho khách hàng. Tiến trình trên máy ảo hiện tại chạy suốt tháng, đôi khi tồn đọng hàng chục nghìn tệp, còn việc xử lý lại sau lỗi có thể tạo bản ghi trùng. Nhóm phát triển đang cân nhắc chạy tác vụ bằng IBM Cloud Code Engine và cần đánh giá cách tiếp nhận công việc, giới hạn mức song song, lưu tiến độ, xử lý lỗi và xử lý lặp, bảo vệ tệp nhạy cảm và so sánh chi phí với máy ảo hoạt động liên tục."
         resolve: "Chuyển sang mô hình hướng sự kiện trên IBM Cloud Code Engine: cấu hình Event Subscription lắng nghe sự kiện ghi đối tượng từ IBM Cloud Object Storage để kích hoạt ứng dụng hoặc batch job trên Code Engine ngay khi hồ sơ PDF được tải lên (hoặc đẩy danh sách tệp vào hàng đợi trung gian để điều phối ổn định khi nhận 160.000 tệp trong vài giờ). Thiết lập giới hạn số phiên bản chạy đồng thời tối đa (max scale/concurrency limit) của Code Engine tương xứng với khả năng chịu tải của cơ sở dữ liệu hạ nguồn, lưu trạng thái và tiến độ từng tệp gắn với khóa định danh duy nhất (`object_key + ETag`) để kiểm tra lũy đẳng trước khi ghi bản ghi, loại bỏ trùng lặp khi chạy lại sau lỗi. Các tệp PDF lỗi định dạng hoặc quá số lần thử lại được chuyển vào hàng đợi/tiền tố lỗi riêng để xử lý thủ công; toàn bộ kết nối đến COS và CSDL sử dụng Private Network, Trusted Profile và Secrets mã hóa để bảo vệ hồ sơ bảo hiểm nhạy cảm. Mô hình trả phí theo CPU/RAM giây thực thi (pay-per-use) giúp tiết kiệm đáng kể so với máy ảo chạy nhàn rỗi cả tháng giữa hai kỳ cuối quý."
         knowledge: "IBM Cloud Code Engine hỗ trợ cả ứng dụng hướng sự kiện (event-driven apps) và batch jobs trong môi trường serverless container, tích hợp sẵn COS Event Producer để tự động mở rộng khi tải tăng đột biến (như 160.000 hồ sơ cuối quý) và thu về 0 khi không có tệp. Trong xử lý sự kiện bất đồng bộ, cơ chế giao ít nhất một lần đòi hỏi cài đặt trạng thái lũy đẳng (idempotent state tracking) và kiểm soát mức độ đồng thời (concurrency throttling) nhằm tránh làm sập CSDL đích khi lưu lượng tăng gấp hàng chục lần. Về chi phí, Code Engine tối ưu cho tải biến động mạnh theo chu kỳ, ngược lại với máy ảo luôn bật bị lãng phí tài nguyên ngoài giờ cao điểm."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:**
+            1. **Lệch pha công suất 32x (`5.000/ngày` vs `160.000/vài giờ`):** Một máy ảo chạy liên tục 24/7 vừa lãng phí tiền trong 28 ngày thường, vừa bị nghẽn tồn đọng hàng chục nghìn PDF vào vài giờ cuối quý.
+            2. **Nếu chuyển sang Code Engine mà không giới hạn concurrency & idempotency:** Khi 160.000 sự kiện COS đổ vào cùng lúc, Code Engine scale tới hàng trăm instance đập thẳng vào DB khách hàng làm sập DB; đồng thời cơ chế giao sự kiện *at-least-once* và retry sau lỗi tạo bản ghi trùng!
+          - **Phản ví dụ kiến trúc:** Cho phép `max-scale` không giới hạn khi gọi DB, dùng tên file đơn thuần làm khóa mà không gắn `ETag` (phiên bản nội dung), và không có DLQ (tiền tố lỗi) cho PDF hỏng.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Terraform / CLI cấu hình IBM Cloud Code Engine App + COS Event Subscription có giới hạn Concurrency (`scale_max_instances` + `scale_concurrency`) bảo vệ DB & Trusted Profile:**
+
+          ```hcl
+          resource "ibm_code_engine_app" "pdf_claim_processor" {
+            project_id          = ibm_code_engine_project.insurance_ce.project_id
+            name                = "pdf-claim-processor"
+            image_reference     = "us.icr.io/insurance/pdf-processor@sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+            scale_min_instances = 0
+            scale_max_instances = 25   # Khoa tran 25 * 4 = toi da 100 xu ly song song khop suc chiu DB
+            scale_concurrency   = 4
+            scale_cpu_limit     = "1"
+            scale_memory_limit  = "2G"
+            run_service_account = "default"
+
+            run_env_variables {
+              type      = "secret_full_reference"
+              reference = ibm_code_engine_secret.db_conn_secret.name
+            }
+          }
+
+          # Dang ky nhan su kien ghi object tu COS (loai bo polling tren VM)
+          resource "ibm_code_engine_binding" "cos_event_sub" {
+            project_id = ibm_code_engine_project.insurance_ce.project_id
+            # Hoac dung CLI: ibmcloud ce subscription cos create ...
+            secret_name = ibm_code_engine_secret.cos_hmac_or_iam.name
+            components {
+              name          = ibm_code_engine_app.pdf_claim_processor.name
+              resource_type = "app_v2"
+            }
+          }
+          ```
+
+          **B. Schema Bảng theo dõi Tiến độ & Lũy đẳng (Idempotency State) + Lệnh tạo COS Subscription qua `ibmcloud ce`:**
+
+          ```sql
+          -- Chong xu ly trung lap khi COS giao su kien >= 1 lan hoac retry sau loi
+          CREATE TABLE pdf_ingestion_jobs (
+              object_key     TEXT NOT NULL,
+              object_etag    TEXT NOT NULL,
+              status         VARCHAR(24) NOT NULL, -- PROCESSING | SUCCEEDED | FAILED_DLQ
+              retry_count    INT NOT NULL DEFAULT 0,
+              last_error     TEXT,
+              updated_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+              PRIMARY KEY (object_key, object_etag)
+          );
+          ```
+
+          ```bash
+          # Ket noi COS Event Producer toi Code Engine App (chi trigger su kien write/finalize cho .pdf)
+          ibmcloud ce subscription cos create \
+            --name cos-pdf-ingest-sub \
+            --destination-type app \
+            --destination pdf-claim-processor \
+            --bucket insurance-incoming-claims \
+            --event-type write \
+            --prefix incoming/
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **So sánh kinh tế giữa VM 24/7 vs Code Engine Pay-per-use:**
+            - Với `5.000 file/ngày` x `2 giây CPU/file` = `~2.78 vCPU-giờ/ngày` (ngày thường VM 4 vCPU chạy 24h lãng phí >88% thời gian!), còn cuối quý `160.000 file` hoàn tất trong ~1–2 giờ với `100` luồng song song thay vì tồn đọng cả ngày.
+          - **Xác minh trạng thái subscription và DLQ cho PDF hỏng:**
+            ```bash
+            ibmcloud ce subscription cos get --name cos-pdf-ingest-sub
+            ibmcloud ce app logs --name pdf-claim-processor
+            ```
+          - **Case biên tự thử:**
+            1. Trường hợp nhận `160.000` sự kiện trong 10 phút vượt quá ngưỡng `max_instances * concurrency = 100`: chèn thêm **IBM Event Streams (Kafka)** hoặc hàng đợi trung gian trước Code Engine để không bị mất/drop sự kiện khi webhook vượt giới hạn chờ, đồng thời giữ nhịp DB hoàn toàn ổn định.
+            2. Khi một PDF bị hỏng cấu trúc (luôn lỗi ở mọi lần thử), kiểm tra `retry_count >= 3` -> đánh dấu `FAILED_DLQ` và copy object sang `dlq/incoming/<key>` để trả ACK `200` cho event bus, tránh vòng lặp retry vô hạn!
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -61,20 +694,268 @@ caseStudy:
         situation: "Một hãng sản xuất có hệ thống ERP đặt tại trung tâm dữ liệu riêng và sáu ứng dụng vận hành trên hai IBM Cloud VPC; nhà máy yêu cầu đồng bộ tồn kho gần thời gian thực, nhưng không cho phép công khai cơ sở dữ liệu nội bộ và đường Internet giữa các địa điểm thường có độ trễ thất thường. Doanh nghiệp cần kiểm soát lưu lượng giữa các mạng, dự phòng khi một kết nối gặp lỗi và tránh tạo tuyến truy cập quá rộng giữa môi trường phát triển và sản xuất. Đội mạng phải đánh giá mô hình kết nối lai với VPN for VPC, kết nối giữa VPC, phân đoạn mạng, định tuyến, DNS, giám sát đường truyền và chi phí truyền dữ liệu."
         resolve: "Quy hoạch dải CIDR tách biệt hoàn toàn giữa trung tâm dữ liệu riêng và hai IBM Cloud VPC (tách riêng VPC phát triển và VPC sản xuất). Sử dụng IBM Cloud Transit Gateway để kết nối liên VPC và làm trạm trung chuyển tập trung với mạng tại chỗ, đồng thời kết nối từ trung tâm dữ liệu về đám mây qua IBM Cloud Direct Link (kênh riêng độ trễ ổn định phục vụ đồng bộ tồn kho gần thời gian thực, có đường VPN for VPC làm dự phòng chuyển đổi tự động khi Direct Link bảo trì hoặc lỗi); nếu chưa thể kéo Direct Link ngay thì triển khai cặp VPN for VPC chế độ định tuyến BGP hai đường hầm dự phòng. Áp dụng bảng định tuyến (Routing Tables) và Prefix Filters trên Transit Gateway kết hợp Security Group/ACL để cô lập hoàn toàn môi trường phát triển với sản xuất và chỉ mở đúng cổng ERP cần thiết. Triển khai IBM Cloud DNS Services cùng DNS resolver riêng để phân giải tên miền nội bộ qua mạng riêng, bật VPC Flow Logs để giám sát lưu lượng đường truyền và theo dõi chi phí băng thông truyền qua Transit Gateway/Direct Link."
         knowledge: "Trên IBM Cloud, Transit Gateway đóng vai trò bộ định tuyến trung tâm (hub-and-spoke) kết nối nhiều VPC với hạ tầng tại chỗ qua Direct Link hoặc VPN for VPC mà không phải cấu hình kết nối lưới phức tạp. Direct Link cung cấp kết nối riêng ổn định băng thông và độ trễ thấp hơn nhiều so với VPN chạy qua Internet công cộng, trong khi kết hợp BGP và hai đường hầm/kênh vật lý đảm bảo dự phòng khi đứt kết nối. Phân đoạn mạng đạt được bằng Prefix Filtering ở cấp Transit Gateway và Security Group ở cấp VPC, còn DNS Services giải quyết phân giải tên miền riêng tư giữa on-premises và cloud."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:**
+            1. **Phụ thuộc VPN qua Internet công cộng đơn lẻ:** Độ trễ thất thường làm tác vụ đồng bộ tồn kho gần thời gian thực của ERP bị timeout hoặc gián đoạn; chỉ 1 đường hầm VPN sẽ gây mất kết nối khi bảo trì.
+            2. **Tuyến truy cập quá rộng giữa Dev VPC và Prod VPC:** Khi gắn nhiều VPC vào cùng một Transit Gateway mà không bật **Prefix Filters**, mặc định mọi VPC học toàn bộ route của nhau -> một ứng dụng trên Dev VPC có thể kết nối thẳng sang ERP nội bộ hoặc Prod VPC!
+            3. **Trùng dải CIDR / Thiếu Private DNS:** Nếu On-prem và Cloud dùng trùng `10.0.0.0/16` hoặc không có DNS forwarding giữa IBM Cloud DNS Services và DNS nội bộ nhà máy, kết nối lai không định tuyến được theo tên miền riêng.
+          - **Phản ví dụ cấu hình mạng sai:** Mở public IP cho DB ERP hoặc bật Transit Gateway không dùng Prefix Filter để Dev VPC quảng bá route vào bảng định tuyến chung.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Terraform cấu hình IBM Cloud Transit Gateway (Hub-and-Spoke) kết nối Prod VPC, Dev VPC & Direct Link/BGP VPN dự phòng + Prefix Filter cô lập Dev–Prod + Private DNS:**
+
+          ```hcl
+          # Quy hoach CIDR khong chong cheo:
+          # - On-prem Data Center: 10.100.0.0/16
+          # - Prod VPC:            10.20.0.0/16
+          # - Dev VPC:             10.30.0.0/16
+
+          resource "ibm_tg_gateway" "enterprise_hub" {
+            name           = "tgw-manufacturing-hub"
+            location       = "us-south"
+            global         = false
+            resource_group = var.network_rg_id
+          }
+
+          # Ket noi Prod VPC voi Prefix Filter (chi cho phep trao doi voi On-prem 10.100.0.0/16, CHAN Dev 10.30.0.0/16)
+          resource "ibm_tg_connection" "prod_vpc_conn" {
+            gateway              = ibm_tg_gateway.enterprise_hub.id
+            network_type         = "vpc"
+            name                 = "conn-prod-vpc"
+            network_id           = var.prod_vpc_crn
+            default_prefix_filter = "deny"
+          }
+
+          resource "ibm_tg_connection_prefix_filter" "prod_allow_onprem" {
+            gateway       = ibm_tg_gateway.enterprise_hub.id
+            connection_id = ibm_tg_connection.prod_vpc_conn.connection_id
+            action        = "permit"
+            prefix        = "10.100.0.0/16"
+            le            = 24
+          }
+
+          # Ket noi Dev VPC (bi chan hoan toan khong thay route cua Prod VPC 10.20.0.0/16)
+          resource "ibm_tg_connection" "dev_vpc_conn" {
+            gateway               = ibm_tg_gateway.enterprise_hub.id
+            network_type          = "vpc"
+            name                  = "conn-dev-vpc"
+            network_id            = var.dev_vpc_crn
+            default_prefix_filter = "deny"
+          }
+
+          # VPN for VPC che do Route-based BGP lam du phong cho Direct Link
+          resource "ibm_is_vpn_gateway" "onprem_backup_vpn" {
+            name   = "vpn-gw-erp-failover"
+            subnet = var.transit_subnet_id
+            mode   = "route"
+          }
+
+          # Private DNS Zone + Custom Resolver phan giai erp.factory.internal qua ket noi lai
+          resource "ibm_dns_zone" "internal_zone" {
+            name        = "cloud.factory.internal"
+            instance_id = var.dns_services_guid
+          }
+          ```
+
+          **Lưu ý Giám sát & Chi phí băng thông đường truyền (`ibmcloud` CLI):**
+
+          ```bash
+          # Bat VPC Flow Logs Collector gui ve COS de theo doi luu luong ERP <-> VPC
+          ibmcloud is flow-log-create --name fl-prod-erp --target vpc --target-id <PROD_VPC_ID> \
+            --storage-bucket <FLOWLOG_COS_BUCKET> --active true
+
+          # Kiem tra trang thai BGP routes tren Transit Gateway
+          ibmcloud tg gateway <TGW_ID>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Xác minh phân đoạn mạng và failover đường truyền:**
+            ```bash
+            terraform validate
+            # Kiem tra bang dinh tuyen hieu luc: Prod VPC chi thay 10.100.0.0/16 (ERP), khong thay 10.30.0.0/16 (Dev)
+            ibmcloud tg connection-prefix-filters <TGW_ID> <PROD_CONN_ID>
+            ```
+          - **Phân tích chi phí đường truyền (Data Transfer Cost):** Trên IBM Cloud, lưu lượng liên kết qua Transit Gateway (tính phí theo GB xử lý tại hub) và Direct Link cần được theo dõi định kỳ; với các tệp sao lưu lớn từ nhà máy không cần đồng bộ thời gian thực, đẩy qua Direct Link ngoài giờ hoặc nén dữ liệu trước khi gửi để tránh phát sinh cước vượt ngưỡng.
+          - **Case biên tự thử:** Mô phỏng ngắt kết nối Direct Link chính (shut BGP session) để đo thời gian hội tụ BGP chuyển hướng tự động sang cặp tunnel **VPN for VPC** dự phòng (thường `<= 30–60 giây` với BGP keepalive/hold-timer tinh chỉnh hợp lý) nhằm bảo đảm tiến trình đồng bộ tồn kho ERP tự kết nối lại an toàn.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một tổ chức giáo dục có 12 nhóm phát triển tự tạo VPC, máy ảo và cơ sở dữ liệu trên IBM Cloud; môi trường thử nghiệm thường khác cấu hình sản xuất, một lần chỉnh thủ công security group đã khiến API nội bộ bị mở công khai và hóa đơn tăng 65% sau ba tháng. Ban kỹ thuật muốn có khả năng dựng lại môi trường nhất quán, kiểm soát thay đổi qua phê duyệt và xác định chủ sở hữu tài nguyên để theo dõi ngân sách từng nhóm. Nhóm nền tảng cần đánh giá tự động hóa hạ tầng bằng Terraform với IBM Cloud provider, quản lý cấu hình và bí mật, phát hiện sai lệch sau triển khai, gắn thẻ tài nguyên và cách kiểm soát tài nguyên không còn sử dụng."
         resolve: "Chuẩn hóa toàn bộ hạ tầng dưới dạng mã (Infrastructure as Code) bằng Terraform với IBM Cloud Provider và quản lý qua IBM Cloud Schematics (hoặc quy trình GitOps CI/CD có bước kiểm tra plan và phê duyệt pull request trước khi apply), thu hồi quyền chỉnh sửa thủ công trực tiếp trên console ở môi trường sản xuất và thử nghiệm dùng chung. Tách trạng thái (Terraform state) theo từng môi trường/nhóm trên backend mã hóa riêng tư, đưa thông tin nhạy cảm vào biến bí mật quản lý bởi IBM Secrets Manager thay vì lưu trong mã Terraform. Thiết lập lịch chạy kiểm tra sai lệch cấu hình (drift detection) định kỳ trên Schematics để phát hiện ngay các chỉnh sửa thủ công như mở cổng Security Group trái phép. Bắt buộc gắn User Tags (`owner`, `team`, `env`, `ttl`) thông qua mô-đun Terraform chuẩn và chính sách IAM để theo dõi chi phí từng nhóm trong 12 nhóm, kết hợp công cụ quét tự động và lịch thu hồi các VPC, máy ảo hoặc ổ đĩa không gắn kết (unattached volumes) đã quá hạn dùng."
         knowledge: "Terraform với IBM Cloud Provider cho phép mô tả VPC, Virtual Server, Security Group và cơ sở dữ liệu bằng mã khai báo dùng lại giữa thử nghiệm và sản xuất để loại bỏ sai lệch môi trường. IBM Cloud Schematics cung cấp môi trường thực thi Terraform được quản lý tích hợp trực tiếp IAM, lưu trữ state an toàn và hỗ trợ Drift Detection nhằm đối chiếu trạng thái thực tế với mã nguồn. Kết hợp quy trình phê duyệt thay đổi qua Git (GitOps), tách bí mật qua Secrets Manager và gắn tag chuẩn hóa giúp ngăn lỗ hổng cấu hình thủ công và kiểm soát triệt để tài nguyên bỏ quên gây đội chi phí."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:**
+            1. **ClickOps (chỉnh tay trên Web Console):** Kỹ sư mở tạm cổng `0.0.0.0/0` trong Security Group để test rồi quên đóng lại -> lỗ hổng API nội bộ phơi ra công khai, đồng thời thử nghiệm và sản xuất trôi lệch hoàn toàn (**configuration drift**).
+            2. **Không có IaC & Tagging / TTL:** 12 nhóm tự tạo máy ảo, DB và volume rồi bỏ quên sau khi kết thúc học kỳ/dự án, không có tag `owner`/`ttl` -> hóa đơn tăng +65% sau 3 tháng mà không biết ai chịu trách nhiệm.
+          - **Phản ví dụ quy trình sai:** Dùng Terraform chạy từ laptop cá nhân với file `terraform.tfstate` lưu cục bộ chứa plaintext mật khẩu DB, và vẫn giữ nguyên quyền `Administrator`/`Editor` cho phép 12 nhóm sửa trực tiếp trên IBM Cloud Console.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Module Terraform chuẩn hóa Tagging (`owner`, `team`, `env`, `ttl`) + Quản lý Workspace qua IBM Cloud Schematics & Nạp Secret từ IBM Secrets Manager:**
+
+          ```hcl
+          # 1. Lay secret dong tu IBM Secrets Manager (khong hardcode mat khau trong .tf hay .tfvars)
+          data "ibm_sm_arbitrary_secret" "db_admin_creds" {
+            instance_id = var.secrets_manager_guid
+            region      = "us-south"
+            secret_id   = var.db_secret_id
+          }
+
+          # 2. Mo-dun tai nguyen bat buoc gan du 4 User Tags phuc vu FinOps & TTL cleanup
+          locals {
+            mandatory_tags = [
+              "team:${var.team_name}",
+              "owner:${var.owner_email}",
+              "env:${var.environment}",
+              "ttl:${var.ttl_date}"
+            ]
+          }
+
+          resource "ibm_is_instance" "app_vm" {
+            name           = "${var.team_name}-${var.environment}-vm"
+            vpc            = var.vpc_id
+            zone           = "us-south-1"
+            profile        = var.environment == "prod" ? "bx2-4x16" : "bx2-2x8"
+            image          = var.golden_image_id
+            resource_group = var.team_rg_id
+            tags           = local.mandatory_tags
+            primary_network_interface {
+              subnet          = var.private_subnet_id
+              security_groups = [var.restricted_sg_id]
+            }
+          }
+          ```
+
+          **B. Pipeline GitOps & Phát hiện Drift + Thu hồi Tài nguyên hết hạn (`ibmcloud schematics` & CLI):**
+
+          ```yaml
+          # .github/workflows/ibm-infra-gitops.yml
+          name: IBM Cloud Schematics GitOps
+          on:
+            pull_request:
+              branches: [main]
+          jobs:
+            schematics-plan-gate:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - name: Run Schematics Plan (Requires PR Approval Before Apply)
+                  env:
+                    IBMCLOUD_API_KEY: ${{ secrets.IBMCLOUD_CI_API_KEY }}
+                  run: |
+                    ibmcloud login --apikey "$IBMCLOUD_API_KEY" -r us-south
+                    ibmcloud schematics plan --id "${{ vars.SCHEMATICS_WORKSPACE_ID }}"
+          ```
+
+          ```bash
+          # Kiem tra Drift dinh ky (neu plan co thay doi security group -> canh bao ngay & auto-revert sau phe duyet)
+          ibmcloud schematics workspace action --id <WORKSPACE_ID> --act-name PLAN
+
+          # Quet tai nguyen het han TTL hoac thieu tag 'team' de dong/thu hoi:
+          ibmcloud resource search "tags:env:dev AND NOT tags:team:*" --output json
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Xác minh hạ tầng IAM khóa ClickOps:** Trên môi trường Staging/Prod, hạ quyền của 12 nhóm phát triển trên IBM Cloud IAM xuống **`Viewer`** (chỉ xem trạng thái & log) và cấp quyền **`Editor`/`Administrator`** riêng cho **Service ID của IBM Cloud Schematics** — buộc mọi thay đổi phải đi qua Pull Request -> Peer Review -> `schematics apply`!
+          - **Case biên tự thử:** Thử mở thêm một inbound rule `0.0.0.0/0` trên Security Group trực tiếp từ giao diện Console rồi chạy `ibmcloud schematics plan`: quan sát Terraform phát hiện chính xác **resource drift** (`~ update in-place` gỡ rule trái phép) để đưa hạ tầng trở về trạng thái chuẩn trong Git.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Một công ty cung cấp phần mềm quản lý khách hàng chạy ứng dụng trên IBM Cloud Virtual Server for VPC, lưu giao dịch trong IBM Cloud Databases for PostgreSQL và tài liệu trong Cloud Object Storage; trong đợt sự cố gần nhất, lỗi kết nối làm website gián đoạn ba giờ, còn nhân viên chỉ phát hiện khi khách hàng gọi điện. Hợp đồng mới yêu cầu khôi phục dịch vụ trong 60 phút, mất tối đa 15 phút dữ liệu quan trọng, ghi nhận các thao tác quản trị và giới hạn chi phí dự phòng tăng thêm 30%. Đội vận hành phải đánh giá thu thập chỉ số và nhật ký tập trung, cảnh báo, theo dõi hoạt động quản trị, sao lưu dữ liệu, phân bố theo vùng sẵn sàng, diễn tập khôi phục và khả năng đáp ứng mục tiêu với ngân sách hiện có."
         resolve: "Triển khai giám sát chủ động bằng IBM Cloud Monitoring (dựa trên Sysdig) thu thập chỉ số máy chủ/ứng dụng và kết nối, IBM Cloud Logs để tập trung nhật ký ứng dụng/CSDL cùng cảnh báo thời gian thực (Slack/PagerDuty/email) khi tỷ lệ lỗi hoặc độ trễ vượt ngưỡng nhằm phát hiện sự cố trong vài phút thay vì chờ khách hàng báo; đồng thời bật IBM Cloud Activity Tracker để ghi nhận mọi thao tác quản trị trên VPC, PostgreSQL và COS. Để đạt RTO <= 60 phút và RPO <= 15 phút trong giới hạn tăng chi phí 30%, phân bố tầng Virtual Server trên ít nhất hai Availability Zone sau một ALB, vận hành Databases for PostgreSQL với High Availability đa zone kèm PITR liên tục (đáp ứng RPO < 15 phút) và bật Object Versioning trên COS (chỉ sao lưu/nhân bản chéo vùng cho nhóm tài liệu trọng yếu để tránh vượt ngân sách). Thiết lập chính sách snapshot/backup định kỳ cho khối lượng dữ liệu trên VPC kèm diễn tập khôi phục hàng quý trên môi trường thử nghiệm để kiểm chứng thực tế mục tiêu 60 phút trước khi cam kết hợp đồng."
         knowledge: "Đạt mục tiêu phục hồi dịch vụ (RTO 60 phút, RPO 15 phút) với ngân sách giới hạn đòi hỏi kết hợp khả năng phát hiện sớm (MTTD thấp nhờ IBM Cloud Monitoring và Cloud Logs) với kiến trúc dự phòng phân tầng theo mức độ trọng yếu của dữ liệu. Triển khai đa zone (Multi-AZ) cho tầng tính toán sau Load Balancer và PostgreSQL High Availability giúp tự động hóa phần lớn quá trình phục hồi lỗi phần cứng/zone mà chi phí thấp hơn nhân bản toàn hệ thống đa Region (Active-Active Multi-Region). Activity Tracker bảo đảm truy vết thay đổi quản trị, còn diễn tập DR định kỳ là điều kiện bắt buộc để phát hiện các phụ thuộc ẩn làm kéo dài RTO thực tế."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:**
+            1. **MTTD = 3 giờ (Mean Time to Detect quá chậm):** Không có cảnh báo chủ động từ IBM Cloud Monitoring / Cloud Logs -> chỉ biết khi khách hàng gọi điện! Khi thời gian phát hiện đã ngốn 180 phút thì không thể đạt cam kết **RTO <= 60 phút**.
+            2. **Không có Activity Tracker:** Không biết liệu sự cố đứt kết nối xuất phát từ lỗi mạng hay do ai đó vừa sửa Security Group/DB config.
+            3. **Bài toán ngân sách (`<= +30%`):** Nếu nhân bản Active-Active toàn bộ hệ thống sang 2 Region khác nhau, chi phí tăng > +100% (vượt trần ngân sách). Trong khi đó kiến trúc **Multi-AZ trong cùng Region** + **PITR PostgreSQL** + **COS Versioning** vẫn đáp ứng tốt RTO 60 phút / RPO 15 phút trong mức tăng chi phí hợp lý (`~15–28%`).
+          - **Phản ví dụ thiết kế:** Bật Cross-Region Replication (CRR) cho toàn bộ 100% dữ liệu COS không phân loại và dựng thêm một cụm VPC dự phòng nóng toàn phần ở Region thứ 2 vượt ngân sách, hoặc viết chính sách DR trên giấy mà chưa từng diễn tập khôi phục.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Kiến trúc Quan sát & Dự phòng Multi-AZ trong giới hạn +30% Ngân sách (Terraform + Alert Rules + Activity Tracker):**
+
+          ```hcl
+          # 1. Khoi tao IBM Cloud Monitoring & Cloud Logs de giam MTTD tu 3 gio xuong < 3 phut
+          resource "ibm_resource_instance" "cloud_monitoring" {
+            name              = "crm-monitoring-prod"
+            service           = "sysdig-monitor"
+            plan              = "graduated-tier"
+            location          = "us-south"
+            resource_group_id = var.obs_rg_id
+          }
+
+          resource "ibm_resource_instance" "cloud_logs" {
+            name              = "crm-logs-prod"
+            service           = "logs"
+            plan              = "standard"
+            location          = "us-south"
+            resource_group_id = var.obs_rg_id
+          }
+
+          # 2. Backup tu dong cho Boot/Data Volume cua Virtual Server (RTO nhanh khi hong logic/OS)
+          resource "ibm_is_backup_policy" "vpc_vm_backup" {
+            name        = "crm-vpc-daily-backup"
+            match_user_tags = ["backup:daily"]
+          }
+
+          resource "ibm_is_backup_policy_plan" "daily_plan" {
+            backup_policy_id = ibm_is_backup_policy.vpc_vm_backup.id
+            name             = "daily-retain-14d"
+            cron_spec        = "0 2 * * *"
+            active           = true
+            deletion_trigger {
+              max_snapshots = 14
+            }
+          }
+          ```
+
+          **B. Quy tắc Cảnh báo Chủ động (MTTD < 3 phút) & Runbook Diễn tập DR Hàng quý (Kiểm chứng RTO <= 60p / RPO <= 15p):**
+
+          ```yaml
+          observability_and_dr_sla:
+            alerts:
+              - name: "ALB_5xx_Or_Unhealthy_Targets"
+                source: "IBM Cloud Monitoring (Sysdig)"
+                condition: "ibm_is_load_balancer_http_5xx_rate > 2% OR healthy_targets < 2 for 2m"
+                severity: "critical -> PagerDuty + Slack #inc-crm"
+              - name: "PostgreSQL_Connection_Errors"
+                source: "IBM Cloud Logs"
+                condition: "count('FATAL:|connection refused|timeout exceeded') > 10 in 1m"
+                severity: "critical -> PagerDuty"
+              - name: "Admin_Security_Change"
+                source: "IBM Cloud Activity Tracker"
+                condition: "action in ['is.security-group.rule.update', 'databases-for-postgresql.configuration.update']"
+                severity: "high -> Slack #sec-audit"
+
+            quarterly_dr_game_day_runbook:
+              - step: "T+0m: Bat dong ho & mo phong mat ket noi DB / mat 1 Zone"
+              - step: "T+3m: Xac nhan alert PagerDuty kich hoat va Activity Tracker ghi nhan day du"
+              - step: "T+10m: Kiem tra PostgreSQL HA tu dong failover hoac khoi phuc PITR sang sandbox (< 15m data loss)"
+              - step: "T+25m: Kiem tra ALB dieu huong 100% traffic sang Virtual Server o Zone con lai va phuc hoi snapshot VPC neu can"
+              - step: "T+45m: Chay smoke test giao dich & doi chieu RPO/RTO thuc te (< 60m), ghi lai backlog cai thien"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Xác minh chính sách backup, trạng thái Activity Tracker và diễn tập khôi phục PITR PostgreSQL:**
+            ```bash
+            terraform validate
+            ibmcloud is backup-policies
+            ibmcloud cdb deployment-backups-list <PG_DEPLOYMENT_NAME>
+            ```
+          - **Đánh giá tính khả thi ngân sách (+30%):**
+            - Tầng Web chạy 2 máy vừa (trải 2 zone, ví dụ chuyển từ 1 máy 8 vCPU sang 2 máy 4 vCPU sau ALB) hầu như **không tăng chi phí compute** mà lại có High Availability!
+            - Chi phí tăng thêm chủ yếu rơi vào PostgreSQL Standard Multi-Zone HA (`plan = standard`), Monitoring/Logs (`graduated-tier` + lọc bỏ debug log nhiễu để kiểm soát ingestion GB) và VPC Snapshots + COS Versioning — tổng mức tăng giữ gọn dưới ngưỡng `+30%`.
+          - **Case biên tự thử:** Trong buổi diễn tập DR hàng quý, thử đo thời gian **DNS TTL & Connection Pool Recovery** của ứng dụng khi PostgreSQL failover từ thành phần chính sang dự phòng: nếu ứng dụng cache DNS IP cũ quá lâu (`networkaddress.cache.ttl` mặc định của một số JVM), RTO bị kéo dài không cần thiết dù DB đã failover xong trong 30 giây!
         readmeRelated:
           anchorList: []

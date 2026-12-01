@@ -5,19 +5,95 @@ interviewQuestion:
       - index: 0
         question: "Khi nhiều nhóm cùng phát triển các dịch vụ có chu kỳ phát hành khác nhau, bạn sẽ lựa chọn cách tổ chức repository trong GitHub, quy định quyền sở hữu mã nguồn và quản lý phụ thuộc giữa các kho như thế nào?"
         knowledge: "Cần nắm sự đánh đổi giữa polyrepo (tách repository theo dịch vụ để cô lập quyền và chu kỳ phát hành độc lập) với monorepo (dùng chung lịch sử nhưng đòi hỏi `CODEOWNERS` và CI lọc theo đường dẫn). Đồng thời hiểu cách quản lý phụ thuộc giữa các kho qua package registry (như GitHub Packages) gắn phiên bản bất biến thay vì nhánh động, kết hợp phân quyền sở hữu theo GitHub Teams."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Khi các dịch vụ có chu kỳ phát hành và chủ sở hữu khác nhau, lựa chọn tối ưu trên GitHub là tổ chức **polyrepo theo từng dịch vụ** (kết hợp monorepo cục bộ chỉ cho những cụm mã thật sự thay đổi đồng bộ), phân quyền sở hữu bằng **GitHub Teams** và quản lý phụ thuộc qua **package registry gắn phiên bản bất biến** (như GitHub Packages) thay vì trỏ tới nhánh động.
+
+          **2. Cơ chế tổ chức kho mã, sở hữu & phụ thuộc**
+
+          | Yếu tố | Polyrepo (Tách theo dịch vụ) | Monorepo có kiểm soát |
+          | :--- | :--- | :--- |
+          | **Chu kỳ phát hành** | Độc lập tự nhiên theo từng repo & Git tag riêng | Phải tách CI/CD theo đường dẫn (`paths:`) & tag có tiền tố (`api/v1.2`) |
+          | **Quyền sở hữu & truy cập** | Cô lập chặt ở cấp repo thông qua **GitHub Teams** (`@org/payments-team`) | Mọi người có quyền đọc chung toàn bộ mã; dùng `CODEOWNERS` chỉ kiểm soát review |
+          | **Quản lý phụ thuộc dùng chung** | Đóng gói thư viện đẩy lên **GitHub Packages / Registry** theo SemVer (`1.4.2`) | Tham chiếu trực tiếp trong cùng cây mã nguồn |
+
+          - **Chốt phụ thuộc an toàn giữa các repo:** Luôn phụ thuộc vào **phiên bản bất biến (tagged SemVer + lockfile)** trên GitHub Packages/Maven/npm, tuyệt đối không trỏ `package.json`/`pom.xml` vào nhánh `main` động của kho khác; dùng **Dependabot/Renovate** tự động mở PR cập nhật khi thư viện ra bản mới.
+
+          **3. Ví dụ minh họa ngắn**
+          Cài đặt phụ thuộc giữa hai repo qua phiên bản cố định trên GitHub Packages thay vì nhánh `main`:
+          ```json
+          {
+            "dependencies": {
+              "@acme/shared-contracts": "2.4.1"
+            }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn thường gặp:** Nghĩ rằng tách polyrepo là không chia sẻ được chuẩn CI/CD — thực tế các repo vẫn gọi chung một **Reusable Workflow** đặt ở repo tập trung (`.github/workflows/standard-ci.yml@v2`) mà không cần gom toàn bộ mã nguồn vào một chỗ.
+          - **Trade-off:** Polyrepo giúp phát hành và phân quyền gọn nhẹ, nhưng khi 2 kho cần đổi hợp đồng API liên tục hàng tuần, chi phí mở nhiều PR tăng lên -> nên bổ sung **Contract Testing** hoặc cân nhắc gộp riêng cặp gắn kết chặt đó vào một monorepo nhỏ.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Bạn sẽ thiết kế quy trình tạo nhánh, mở pull request và lựa chọn merge commit, squash merge hoặc rebase merge ra sao để vừa giữ lịch sử thay đổi dễ truy vết vừa hạn chế xung đột khi nhiều người cộng tác?"
         knowledge: "Cần hiểu nguyên tắc phân nhánh ngắn hạn (như GitHub Flow), dùng Draft PR để phản hồi sớm và phân biệt ba kiểu hợp nhất trên GitHub: `merge commit` (giữ nguyên toàn bộ lịch sử nhánh), `squash and merge` (gộp thành một commit đại diện cho PR) và `rebase and merge` (giữ lịch sử tuyến tính). Phải biết cân nhắc giữa truy vết commit chi tiết với độ gọn lịch sử, giữ PR nhỏ và đồng bộ thường xuyên để giảm xung đột."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để giữ lịch sử sạch mà hạn chế xung đột, mình áp dụng **GitHub Flow với nhánh ngắn hạn** (`feat/...`, `fix/...` sống tối đa vài ngày), khuyến khích mở **Draft PR sớm**, giữ kích thước PR nhỏ và chọn chiến lược hợp nhất phù hợp (**thường ưu tiên `Squash and merge`** cho nhánh tính năng để 1 PR = 1 commit hoàn chỉnh, hoặc **`Merge commit`** cho nhánh phát hành cần giữ lịch sử chi tiết).
+
+          **2. Bảng so sánh 3 kiểu Merge trên GitHub**
+
+          | Kiểu Merge | Lịch sử trên nhánh đích (`main`) | Ưu điểm | Nhược điểm / Khi nào dùng |
+          | :--- | :--- | :--- | :--- |
+          | **Merge commit** (`--no-ff`) | Giữ nguyên toàn bộ commit nhỏ + 1 merge commit | Truy vết đầy đủ từng bước sửa, giữ nguyên commit SHA gốc | Lịch sử nhiều commit nhiễu (`fix typo`, `wip`) -> hợp khi gộp nhánh `release/*` |
+          | **Squash and merge** | **1 commit duy nhất** đại diện cho cả PR | Lịch sử `main` cực gọn, `git revert` 1 PR chỉ cần 1 lệnh, dễ đọc changelog | Mất chi tiết các commit nháp trung gian -> **tối ưu cho feature PR hàng ngày** |
+          | **Rebase and merge** | Chép lại từng commit thành đường thẳng tuyến tính | Không có merge commit, dễ dùng `git bisect` tìm commit lỗi | Thay đổi SHA gốc của commit; nếu PR dài dễ gây xung đột nhiều bước |
+
+          - **Giảm xung đột khi nhiều người cộng tác:** Chia nhỏ tính năng thành các PR độc lập (dưới ~300–400 dòng đổi), đồng bộ `git rebase origin/main` (hoặc *Update branch*) thường xuyên và dùng feature flag để merge phần việc hoàn thiện sớm thay vì om nhánh dài nhiều tuần.
+
+          **3. Ví dụ minh họa ngắn**
+          Khởi tạo nhánh ngắn hạn theo chuẩn và đẩy mở Draft PR sớm để chạy CI/nhận review kiến trúc ngay:
+          ```bash
+          git switch -c feat/checkout-retry origin/main
+          git commit -m "feat(checkout): add idempotent retry policy"
+          gh pr create --draft --title "feat(checkout): add idempotent retry policy" --body "Closes #142"
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn kinh điển:** Bật `Squash and merge` rồi **lại tiếp tục làm việc trên nhánh nhánh con đó** (không xóa nhánh sau khi merge) để mở PR thứ hai — lần merge sau sẽ đụng độ hàng loạt conflict vì SHA mới trên `main` khác hoàn toàn với các commit lẻ chưa squash trên nhánh cũ! Luôn bật *Automatically delete head branches* sau khi merge.
+          - **Mẹo thực tế:** Với `Squash and merge`, có thể cấu hình mặc định trên GitHub dùng tiêu đề PR làm tiêu đề commit chuẩn Conventional Commits để tự động sinh release notes.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Khi cộng tác viên bên ngoài gửi pull request từ một fork đã chậm nhiều phiên bản so với repository gốc, bạn sẽ hướng dẫn đồng bộ nhánh, xử lý xung đột và xác minh nội dung thay đổi trước khi hợp nhất như thế nào?"
         knowledge: "Cần nắm quan hệ `upstream` (repository gốc) và `origin` (fork), cùng các cách đồng bộ nhánh từ upstream (Sync fork trên GitHub hoặc fetch và rebase/merge cục bộ). Phải hiểu nguyên tắc giải quyết xung đột theo hướng bảo toàn thay đổi của fork mà không ghi đè mã mới từ upstream, chạy lại toàn bộ CI checks và kiểm tra diff cuối cùng trước khi hợp nhất."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Với PR từ fork bị tụt hậu xa so với `upstream`, mình hướng dẫn cộng tác viên **kéo thay đổi mới nhất từ `upstream/main` về đồng bộ vào nhánh PR** (qua nút *Sync fork* + `git rebase`/`merge` cục bộ), giải quyết xung đột theo hướng **giữ lại thay đổi mới của upstream lẫn logic sửa của PR**, rồi bắt buộc **chạy lại toàn bộ CI và rà kỹ tab Files changed** trước khi hợp nhất.
+
+          **2. Quy trình đồng bộ, xử lý xung đột & xác minh an toàn**
+          - **Bước 1 — Phân biệt `upstream` vs `origin` và đồng bộ mã mới:**
+            - `upstream` là repository gốc của dự án, `origin` là bản fork của cộng tác viên.
+            - Cộng tác viên đồng bộ `main` trên fork (nút *Sync fork* trên Web UI hoặc `git fetch upstream`), sau đó thực hiện `git rebase upstream/main` (hoặc `git merge upstream/main` nếu đã có nhiều người cùng xem nhánh PR để tránh force-push làm rối comment review).
+          - **Bước 2 — Giải quyết xung đột đúng nguyên tắc:**
+            - Đọc cả hai phía `<<<<<<<` và `>>>>>>>` chứ không chọn mù quáng *Accept Current/Incoming* (tránh vô tình xóa mất bản vá bảo mật vừa được merge lên `upstream`).
+          - **Bước 3 — Xác minh lại sau đồng bộ trước khi merge:**
+            - Sau khi push nhánh đã đồng bộ (nếu rebase dùng `--force-with-lease`), **CI phải chạy lại toàn bộ** trên commit hợp nhất mới nhất (vì logic cũ của PR có thể xung đột ngầm về ngữ nghĩa với API vừa đổi ở `upstream`).
+            - Maintainer kiểm tra tab *Files changed* một lần cuối để bảo đảm không lẫn thay đổi thừa từ commit đồng bộ bị hỏng.
+
+          **3. Ví dụ minh họa ngắn**
+          Lệnh chuẩn hướng dẫn contributor đồng bộ fork với `upstream` và cập nhật PR an toàn:
+          ```bash
+          git remote add upstream https://github.com/org/core-project.git
+          git fetch upstream
+          git switch feat/fix-parser
+          git rebase upstream/main          # Giải quyết conflict rồi: git rebase --continue
+          git push --force-with-lease origin feat/fix-parser
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn thường gặp:** Khuyên contributor dùng `git push --force` thay vì **`--force-with-lease`** — nếu maintainer vừa bấm thêm một commit chỉnh sửa nhỏ vào nhánh fork (khi bật *"Allow edits by maintainers"*), `--force` sẽ âm thầm xóa sạch commit đó mà không báo lỗi!
+          - **Chiến lược chọn `merge` vs `rebase` khi hướng dẫn người mới:** Với cộng tác viên mã nguồn mở mới làm quen Git, hướng dẫn `git merge upstream/main` thường an toàn và ít rủi ro mất commit hơn `rebase` trên nhánh dài có 10 commit lồng nhau (sau đó maintainer dùng *Squash and merge* để lịch sử `main` vẫn sạch).
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -26,19 +102,93 @@ interviewQuestion:
       - index: 0
         question: "Bạn sử dụng CODEOWNERS, yêu cầu phê duyệt từ reviewer và quy tắc xử lý review đã lỗi thời như thế nào để bảo đảm những thay đổi liên quan đến mã nhạy cảm được đúng người xem xét?"
         knowledge: "Cần hiểu cú pháp và thứ tự khớp mẫu của tệp `CODEOWNERS` (quy tắc khớp sau cùng được ưu tiên, gắn cá nhân hoặc `@org/team` theo đường dẫn nhạy cảm) kết hợp tùy chọn bắt buộc phê duyệt từ Code Owners. Đồng thời nắm vai trò của cơ chế hủy bỏ phê duyệt cũ khi có commit mới (`dismiss stale approvals`) và tách biệt người gửi PR với người có quyền phê duyệt."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để mọi thay đổi đụng tới mã nhạy cảm (auth, billing, Terraform prod) luôn qua đúng người có chuyên môn kiểm duyệt, mình thiết lập tệp **`.github/CODEOWNERS` gán theo `@org/team`** (quy tắc đặt từ tổng quát đến chi tiết vì **dòng khớp sau cùng sẽ thắng**), bật **`Require review from Code Owners`** và **`Dismiss stale pull request approvals when new commits are pushed`**.
+
+          **2. Cơ chế phối hợp các lớp bảo vệ Code Review**
+          - **Thiết kế tệp `.github/CODEOWNERS` đúng thứ tự ưu tiên:**
+            - Trên GitHub, quy tắc được đánh giá từ trên xuống dưới và **mẫu khớp cuối cùng ghi đè các mẫu trước**; do đó phải đặt đường dẫn tổng quát (`*`) lên đầu và đường dẫn nhạy cảm (`/auth/`, `/terraform/prod/`) xuống dưới.
+            - Luôn gắn cho **GitHub Team (`@acme/security-team`)** thay vì tên cá nhân để tránh nghẽn PR khi một người nghỉ phép.
+          - **Chống vượt rào sau khi đã được Approve (`Dismiss stale approvals`):**
+            - Nếu tác giả được đồng nghiệp approve rồi lén push thêm một commit cài mã độc hoặc sửa logic bảo mật trước khi bấm Merge, tùy chọn *Dismiss stale approvals* sẽ **tự động hủy hiệu lực duyệt cũ** và ép review lại từ đầu.
+          - **Tách biệt người gửi và người duyệt (*Require approval of the most recent reviewable push*):**
+            - Ngăn tình trạng người viết PR (hoặc người push commit cuối cùng lên PR) tự nhấn Approve cho chính thay đổi mới nhất của mình.
+
+          **3. Ví dụ minh họa ngắn**
+          ```ini
+          # .github/CODEOWNERS (dòng khớp sau cùng được ưu tiên cao nhất)
+          *                      @acme/platform-core
+          /services/payment/     @acme/payments-leads
+          /infra/production/     @acme/sre-team @acme/security-team
+          /.github/CODEOWNERS    @acme/security-team
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn kinh điển (rất hay hỏi xoáy):** Bảo vệ cả thế giới trong repo nhưng **quên thêm chính dòng `/.github/CODEOWNERS @acme/security-team`**! Nếu không bảo vệ chính tệp `CODEOWNERS`, ai có quyền Write trên nhánh feature có thể xóa tên team security khỏi `CODEOWNERS` trong chính PR của họ rồi tự duyệt lấy (nếu không bật rule chặt cho file này).
+          - **Chú ý cú pháp hiệu lực:** Tệp `CODEOWNERS` sai cú pháp (hoặc gắn `@team` chưa được cấp quyền `Write` vào repo) sẽ bị GitHub bỏ qua âm thầm quy tắc đó — luôn kiểm tra trạng thái parse xanh của `CODEOWNERS` ngay trên giao diện GitHub.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Nếu nhóm muốn cấm push trực tiếp lên nhánh chính nhưng vẫn cho phép tự động hợp nhất khi kiểm thử đạt, bạn sẽ cấu hình branch protection hoặc rulesets, required status checks và quyền bypass theo những nguyên tắc nào?"
         knowledge: "Cần phân biệt Branch Protection Rules với Repository Rulesets (hỗ trợ quản lý tập trung và xếp tầng). Phải nắm cơ chế chặn push trực tiếp, bắt buộc PR và `required status checks` (kèm yêu cầu nhánh được cập nhật mới nhất so với base), phối hợp `Auto-merge`/Merge Queue để hợp nhất tự động an toàn, và giới hạn chặt danh sách `bypass` chỉ cho tài khoản khẩn cấp hoặc bot có kiểm toán."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Mình dùng **Repository Rulesets** (hoặc Branch Protection) áp lên nhánh `main` để **chặn tuyệt đối push trực tiếp & force-push**, bắt buộc đi qua PR với **`Require status checks to pass` + `Require branches to be up to date`**, bật **Auto-merge / Merge Queue** để tự hợp nhất khi CI xanh, và chỉ cấp **bypass tối thiểu cho GitHub App/nhóm Break-glass có ghi audit log**.
+
+          **2. Cơ chế thiết kế Branch Protection / Rulesets an toàn**
+
+          | Thành phần cấu hình | Thiết lập khuyến nghị | Mục đích & Tác dụng |
+          | :--- | :--- | :--- |
+          | **Rulesets vs Branch Protection** | Ưu tiên **Repository / Organization Rulesets** | Cho phép áp đồng loạt cho nhiều repo/nhánh (`main`, `release/*`), phân tầng chính sách và có chế độ thử nghiệm *Evaluate* trước khi *Active* |
+          | **Block direct push & Require PR** | Bật PR bắt buộc + chặn force-push + chặn xóa nhánh | Mọi thay đổi lên `main` bắt buộc có dấu vết review và CI |
+          | **Required Status Checks** | Chọn rõ tên job CI bắt buộc (`build-and-test`, `security-scan`) + bật *Up-to-date before merging* (hoặc **Merge Queue**) | Tránh lỗi "PR xanh trên base cũ nhưng gãy khi gộp vào `main` mới" (*semantic conflict*) |
+          | **Auto-merge / Merge Queue** | Bật `Allow auto-merge` + `Merge Queue` (khi traffic PR cao) | Tác giả bấm *Enable auto-merge*; GitHub tự động đợi đủ approve + check xanh mới ghép lên `main` |
+          | **Bypass List** | **Không check "Include administrators" bừa bãi**; chỉ mở bypass cho release bot cụ thể hoặc nhóm khẩn cấp có audit | Ngăn admin vô tình push nhầm lúc vội nhưng vẫn giữ lối thoát xử lý sự cố |
+
+          **3. Ví dụ minh họa ngắn**
+          Khi repo đông người cùng merge vào `main`, dùng **Merge Queue** + **Required checks** giữ cho `main` luôn xanh:
+          ```text
+          PR #101 (Approved + Auto-merge) -\
+                                            +-> GitHub Merge Queue gộp thử #101 + #102 chạy CI chung -> Xanh mới đẩy vào main
+          PR #102 (Approved + Auto-merge) -/
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn thường gặp:** Quên bật **"Require branches to be up to date before merging"** (hoặc không dùng Merge Queue). Hai PR cùng sửa hai hàm liên kết với nhau đều chạy CI xanh trên commit cũ; khi PR 1 merge xong, PR 2 bấm merge ngay lập tức làm gãy luôn nhánh `main`!
+          - **Bẫy đặt tên check trong `if:` / matrix:** Nếu một job bị skip do điều kiện `paths:` nhưng lại nằm trong danh sách *Required status checks*, PR sẽ kẹt ở trạng thái `Expected — Waiting for status to be reported` vĩnh viễn -> phải tách check bắt buộc luôn chạy hoặc dùng job tổng hợp trung gian.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Bạn tổ chức GitHub Issues, nhãn, milestone và Projects như thế nào để chuyển yêu cầu sản phẩm thành công việc có thể theo dõi, liên kết với pull request và xác minh hoàn thành mà không cập nhật trạng thái thủ công quá nhiều?"
         knowledge: "Cần nắm cách chuẩn hóa GitHub Issues (labels phân loại, milestones theo đợt phát hành, issue forms), liên kết tự động Issue với PR bằng từ khóa đóng (`Closes #...`, `Fixes #...`) để tự cập nhật khi merge, và thiết lập GitHub Projects (bảng/bảng tính với trường tùy chỉnh cùng built-in workflows tự động chuyển trạng thái theo sự kiện của Issue và PR)."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để công việc trôi từ yêu cầu sản phẩm tới hoàn thành mà **không cần kéo thả trạng thái bằng tay**, mình chuẩn hóa đầu vào bằng **Issue Forms + bộ Labels/Milestones gọn nhẹ**, liên kết tự động PR với Issue qua từ khóa **`Closes #ID`**, và bật **GitHub Projects built-in workflows** để bảng tự nhảy cột *In Progress* / *In Review* / *Done* theo sự kiện Git.
+
+          **2. Cơ chế thiết kế quy trình Issue -> PR -> Project tự động**
+          - **Chuẩn hóa Issue Forms & Phân loại (Labels / Milestones):**
+            - Dùng `.github/ISSUE_TEMPLATE/*.yml` (Issue Forms) để bắt buộc đủ thông tin (mô tả, tiêu chí nghiệm thu, mức độ ưu tiên) ngay từ lúc tạo.
+            - Giữ bộ Labels nhất quán (loại: `type:bug`, `type:feat`; độ ưu tiên: `prio:high`; thành phần: `area:api`) và gom nhóm công việc theo đợt phát hành bằng **Milestone** (`v2.4.0`).
+          - **Liên kết Issue <-> PR tự động:** Dùng từ khóa đóng trong mô tả PR (`Closes #123`, `Fixes #456`) hoặc liên kết qua mục *Development* để ngay khi PR được merge vào nhánh mặc định, Issue tự động đóng lại.
+          - **Tự động hóa trạng thái bằng GitHub Projects (v2) Built-in Workflows:**
+            - *Item added to project* -> tự đặt Status = `Todo`.
+            - *PR linked / opened* (hoặc chuyển từ Draft sang Ready) -> tự đẩy sang `In Review`.
+            - *PR merged / Issue closed* -> tự chuyển sang `Done`, cập nhật tiến độ Milestone theo thời gian thực.
+
+          **3. Ví dụ minh họa ngắn**
+          Cấu trúc mô tả PR tự động đóng nhiều Issue và kích hoạt workflow trên GitHub Projects:
+          ```markdown
+          ## Mô tả thay đổi
+          Bổ sung cơ chế retry idempotent cho cổng thanh toán và kiểm thử đơn vị.
+
+          Fixes #204
+          Closes #211
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn thường gặp:** Viết `Closes #204` nhưng PR đó lại **merge vào nhánh phụ (như `develop` hoặc `feat/epic`) không phải default branch** — GitHub sẽ **không tự đóng Issue #204** cho tới khi commit đó chạm tới nhánh mặc định (`main`)!
+          - **Chống phình hệ thống:** Đừng tạo 80 loại label chồng chéo hoặc quá nhiều cột trạng thái thừa trên Project; tách thông tin trạng thái vào **Custom Fields** (`Sprint`, `Priority`, `Estimate`) của GitHub Projects sẽ sạch và dễ lọc hơn nhiều so với nhồi tất cả vào Label.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -47,25 +197,130 @@ interviewQuestion:
       - index: 0
         question: "Trong một GitHub organization có nhiều nhóm nội bộ và nhà thầu, bạn sẽ thiết kế quyền theo team, vai trò ở repository, quy trình mời và thu hồi quyền như thế nào để đáp ứng nguyên tắc đặc quyền tối thiểu?"
         knowledge: "Cần nắm mô hình phân quyền nhiều lớp của GitHub Organization: vai trò cấp tổ chức (`Owner`, `Member`, và tách `Outside collaborator` cho nhà thầu để không kế thừa quyền mặc định của tổ chức), quản lý nhóm qua `Teams` và năm cấp quyền repository (`Read`, `Triage`, `Write`, `Maintain`, `Admin`). Đồng thời hiểu quy trình kiểm soát truy cập gồm bắt buộc 2FA/SSO, cấp quyền tối thiểu và rà soát/thu hồi kịp thời."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Mình thiết kế mô hình phân quyền nhiều lớp của GitHub Organization với **`Base permissions = No permission` (hoặc `Read` nội bộ tối thiểu)**, phân bổ quyền cho nhân viên qua **GitHub Teams** chứ không gán từng cá nhân, tách nhà thầu thành **`Outside Collaborator`** chỉ vào đúng repo cần làm, đồng thời bật **2FA/SAML SSO** và quy trình thu hồi/rà soát định kỳ.
+
+          **2. Cơ chế thiết kế phân quyền tối thiểu trong Organization**
+
+          | Đối tượng / Lớp | Cấu hình chuẩn | Lý do bảo mật |
+          | :--- | :--- | :--- |
+          | **Organization Base Role** | Đặt `No permission` cho repo riêng tư; rất ít `Organization Owners` (chỉ 2–3 người) | Ngăn thành viên mới mặc định thấy hoặc sửa toàn bộ kho mã nội bộ |
+          | **Nhân viên nội bộ (Teams)** | Nhóm theo phòng ban/dịch vụ (`@org/billing-dev`), giữ **Enterprise/Team Sync với IdP** | Khi nhân viên chuyển nhóm trên Okta/Entra, quyền ở GitHub tự đồng bộ theo |
+          | **Nhà thầu ngoài** | Mời làm **`Outside Collaborator`** vào từng repo cụ thể (không thêm vào Org Member) | Không được đọc các repo nội bộ khác hay xem danh sách thành viên toàn tổ chức |
+          | **5 cấp quyền Repository** | `Read` -> `Triage` (gắn label/issue) -> `Write` (dev hàng ngày) -> `Maintain` (quản lý settings không phá hủy) -> `Admin` (hạn chế tối đa) | Phần lớn developer chỉ cần **`Write`** + nhánh `main` bảo vệ, không cần `Admin` hay `Maintain` |
+
+          - **Quy trình mời & thu hồi:** Bắt buộc xác thực **2FA / SAML SSO** để truy cập repo tổ chức; bật SCIM tự động hạ/gỡ tài khoản ngay khi HR offboard nhân sự hoặc hết hợp đồng nhà thầu.
+
+          **3. Ví dụ minh họa ngắn**
+          Khối phân bổ quyền mẫu tách biệt giữa nhóm phát triển nội bộ, bộ phận hỗ trợ/PM và nhà thầu ngoài trên repo `payments-api`:
+          ```text
+          - @org/payments-devs       -> Write    (mở PR, chạy CI; nhánh main bị Ruleset bảo vệ)
+          - @org/product-triage      -> Triage   (quản lý Issues/Labels/Projects, KHÔNG xem/sửa code)
+          - contractor-alice (ext)   -> Outside Collaborator (Write chỉ trên 1 repo UI công khai, hết hạn sau 90 ngày)
+          - @org/platform-admins     -> Maintain / Admin (tách riêng, audit log theo dõi mọi thay đổi settings)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn kinh điển:** Cấp cho tất cả Senior Dev quyền **`Admin`** trên repository để họ "tự chỉnh settings cho tiện". Với quyền `Admin`, họ có thể **tắt luôn Branch Protection / Rulesets**, tắt `Secret scanning` hoặc xóa lịch sử repo! Chỉ dùng vai trò **`Maintain`** nếu chỉ muốn cho phép quản lý cấu hình phát hành/tính năng thông thường.
+          - **Lưu ý bảo mật PAT:** Giới hạn **Fine-grained Personal Access Tokens** (bắt buộc phê duyệt từ Org Admin và giới hạn TTL tối đa, vô hiệu hóa Classic PAT nếu chính sách cho phép).
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Khi pull request từ nguồn không tin cậy kích hoạt GitHub Actions, bạn sẽ giới hạn quyền của GITHUB_TOKEN, bảo vệ secrets, kiểm soát workflow và thiết lập các kiểm tra bắt buộc như thế nào để tránh trao quyền phát hành cho mã chưa được duyệt?"
         knowledge: "Cần hiểu ranh giới bảo mật sự kiện GitHub Actions với PR từ fork: `pull_request` chạy bằng `GITHUB_TOKEN` chỉ đọc và không có quyền truy cập secrets, trái ngược với `pull_request_target` chạy trong ngữ cảnh nhánh gốc (dễ lộ secret nếu checkout và chạy mã từ PR ngoài). Phải biết khai báo `permissions` tối thiểu cho `GITHUB_TOKEN`, yêu cầu phê duyệt chạy workflow cho người đóng góp ngoài và tách workflow kiểm thử khỏi workflow phát hành có bảo vệ môi trường."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để tránh kẻ xấu mở PR từ fork rồi chạy mã độc đánh cắp secrets hoặc chiếm quyền phát hành, mình sử dụng sự kiện **`pull_request`** (không dùng `pull_request_target` để checkout chạy code ngoài), khóa **`permissions: contents: read`** cho `GITHUB_TOKEN`, bật yêu cầu **Maintainer duyệt trước khi chạy workflow** với contributor mới và tách hẳn workflow **deploy/release** sang nhánh bảo vệ + GitHub Environment có kiểm duyệt.
+
+          **2. Cơ chế thiết kế ranh giới an toàn cho GitHub Actions**
+
+          | Sự kiện / Thành phần | Hành vi mặc định & Rủi ro | Thiết lập bảo vệ bắt buộc |
+          | :--- | :--- | :--- |
+          | **`pull_request` (từ fork)** | Chạy trong ngữ cảnh merge ref, **`GITHUB_TOKEN` chỉ đọc** và **không truyền repository secrets** | Phù hợp nhất để chạy lint/unit test an toàn |
+          | **`pull_request_target`** | Chạy dưới ngữ cảnh **nhánh gốc (`main`)** -> **có quyền ghi và đọc được secrets!** | **Tuyệt đối tránh** checkout và chạy test/build code của PR ngoài trong `pull_request_target` (lỗ hổng *Pwn Request*) |
+          | **`GITHUB_TOKEN` permissions** | Nếu cấu hình repo để mặc định Read/Write quá rộng dễ bị lạm dụng | Khai báo tường minh `permissions: { contents: read }` ở đỉnh workflow và chỉ mở rộng cho từng job cần thiết |
+          | **Fork PR Approval Gate** | Người lạ mở PR có thể tiêu tốn phút runner hoặc khai thác cấu hình | Đặt chính sách Org: *"Require approval for all external contributors"* trước khi Actions khởi chạy |
+          | **Tách CI vs CD Environment** | Dùng chung 1 workflow cả test lẫn deploy | Tách workflow phát hành chạy trên nhánh `main`/tag bảo vệ với **GitHub Environment (`prod`)** yêu cầu reviewer phê duyệt |
+
+          **3. Ví dụ minh họa ngắn**
+          Workflow kiểm thử PR luôn khóa quyền `GITHUB_TOKEN` ở mức tối thiểu:
+          ```yaml
+          name: Safe PR Check
+          on:
+            pull_request: # Không dùng pull_request_target khi chạy code từ PR fork
+          permissions:
+            contents: read
+          jobs:
+            test:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - run: npm ci --ignore-scripts && npm test
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn kinh điển (*Pwn Request*):** Người hỏi đưa đoạn workflow dùng `on: pull_request_target` kèm `uses: actions/checkout@v4` với `ref: ${{ github.event.pull_request.head.sha }}` và sau đó chạy `npm test` / `mvn test`. Đây là lỗ hổng chí mạng: kẻ tấn công chỉ cần sửa `package.json` hoặc `pom.xml` trong fork PR để in sạch `secrets` và chiếm luôn `GITHUB_TOKEN` có quyền ghi vào `main`!
+          - **Chú ý bên cạnh `GITHUB_TOKEN`:** Khóa luôn các GitHub Actions bên thứ ba bằng cách **pin theo full commit SHA** (`actions/checkout@<40-char-sha>`) thay vì `@v4` động đối với repo nhạy cảm.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Bạn sẽ phối hợp Dependabot alerts, secret scanning và code scanning trong GitHub như thế nào để phân loại phát hiện bảo mật, xử lý cảnh báo sai và ưu tiên sửa các rủi ro thực sự ảnh hưởng tới repository?"
         knowledge: "Cần phân biệt vai trò ba lớp bảo vệ trên GitHub: `Dependabot alerts` (phát hiện CVE trong thư viện phụ thuộc), `Secret scanning` (tìm chuỗi bí mật lộ trong mã/lịch sử và hỗ trợ push protection) và `Code scanning` (phân tích tĩnh SAST như CodeQL trên mã nguồn). Phải nắm tiêu chí phân loại ưu tiên dựa trên mức độ nghiêm trọng, ngữ cảnh khai thác thực tế và cách ghi nhận lý do khi đóng cảnh báo dương tính giả."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Ba tính năng này quét **ba lớp rủi ro khác nhau** (*thư viện phụ thuộc, chuỗi bí mật, và logic mã nguồn*); thay vì xử lý dàn trải theo điểm CVSS, mình phân loại ưu tiên dựa trên **tính chất phơi lộ thực tế & khả năng gọi tới (reachability)**, đồng thời chỉ đóng cảnh báo sai khi có bằng chứng xác minh kèm lý do ghi nhận rõ trong Security Overview.
+
+          **2. Bảng phối hợp 3 lớp GitHub Advanced Security / Code Security**
+
+          | Công cụ | Đối tượng kiểm tra | Tiêu chí ưu tiên xử lý thực tế | Cách xử lý cảnh báo sai (False Positive) |
+          | :--- | :--- | :--- | :--- |
+          | **Dependabot alerts (& security updates)** | Lỗ hổng CVE trong dependencies (`pom.xml`, `package-lock.json`) | **P0/P1** cho CVE Critical/High nằm trong **runtime dependencies** (khác `devDependencies` chỉ dùng lúc test) và hàm chứa lỗi thực sự được app gọi tới | Dùng Dependabot alerts status *"Not affected"* kèm ghi chú lý do (ví dụ lỗi chỉ ảnh hưởng Windows nhưng app chạy Linux) |
+          | **Secret scanning (& Push protection)** | Token/Key lộ trong commit hiện tại & lịch sử Git | **Khẩn cấp nhất (P0)** nếu token đang active -> kích hoạt **Push Protection** chặn ngay từ lúc dev `git push` | Nếu là dữ liệu test mẫu -> đóng với lý do *"Used in tests"* hoặc *"False positive"* và đổi sang placeholder rõ ràng |
+          | **Code scanning (CodeQL / 3rd-party SARIF)** | Lỗ hổng bảo mật trong mã do dev tự viết (SQLi, XSS, SSRF) | Ưu tiên luồng có **Source từ HTTP công khai**, không có sanitizer ở giữa và nằm trên dịch vụ nhạy cảm | Kiểm chứng đường truyền dữ liệu thực tế; nếu đã có sanitizer -> đóng trạng thái *"False positive"* hoặc cập nhật model CodeQL của org |
+
+          **3. Ví dụ minh họa ngắn**
+          Sắp xếp ưu tiên xử lý đồng thời 3 cảnh báo xuất hiện trên cùng repository trong buổi sáng:
+          ```text
+          1. [P0 - Sửa ngay] Secret Scanning báo token cloud đang hoạt động trong file config commit -> Revoke ngay lập tức.
+          2. [P1 - Trong 24h] CodeQL báo SSRF tại public API endpoint `/api/fetch-preview` -> Viết bản vá chặn IP nội bộ + test.
+          3. [P3 - Kiểm tra/Đóng] Dependabot báo CVE Medium trong gói `karma` chỉ nằm ở `devDependencies` không đóng gói lên prod.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn thường gặp:** Ép đội dev nâng cấp mọi cảnh báo của **Dependabot** mà không tách biệt `runtime` vs `dev/test dependencies` — gây hàng trăm PR vô nghĩa mỗi tháng trong khi lỗ hổng thật ở CodeQL hoặc token lộ bị chìm nghỉm trong "biển cảnh báo".
+          - **Tận dụng tính năng chặn trước (*Preventive*):** Luôn bật **Secret Scanning Push Protection** ở cấp Organization (miễn phí cho public repo và chuẩn của GHAS) để chặn bí mật *trước khi* nó kịp lọt vào commit lịch sử!
         readmeRelated:
           anchorList: []
       - index: 3
         question: "Nếu một thành viên vô tình đẩy access token vào commit của nhánh công khai, bạn sẽ tổ chức thu hồi bí mật, rà soát nhật ký truy cập, xử lý lịch sử Git và ngăn ngừa tái diễn ra sao khi bản sao của commit có thể đã được tải về?"
         knowledge: "Cần nắm nguyên tắc xử lý lộ bí mật trên kho công khai: coi như bí mật đã bị xâm phạm ngay lập tức nên bước đầu tiên bắt buộc là thu hồi/xoay vòng (revoke & rotate) access token trước khi xử lý lịch sử Git. Sau đó phải rà soát nhật ký truy cập để đánh giá mức độ ảnh hưởng, làm sạch lịch sử bằng công cụ viết lại lịch sử (như `git filter-repo`) và bật secret scanning push protection để ngăn tái diễn."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Ngay khi token lọt lên repository công khai, mặc định **bot thu thập đã quét và lưu lại chỉ sau vài giây**; vì thế bước bắt buộc đầu tiên là **thu hồi & xoay vòng (Revoke & Rotate) token ngay lập tức**, sau đó mới kiểm tra audit log để đánh giá thiệt hại, làm sạch lịch sử Git bằng `git filter-repo` và bật **Push Protection + Pre-commit hook** để ngăn tái diễn.
+
+          **2. Quy trình ứng phó 4 bước theo đúng thứ tự ưu tiên**
+          1. **Bước 1 — Revoke & Rotate ngay lập tức (KHÔNG đợi xóa commit trước!):**
+             - Vô hiệu hóa ngay access token bị lộ tại nhà cung cấp (GitHub PAT, AWS IAM, Stripe...) và cấp token mới có quyền tối thiểu qua Secret Manager. Xóa lịch sử Git mà chưa revoke thì kẻ tấn công giữ bản clone cũ vẫn dùng token đó bình thường.
+          2. **Bước 2 — Rà soát nhật ký truy cập (Access Log Audit):**
+             - Kiểm tra audit log của dịch vụ liên quan (CloudTrail, GitHub Audit Log) từ thời điểm commit được push xem có yêu cầu API lạ, tạo user phụ hay tải dữ liệu bất thường nào xảy ra trước lúc revoke không.
+          3. **Bước 3 — Làm sạch lịch sử Git (tránh để rác & khóa chết còn sót lại):**
+             - Xóa chuỗi bí mật khỏi toàn bộ cây lịch sử commit bằng **`git filter-repo --replace-text`** (không chỉ `git commit --amend` hay xóa ở commit mới nhất vì blob cũ vẫn nằm nguyên trong `git log`!).
+             - Force-push các nhánh sạch lên remote và liên hệ GitHub Support xóa cache PR/view cũ nếu cần.
+          4. **Bước 4 — Ngăn ngừa tái diễn:**
+             - Bật **GitHub Secret Scanning Push Protection** chặn ở tầng server và cài **`gitleaks` / `pre-commit`** ở máy dev để chặn ở tầng local trước khi commit.
+
+          **3. Ví dụ minh họa ngắn**
+          Làm sạch chuỗi token đã xóa/revoke khỏi toàn bộ lịch sử commit bằng `git filter-repo`:
+          ```bash
+          # Tạo file thay thế expressions.txt: `<EXAMPLE_LEAKED_TOKEN>==>***REMOVED***`
+          git filter-repo --replace-text expressions.txt --force
+          git push origin --force --all && git push origin --force --tags
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn kinh điển:** Ứng viên trả lời *"Em chạy `git revert` hoặc sửa file xóa token rồi push lại lên nhánh chính là xong"* — sai hoàn toàn vì `git revert` vẫn giữ nguyên bản gốc chứa token ở commit trước đó trong lịch sử!
+          - **Giới hạn của viết lại lịch sử trên repo công khai:** Ngay cả sau khi chạy `git filter-repo` và force-push, những người đã fork/clone repo hoặc bot lưu trữ công khai vẫn có thể giữ bản sao commit cũ — do đó **chỉ có hành động Revoke token mới thực sự chấm dứt rủi ro**.
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -74,12 +329,67 @@ interviewQuestion:
       - index: 0
         question: "Khi phát hành phiên bản ứng dụng từ GitHub, bạn sẽ quản lý tag, GitHub Release, ghi chú thay đổi và artifact đi kèm như thế nào để người sử dụng kiểm chứng được nguồn gốc và tải đúng bản phát hành?"
         knowledge: "Cần hiểu mối liên kết giữa Git tag (theo Semantic Versioning và hỗ trợ ký xác thực GPG/SSH) với GitHub Release (kèm ghi chú thay đổi tự động hoặc tuyển chọn, tệp artifact biên dịch và cờ pre-release/latest). Để người dùng kiểm chứng tính toàn vẹn và nguồn gốc bản dựng, cần biết cung cấp tệp checksum (SHA-256) và build provenance attestation gắn với commit cùng workflow tạo ra artifact."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để phát hành chuẩn mực và cho phép người dùng xác minh tính toàn vẹn lẫn nguồn gốc, mình gắn **Signed Git Tag theo chuẩn SemVer** với **GitHub Release** có **Release Notes phân nhóm tự động**, đính kèm tệp binary cùng **tệp `SHA256SUMS`** và **Build Provenance Attestation (`actions/attest-build-provenance`)** liên kết chính xác tới commit và workflow tạo ra bản dựng.
+
+          **2. Cơ chế quản lý phát hành & Kiểm chứng nguồn gốc**
+          - **Git Tag bất biến theo SemVer (`v1.8.0`, `v2.0.0-rc.1`):**
+            - Ký tag bằng GPG/SSH (chỉ định trạng thái `Verified`) và khóa tag trên **Repository Rulesets** để người không có quyền không thể xóa hoặc trỏ lại tag cũ sang mã nguồn khác.
+          - **GitHub Release & Release Notes cấu trúc rõ ràng:**
+            - Dùng `.github/release.yml` tự động gom nhóm PR theo label (`Breaking Changes`, `Features`, `Bug Fixes`) kết hợp tóm tắt thủ công cho những thay đổi quan trọng hoặc hướng dẫn nâng cấp.
+            - Đánh dấu chính xác cờ **`Pre-release`** cho bản `alpha`/`rc` và giữ **`Set as the latest release`** cho bản ổn định mới nhất.
+          - **Đảm bảo toàn vẹn & nguồn gốc Artifact (Supply Chain Verification):**
+            - Không để người dùng tự tải mã nguồn nén thô không kiểm chứng; build artifact trong CI sạch, xuất kèm tệp **`checksums.txt` (SHA-256)** để kiểm tra lỗi tải/sửa đổi.
+            - Sinh **Build Provenance Attestation** (chuẩn SLSA thông qua `actions/attest-build-provenance`) để người dùng dùng `gh attestation verify` xác nhận file binary thật sự được GitHub Actions build từ đúng repo & commit tag đó.
+
+          **3. Ví dụ minh họa ngắn**
+          Tạo chữ ký nguồn gốc SLSA provenance và phát hành kèm checksum trên GitHub Actions khi push tag `v*`:
+          ```yaml
+          - name: Generate SHA-256 checksums
+            run: sha256sum dist/*.tar.gz > dist/checksums.txt
+          - name: Attest build provenance
+            uses: actions/attest-build-provenance@v1
+            with:
+              subject-path: "dist/*.tar.gz"
+          - run: gh release create "${GITHUB_REF_NAME}" dist/* --generate-notes
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn thường gặp:** Đẩy bản dựng từ máy laptop cá nhân của maintainer lên GitHub Release rồi không gắn checksum hoặc provenance — nếu máy cá nhân bị nhiễm mã độc hoặc artifact bị thay trên đường truyền, người dùng không có cách nào kiểm chứng file thực sự khớp với mã nguồn công khai trên repo.
+          - **Cẩn trọng khi sửa đổi sau phát hành:** Không bao giờ xóa và gắn lại cùng một tag `v1.8.0` để "sửa vội lỗi nhỏ"; hãy phát hành bản vá `v1.8.1` để giữ tính toàn vẹn cache của các hệ thống phụ thuộc.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Bạn xây dựng quy trình tiếp nhận đóng góp mã nguồn mở trên GitHub như thế nào bằng CONTRIBUTING, issue và pull request templates, quy tắc ứng xử, giấy phép và cách phản hồi để vừa bảo vệ chất lượng dự án vừa hỗ trợ cộng tác viên mới?"
         knowledge: "Cần nắm bộ tài liệu nền tảng cho cộng tác mã nguồn mở trên GitHub (Community Health Files): `LICENSE` (xác lập điều khoản pháp lý), `CONTRIBUTING.md` (hướng dẫn thiết lập và quy trình đóng góp), `CODE_OF_CONDUCT.md` (chuẩn mực ứng xử) và Issue/PR templates (chuẩn hóa thông tin cần thiết). Đồng thời hiểu cách duy trì chất lượng mà vẫn thân thiện qua gắn nhãn `good first issue`, CI tự động và phản hồi review rõ ràng."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để dự án mã nguồn mở vừa **giữ chuẩn chất lượng kỹ thuật** vừa **thân thiện với cộng tác viên mới**, mình thiết lập đầy đủ bộ **Community Health Files** (`LICENSE`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, Issue Forms & PR Template) kết hợp **CI tự động phản hồi tức thì**, gắn nhãn `good first issue` và phong cách code review mang tính xây dựng.
+
+          **2. Cơ chế thiết kế bộ tài liệu & quy trình đón nhận đóng góp**
+
+          | Thành phần | Vai trò bảo vệ dự án & hỗ trợ người mới |
+          | :--- | :--- |
+          | **`LICENSE` (MIT/Apache-2.0...)** | Xác lập ranh giới pháp lý rõ ràng về quyền sử dụng, chỉnh sửa, phân phối lại và trách nhiệm bảo hành (thiếu file này đồng nghĩa mặc định bảo lưu toàn bộ bản quyền, doanh nghiệp sẽ không dám dùng hoặc đóng góp) |
+          | **`CONTRIBUTING.md`** | Hướng dẫn cài môi trường dev trong 5 phút, quy tắc đặt tên nhánh/commit, cách chạy test cục bộ và kỳ vọng trước khi mở PR (ví dụ khuyến khích mở Issue thảo luận trước với thay đổi lớn) |
+          | **`CODE_OF_CONDUCT.md`** | Đặt chuẩn mực giao tiếp tôn trọng, không công kích cá nhân và kênh báo cáo vi phạm cho cộng đồng |
+          | **Issue Forms & `PULL_REQUEST_TEMPLATE.md`** | Bắt buộc cung cấp bước tái hiện bug, phiên bản, checklist test/docs -> giảm đáng kể các câu hỏi qua lại vô ích cho maintainer |
+          | **Tự động hóa & Gắn nhãn thân thiện** | Gắn **`good first issue`** / `help wanted` cho việc nhỏ có hướng dẫn rõ; dùng CI lint/test tự động chỉ rõ lỗi cú pháp thay vì bắt maintainer đi soi lỗi định dạng |
+
+          **3. Ví dụ minh họa ngắn**
+          Đoạn checklist ngắn trong `.github/PULL_REQUEST_TEMPLATE.md` giúp cộng tác viên tự rà soát trước khi gọi maintainer review:
+          ```markdown
+          ## Liên kết Issue
+          Closes #<issue_number>
+
+          ## Checklist trước khi Review
+          - [ ] Đã chạy test cục bộ (`npm test` / `./mvnw test`) và bổ sung unit test cho thay đổi mới
+          - [ ] Đã đọc `CONTRIBUTING.md` và giữ PR tập trung vào một mục tiêu duy nhất
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn thường gặp:** Viết file `CONTRIBUTING.md` dài 10 trang toàn quy định khắt khe nhưng lại thiếu một lệnh chạy test mẫu, hoặc bỏ mặc PR của người mới không phản hồi suốt 3 tuần. Cộng tác viên mới cần **phản hồi nhanh** (có thể dùng CI bot chào mừng & kiểm tra trước, rồi maintainer nhận xét trọng tâm, giải thích *tại sao* cần sửa thay vì chỉ comment cụt lủn "Sai rồi").
+          - **Lưu ý tổ chức:** Khi dự án có nhiều repository trong một GitHub Organization, đặt các file chung (`CODE_OF_CONDUCT.md`, `CONTRIBUTING.md`, Issue template mặc định) vào kho đặc biệt **`.github`** của Organization để tự động kế thừa cho mọi repo không có file riêng.
         readmeRelated:
           anchorList: []

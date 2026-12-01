@@ -5,19 +5,112 @@ interviewQuestion:
       - index: 0
         question: "Bạn phân biệt tích hợp liên tục, phân phối liên tục và triển khai liên tục như thế nào, và điều kiện nào khiến một nhóm nên chọn từng mức tự động hóa?"
         knowledge: "Cần phân biệt ba cấp độ tự động hóa: Tích hợp liên tục (CI) là gộp mã thường xuyên về nhánh chung kèm build và kiểm thử tự động để phát hiện lỗi tích hợp sớm; Phân phối liên tục (Continuous Delivery) bảo đảm mọi thay đổi vượt qua kiểm thử luôn sẵn sàng phát hành bất kỳ lúc nào nhưng giữ bước duyệt thủ công trước production; Triển khai liên tục (Continuous Deployment) tự động hóa nốt bước đưa bản dựng đạt chuẩn thẳng ra production. Việc chọn mức nào phụ thuộc vào độ tin cậy và độ phủ của bộ kiểm thử tự động, mức sẵn sàng của cơ chế giám sát/cảnh báo/rollback (canary, feature flag), yêu cầu phê duyệt tuân thủ của nghiệp vụ và năng lực vận hành của đội ngũ."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          **CI (Tích hợp liên tục)** dừng ở việc build và kiểm thử mỗi lần gộp mã về nhánh chung; **CD - Continuous Delivery (Phân phối liên tục)** đưa sản phẩm tới trạng thái *sẵn sàng phát hành bất cứ lúc nào* nhưng vẫn chờ **1 nút duyệt thủ công** trước production; còn **CD - Continuous Deployment (Triển khai liên tục)** bỏ luôn nút duyệt đó để **tự động đưa thẳng** mọi bản qua cổng kiểm thử ra production.
+
+          #### 2. So sánh 3 cấp độ tự động hóa và điều kiện áp dụng
+
+          | Cấp độ | Phạm vi tự động hóa | Điểm dừng cuối | Điều kiện nên chọn |
+          | --- | --- | --- | --- |
+          | **Continuous Integration (CI)** | Commit / PR → Build → Static check → Unit/Integration test → Đóng gói | Artifact đạt chuẩn nằm trong registry | Mọi dự án phần mềm, đặc biệt khi cần phát hiện xung đột nhánh và hồi quy sớm |
+          | **Continuous Delivery** | Toàn bộ CI + tự động deploy lên Staging/UAT + chạy kiểm thử chấp nhận | **Chờ phê duyệt thủ công** để bấm nút phát hành Production | Hệ thống tài chính/y tế cần audit/CAB, phát hành theo lịch kinh doanh, hoặc E2E chưa tự động 100% |
+          | **Continuous Deployment** | Toàn bộ Delivery + tự động phát hành ra Production không cần người duyệt | **Tự động chạy trên Production** (kèm Canary / Auto-rollback) | SaaS tốc độ cao có bộ test tự động tin cậy cao, feature flag tách rời deploy với release, và observability đủ mạnh để tự rollback |
+
+          #### 3. Ví dụ minh họa luồng đi của 1 commit qua 3 mức
+          ```text
+          Commit -> [Build + Unit + Scan] ─── (Kết thúc CI)
+                 -> [Deploy Staging + Smoke/E2E] ─── (Kết thúc Continuous Delivery: chờ Manual Gate)
+                 -> [Canary 5% -> Bake 15m -> 100% Prod] ─── (Kết thúc Continuous Deployment)
+          ```
+
+          #### 4. Lưu ý thực tế / Bẫy phỏng vấn
+          - **Bẫy "CI nhưng mỗi tuần mới merge một lần":** Đặt tên pipeline là CI nhưng developer giữ nhánh feature cả tháng mới gộp thì vẫn là *integration muộn*, mất hết ý nghĩa phát hiện xung đột sớm của CI (trunk-based / short-lived branches).
+          - **Đừng đốt giai đoạn sang Continuous Deployment khi thiếu tự động rollback:** Nếu một team chưa có canary, health probe tin cậy và test tự động tốt mà ép bỏ manual gate, mọi lỗi lọt test sẽ đẩy thẳng tới người dùng cuối với tốc độ tự động.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Bạn sẽ thiết kế quy tắc kích hoạt pipeline từ commit, pull request, merge và Git tag như thế nào để vừa phản hồi sớm vừa tránh phát hành nhầm thay đổi chưa được duyệt?"
         knowledge: "Cần phân biệt mục đích của từng sự kiện Git: commit trên nhánh feature và pull request dùng để chạy kiểm tra phản hồi sớm (lint, unit test, build thử không có quyền deploy thật) và làm điều kiện bắt buộc trước khi merge; sự kiện merge vào nhánh chính chạy kiểm thử tích hợp đầy đủ hơn và có thể đóng gói/deploy môi trường nội bộ; còn phát hành production nên gắn với Git tag được bảo vệ hoặc nhánh phát hành có kiểm soát. Kết hợp branch/tag protection rules (yêu cầu review và status checks xanh), lọc đường dẫn thay đổi (path filters) để tránh chạy thừa và tách biệt hoàn toàn điều kiện kích hoạt giữa luồng PR với luồng phát hành."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi tách hẳn pipeline thành **hai luồng kích hoạt độc lập**: sự kiện **commit/PR** chỉ chạy kiểm tra phản hồi nhanh trong vùng an toàn không có quyền deploy production, còn **merge vào nhánh chính hoặc đẩy Git tag được bảo vệ** mới kích hoạt đóng gói artifact chính thức và triển khai qua các môi trường có bảo vệ.
+
+          #### 2. Bảng thiết kế trigger theo từng sự kiện Git
+
+          | Sự kiện Git | Công việc chạy trong pipeline | Quyền hạn & Bảo vệ (Guardrails) |
+          | --- | --- | --- |
+          | **Push lên `feature/*` & Pull Request** | Lint, SAST nhẹ, Build thử, Unit Test (kèm `paths` filter bỏ qua chỉnh sửa chỉ có `docs/*.md`) | **Không có secret deploy**; PR bắt buộc phải xanh tất cả status check + đủ reviewer approve mới được merge (`Branch Protection`) |
+          | **Merge vào `main`** | Full Test + Integration Test + Build & Push **artifact bất biến** (`sha-<commit>`) + Deploy tự động vào **Dev/Staging** | Khóa không cho push trực tiếp lên `main` (`restrict direct push`); hủy các run PR cũ bằng `concurrency` để đỡ tốn runner |
+          | **Git Tag bảo vệ (`v*.*.*`) hoặc Release branch** | Quét lại lỗ hổng, ký provenance/artifact, chờ Manual Approval và Deploy **Production** | Bật **Tag Protection Rule** chỉ cho maintainer hoặc bot phát hành tạo tag `v*.*.*` từ commit đã qua CI trên `main` |
+
+          #### 3. Ví dụ cấu hình trigger tách bạch (GitHub Actions)
+
+          ```yaml
+          on:
+            pull_request:
+              branches: [main]
+              paths-ignore: ["docs/**", "*.md"]
+            push:
+              tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+          jobs:
+            verify:
+              if: github.event_name == 'pull_request'
+              runs-on: ubuntu-latest
+              steps:
+                - run: ./gradlew test
+            release-prod:
+              if: startsWith(github.ref, 'refs/tags/v')
+              environment: production
+              runs-on: ubuntu-latest
+              steps:
+                - run: ./deploy.sh prod
+          ```
+
+          #### 4. Lưu ý thực tế / Bẫy phỏng vấn
+          - **Bẫy "PR chạy nhầm vào workflow release bằng tag/push không lọc kỹ":** Nếu viết chung `on: push` không lọc `branches: [main]` hoặc `tags`, mọi lần đẩy nhánh feature lên repo đều kích hoạt build/push image ghi đè nhầm tag hoặc tốn tài nguyên.
+          - **Bẫy chỉnh `path filter` làm treo Required Check trên PR:** Nếu đặt một job là *Required Status Check* trong GitHub Branch Protection nhưng cấu hình `paths` bỏ qua job đó khi sửa file docs, PR sẽ bị treo ở trạng thái *Expected — Waiting for status* vĩnh viễn trừ khi dùng bộ lọc đường dẫn thông minh ở cấp step/change-detection.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Khi xây dựng pipeline dưới dạng mã, bạn tổ chức các stage, job và quan hệ phụ thuộc ra sao để dễ kiểm tra thay đổi, tái sử dụng và xác định bước gây lỗi?"
         knowledge: "Cần vận dụng tư duy Pipeline as Code (lưu cấu hình pipeline cùng mã nguồn trong Git để review, phân nhánh và hoàn tác đồng bộ). Tổ chức đồ thị phụ thuộc rõ ràng giữa các stage và job (DAG): tách giai đoạn logic từ kiểm tra tĩnh/build đến test, đóng gói và triển khai, cho phép các job độc lập chạy song song nhưng vẫn giữ cơ chế chặn sớm (fail-fast) khi bước tiền đề lỗi. Để dễ tái sử dụng và chẩn đoán, cần tách phần lặp thành template/composite action được đánh phiên bản thay vì sao chép YAML, giữ mỗi job đảm nhiệm một mục tiêu rõ ràng với tên bước tường minh, log gọn và xuất báo cáo lỗi riêng."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi lưu pipeline dưới dạng mã (**Pipeline as Code**) ngay trong Git cùng mã nguồn và mô hình hóa các stage/job theo **đồ thị có hướng không chu trình (DAG)**: các bước độc lập chạy **song song**, các bước phụ thuộc nối qua `needs:` để **fail-fast**, còn logic lặp lại được rút thành **template/reusable workflow gắn phiên bản**.
+
+          #### 2. Nguyên tắc tổ chức Stage, Job và Tái sử dụng
+
+          - **Thiết kế DAG rõ ràng & Fail-Fast:** Sắp xếp thứ tự từ rẻ-nhanh sang đắt-chậm:
+            1. `preflight` (Lint, format, SAST nhẹ, Unit test — chạy song song, lỗi thì dừng toàn bộ pipeline ngay).
+            2. `build-and-package` (`needs: [preflight]` — build artifact một lần, xuất `digest`/SBOM).
+            3. `deploy-staging` → `verify-staging` (`needs: [build-and-package]`).
+            4. `deploy-prod` (`needs: [verify-staging]`).
+          - **Tái sử dụng không copy-paste YAML:** Khi nhiều microservice cùng build Java/Docker, tách quy trình chuẩn thành **Reusable Workflow / Template** ở repo nền tảng (`platform-ci`) và **ghim phiên bản tag bất biến (`@v2.1.0` hoặc `@<commit-sha>`)** để khi sửa template không vô tình làm gãy hàng loạt dự án đang chạy.
+          - **Dễ chẩn đoán khi lỗi (Observability của chính pipeline):** Mỗi job chỉ gánh **1 trách nhiệm** (`unit-test`, `container-scan`, `deploy-eu`), đặt `name:` tường minh cho từng step, giữ script ngắn (gọi Makefile/script có kiểm thử local thay vì nhét 100 dòng bash inline trong YAML), và luôn xuất **Test Report / JUnit XML / SARIF** ngay cả khi step fail (`if: always()`).
+
+          #### 3. Ví dụ DAG khai báo `needs` & gọi Reusable Workflow gọn gàng
+
+          ```yaml
+          jobs:
+            lint:
+              runs-on: ubuntu-latest
+              steps:
+                - run: ./gradlew checkstyleMain
+            unit:
+              runs-on: ubuntu-latest
+              steps:
+                - run: ./gradlew test
+            package:
+              needs: [lint, unit]
+              uses: org/ci-templates/.github/workflows/docker-build.yml@v2.1.0
+              with:
+                service: order-api
+          ```
+
+          #### 4. Lưu ý thực tế / Bẫy phỏng vấn
+          - **Bẫy "Nhét quá nhiều bước vào 1 job duy nhất":** Gộp lint + build + test + deploy vào chung 1 job lớn vừa làm mất khả năng chạy song song, vừa khiến người xem phải cuộn hàng nghìn dòng log để tìm điểm lỗi và không thể retry riêng bước bị lỗi mạng.
+          - **Bẫy dùng `@main` cho Reusable Template/Action:** Trỏ template về nhánh `@main` khiến bản build hôm nay dùng code CI khác ngày mai (vi phạm tính lặp lại). Luôn ghim release tag cố định hoặc commit SHA.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -26,19 +119,99 @@ interviewQuestion:
       - index: 0
         question: "Bạn làm gì để một bản build chạy trên máy phát triển và CI tạo ra kết quả nhất quán, kể cả khi phụ thuộc hoặc phiên bản công cụ có thể thay đổi?"
         knowledge: "Cần nắm nguyên tắc build lặp lại được (reproducible/hermetic build): cố định phiên bản compiler, SDK và công cụ build thông qua wrapper, toolchain manifest hoặc chạy trong container image ghim digest cố định thay vì phụ thuộc môi trường cài sẵn. Bắt buộc sử dụng và lưu lockfile phụ thuộc (như package-lock, go.sum, Cargo.lock hoặc phiên bản tường minh) kèm lệnh cài đặt sạch trên CI (như npm ci/frozen-lockfile) và proxy registry nội bộ để tránh thư viện ngoài thay đổi âm thầm. Chạy mỗi lượt CI trên môi trường sạch không lưu trạng thái tồn dư và dùng chung kịch bản build giữa máy cá nhân với CI."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Để triệt tiêu tình trạng *"trên máy tôi vẫn build qua"*, tôi khóa chặt 3 yếu tố ở mọi bản build: **phiên bản công cụ/SDK** (qua wrapper hoặc container build ghim digest), **cây phụ thuộc đầy đủ** (qua lockfile + chế độ cài đặt đóng băng), và **dùng chung một kịch bản build trên môi trường CI sạch (ephemeral runner)**.
+
+          #### 2. Bốn lớp bảo đảm Build Nhất Quán (Reproducible / Hermetic Build)
+
+          - **1. Khóa chặt Toolchain & Runtime:** Không phụ thuộc bản JDK/Node/Go cài sẵn trên máy runner. Dùng **Wrapper** trong repo (`./mvnw`, `./gradlew`), file cấu hình toolchain (`.tool-versions`, `.nvmrc`, `global.json`) hoặc tốt nhất là **build bên trong Docker/container image ghim theo `@sha256:<digest>`** cố định cả OS library lẫn compiler.
+          - **2. Khóa chặt cây phụ thuộc (Lockfile + Frozen Install):** Commit lockfile đầy đủ (`package-lock.json`, `go.sum`, `gradle.lockfile`, `poetry.lock`) kèm checksum xác minh, và trên CI bắt buộc dùng lệnh **cài đặt đóng băng** (`npm ci`, `yarn --frozen-lockfile`, `pip install --require-hashes`) để build **thất bại ngay** nếu lockfile lệch manifest thay vì âm thầm tải bản mới hơn.
+          - **3. Proxy / Mirror Registry nội bộ:** Kết nối qua Nexus/Artifactory nội bộ để tránh phụ thuộc bên ngoài bị gỡ bỏ hoặc ghi đè trên public registry làm thay đổi kết quả build giữa hai thời điểm.
+          - **4. Môi trường sạch & Kịch bản dùng chung:** Chạy mỗi CI job trên runner mới tinh (ephemeral VM/Pod) không giữ file build thừa ở local, và gọi cùng 1 lệnh (`make build` hoặc `./gradlew build`) giữa máy dev và CI.
+
+          #### 3. Ví dụ Dockerfile multi-stage + lockfile đóng băng (Node/Java)
+
+          ```dockerfile
+          FROM eclipse-temurin:21.0.4_7-jdk-jammy@sha256:4a8b7c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b AS builder
+          WORKDIR /src
+          COPY gradle gradle
+          COPY gradlew build.gradle settings.gradle gradle.lockfile ./
+          RUN ./gradlew --no-daemon --offline dependencies || ./gradlew --no-daemon dependencies
+          COPY src src
+          RUN ./gradlew --no-daemon bootJar
+          ```
+
+          #### 4. Lưu ý thực tế / Bẫy phỏng vấn
+          - **Bẫy `npm install` trên CI hoặc dùng dải phiên bản lỏng (`^`, `~`, `:latest`):** Chạy `npm install` trên CI có thể tự nâng cấp thư viện con hoặc sửa ngầm lockfile trên runner mà không commit vào Git, khiến máy dev và CI chạy hai phiên bản thư viện khác nhau.
+          - **Cân nhắc thực tế với Timestamp trong file nén (JAR/ZIP):** Ngay cả khi source và dependency giống hệt nhau, thời gian đóng gói mặc định làm thay đổi hash file nhị phân; muốn đạt *bit-for-bit reproducible*, cần bật cờ build xác định (như `preserveFileTimestamps = false` trong Gradle hoặc `project.build.outputTimestamp` trong Maven).
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Bạn sẽ sắp xếp unit test, integration test và kiểm thử đầu cuối trong pipeline thế nào để cân bằng tốc độ phản hồi với độ tin cậy của bản phát hành?"
         knowledge: "Cần áp dụng mô hình Tháp kiểm thử (Test Pyramid) vào cấu trúc pipeline nhiều tầng: ưu tiên chạy kiểm tra tĩnh và unit test nhanh, ổn định, không phụ thuộc hệ thống ngoài ngay ở bước đầu mỗi commit/PR để phản hồi trong vài phút; tiếp đến là integration test (với cơ sở dữ liệu/dịch vụ giả lập cục bộ như container test) trước khi đóng gói hoặc sau khi build; còn kiểm thử đầu cuối (E2E) nặng và dễ chịu ảnh hưởng môi trường chạy trên staging/ephemeral environment hoặc thu gọn thành smoke test cốt lõi chặn cổng phát hành. Kết hợp chạy song song (test sharding) để giữ tốc độ mà không hy sinh độ tin cậy."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi phân tầng kiểm thử theo **Tháp kiểm thử (Test Pyramid)** tương ứng với từng giai đoạn Git: **Unit test** chạy ngay trên mọi commit/PR để phản hồi trong vài phút, **Integration test** (Testcontainers/WireMock) chạy trước khi merge hoặc ngay sau khi build, còn **E2E test** giữ tinh gọn thành *critical user journeys* chạy trên **Staging/Ephemeral Environment** trước khi ra production.
+
+          #### 2. Bảng phân bổ tầng kiểm thử theo tốc độ & độ tin cậy
+
+          | Loại kiểm thử | Thời điểm kích hoạt | Phạm vi & Hạ tầng chạy | Thời gian mục tiêu & Vai trò |
+          | --- | --- | --- | --- |
+          | **1. Static Check & Unit Test** | Mọi push nhánh feature & Pull Request | Chạy hoàn toàn trong bộ nhớ (mock phụ thuộc ngoài), tách song song theo shard | **1–3 phút**: Chặn lỗi logic và cú pháp sớm nhất ngay trước mặt lập trình viên |
+          | **2. Integration & Contract Test** | Pull Request (bắt buộc trước merge) + Merge `main` | Dùng **Testcontainers** (PostgreSQL/Kafka thật trong container) hoặc Contract test (Pact) | **3–8 phút**: Xác minh SQL query, serialization, API contract hoạt động đúng thực tế |
+          | **3. E2E / Smoke Test** | Sau khi deploy lên **Staging / Ephemeral PR Env** | Kiểm thử **luồng nghiệp vụ sống còn** (đăng nhập → đặt hàng → thanh toán) trên toàn hệ thống thật | **5–15 phút**: Xác nhận ghép nối các service, mạng, cấu hình thật trước khi cho lên Production |
+
+          #### 3. Ví dụ phân tầng pipeline & chia song song (Test Sharding)
+
+          ```yaml
+          jobs:
+            unit-test:
+              strategy:
+                matrix:
+                  shard: [1, 2, 3, 4]
+              steps:
+                - run: "npm test -- --shard=${{ matrix.shard }}/4"
+            integration-test:
+              needs: [unit-test]
+              steps:
+                - run: ./gradlew integrationTest   # Testcontainers DB thật
+          ```
+
+          #### 4. Lưu ý thực tế / Bẫy phỏng vấn
+          - **Bẫy "Hình nón ngược (Ice-cream Cone Anti-pattern)":** Viết ít unit test nhưng ôm hàng trăm bài E2E UI nặng nề vào mọi PR khiến pipeline chạy 45–60 phút, hay gãy vặt do mạng/UI timing, làm developer mất kiên nhẫn và bỏ qua kiểm thử.
+          - **Bẫy chạy toàn bộ UI E2E quá chậm làm nghẽn release:** Chỉ đưa những luồng nghiệp vụ **P0 (smoke/critical path)** vào cổng chặn phát hành; các bộ hồi quy E2E đồ sộ khác chạy theo lịch nightly để giữ luồng deploy nhanh mà vẫn phát hiện lỗi sâu.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Khi pipeline chạy chậm vì tải dependency và build lặp lại, bạn đánh giá cách dùng cache và chạy song song như thế nào mà vẫn tránh dùng kết quả cũ hoặc sai?"
         knowledge: "Cần thiết kế cơ chế cache an toàn dựa trên nội dung: khóa cache (cache key) phải gắn chặt với hàm băm của lockfile và phiên bản công cụ/hệ điều hành để tự động vô hiệu hóa khi phụ thuộc thay đổi; thận trọng với fallback key quá rộng cho kết quả biên dịch nếu công cụ không kiểm tra incremental chính xác. Phân biệt rõ cache (tối ưu tốc độ tải phụ thuộc, có thể miss) với artifact build chính thức (phải truyền tường minh và bất biến giữa các job), đồng thời cân nhắc remote build cache theo input hash hoặc path filtering cho monorepo. Khi chạy song song (sharding/matrix), bảo đảm các job độc lập hoàn toàn về thư mục, dữ liệu test và không ghi đè chung vào một tài nguyên."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi tăng tốc pipeline bằng **content-addressed cache** (khóa cache băm theo `OS + phiên bản runtime + lockfile`) kết hợp **chạy song song các job/test độc lập** và **path filtering**, đồng thời **tách biệt rạch ròi Cache (tối ưu tốc độ, có thể sai/miss)** khỏi **Artifact (đầu ra chính thức bất biến truyền giữa các stage)**.
+
+          #### 2. Cách tối ưu Cache & Song song hóa an toàn
+
+          - **1. Cache dependency bằng khóa băm chính xác (Content-based Cache Key):** Khóa cache phải chứa `${{ runner.os }}-maven-${{ hashFiles('**/pom.xml') }}` hoặc `hashFiles('package-lock.json')`. Nhờ vậy chỉ cần thêm/sửa 1 thư viện, khóa đổi ngay và cache cũ bị vô hiệu hóa sạch.
+          - **2. Thận trọng với `restore-keys` (fallback) cho kết quả biên dịch:** Fallback sang khóa cũ rất hữu ích cho kho tải package (`~/.npm`, `~/.m2`), **nhưng nguy hiểm nếu dùng chung cho thư mục `dist/`/`target/` đã compile** khi build tool không xóa file rác cũ — dễ sinh ra bug *"code mới chạy kèm file class/chunk cũ"*.
+          - **3. Không dùng Cache để truyền sản phẩm build sang bước Deploy:** Cache có thể bị đẩy ra ngoài (evict) hoặc bị nhiễm từ nhánh khác; sản phẩm deploy bắt buộc truyền qua **Job Artifact** gắn ID của đúng lần chạy hiện tại.
+          - **4. Chạy song song (Matrix/Sharding) không đụng độ trạng thái:** Chia test theo shard hoặc tách job theo module trong monorepo (`affected projects only`), nhưng bảo đảm mỗi job song song dùng **database schema/container riêng** hoặc thư mục tạm tách biệt, tránh tranh chấp port hoặc dữ liệu test lẫn nhau.
+
+          #### 3. Ví dụ cấu hình Cache Dependency chuẩn xác (GitHub Actions)
+
+          ```yaml
+          steps:
+            - uses: actions/cache@v4
+              with:
+                path: ~/.gradle/caches
+                key: gradle-${{ runner.os }}-jdk21-${{ hashFiles('**/*.gradle*', '**/gradle.lockfile') }}
+                restore-keys: |
+                  gradle-${{ runner.os }}-jdk21-
+          ```
+
+          #### 4. Lưu ý thực tế / Bẫy phỏng vấn
+          - **Bẫy "Cache poisoning giữa nhánh Feature và nhánh Main":** Nếu nhánh feature chưa được review cho phép ghi đè lên cùng một cache scope mà nhánh `main` đọc lại, kẻ tấn công có thể đầu độc dependency/build cache để chèn mã vào bản build chính thức. Nhiều nền tảng CI/CD (như GitHub Actions) **cô lập cache theo nhánh** (PR chỉ đọc cache của chính nhánh đó hoặc nhánh base, không ghi ngược lên `main`).
+          - **Hiệu ứng lợi nhuận giảm dần khi sharding quá nhỏ:** Chia 1 bộ test 2 phút thành 10 shard song song đôi khi làm **tăng tổng thời gian** vì mỗi shard đều phải chờ cấp runner, `git checkout` và nạp cache mất 1 phút. Hãy đo `wall-clock time` thực tế trước khi chia nhỏ thêm.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -47,19 +220,95 @@ interviewQuestion:
       - index: 0
         question: "Bạn thiết kế cách đặt phiên bản, lưu trữ và truy vết artifact từ commit nguồn đến bản đang chạy trong production như thế nào để có thể triển khai lại chính xác?"
         knowledge: "Cần áp dụng nguyên tắc Build Once, Promote Many: đóng gói artifact một lần duy nhất sau kiểm thử và sử dụng lại chính artifact bất biến đó qua mọi môi trường thay vì build lại khi deploy. Gắn định danh duy nhất cho mỗi bản dựng kết hợp phiên bản phát hành (SemVer) với Git commit SHA/build ID cùng mã băm toàn vẹn (SHA-256 digest), lưu trong artifact/container registry có kiểm soát phiên bản. Ghi nhận đầy đủ siêu dữ liệu nguồn gốc (commit SHA, nhánh, pipeline run ID, provenance/SBOM) và lưu nhật ký triển khai/GitOps ánh xạ đúng digest đang chạy ở production để có thể tái triển khai chính xác từng byte."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi áp dụng nguyên tắc **Build Once, Promote Many**: chỉ đóng gói một **artifact bất biến** duy nhất sau khi vượt qua kiểm thử CI, gắn định danh theo **SemVer + Git Commit SHA** và triển khai qua các môi trường bằng **SHA-256 Digest** bất biến (kèm SBOM/Provenance và lịch sử GitOps), bảo đảm bản chạy trên staging và production khớp nhau từng byte.
+
+          #### 2. Thiết kế chuỗi đặt phiên bản, lưu trữ và truy vết đầu cuối
+
+          - **1. Đặt phiên bản & Định danh kép:** Kết hợp **Semantic Versioning (`1.4.2`)** cho người đọc/changelog với **Short Git SHA (`1.4.2-g7a9c21d`)** cho bản dựng tự động; trong manifest triển khai production **luôn ghim theo `image@sha256:...`** thay vì mutable tag (`:latest`, `:main` hay thậm chí `:1.4.2` nếu registry không bật tag immutability).
+          - **2. Lưu trữ bất biến (Immutable Registry):** Bật chế độ **Tag Immutability** trên Harbor/ECR/ACR/Artifact Registry và tắt ghi đè artifact đã phát hành; lưu kèm **SBOM (CycloneDX/SPDX)** và chứng thực nguồn gốc (**SLSA Provenance / Cosign signature**).
+          - **3. Chuỗi truy vết 4 mắt xích (End-to-End Traceability):**
+            `Git Commit SHA` ↔ `CI Pipeline Run ID` (gắn qua OCI labels `org.opencontainers.image.revision` & `.source`) ↔ `Artifact SHA-256 Digest` ↔ `Deployment Record / GitOps Repo Commit` (và `/actuator/info` trên runtime).
+
+          #### 3. Ví dụ OCI label lúc build & manifest triển khai bất biến
+
+          ```dockerfile
+          LABEL org.opencontainers.image.revision="7a9c21d8f4e2a1b0" \
+                org.opencontainers.image.version="1.4.2"
+          ```
+
+          ```yaml
+          # Deploy-time GitOps manifest (bất biến từng byte theo SHA-256 digest)
+          spec:
+            containers:
+              - name: order-api
+                image: registry.example.test/orders/order-api@sha256:4a8b7c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b
+          ```
+
+          #### 4. Lưu ý thực tế / Bẫy phỏng vấn
+          - **Bẫy "Build lại cho từng môi trường (Rebuild per environment)":** Build riêng image cho Dev, Staging và Production (nhất là nhúng file `.env` vào lúc build) khiến staging test xong nhưng sang production lại kéo nhầm dependency mới hoặc lệch cờ biên dịch. Cấu hình môi trường phải bơm lúc **khởi chạy (runtime)** chứ không lúc build.
+          - **Bẫy dùng tag `:latest` hoặc mutable tag để rollback:** Khi muốn quay lui bằng tag cũ nhưng tag đó đã bị pipeline khác ghi đè, hệ thống kéo lại đúng bản lỗi. Chỉ **SHA-256 digest** mới bảo đảm tái triển khai chính xác 100%.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Bạn bảo vệ thông tin bí mật và quyền của tài khoản CI/CD ra sao khi pipeline phải truy cập registry hoặc môi trường triển khai, nhất là với mã từ pull request bên ngoài?"
         knowledge: "Cần thay thế secret tĩnh dài hạn bằng cơ chế liên kết danh tính tạm thời (OIDC federation) cấp token ngắn hạn theo đúng repository, nhánh và môi trường đích; với secret bắt buộc phải lưu, cần mã hóa tập trung, giới hạn phạm vi theo môi trường, che khỏi log (secret masking) và cấp quyền tối thiểu riêng biệt giữa bước đẩy artifact với bước triển khai production. Đặc biệt với pull request từ fork bên ngoài, phải phòng ngừa nguy cơ mã độc đánh cắp bí mật bằng cách chạy kiểm tra PR ở ngữ cảnh không có secret và chỉ cấp quyền ghi/triển khai cho mã đã được kiểm duyệt, tuyệt đối tránh thực thi mã chưa tin cậy trong ngữ cảnh đặc quyền."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi loại bỏ secret tĩnh dài hạn bằng **OIDC Workload Identity Federation** (cấp token ngắn hạn giới hạn đúng `repo + branch/environment`), tách quyền giữa build và deploy theo nguyên tắc **đặc quyền tối thiểu**, và chạy mọi **Pull Request từ fork bên ngoài trong sandbox hoàn toàn không có secret hay quyền ghi**.
+
+          #### 2. Bốn lớp bảo vệ bí mật & quyền CI/CD
+
+          - **1. OIDC thay cho Static Credentials:** Cấu hình Trust Policy giữa CI provider (GitHub Actions / GitLab) với Cloud IAM (AWS/Azure/GCP) dựa trên claim `sub: repo:org/app:environment:production`. Token chỉ sống vài phút cho đúng 1 job, không cần xoay thủ công hay lo rò rỉ key vĩnh viễn.
+          - **2. Tách biệt quyền Build vs Deploy & Scope theo Environment:** Tài khoản đẩy image chỉ có quyền `push` vào repo riêng của service đó, không có quyền sửa hạ tầng production; quyền triển khai production bị khóa sau **Deployment Environment** có ràng buộc nhánh/tag (`main` / `v*`) và secret che dấu khỏi log (Secret Masking — tránh in `env` ra stdout).
+          - **3. Phòng thủ Pull Request từ Fork bên ngoài:**
+            - Mặc định chạy trên sự kiện `pull_request` ở ngữ cảnh read-only, không truy cập được repository/environment secrets và `GITHUB_TOKEN` chỉ đọc.
+            - **Tuyệt đối không dùng `pull_request_target` kèm `actions/checkout` checkout mã PR chưa duyệt**, vì `pull_request_target` chạy dưới quyền của base repo (có secret và quyền ghi) nên kẻ tấn công chỉ cần sửa `Makefile`/`package.json` trong PR để đánh cắp toàn bộ secret!
+          - **4. Self-hosted Runner an toàn:** Với runner nội bộ có truy cập mạng riêng, dùng **ephemeral runner** (tạo mới VM/Pod cho mỗi job rồi hủy) và tuyệt đối không cho fork PR công khai chạy trên runner nội bộ.
+
+          #### 3. Ví dụ OIDC Trust Condition (tư duy kiểm soát ngữ cảnh)
+
+          ```yaml
+          # Chỉ cấp quyền triển khai Production khi workflow chạy từ đúng environment:production trên nhánh main
+          permissions:
+            id-token: write
+            contents: read
+          environment: production   # Chỉ kích hoạt trên nhánh/tag được bảo vệ + có Reviewer approve
+          ```
+
+          #### 4. Lưu ý thực tế / Bẫy phỏng vấn
+          - **Bẫy "Script Injection qua `${{ github.event.pull_request.title }}`":** Nối trực tiếp tên nhánh, tiêu đề PR hay nội dung comment vào câu lệnh `run: echo "${{ ... }}"` cho phép kẻ tấn công chèn lệnh shell (`; curl ...`) đánh cắp token. Phải gán vào biến môi trường trung gian `env:` trước khi xử lý.
+          - **Secret Masking không che hết biến thể mã hóa:** Nếu vô tình `base64` hoặc tách chuỗi secret trước khi `echo` ra log, CI sẽ không nhận ra để che; phải đặt scan secret (`gitleaks`) và hạn chế xuất raw config trong script debug.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Bạn sẽ xác định cổng chất lượng trước khi phát hành dựa trên kết quả kiểm thử, phân tích mã và quét lỗ hổng như thế nào khi một kiểm tra cho kết quả không ổn định hoặc có cảnh báo ngoại lệ?"
         knowledge: "Cần xây dựng Quality Gate đa tiêu chí với ngưỡng chặn rõ ràng gồm kết quả kiểm thử tự động, phân tích chất lượng/bảo mật mã tĩnh (SAST, độ phủ mã mới) và quét lỗ hổng phụ thuộc/image/secret. Khi gặp bài test không ổn định (flaky test), tránh bỏ qua hoặc retry vô hạn làm mất độ tin cậy của cổng; cần cô lập riêng vào nhóm theo dõi (quarantine) kèm hạn mức sửa dứt điểm nguyên nhân gốc như race condition hay dữ liệu dùng chung. Đối với cảnh báo ngoại lệ hoặc false positive, phải áp dụng quy trình phê duyệt có thời hạn (time-bound waiver) gắn với rule/CVE cụ thể, lý do kỹ thuật và biện pháp giảm thiểu bù đắp."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi thiết lập **Quality Gate đa tiêu chí** (Test pass rate + SAST/Coverage trên mã mới + Quét CVE/Secret) ở trạng thái chặn cứng cho ngưỡng nghiêm trọng; khi gặp **flaky test** tôi đưa vào **quarantine có thời hạn sửa** thay vì retry mù quáng, còn ngoại lệ bảo mật phải đi qua **time-bound waiver** (miễn trừ có hạn dùng và người chịu trách nhiệm duyệt).
+
+          #### 2. Cơ chế xử lý Quality Gate, Flaky Test và Cảnh báo ngoại lệ
+
+          | Thành phần Quality Gate | Tiêu chí chặn mặc định (Hard Fail) | Cách xử lý ngoại lệ có kiểm soát |
+          | --- | --- | --- |
+          | **Kiểm thử tự động** | 100% Unit/Integration test cốt lõi pass; đánh dấu **Flaky test** nếu tỉ lệ fail ngẫu nhiên lặp lại | Đưa bài test lỗi vào **Quarantine suite** (vẫn chạy để thu log nhưng không chặn PR), mở ticket bắt buộc sửa race condition/shared state trong 1 sprint — **không `retry: 5` vô tội vạ** |
+          | **Phân tích mã (SAST / Sonar)** | 0 lỗi bảo mật High/Critical trên **New Code**; Coverage trên New Code >= 80% | Đánh giá false positive trên hệ thống tập trung (đính kèm lý giải vì sao code không thể khai thác); yêu cầu Tech Lead/AppSec duyệt |
+          | **Quét lỗ hổng (SCA / Container / Secret)** | 0 secret lộ trong diff (`gitleaks`); 0 **Critical/High CVE có bản vá (fixable)** | Dùng file `.trivyignore` / policy **có ngày hết hạn (`expired_at`)** ghi rõ CVE ID, lý do chưa vá (chưa bị chạm mã khai thác / chờ vendor) và biện pháp bù đắp (WAF/NetworkPolicy) |
+
+          #### 3. Ví dụ khai báo miễn trừ có thời hạn (`.trivyignore.yaml`)
+
+          ```yaml
+          vulnerabilities:
+            - id: CVE-2024-00001
+              expired_at: 2026-12-31
+              statement: "Chờ vendor phát hành bản vá; endpoint liên quan không mở public và đã chặn qua WAF"
+          ```
+
+          #### 4. Lưu ý thực tế / Bẫy phỏng vấn
+          - **Bẫy "Cho phép `allow_failure: true` hoặc bỏ chặn vĩnh viễn để kịp deadline":** Khi đội quen tay tắt Quality Gate hoặc thêm hàng loạt `retry` che đi flaky test, pipeline dần mất hoàn toàn tín hiệu cảnh báo thật ("cậu bé chăn cừu"), tạo lỗ hổng để bug nghiêm trọng lọt ra production.
+          - **Phân biệt "Đo độ phủ trên toàn repo" với "Quality Gate trên New Code":** Ép một repo legacy 10 năm tuổi phải đạt ngay 80% coverage toàn hệ thống là bất khả thi; tiêu chuẩn thực tế là chặn dựa trên **chất lượng của phần mã mới thêm/sửa (Clean as You Code)**.
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -68,18 +317,96 @@ interviewQuestion:
       - index: 0
         question: "Bạn quản lý cấu hình và quyền phê duyệt cho môi trường development, staging và production ra sao để hạn chế khác biệt môi trường và ngăn triển khai ngoài ý muốn?"
         knowledge: "Cần giữ tính đồng nhất giữa các môi trường (environment parity) bằng cách dùng chung mã Infrastructure as Code và mẫu triển khai, chỉ tham số hóa cấu hình đặc thù theo môi trường (quy mô, endpoint, biến môi trường, secret) tách biệt hoàn toàn khỏi artifact ứng dụng theo nguyên lý Twelve-Factor. Kiểm soát quyền phát hành thông qua Deployment Environments với các quy tắc bảo vệ: chỉ cho phép nhánh/tag hợp lệ triển khai vào staging/production, bắt buộc phê duyệt thủ công bởi người độc lập trước khi vào production và áp dụng khóa đồng thời (concurrency lock) để ngăn hai lần triển khai chạy đè lên nhau."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi giữ sự đồng nhất giữa Dev, Staging và Production bằng **cùng một artifact bất biến + cùng một mẫu IaC/Helm/Kustomize** (chỉ tham số hóa biến cấu hình lúc runtime theo chuẩn Twelve-Factor), đồng thời dùng **Deployment Environments** để khóa nhánh/tag được phép chạy, bắt buộc **duyệt độc lập trước Production** và đặt **concurrency lock** tránh triển khai đè lên nhau.
+
+          #### 2. Bảng kiểm soát cấu hình và quyền phê duyệt qua 3 môi trường
+
+          | Môi trường | Nguồn kích hoạt & Phê duyệt | Cấu hình & Độ đồng nhất (Parity) | Chống xung đột triển khai |
+          | --- | --- | --- | --- |
+          | **Development** | Tự động sau merge/nhánh tích hợp; không cần duyệt tay | Dùng chung mẫu IaC/K8s (chỉ giảm số replica/quota tài nguyên), cấu hình bơm từ Env/Secret riêng | Tự hủy lượt chạy cũ nếu có commit mới (`cancel-in-progress: true`) |
+          | **Staging** | Tự động từ nhánh `main` (hoặc release branch); khóa các nhánh feature | **Cấu trúc giống Production tối đa** (cùng OS image, topology mạng/TLS, DB engine version) | Hàng đợi tuần tự (`cancel-in-progress: false`) để không cắt ngang giữa chừng E2E test |
+          | **Production** | Chỉ cho phép từ nhánh `main` hoặc tag bảo vệ `v*.*.*`; bắt buộc **Manual Approval** từ Tech Lead/SRE (**chặn tự duyệt** PR/deploy của chính mình) | Secret & endpoint production cô lập hoàn toàn (account/subscription/VPC riêng), không chia sẻ DB với Staging | **`concurrency: group: deploy-prod, cancel-in-progress: false`** bảo đảm tại một thời điểm chỉ 1 lần deploy chạy tuần tự |
+
+          #### 3. Ví dụ bảo vệ Deployment Environment & chống chạy đè (GitHub Actions)
+
+          ```yaml
+          deploy-prod:
+            environment:
+              name: production
+              url: https://api.example.test
+            concurrency:
+              group: prod-order-api
+              cancel-in-progress: false   # Xếp hàng, KHÔNG bao giờ giết tiến trình deploy đang chạy dở!
+          ```
+
+          #### 4. Lưu ý thực tế / Bẫy phỏng vấn
+          - **Bẫy đặt `cancel-in-progress: true` cho job Deploy:** Tùy chọn hủy job cũ rất tốt cho job *Test trên PR*, nhưng nếu bật cho job *Deploy / Terraform apply* sẽ cắt ngang quá trình cập nhật hạ tầng ở trạng thái lửng hoặc làm kẹt state lock.
+          - **Bẫy "Staging chạy H2/SQLite trong khi Production chạy PostgreSQL":** Khác biệt engine dữ liệu, cấu hình SSL hay proxy ở staging là nguyên nhân hàng đầu khiến bản build xanh lè trên staging nhưng vừa lên production lập tức gặp lỗi SQL/network.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Sau khi tự động triển khai một phiên bản mới, bạn sẽ kiểm chứng sức khỏe ứng dụng và quyết định tiếp tục hoặc dừng phát hành dựa trên tín hiệu nào?"
         knowledge: "Cần kết hợp kiểm chứng tức thời ở mức kỹ thuật và theo dõi hành vi thực tế sau triển khai: xác nhận health check/readiness probe, hoàn tất migration và chạy smoke test tự động cho các luồng nghiệp vụ chính ngay sau khi đưa phiên bản mới vào phục vụ. Khi đánh giá tiếp tục hay dừng phát hành (nhất là trong canary/blue-green), cần đối chiếu các tín hiệu vàng (Golden Signals/SLI) so với mức nền trước đó: tỉ lệ lỗi HTTP 5xx/exception, độ trễ phân vị cao (p95/p99), lưu lượng và mức bão hòa tài nguyên (CPU, bộ nhớ, connection pool) trong một cửa sổ quan sát (bake time) đủ dài, kèm ngưỡng tự động dừng hoặc rollback."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi xác minh theo **hai tầng thời gian**: ngay sau deploy phải vượt qua **Readiness Probe + Synthetic Smoke Test** (chặn traffic nếu mới khởi động đã lỗi), sau đó trong pha giữ ổn định (**Bake Time** của Canary/Blue-Green) tự động đối chiếu **4 Golden Signals (Latency P95/P99, Error Rate 5xx, Traffic, Saturation)** so với bản baseline để quyết định mở rộng tiếp hay **tự động dừng/rollback**.
+
+          #### 2. Các tín hiệu kiểm chứng & Ngưỡng quyết định Tiếp tục vs Dừng phát hành
+
+          | Pha kiểm chứng | Tín hiệu thu thập | Ngưỡng Continue vs Halt / Auto-Rollback |
+          | --- | --- | --- |
+          | **1. Tức thời (0–3 phút đầu)** | Kubernetes/LB `readinessProbe`, trạng thái hoàn tất DB migration, **Smoke test** các luồng P0 (login, health, tạo đơn thử/synthetic) | **Dừng ngay** nếu Pod không đạt `Ready` trước timeout hoặc Smoke test trả về lỗi nghiệp vụ |
+          | **2. Pha quan sát Canary (5–20 phút bake time)** | So sánh **nhóm Canary (5–10% traffic)** vs **Baseline**:<br>- **Errors:** tỉ lệ HTTP `5xx` & unhandled exception<br>- **Latency:** P95 / P99 response time<br>- **Saturation:** CPU throttling, JVM heap/GC pause, DB connection pool exhausted | **Tự động dừng & Rollback** nếu tỉ lệ 5xx vượt ngưỡng (ví dụ `> 1%` hoặc gấp `2x` baseline), hoặc P99 latency vượt SLO liên tục 3–5 phút |
+          | **3. Hậu phát hành (Business KPIs)** | Tỉ lệ thanh toán thành công, độ trễ xử lý queue/consumer lag | Giảm bất thường so với cùng khung giờ hôm trước -> kích hoạt cảnh báo on-call kiểm tra logic âm thầm (silent failure) |
+
+          #### 3. Ví dụ khai báo ngưỡng tự động đánh giá Canary (Argo Rollouts AnalysisTemplate rút gọn)
+
+          ```yaml
+          metrics:
+            - name: http-5xx-rate
+              interval: 1m
+              failureLimit: 2
+              successCondition: result[0] <= 0.01   # Dừng rollout nếu tỉ lệ lỗi HTTP 5xx > 1% quá 2 chu kỳ
+              provider:
+                prometheus:
+                  query: sum(rate(http_requests_total{app="order-api",role="canary",status=~"5.."}[2m])) / sum(rate(http_requests_total{app="order-api",role="canary"}[2m]))
+          ```
+
+          #### 4. Lưu ý thực tế / Bẫy phỏng vấn
+          - **Bẫy "Tưởng `/health` trả `200 OK` là ứng dụng hoàn toàn khỏe":** Rất nhiều bug logic (tính sai tiền, trả sai JSON schema, rò rỉ bộ nhớ chậm hoặc HTTP `400` hàng loạt vì sai validation) không làm sập `/health`. Phải kết hợp **Smoke Test nghiệp vụ thực** và **theo dõi Business/HTTP Metrics trong Bake Time**.
+          - **Bẫy kiểm tra quá ngắn (không đủ Bake Time):** Memory leak hoặc cạn connection pool thường chỉ bộc lộ sau 10–15 phút nhận tải thật; bấm nâng từ 5% lên 100% chỉ sau 30 giây khiến phiên bản lỗi kịp phủ toàn bộ hệ thống trước khi biểu đồ cảnh báo kịp nhảy.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Nếu bản phát hành vượt qua CI nhưng gây lỗi trên production, bạn sẽ truy vết từ commit, pipeline và artifact đến lần triển khai, thực hiện quay lui và xác nhận phục hồi như thế nào?"
         knowledge: "Cần nắm chuỗi truy vết ngược sự cố: từ phiên bản/digest đang chạy và mốc thời gian deploy trên production, đối chiếu lịch sử CD/GitOps về lại pipeline run tạo artifact, danh sách commit/PR mới gộp cùng thay đổi cấu hình hoặc feature flag. Khi quay lui (rollback), ưu tiên khôi phục dịch vụ nhanh nhất bằng cách tắt feature flag, chuyển định tuyến về phiên bản cũ hoặc tái triển khai đúng artifact digest ổn định trước đó mà không cần build lại; đồng thời lưu ý thiết kế tương thích ngược cho thay đổi schema cơ sở dữ liệu (expand-and-contract) để bản cũ không bị vỡ. Xác nhận phục hồi bằng việc các chỉ số lỗi, độ trễ và log trở về bình thường, sau đó bổ sung kiểm thử ngăn tái diễn."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi ưu tiên **khôi phục dịch vụ trước, điều tra sâu sau**: trước tiên đối chiếu nhanh **mốc thời gian lỗi bùng phát** với lịch sử **Deploy/Config/Feature Flag** để khoanh đúng **artifact digest** bản trước đó, thực hiện **rollback tức thì không cần build lại** (tắt flag, chuyển traffic Blue-Green hoặc quay về `sha256` digest cũ kèm kiểm tra tương thích DB schema), rồi xác minh bằng Golden Signals trước khi viết postmortem và thêm regression test.
+
+          #### 2. Quy trình 3 bước Truy vết → Quay lui → Xác nhận phục hồi
+
+          - **1. Truy vết ngược chuỗi phát hành (Traceability):**
+            `Thời điểm lỗi trên Dashboard` → `Deployment Revision / GitOps History` (lấy `image@sha256` đang chạy và mốc thay đổi) → `CI Pipeline Run ID` → `Git Diff` giữa commit ổn định trước đó và commit mới (bao gồm cả thay đổi `ConfigMap`, biến môi trường, migration DB và bật/tắt Feature Flag).
+          - **2. Chiến lược Quay lui theo tốc độ khôi phục (Nhanh → Sâu):**
+            - *Nhanh nhất (vài giây):* **Tắt Feature Flag** nếu tính năng lỗi được bọc sau flag, hoặc **chuyển định tuyến Load Balancer/Service** về slot/môi trường Blue cũ.
+            - *Chuẩn mực (1–3 phút):* Re-deploy hoặc `git revert` trên repo GitOps để kéo lại đúng **immutable artifact digest (`@sha256:...`)** của bản ổn định trước đó (**tuyệt đối không chạy lại pipeline build từ mã cũ** vì có thể mất thời gian hoặc gặp lỗi registry).
+            - *Kiểm soát dữ liệu (Database Compatibility):* Chỉ quay lui code trơn tru khi schema migration đã thiết kế theo mẫu **Expand-and-Contract** (tương thích ngược: bản mới chỉ thêm cột/bảng không xóa hay đổi kiểu dữ liệu bản cũ đang đọc).
+          - **3. Xác nhận phục hồi (Verification) & Đóng vòng phản hồi:** Quan sát tỉ lệ lỗi 5xx, P99 latency, error log và synthetic check trở về ngưỡng baseline ổn định suốt **10–15 phút**; sau đó thực hiện postmortem không đổ lỗi và bổ sung chính ca lỗi đó thành **test tự động mới trên CI** để lỗi không bao giờ lọt lại.
+
+          #### 3. Ví dụ chuỗi truy vết & thao tác quay lui chuẩn xác
+
+          ```text
+          1. Sự cố: 14:12 HTTP 500 tăng vọt trên order-api
+          2. Đối chiếu: 14:08 rollout lên rev 48 (digest sha256:bad...) từ commit 91c3a2b
+          3. Check DB: Migration #112 chỉ thêm cột nullable -> Tương thích ngược với rev 47
+          4. Rollback: Chuyển lại rev 47 (digest sha256:good...) + xác nhận 5xx về 0% trong 10 phút
+          ```
+
+          #### 4. Lưu ý thực tế / Bẫy phỏng vấn
+          - **Bẫy "Vừa rollback code vừa chạy `down migration` xóa cột/dữ liệu trên Production":** Phản xạ chạy script hạ cấp database trong lúc khẩn cấp rất dễ xóa mất dữ liệu người dùng mới phát sinh hoặc khóa bảng production. Theo nguyên tắc **Expand-and-Contract**, schema vẫn giữ nguyên phần mở rộng tương thích ngược và chỉ rollback tầng ứng dụng (hoặc vá lỗi tiến — roll-forward).
+          - **Bẫy "`kubectl rollout undo` khi ConfigMap dùng chung tên đã bị sửa đè":** Lệnh undo của Deployment chỉ hoàn nguyên image và Pod template, **không hoàn nguyên `ConfigMap`/`Secret` khả biến**. Luôn gắn hash/version bất biến cho cấu hình hoặc quản lý đồng bộ bằng GitOps (`git revert`).
         readmeRelated:
           anchorList: []

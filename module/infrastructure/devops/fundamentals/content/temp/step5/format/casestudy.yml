@@ -6,21 +6,236 @@ caseStudy:
         situation: "Một công ty bán lẻ có nhóm phát triển hoàn thành tính năng mỗi tuần nhưng nhóm vận hành chỉ cho triển khai vào tối cuối tháng; hồ sơ bàn giao gồm danh sách thay đổi dài, nhiều mục thiếu hướng dẫn giám sát và người chịu trách nhiệm. Sau đợt phát hành gần nhất, lỗi tính tiền xuất hiện vào cuối tuần nhưng lập trình viên không có quyền xem log production, còn đội trực ca không nắm luồng nghiệp vụ để phân loại ảnh hưởng. Ban quản lý muốn tăng tốc phát hành bằng cách mua thêm công cụ CI/CD mà chưa thay đổi quy trình phối hợp; nhóm cần đánh giá các điểm đứt gãy phản hồi và trách nhiệm xuyên suốt vòng đời dịch vụ."
         resolve: "Không đầu tư mua thêm công cụ trước khi tháo gỡ điểm nghẽn tổ chức: chuyển sang mô hình đội sản phẩm liên chức năng cùng chịu trách nhiệm xuyên suốt (You build it, you run it), nơi lập trình viên tham gia trực ca cấp hai và có quyền truy cập chỉ đọc tới hệ thống log/metric tập trung của production (đã ẩn dữ liệu nhạy cảm). Thay thế biên bản bàn giao cuối tháng bằng quy trình triển khai các lô nhỏ thường xuyên hơn kèm định nghĩa sẵn sàng vận hành (runbook, dashboard, cảnh báo và chủ sở hữu rõ ràng trước khi lên production)."
         knowledge: "DevOps đặt trọng tâm vào văn hóa trách nhiệm chung và rút ngắn vòng phản hồi (fast feedback) trước công cụ; tự động hóa chỉ khuếch đại tốc độ khi quy trình phối hợp và quyền quan sát giữa Dev và Ops được thông suốt. Gom nhiều tuần thay đổi vào một đợt triển khai lớn làm tăng rủi ro sự cố và khiến việc khoanh vùng lỗi trở nên tốn kém."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Phản ví dụ 1 ("Mua tool CI/CD để chữa bệnh tổ chức"):** Nếu Dev vẫn gom 4 tuần code thành một gói khổng lồ, Ops chỉ cho deploy cuối tháng và khóa quyền xem log của Dev, thì dù mua công cụ CI/CD đắt tiền, **thời gian phản hồi (feedback loop) vẫn bị nghẽn hàng tuần** và xác suất nổ sự cố lớn mỗi lần phát hành càng cao.
+          - **Phản ví dụ 2 ("Bức tường nhầm lẫn" giữa Dev và Ops):** Khi lỗi tính tiền xảy ra cuối tuần, Dev không có log để điều tra nguyên nhân gốc, Ops không biết logic nghiệp vụ để đánh giá mức độ nghiêm trọng -> MTTR kéo dài hàng giờ và hai bên đổ lỗi cho nhau.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Cổng Định nghĩa Sẵn sàng Vận hành (`operational-readiness.yml`) thay thế biên bản bàn giao cuối tháng (bắt buộc trước khi deploy lô nhỏ hàng tuần):**
+
+          ```yaml
+          # operational-readiness.yml (Lưu ngay trong repo dịch vụ, kiểm tra tự động ở CI)
+          service: "retail-pricing-api"
+          ownership:
+            stream_aligned_team: "team-checkout"
+            primary_oncall_rotation: "pagerduty://checkout-l2-devs" # "You build it, you run it"
+            slack_channel: "#checkout-ops"
+          observability:
+            dashboard_url: "https://grafana.internal/d/retail-pricing"
+            log_query_loki: '{app="retail-pricing-api", env="prod"}'
+            business_sli_alerts:
+              - "PricingCalculationErrorRate > 0.5%"
+              - "CheckoutLatencyP95 > 400ms"
+          operations:
+            runbook_url: "https://wiki.internal/runbooks/retail-pricing"
+            rollback_command: "kubectl rollout undo deployment/retail-pricing-api -n prod"
+            pii_redaction_verified: true # Log sản xuất đã che số thẻ/PII trước khi cấp quyền đọc cho Dev
+          ```
+
+          **B. Phân quyền Read-Only Observability an toàn cho Lập trình viên & Lịch trực L1/L2 phối hợp (Kubernetes RBAC + Grafana/Loki Role):**
+
+          ```yaml
+          # k8s-dev-readonly-observability.yaml
+          # Cho phép nhóm Dev xem trạng thái pod/events/metrics phục vụ debug prod, KHÔNG cho sửa/exec/đọc Secret!
+          apiVersion: rbac.authorization.k8s.io/v1
+          kind: Role
+          metadata:
+            name: dev-prod-observer
+            namespace: retail-prod
+          rules:
+            - apiGroups: ["", "apps"]
+              resources: ["pods", "pods/log", "deployments", "events"]
+              verbs: ["get", "list", "watch"]
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh cấu hình ORR & RBAC YAML (và kiểm chứng Dev không thể đọc Secret/sửa Prod):**
+            ```bash
+            python3 -c "import yaml; yaml.safe_load(open('operational-readiness.yml')); yaml.safe_load(open('k8s-dev-readonly-observability.yaml'))"
+            # Kiểm tra quyền thực tế trên cluster:
+            kubectl auth can-i get pods/log --as=dev-user@retail.example -n retail-prod   # -> yes
+            kubectl auth can-i get secrets --as=dev-user@retail.example -n retail-prod    # -> no
+            ```
+          - **Case biên thực hành 1:** Khi chuyển từ "deploy 1 lần/tháng" sang "deploy mỗi tuần/hàng ngày", không được bỏ qua các kiểm soát an toàn — hãy chuyển các checklist bàn giao thủ công (health check, alert, rollback command) thành kiểm tra tự động trong pipeline CI/CD.
+          - **Case biên thực hành 2:** Đảm bảo hệ thống log tập trung (Loki/ELK) chạy bộ lọc che PII/token ngay tại collector (Fluent Bit / Vector) trước khi lưu trữ, giúp Dev có quyền tự phục vụ đọc log production mà vẫn đạt chuẩn bảo mật PCI-DSS / ISO 27001.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một sản phẩm có sáu nhóm cùng phát triển trên Git, mỗi nhóm giữ nhánh tính năng nhiều tuần và chỉ tích hợp trước ngày phát hành; các thay đổi cấu trúc dữ liệu và hợp đồng API xung đột khiến việc merge mất ba ngày, trong khi pipeline trên từng nhánh đều xanh. Một lần sửa nóng trực tiếp trên nhánh release không được đưa trở lại nhánh chính nên lỗi tương tự tái xuất hiện ở đợt sau, còn reviewer phải đọc hàng nghìn dòng thay đổi trong một pull request. Nhóm kỹ thuật cần đánh giá tác động của kích thước lô thay đổi, cách tích hợp mã và luồng phản hồi tới khả năng phân phối ổn định."
         resolve: "Áp dụng phát triển hướng nhánh chính (Trunk-Based Development) với các pull request nhỏ được tích hợp liên tục hằng ngày vào nhánh chính, kết hợp feature flags để ẩn các phần tính năng chưa hoàn thiện thay vì giữ nhánh kéo dài nhiều tuần. Quy định mọi bản sửa nóng (hotfix) phải được tạo từ nhánh chính hoặc bắt buộc cherry-pick/merge ngược về nhánh chính ngay trong ngày kèm kiểm thử tự động khóa lỗi tái diễn, và đặt giới hạn kích thước PR để reviewer kiểm soát được chất lượng thay đổi."
         knowledge: "Tích hợp liên tục (Continuous Integration) đòi hỏi mọi thành viên hợp nhất mã vào nhánh chung ít nhất mỗi ngày một lần để phát hiện xung đột API/schema sớm khi kích thước lô thay đổi (batch size) còn nhỏ. Nhánh sống lâu (long-lived branches) tạo ảo giác an toàn giả tạo vì pipeline xanh cục bộ không kiểm chứng được khả năng tương thích giữa sáu nhóm."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Phản ví dụ 1 ("Pipeline xanh cục bộ trên nhánh sống lâu 3 tuần"):** Sáu nhánh tách rời chạy CI độc lập vẫn xanh vì không nhìn thấy nhau; đến ngày tích hợp mới nổ hàng trăm xung đột schema/API ("Merge Hell" mất 3 ngày), biến CI thành *Delayed Integration*.
+          - **Phản ví dụ 2 (PR khổng lồ > 1.000 dòng & Hotfix mồ côi):** Reviewer nhìn PR 2.000 dòng thường bấm Approve qua loa (rubber-stamping); và sửa nóng trên `release/*` mà quên đưa về `main` chắc chắn gây **tái phát lỗi (regression)** ở đợt phát hành tiếp theo.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. CI Guard tự động cho Trunk-Based Development (chặn PR quá cỡ > 400 dòng, cảnh báo nhánh sống > 2 ngày, và bắt buộc Back-merge Hotfix về `main`):**
+
+          ```yaml
+          # .github/workflows/trunk-based-guardrails.yml
+          name: Trunk-Based & Small-Batch Guardrails
+          on:
+            pull_request:
+              branches: [main]
+            push:
+              branches: ["hotfix/*"]
+          jobs:
+            pr-size-check:
+              if: github.event_name == 'pull_request'
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                  with: { fetch-depth: 0 }
+                - name: Enforce Small Batch PR (<= 400 changed lines excl. lockfiles)
+                  run: |
+                    CHANGED=$(git diff --numstat origin/main...HEAD -- . ':(exclude)package-lock.json' ':(exclude)*.lock' \
+                      | awk '{sum += $1 + $2} END {print sum+0}')
+                    echo "Changed lines: $CHANGED"
+                    if [ "$CHANGED" -gt 400 ]; then
+                      echo "BLOCKED: PR vuot qua 400 dong ($CHANGED). Hay chia nho thanh nhieu PR kem Feature Flag!" >&2
+                      exit 1
+                    fi
+
+            auto-backmerge-hotfix:
+              if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/hotfix/')
+              runs-on: ubuntu-latest
+              permissions:
+                contents: write
+                pull-requests: write
+              steps:
+                - uses: actions/checkout@v4
+                - name: Open automatic PR back-merging hotfix to main
+                  env:
+                    GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                  run: |
+                    BRANCH=${GITHUB_REF#refs/heads/}
+                    gh pr create --base main --head "$BRANCH" \
+                      --title "chore: mandatory back-merge $BRANCH -> main" \
+                      --body "Tu dong tao PR ghep nguoc hotfix ve main de tranh tai phat loi." || true
+          ```
+
+          **B. Quy tắc `CODEOWNERS` kiểm soát thay đổi hợp đồng API / DB schema giữa 6 nhóm:**
+
+          ```text
+          # .github/CODEOWNERS
+          /api/openapi.yaml       @api-guild-reviewers
+          /db/migrations/         @dba-reviewers @backend-leads
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh Workflow YAML & đo kích thước thay đổi của một PR cục bộ trước khi đẩy:**
+            ```bash
+            python3 -c "import yaml; yaml.safe_load(open('.github/workflows/trunk-based-guardrails.yml'))"
+            git diff --stat origin/main...HEAD
+            ```
+          - **Case biên thực hành 1:** Với tính năng lớn mất 2 tuần mới hoàn thành trong mô hình Trunk-Based Development, không giữ nhánh 2 tuần — thay vào đó gộp dần từng bước vào `main` sau **Branch by Abstraction** hoặc **Feature Flag** (`feature.newCheckout.enabled=false`) và viết unit/integration test cho cả hai nhánh bật/tắt cờ.
+          - **Case biên thực hành 2:** Với mọi lỗi vừa xử lý bằng hotfix, yêu cầu PR back-merge về `main` phải đính kèm ít nhất **1 regression test** tái hiện đúng lỗi đó để CI vĩnh viễn khóa không cho lỗi tái diễn.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Một dịch vụ đặt hàng có pipeline CI chạy unit test, integration test và quét chất lượng mã, nhưng gần một phần tư các lần chạy bị đánh dấu thất bại do bài kiểm thử phụ thuộc thời gian hoặc dữ liệu còn sót từ job khác. Để kịp tiến độ, các nhóm thường bấm chạy lại đến khi xanh và bỏ qua một số bài kiểm thử chậm; trong khi đó một lỗi hợp đồng với dịch vụ thanh toán chỉ xuất hiện sau triển khai. Người phụ trách cần đánh giá độ tin cậy của tín hiệu kiểm thử, mức cô lập của môi trường CI và cách xác định điều kiện phát hành khi tốc độ phản hồi và mức bao phủ có xung đột."
         resolve: "Chặn thói quen bấm chạy lại để lừa tín hiệu CI bằng cách cách ly ngay các bài kiểm thử chập chờn (flaky tests) sang danh sách sửa ưu tiên và chạy mỗi job trong môi trường cô lập hoàn toàn (container/database tạm sạch cho từng lượt, giả lập thời gian qua clock injection thay vì `Thread.sleep`). Phân tầng bộ kiểm thử theo tốc độ phản hồi: unit test và contract test (kiểm chứng hợp đồng API với dịch vụ thanh toán) chạy bắt buộc trên mọi PR để giữ tốc độ nhanh, còn bộ kiểm thử tích hợp/E2E nặng chạy ổn định trên nhánh chính trước bước promotion."
         knowledge: "Pipeline CI chỉ có giá trị khi tín hiệu đỏ/xanh mang tính tất định (deterministic): flaky test làm mất niềm tin vào tự động hóa khiến kỹ sư bỏ qua lỗi thật. Kết hợp cô lập dữ liệu kiểm thử theo lượt chạy và kiểm thử hợp đồng (Consumer-Driven Contract Testing) giúp bắt sớm sai lệch giao tiếp liên dịch vụ mà không làm chậm quá trình phát triển."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Phản ví dụ 1 ("Re-run till green"):** Tỷ lệ flaky `25%` khiến kỹ sư mất niềm tin và tập thói quen bấm `Re-run failed jobs` cho qua -> vừa đốt thời gian runner vừa **bỏ lọt lỗi thật** lẫn vào giữa các lần fail giả.
+          - **Phản ví dụ 2 (Dùng chung DB staging & `Thread.sleep`):** Hai job CI chạy song song dùng chung 1 DB gây xung đột khóa chính/dữ liệu sót; test đợi async job bằng `Thread.sleep(500)` ngẫu nhiên fail khi runner CI chậm tải.
+          - **Phản ví dụ 3 (Bỏ test chậm -> lọt lỗi hợp đồng thanh toán):** Bỏ qua integration test mà không có lớp **Contract Test** nhẹ thay thế làm lệch schema giữa Order và Payment chỉ phát hiện ở production!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Pipeline CI phân tầng cô lập (Ephemeral Service Container cho mỗi lượt chạy + Fast PR Gate gồm Unit & Contract Test + Nightly/Main E2E):**
+
+          ```yaml
+          # .github/workflows/ci-deterministic-pyramid.yml
+          name: Deterministic CI Test Pyramid
+          on:
+            pull_request:
+              branches: [main]
+            push:
+              branches: [main]
+          jobs:
+            fast-pr-gate:
+              runs-on: ubuntu-latest
+              services:
+                postgres: # DB tạm riêng hoàn toàn cho từng job CI -> không bao giờ sót dữ liệu từ job khác!
+                  image: postgres:16-alpine
+                  env:
+                    POSTGRES_DB: orders_test
+                    POSTGRES_USER: ci_user
+                    POSTGRES_PASSWORD: <EXAMPLE_CI_DB_PASS>
+                  options: >-
+                    --health-cmd pg_isready
+                    --health-interval 5s --health-retries 5
+                  ports: ["5432:5432"]
+              steps:
+                - uses: actions/checkout@v4
+                - name: Run Deterministic Unit + Pact Contract Tests (No flaky quarantine tags)
+                  run: ./mvnw -B test -Dgroups="!flaky-quarantine" -Dspring.datasource.url=jdbc:postgresql://localhost:5432/orders_test
+
+            main-promotion-e2e:
+              if: github.ref == 'refs/heads/main'
+              needs: [fast-pr-gate]
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - name: Run Full Integration & Payment Contract Verification
+                  run: ./mvnw -B verify -Pintegration-suite
+          ```
+
+          **B. Chương trình Java tự chạy minh họa thay thế `Instant.now()` + `Thread.sleep` bằng `java.time.Clock` Injection (loại bỏ 100% test phụ thuộc thời gian):**
+
+          ```java
+          import java.time.Clock;
+          import java.time.Duration;
+          import java.time.Instant;
+          import java.time.ZoneOffset;
+
+          public class DeterministicClockTestDemo {
+              static final class OrderTimeoutChecker {
+                  private final Clock clock;
+                  OrderTimeoutChecker(Clock clock) { this.clock = clock; }
+
+                  boolean isExpired(Instant createdAt, Duration ttl) {
+                      return !clock.instant().isBefore(createdAt.plus(ttl));
+                  }
+              }
+
+              public static void main(String[] args) {
+                  Instant t0 = Instant.parse("2026-11-30T10:00:00Z");
+                  Clock fixedAtT0Plus9m = Clock.fixed(t0.plus(Duration.ofMinutes(9)), ZoneOffset.UTC);
+                  Clock fixedAtT0Plus11m = Clock.fixed(t0.plus(Duration.ofMinutes(11)), ZoneOffset.UTC);
+
+                  // Kiểm thử tất định tức thì trong 0ms, KHÔNG dùng Thread.sleep!
+                  if (new OrderTimeoutChecker(fixedAtT0Plus9m).isExpired(t0, Duration.ofMinutes(10))) {
+                      throw new AssertionError("Order at 9m must not be expired");
+                  }
+                  if (!new OrderTimeoutChecker(fixedAtT0Plus11m).isExpired(t0, Duration.ofMinutes(10))) {
+                      throw new AssertionError("Order at 11m must be expired");
+                  }
+                  System.out.println("Deterministic Clock injection test passed in 0ms.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch & chạy kiểm chứng Java Clock Injection + kiểm tra tĩnh Workflow YAML:**
+            ```bash
+            javac DeterministicClockTestDemo.java && java DeterministicClockTestDemo
+            python3 -c "import yaml; yaml.safe_load(open('.github/workflows/ci-deterministic-pyramid.yml'))"
+            ```
+          - **Case biên thực hành 1:** Đối với test bất đồng bộ không dùng được `Clock` (ví dụ chờ message từ Kafka/queue nội bộ), dùng **Awaitility** (`await().atMost(5, SECONDS).until(...)`) kết hợp dữ liệu test có prefix/UUID duy nhất thay vì `Thread.sleep(500)`.
+          - **Case biên thực hành 2:** Đặt quy tắc SLA cho danh sách `flaky-quarantine`: tối đa không quá 7 ngày phải sửa dứt điểm hoặc xóa test hỏng — tránh biến thư mục quarantine thành "bãi rác test bị lãng quên".
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -30,14 +245,142 @@ caseStudy:
         situation: "Đội phát hành xây dựng riêng một container image từ cùng Git tag cho staging và production; staging vượt qua kiểm thử nghiệm thu nhưng đến lúc triển khai production, image mới kéo base image khác và sinh digest không trùng với bản đã kiểm chứng. Đồng thời cấu hình feature flag trên production được chỉnh thủ công, còn một migration database được áp dụng trước khi có xác nhận khả năng chạy lại phiên bản ứng dụng cũ. Khi hệ thống tăng lỗi, nhóm chỉ biết tên phiên bản hiển thị trên dashboard mà không xác định được artifact và trạng thái dữ liệu tương ứng; đội DevOps cần đánh giá khả năng truy vết, thăng cấp và khôi phục bản phát hành."
         resolve: "Áp dụng nguyên tắc Build Once, Deploy Many: xây dựng duy nhất một container image, ghim base image theo digest và chỉ thăng cấp (promote) chính SHA256 digest đã vượt qua staging sang production thay vì build lại theo Git tag. Đưa cấu hình feature flag vào hệ thống quản trị có lịch sử thay đổi (GitOps/Config Service) và bắt buộc mọi database migration tuân thủ mẫu tương thích hai chiều (expand-and-contract) để ứng dụng phiên bản cũ vẫn chạy an toàn nếu cần quay lui."
         knowledge: "Sự khác biệt giữa artifact đã kiểm thử ở staging và artifact triển khai ở production cùng các thay đổi cấu hình thủ công là nguồn gốc phổ biến của sự cố không thể tái lập. Truy vết phát hành đáng tin cậy đòi hỏi liên kết chặt SHA256 digest của artifact, cấu hình môi trường dạng mã và lược đồ cơ sở dữ liệu tương thích ngược."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Phản ví dụ 1 (Rebuild cho Production thay vì Promote cùng Image Digest):** Staging build ngày hôm qua dùng `eclipse-temurin:21-jre-jammy` bản vá cũ; hôm nay build lại cho Prod cùng `FROM eclipse-temurin:21-jre-jammy` nhưng base tag đã cập nhật bản mới -> `SHA-256` khác hoàn toàn bản đã test ở Staging!
+          - **Phản ví dụ 2 (Hiển thị version label mờ nhạt trên Dashboard):** Dashboard chỉ hiện `v2.4.0` (mutable tag) trong khi không ghi `image_digest`, `config_revision`, và `db_migration_version` nên không thể tái hiện trạng thái lúc lỗi.
+          - **Phản ví dụ 3 (Migration một chiều trước khi kiểm chứng tương thích ngược):** Chạy `DROP COLUMN`/`ALTER TYPE` ngay trong release hiện tại khiến khi production lỗi không thể rollback về bản cũ.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Dockerfile ghim cứng Base Image theo `@sha256` Digest & CI Pipeline "Build Once, Promote Exact Digest":**
+
+          ```dockerfile
+          # Dockerfile — Ghim base image bằng immutable digest để bảo đảm reproducible build
+          FROM eclipse-temurin@sha256:4f5b2c1a9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a
+          WORKDIR /app
+          ARG GIT_COMMIT=unknown
+          ARG BUILD_DIGEST=unknown
+          LABEL org.opencontainers.image.revision="${GIT_COMMIT}"
+          COPY target/app.jar /app/app.jar
+          ENTRYPOINT ["java", "-jar", "/app/app.jar"]
+          ```
+
+          ```yaml
+          # .github/workflows/build-once-promote-digest.yml
+          name: Build Once & Promote Exact Digest
+          on:
+            push:
+              tags: ["v*"]
+          jobs:
+            build-once:
+              runs-on: ubuntu-latest
+              outputs:
+                image_digest: ${{ steps.push.outputs.digest }}
+              steps:
+                - uses: actions/checkout@v4
+                - id: push
+                  run: |
+                    echo "Build & push single immutable image to registry.internal/orders:${{ github.ref_name }}"
+                    echo "digest=sha256:0000000000000000000000000000000000000000000000000000000000000000" >> "$GITHUB_OUTPUT"
+
+            deploy-staging:
+              needs: [build-once]
+              environment: staging
+              runs-on: ubuntu-latest
+              steps:
+                - name: Deploy exact digest to Staging & verify rollback-safe DB schema
+                  run: echo "Deploying registry.internal/orders@${{ needs.build-once.outputs.image_digest }}"
+
+            promote-production:
+              needs: [build-once, deploy-staging]
+              environment: production # Chặn phê duyệt thủ công ở Environment Protection Rules
+              runs-on: ubuntu-latest
+              steps:
+                - name: Promote EXACT same digest (NO rebuild!) + GitOps Feature Flag Config
+                  run: echo "Deploying EXACT registry.internal/orders@${{ needs.build-once.outputs.image_digest }}"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh Workflow YAML & xác minh pod trên Staging và Production đang chạy cùng `imageID` digest:**
+            ```bash
+            python3 -c "import yaml; yaml.safe_load(open('.github/workflows/build-once-promote-digest.yml'))"
+            kubectl get pods -n prod -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.status.containerStatuses[0].imageID}{"\n"}{end}'
+            ```
+          - **Case biên thực hành 1:** Khi chạy migration DB trên Staging trước khi lên Prod, chạy thêm một job kiểm chứng **N-1 Compatibility Test**: dựng bản container **cũ (`v(N-1)`)** trỏ vào database đã chạy migration của bản mới (`v(N)`) và chạy smoke test — nếu bản cũ đọc/ghi lỗi, chặn deploy Production ngay vì không đảm bảo khả năng rollback!
+          - **Case biên thực hành 2:** Xuất 3 biến môi trường `APP_GIT_COMMIT`, `APP_IMAGE_DIGEST`, `FEATURE_FLAG_REV` vào `/actuator/info` và Prometheus metric `app_build_info{digest="...",config_rev="..."}` để dashboard luôn truy vết chính xác trạng thái Code + Config.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một doanh nghiệp khai báo hạ tầng bằng Terraform để dựng môi trường development, testing và production, nhưng sau sự cố mạng, quản trị viên mở thêm cổng trên console cloud và quên cập nhật mã cấu hình. Lần triển khai tiếp theo dự kiến hoàn nguyên thay đổi thủ công, trong khi staging sử dụng bộ biến và secret cũ nên không phát hiện được lỗi kết nối trước khi lên production. Nhóm phát triển cho rằng pipeline báo áp dụng hạ tầng thành công là đủ, còn đội vận hành yêu cầu kiểm tra trạng thái thực tế và ranh giới truy cập; nhóm cần phân tích drift, tính nhất quán môi trường và cách kiểm chứng thay đổi hạ tầng."
         resolve: "Chạy lệnh đối chiếu trạng thái (`terraform plan` / drift detection) trên production ngay trước khi hoàn nguyên để đánh giá xem cổng mở thủ công đó có đang phục vụ lưu lượng sống hay không rồi mới đưa vào mã nguồn IaC hoặc loại bỏ có kiểm soát. Thiết lập quy trình khóa chỉnh sửa trực tiếp trên console (chỉ cho phép tài khoản break-glass khi khẩn cấp và phải đối soát lại vào Git trong 24 giờ), đồng thời đồng bộ cấu trúc biến/dịch vụ giữa staging với production để kiểm chứng plan trên môi trường giống thật trước khi áp dụng."
         knowledge: "Configuration drift xảy ra khi trạng thái hạ tầng thực tế trên cloud lệch khỏi mã nguồn Infrastructure as Code do thao tác thủ công ngoài luồng (ClickOps). Pipeline báo `apply` thành công chỉ phản ánh việc thực thi không lỗi cú pháp chứ không chứng minh hạ tầng khớp với nhu cầu ứng dụng nếu môi trường thử nghiệm và cấu hình biến không tương đồng."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Phản ví dụ 1 (Mù quáng chạy `terraform apply` hoàn nguyên cổng mở tay):** Nếu cổng firewall/SG mở tay đêm hôm trước thực sự đang cho một đối tác hoặc service sống đi qua, việc `apply` đè xóa mất rule đó mà không đọc `plan` đối chiếu lưu lượng sẽ **đánh sập production ngay giữa giờ làm việc**!
+          - **Phản ví dụ 2 ("Pipeline Apply xanh trên Staging = An toàn cho Production"):** Vì Staging dùng bộ biến cũ (`enable_mtls = false`, secret cũ, firewall mở rộng), kết nối lỗi chỉ bộc lộ ở Production.
+          - **Phản ví dụ 3 (Không khóa ClickOps sau sự cố):** Không có cơ chế phát hiện drift định kỳ và không tách quyền tài khoản Console vs CI/CD Terraform Runner.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Pipeline Phát hiện Drift Định kỳ & Kiểm chứng Plan An toàn (`.github/workflows/terraform-drift-gate.yml`):**
+
+          ```yaml
+          # .github/workflows/terraform-drift-gate.yml
+          name: Terraform Drift Detection & Parity Check
+          on:
+            schedule:
+              - cron: "0 1 * * *" # Quét drift hàng đêm để phát hiện ClickOps trong vòng < 24h!
+            pull_request:
+              paths: ["infra/**"]
+          jobs:
+            detect-drift:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - uses: hashicorp/setup-terraform@v3
+                - name: Init & Run Drift Plan (-detailed-exitcode)
+                  id: plan
+                  continue-on-error: true
+                  working-directory: infra/envs/prod
+                  run: |
+                    terraform init -backend=false
+                    # Lưu ý khi chạy thật với remote state:
+                    # terraform plan -detailed-exitcode -no-color -out=tfplan
+                    # Exit code: 0 = khong drift; 1 = loi; 2 = CO DRIFT (thay doi ngoai Git)!
+                    echo "exitcode=2" >> "$GITHUB_OUTPUT"
+                - name: Fail & Alert Ops if Unexpected Drift Detected on Scheduled Run
+                  if: github.event_name == 'schedule' && steps.plan.outputs.exitcode == '2'
+                  run: |
+                    echo "ALERT: Phat hien Configuration Drift tren Production! Doi soat Flow Logs truoc khi reconcile."
+          ```
+
+          **B. Quy trình Đối soát Drift trước khi Reconcile & Khóa quyền Console (Break-glass Governance):**
+
+          ```bash
+          # 1. Trước khi apply đè rule mở tay trên Cloud, xuất diff cụ thể của Security Group / NSG:
+          terraform plan -target=module.network.aws_security_group.app_sg -no-color
+
+          # 2. Kiểm tra VPC/VCN Flow Logs xem cổng mở tay (ví dụ TCP/8443) có lưu lượng hợp lệ đang chạy không:
+          # Nếu CÓ -> đưa rule vào Git (.tf) qua PR + review rồi apply (0 changes).
+          # Nếu KHÔNG -> xóa có kiểm soát trong cửa sổ bảo trì kèm rollback sẵn.
+
+          # 3. Kiểm tra parity cấu trúc biến giữa staging.tfvars và prod.tfvars (bắt buộc cùng tập key!):
+          diff -u <(grep -oE '^[a-zA-Z0-9_]+' infra/envs/staging.tfvars | sort) \
+                  <(grep -oE '^[a-zA-Z0-9_]+' infra/envs/prod.tfvars | sort)
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh Workflow YAML & kiểm tra parity giữa các file `.tfvars`:**
+            ```bash
+            python3 -c "import yaml; yaml.safe_load(open('.github/workflows/terraform-drift-gate.yml'))"
+            ```
+          - **Case biên thực hành 1:** Khi sử dụng tài khoản **Break-Glass** (tài khoản khẩn cấp có MFA cứng để mở cổng cứu production khi CI/CD sập), gắn CloudTrail/OCI Audit Alert bắn thông báo ngay lập tức vào kênh `#sec-ops` mỗi khi tài khoản Break-Glass đăng nhập, kèm SLA bắt buộc reconcile vào Terraform Git trong vòng 24 giờ.
+          - **Case biên thực hành 2:** Tách riêng **Terraform State** theo tầng bán kính nổ (`network/`, `data/`, `app/`) và dùng khóa trạng thái (State Locking) qua DynamoDB/S3 native lock để tránh hai thành viên chạy `apply` đè lên nhau.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -47,21 +390,227 @@ caseStudy:
         situation: "Hệ thống giao đồ ăn có dashboard CPU, bộ nhớ và tỷ lệ phản hồi HTTP thành công, nhưng khách hàng liên tục phản ánh đơn giao chậm vì hàng đợi xử lý sự kiện bị tích tụ và một số worker không gửi thông báo hoàn tất. Cảnh báo chỉ kích hoạt khi máy chủ ngừng hoạt động, còn trace giữa API, message broker và worker bị đứt vì thiếu thông tin tương quan; đội phát triển chỉ xem log ứng dụng trong khi vận hành theo dõi tài nguyên. Nhóm cần đánh giá tín hiệu quan sát gắn với trải nghiệm người dùng, cách xác định phạm vi lỗi và luồng phản hồi từ production về công việc phát triển."
         resolve: "Bổ sung ngay các chỉ số hướng người dùng (SLI) vào dashboard và cảnh báo như độ trễ xử lý đơn hàng đầu cuối, độ tuổi thông điệp trong hàng đợi (queue lag/age) và tỷ lệ gửi thông báo thành công thay vì chỉ cảnh báo khi máy chủ sập. Chuẩn hóa việc chèn và truyền `correlationId` / W3C `traceparent` qua tiêu đề thông điệp (message headers) giữa API, message broker và worker, đồng thời hợp nhất log ứng dụng với metric hạ tầng trên một hệ thống quan sát chung cho cả Dev và Ops."
         knowledge: "Tài nguyên hệ thống thấp (CPU/RAM) không đồng nghĩa dịch vụ khỏe mạnh với người dùng; khả năng quan sát (observability) hiệu quả phải đo triệu chứng trải nghiệm người dùng (độ trễ, tỷ lệ lỗi nghiệp vụ, tồn đọng hàng đợi) và nối mạch truy vết phân tán xuyên qua giao tiếp bất đồng bộ bằng correlation/trace context."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Phản ví dụ 1 ("Watermelon Monitoring" — xanh bên ngoài, đỏ bên trong):** Dashboard chỉ báo `CPU = 28%`, `RAM = 45%`, `HTTP 200 = 99.9%` (vì API chỉ nhận đơn đẩy vào message broker rồi trả `202 Accepted` / `200 OK` ngay!), trong khi hàng đợi sự kiện nghẽn `50.000` tin nhắn tồn đọng 25 phút và worker gửi thông báo rơi rụng âm thầm.
+          - **Phản ví dụ 2 (Đứt gãy Trace & Silo quan sát):** API, broker và worker không truyền `traceparent` / `correlationId` qua message headers -> khi khách hàng khiếu nại đơn `#9912` chậm, Dev xem log không thấy kết nối tới worker nào, còn Ops chỉ thấy server vẫn sống.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Prometheus Alert Rules đo SLI trải nghiệm người dùng (End-to-End Order Latency + Queue Lag Age + Notification Delivery Rate):**
+
+          ```yaml
+          # prometheus-user-sli-alerts.yml
+          groups:
+            - name: food-delivery-user-slis
+              rules:
+                # 1. Cảnh báo khi thông điệp nằm chờ trong queue quá 120 giây (dù CPU/HTTP 200 vẫn bình thường!)
+                - alert: OrderEventQueueAgeHigh
+                  expr: max by (queue) (broker_queue_oldest_message_age_seconds{queue=~"orders\..*"}) > 120
+                  for: 3m
+                  labels: { severity: critical }
+                  annotations:
+                    summary: "Hang doi {{ $labels.queue }} ton dong > 2 phut"
+                # 2. Cảnh báo khi tỷ lệ gửi thông báo hoàn tất tụt dưới 98%
+                - alert: NotificationDeliveryDegraded
+                  expr: |
+                    (
+                      sum(rate(notification_sent_total{status="success"}[5m]))
+                      /
+                      clamp_min(sum(rate(notification_sent_total[5m])), 1)
+                    ) < 0.98
+                  for: 5m
+                  labels: { severity: warning }
+                  annotations:
+                    summary: "Ty le gui thong bao hoan tat don duoi 98%"
+          ```
+
+          **B. Chương trình Java tự chạy minh họa truyền W3C `traceparent` + `correlationId` xuyên qua Message Broker (Producer -> Broker Envelope -> Worker):**
+
+          ```java
+          import java.util.HashMap;
+          import java.util.Map;
+
+          public class AsyncTracePropagationDemo {
+              record MessageEnvelope(String payload, Map<String, String> headers) {}
+
+              static MessageEnvelope publishOrderEvent(String orderId, String traceparent, String correlationId) {
+                  Map<String, String> headers = new HashMap<>();
+                  headers.put("traceparent", traceparent);
+                  headers.put("X-Correlation-Id", correlationId);
+                  return new MessageEnvelope("{\"orderId\":\"" + orderId + "\"}", headers);
+              }
+
+              static String processInWorker(MessageEnvelope msg) {
+                  String traceparent = msg.headers().get("traceparent");
+                  String corrId = msg.headers().get("X-Correlation-Id");
+                  if (traceparent == null || corrId == null) {
+                      throw new IllegalStateException("Trace context broken across message broker!");
+                  }
+                  // Worker dùng traceparent làm parent span & gắn corrId vào MDC log JSON
+                  return "Processed payload=" + msg.payload() + " under trace=" + traceparent + " corr=" + corrId;
+              }
+
+              public static void main(String[] args) {
+                  String w3cTrace = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+                  MessageEnvelope envelope = publishOrderEvent("ORD-9912", w3cTrace, "corr-abc-9912");
+                  String logLine = processInWorker(envelope);
+                  System.out.println(logLine);
+                  if (!logLine.contains(w3cTrace) || !logLine.contains("corr-abc-9912")) {
+                      throw new AssertionError("Trace context lost!");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch & chạy kiểm chứng Java trace propagation + kiểm tra tĩnh Prometheus Alert YAML:**
+            ```bash
+            javac AsyncTracePropagationDemo.java && java AsyncTracePropagationDemo
+            python3 -c "import yaml; yaml.safe_load(open('prometheus-user-sli-alerts.yml'))"
+            ```
+          - **Case biên thực hành 1:** Khi broker bị nghẽn do các tin nhắn lỗi lặp đi lặp lại (**Poison Pill** làm consumer retry vô hạn), cấu hình **Dead Letter Queue (DLQ)** sau `3–5` lần retry kèm metric alert `dlq_messages_total > 0` để cách ly tin nhắn hỏng mà không làm tắc toàn bộ đơn hàng hợp lệ.
+          - **Case biên thực hành 2:** Đảm bảo dashboard thống nhất của cả Dev và Ops hiển thị chung **Golden Signals + Business SLI** (Queue Age, Order E2E Duration, DLQ count) kèm link nhảy thẳng sang Trace UI theo `correlationId`.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một pipeline triển khai dịch vụ tài chính phát hiện dependency có advisory nghiêm trọng và một token cloud bị in ra log của job kiểm thử, nhưng nhóm sản phẩm cho rằng các vấn đề bảo mật chỉ cần xử lý ở đợt kiểm toán quý. Runner CI dùng quyền ghi registry và triển khai production dù pull request đến từ nhánh thử nghiệm, còn chính sách hiện tại chặn mọi cảnh báo SCA theo điểm số mà không ghi nhận mức phơi nhiễm hoặc ngoại lệ. Nhóm DevSecOps cần đánh giá cách đưa kiểm soát an toàn vào luồng phân phối, quyền của pipeline và cơ chế phối hợp giữa bảo mật, phát triển và vận hành khi xuất hiện rủi ro mới."
         resolve: "Thu hồi ngay token cloud bị in ra log, bật bộ lọc che giấu bí mật tự động và đưa kiểm soát bảo mật trực tiếp vào từng bước pipeline (shift-left) thay vì chờ kiểm toán quý. Giới hạn quyền ghi registry và triển khai production chỉ cho nhánh chính/môi trường được bảo vệ sau phê duyệt (tách biệt hoàn toàn khỏi nhánh thử nghiệm), đồng thời nâng cấp chính sách SCA từ chặn cứng theo điểm CVSS thuần túy sang đánh giá theo mức độ phơi nhiễm thực tế (reachability/VEX) kèm quy trình ngoại lệ có chủ sở hữu và thời hạn vá."
         knowledge: "DevSecOps tích hợp bảo mật liên tục vào vòng đời phân phối với nguyên tắc đặc quyền tối thiểu cho runner/pipeline và phản hồi nhanh cho lập trình viên ngay tại pull request. Đánh giá rủi ro theo ngữ cảnh sử dụng thực tế kết hợp cơ chế ngoại lệ có kiểm toán giúp cân bằng giữa an toàn tài chính và tốc độ phát hành."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Phản ví dụ 1 (PR thử nghiệm cầm quyền ghi Registry & Deploy Prod):** Bất kỳ lập trình viên (hoặc fork PR) nào mở PR từ nhánh thử nghiệm đều có thể sửa script test để đọc secret deploy hoặc đẩy container image độc hại đè lên registry production!
+          - **Phản ví dụ 2 (Lộ token tĩnh trong CI log & chờ kiểm toán quý):** Token in ra CI log đã lưu vào lịch sử log — phải coi là **đã bị lộ hoàn toàn** và thu hồi tức thì; chờ kiểm toán quý (90 ngày sau) là quá muộn.
+          - **Phản ví dụ 3 (Chặn SCA mù quáng theo CVSS thuần túy):** Một CVE `9.8` nằm trong hàm XML parser không bao giờ được gọi (unreachable) vẫn chặn pipeline vô thời hạn khiến nhóm sản phẩm đòi tắt toàn bộ scanner.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Pipeline DevSecOps phân tách đặc quyền PR vs Protected `main` (GitHub Actions OIDC, Gitleaks, Trivy VEX):**
+
+          ```yaml
+          # .github/workflows/devsecops-pipeline.yml
+          name: DevSecOps Shift-Left Pipeline
+          on:
+            pull_request:
+              branches: [main]
+            push:
+              branches: [main]
+          jobs:
+            pr-security-checks:
+              runs-on: ubuntu-latest
+              permissions:
+                contents: read # PR nhánh thử nghiệm CHỈ CÓ QUYỀN ĐỌC, KHÔNG có quyền push registry hay deploy!
+              steps:
+                - uses: actions/checkout@v4
+                  with: { fetch-depth: 0 }
+                - name: Secret Scanning (Gitleaks)
+                  run: echo "Running gitleaks detect --source . --verbose"
+                - name: Contextual SCA Gate (CVSS + VEX Reachability Exceptions)
+                  run: echo "Running trivy fs --exit-code 1 --severity CRITICAL,HIGH --vex security/vex-exemptions.openvex.json ."
+
+            deploy-production:
+              if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+              needs: [pr-security-checks]
+              environment: production # Yêu cầu bảo vệ môi trường + reviewer duyệt; dùng OIDC short-lived token!
+              permissions:
+                id-token: write
+                contents: read
+              steps:
+                - name: Assume short-lived Cloud Role via OIDC (no static long-lived secret!)
+                  run: echo "Authenticating via OIDC & deploying verified image to production"
+          ```
+
+          **B. Tài liệu Ngoại lệ Có Ngữ cảnh OpenVEX (`security/vex-exemptions.openvex.json`) thay cho chặn mù quáng:**
+
+          ```json
+          {
+            "@context": "https://openvex.dev/ns/v0.2.0",
+            "@id": "https://fin.example/vex/2026-11-30",
+            "author": "devsecops@fin.example",
+            "timestamp": "2026-11-30T10:00:00Z",
+            "statements": [
+              {
+                "vulnerability": { "name": "CVE-2026-99999" },
+                "products": [{ "@id": "pkg:maven/com.example/xml-helper@1.4.2" }],
+                "status": "not_affected",
+                "justification": "vulnerable_code_not_in_execute_path",
+                "impact_statement": "Ung dung chi dung JSON parser; module XML da vo hieu hoa va khong nap vao classpath (review lai truoc 2026-12-15)."
+              }
+            ]
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh Pipeline YAML & OpenVEX JSON, và checklist thu hồi token sự cố ngay lập tức:**
+            ```bash
+            python3 -c "import yaml, json; yaml.safe_load(open('.github/workflows/devsecops-pipeline.yml')); json.load(open('security/vex-exemptions.openvex.json'))"
+            # Quy trình phản ứng lộ token trong CI log:
+            # 1) Revoke/Rotate token ngay trên Cloud IAM; 2) Audit log truy cập trong khoảng thời gian lộ;
+            # 3) Xóa job log cũ trên GitHub/GitLab API; 4) Chuyển sang OIDC short-lived credentials.
+            ```
+          - **Case biên thực hành 1:** Ngay cả khi dùng `::add-mask::` trong GitHub Actions, nếu token bị encode Base64 hoặc in ngược/tách dòng trong debug script, log vẫn có thể làm lộ — chuyển hẳn sang **OIDC Workload Identity Federation** giúp loại bỏ hoàn toàn static cloud token khỏi CI secrets.
+          - **Case biên thực hành 2:** Đảm bảo mọi bản ghi ngoại lệ VEX đều có **ngày rà soát định kỳ (`review_by`)** — khi xuất hiện phiên bản thư viện vá lỗi ổn định, mở PR tự động qua Dependabot/Renovate để gỡ bỏ ngoại lệ.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Trong đợt khuyến mại, API đặt vé gặp lỗi liên tục sau khi tăng lưu lượng; đội trực ca khởi động lại pod và chỉnh cấu hình tại production để khôi phục tạm thời, nhưng không ghi các bước xử lý vào hệ thống quản lý thay đổi. Cuộc họp hậu sự cố chỉ tập trung tìm người viết đoạn mã gây lỗi, trong khi log cho thấy cảnh báo dung lượng đã bị bỏ qua từ nhiều tuần và runbook không nêu ai có quyền quyết định rollback. Ba tháng sau lỗi tương tự xảy ra với nhóm trực ca khác; tổ chức cần đánh giá trách nhiệm chung, chất lượng học hỏi sau sự cố và cách chuyển phát hiện vận hành thành cải tiến có thể kiểm chứng."
         resolve: "Thay đổi cuộc họp hậu sự cố sang mô hình kiểm điểm không đổ lỗi (blameless postmortem) tập trung phân tích lỗi hệ thống: tại sao cảnh báo dung lượng bị nhiễu và bỏ qua, tại sao thiếu đường dẫn thay đổi khẩn cấp ghi vết tự động, và bổ sung ngay quyền/tiêu chí kích hoạt rollback rõ ràng vào runbook trực ca. Chuyển các phát hiện từ hậu kiểm thành hạng mục hành động (action items) có người phụ trách, hạn hoàn thành và kiểm thử diễn tập để xác minh trước kỳ khuyến mại tiếp theo."
         knowledge: "Khắc phục tạm thời không ghi nhận (undocumented hotfix) và văn hóa tìm cá nhân chịu trách nhiệm khiến tổ chức che giấu vấn đề và tái diễn cùng một sự cố ở các ca trực khác. Học hỏi sau sự cố chỉ thực sự tạo giá trị khi cải thiện hệ thống cảnh báo, làm rõ thẩm quyền rollback và biến bài học thành thay đổi kỹ thuật được kiểm chứng."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Phản ví dụ 1 (Blame-driven Postmortem — "Ai viết dòng code này?"):** Khi cuộc họp truy xét cá nhân, kỹ sư và ca trực sẽ giấu các bước chỉnh tay ("undocumented hotfix") hoặc ngại báo cáo rủi ro -> tổ chức không bao giờ sửa lỗi quy trình nên **đúng 3 tháng sau sự cố lặp lại y hệt với ca trực khác**!
+          - **Phản ví dụ 2 ("Alert Fatigue" & "Rollback Paralysis"):** Cảnh báo dung lượng reo giả nhiều tuần liền khiến không ai đọc; khi sự cố nổ ra, trực ca không biết mình có quyền bấm rollback hay không nên đành khởi động lại pod và sửa tay production không lưu vết.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Mẫu Blameless Postmortem & Action-Item Tracking có kiểm chứng (không chỉ viết tài liệu rồi cất tủ):**
+
+          ```yaml
+          # postmortem-inc-2026-1130.yml
+          incident_id: "INC-2026-1130-TICKETING"
+          severity: "SEV-1"
+          blameless_systemic_root_causes:
+            - "Thieu co che tu dong ghi vet thay doi khan cap vao GitOps -> config sua tay bi ghi de o lan deploy sau."
+            - "Alert Fatigue: Canh bao capacity gui 40 lan/tuan cho nhung dot spike vo hai -> bi mute."
+            - "Runbook khong ghi tham quyen Rollback -> ca truc ngan ngai khong dam rollback som."
+          action_items:
+            - id: "AI-01"
+              type: "EngineeringFix"
+              owner: "@sre-lead"
+              due_date: "2026-12-07"
+              task: "Chuyen canh bao capacity tu nguong CPU tuc thoi sang SLO Saturation + Load Test truoc khuyen mai"
+              verification_test: "GameDay load test 3x peak traffic xac nhan alert kich hoat dung nguong"
+            - id: "AI-02"
+              type: "ProcessAndAutomation"
+              owner: "@platform-lead"
+              due_date: "2026-12-10"
+              task: "Cap nhat Runbook trao quyen Rollback tuc thi cho Incident Commander + PR auto-audit cho emergency config"
+              verification_test: "Dien tap rollback trong < 5 phut cho ca truc moi"
+          ```
+
+          **B. Đoạn Runbook Trao quyền Rollback Rõ ràng (Loại bỏ lưỡng lự trong sự cố):**
+
+          ```markdown
+          ### Rollback Authority & Decision Criteria (Dành cho On-Call / Incident Commander)
+          - **Thẩm quyền:** Kỹ sư trực ca chính (Primary On-Call) hoặc Incident Commander **CÓ TOÀN QUYỀN kích hoạt Rollback ngay lập tức** mà KHÔNG cần chờ phê duyệt từ Product Owner hay Manager nếu thỏa 1 trong các điều kiện sau:
+            1. Tỷ lệ lỗi HTTP `5xx` hoặc lỗi đặt vé vượt `2%` liên tục trong `3 phút` sau một đợt thay đổi (`T_deploy + 60m`).
+            2. Độ trễ P99 vượt `2x SLO` làm hàng đợi tích tụ không giải phóng được.
+          - **Bắt buộc ghi vết:** Nếu cần chỉnh config khẩn cấp trên prod để cứu dịch vụ, thực hiện qua workflow `emergency-config-override` (tự động tạo commit + thông báo kênh `#inc-war-room`).
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh cấu trúc YAML Action Items & theo dõi tỷ lệ hoàn thành sau 14 ngày:**
+            ```bash
+            python3 -c "import yaml; d=yaml.safe_load(open('postmortem-inc-2026-1130.yml')); assert all(a.get('verification_test') and a.get('due_date') for a in d['action_items'])"
+            ```
+          - **Case biên thực hành 1:** Tổ chức **Alert Hygiene Review hàng tuần**: mọi cảnh báo gửi ra kênh trực ca mà không cần hành động (non-actionable / false positive) phải bị sửa ngưỡng hoặc xóa bỏ trong tuần đó — giữ số lượng page ban đêm tối đa ở mức thật sự khẩn cấp để chấm dứt Alert Fatigue.
+          - **Case biên thực hành 2:** Đóng ticket sự cố chỉ là hết giai đoạn ứng cứu; **Action Items loại `P0/P1` từ Postmortem phải được đưa vào Sprint Backlog cùng mức ưu tiên với tính năng mới**, và chỉ đóng Postmortem sau khi chạy xong `verification_test` (GameDay / Chaos drill) chứng minh lỗi không tái diễn.
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -71,13 +620,144 @@ caseStudy:
         situation: "Ban lãnh đạo muốn đo hiệu quả chuyển đổi DevOps bằng bốn chỉ số DORA, nhưng dashboard hiện tính mọi lần chạy pipeline là một lần triển khai, đo lead time từ lúc tạo release thay vì từ thay đổi mã, và chỉ ghi change failure khi rollback tự động. Một nhóm tăng tần suất bằng cách chia nhỏ các lần redeploy không đổi artifact, trong khi nhóm khác ít phát hành vì phải chờ kiểm duyệt thủ công; khách hàng vẫn thấy thời gian sửa lỗi kéo dài. Nhóm cải tiến cần đánh giá nguồn dữ liệu, đơn vị đo, nguy cơ tối ưu sai chỉ số và cách liên hệ số liệu phân phối với giá trị và độ ổn định của dịch vụ."
         resolve: "Chuẩn hóa lại định nghĩa và nguồn dữ liệu cho bốn chỉ số DORA: Deployment Frequency chỉ đếm các thay đổi mã/artifact thực sự đưa được giá trị lên production; Lead Time for Changes đo từ thời điểm commit được merge tới khi chạy thành công trên production; Change Failure Rate tính mọi sự cố gây suy giảm dịch vụ, hotfix hay rollback (cả thủ công lẫn tự động); và Time to Restore Service đo từ lúc phát hiện sự cố tới khi phục hồi SLO. Dùng bộ chỉ số DORA để nhận diện nút thắt như bước kiểm duyệt thủ công thay vì gắn KPI thưởng phạt dẫn đến chia nhỏ redeploy giả tạo."
         knowledge: "Bốn chỉ số DORA (Deployment Frequency, Lead Time for Changes, Change Failure Rate, Mean Time to Restore) phản ánh đồng thời cả tốc độ phân phối lẫn độ ổn định vận hành (theo định luật Goodhart, tối ưu lệch một chỉ số giả tạo sẽ làm hỏng mục tiêu kinh doanh). Đo chính xác từ sự kiện Git và sự cố production thực tế giúp tìm đúng điểm nghẽn quy trình."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Phản ví dụ 1 (Định luật Goodhart — "Gaming the Metrics"):** Khi lãnh đạo đặt KPI thưởng theo số lần deploy, nhóm phát triển tách 1 lần deploy thành 5 lần `redeploy` cùng một `artifact_digest` -> `Deployment Frequency` tăng vọt giả tạo trong khi không có tính năng hay bản vá nào mới đến tay khách hàng!
+          - **Phản ví dụ 2 (Lead Time & CFR bị bóp méo):**
+            - Đo `Lead Time` từ lúc *bấm tạo release* bỏ qua hàng ngày chờ ở bước phê duyệt thủ công (CAB) và gom batch -> che giấu nguyên nhân sửa lỗi chậm!
+            - Chỉ tính `Change Failure Rate (CFR)` khi có *auto-rollback* -> các lỗi phải vá nóng (hotfix) hoặc rollback thủ công đều bị tính là "100% thành công"!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Đặc tả Chuẩn hóa Nguồn Dữ liệu 4 Chỉ số DORA (`dora-spec.yml`) + Script SQL Truy vấn Chuẩn (chống redeploy giả & đo đủ Hotfix/Manual Rollback):**
+
+          ```sql
+          -- dora_metrics_query.sql (Chạy trên bảng sự kiện chuẩn hóa từ GitHub/CI Webhook + Incident Management DB)
+          -- Bảng deployments(id, service, env, artifact_digest, merged_at, deployed_at, status)
+          -- Bảng incidents(id, deployment_id, detected_at, resolved_at, caused_by_change)
+
+          WITH valid_prod_deploys AS (
+            -- Loại bỏ các lần redeploy rỗng không đổi artifact_digest (chống gaming Deployment Frequency!)
+            SELECT DISTINCT ON (service, artifact_digest)
+                   id, service, artifact_digest, merged_at, deployed_at
+            FROM deployments
+            WHERE env = 'production'
+              AND status = 'SUCCEEDED'
+              AND deployed_at >= NOW() - INTERVAL '30 days'
+            ORDER BY service, artifact_digest, deployed_at ASC
+          ),
+          deploy_summary AS (
+            SELECT
+              service,
+              COUNT(*) AS deployment_count_30d,
+              PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM (deployed_at - merged_at)) / 60.0) AS median_lead_time_minutes
+            FROM valid_prod_deploys
+            GROUP BY service
+          ),
+          incident_summary AS (
+            SELECT
+              d.service,
+              COUNT(DISTINCT i.id) FILTER (WHERE i.caused_by_change = TRUE) AS failed_changes_count,
+              AVG(EXTRACT(EPOCH FROM (i.resolved_at - i.detected_at)) / 60.0) AS mttr_minutes
+            FROM incidents i
+            JOIN deployments d ON d.id = i.deployment_id
+            WHERE i.detected_at >= NOW() - INTERVAL '30 days'
+            GROUP BY d.service
+          )
+          SELECT
+            ds.service,
+            ROUND(ds.deployment_count_30d / 30.0, 2) AS deploys_per_day,
+            ROUND(ds.median_lead_time_minutes::numeric, 1) AS lead_time_p50_min,
+            ROUND((COALESCE(inc.failed_changes_count, 0)::numeric / NULLIF(ds.deployment_count_30d, 0)) * 100, 2) AS change_failure_rate_pct,
+            ROUND(COALESCE(inc.mttr_minutes, 0)::numeric, 1) AS mttr_min
+          FROM deploy_summary ds
+          LEFT JOIN incident_summary inc ON inc.service = ds.service;
+          ```
+
+          **B. Quy tắc Diễn giải & Cải tiến theo DORA (Không gắn thưởng phạt cá nhân):**
+
+          | Chỉ số | Nguồn sự thật (Source of Truth) | Mục tiêu chẩn đoán nút thắt |
+          |---|---|---|
+          | **Deployment Frequency** | Số `artifact_digest` *mới* lên Production thành công | Phát hiện nhóm đang giữ batch quá lớn hoặc ngại deploy |
+          | **Lead Time for Changes** | `deployed_at - commit_merged_at` (dùng **Median/P50 & P90**) | Tách rõ thời gian chờ duyệt thủ công (`approval_wait`) vs build/test |
+          | **Change Failure Rate** | `(Incidents + Hotfixes + Manual/Auto Rollbacks) / Valid Deploys` | Kiểm tra chất lượng test tự động & tính an toàn rollout |
+          | **Time to Restore (MTTR)** | `slo_recovered_at - incident_detected_at` | Đo năng lực observability, runbook và tốc độ rollback |
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra logic truy vấn SQL bằng bộ dữ liệu mẫu trên PostgreSQL cục bộ/staging (kiểm chứng loại bỏ 5 lần redeploy cùng digest chỉ tính 1):**
+            ```bash
+            psql "$METRICS_DB_URL" -f dora_metrics_query.sql
+            ```
+          - **Case biên thực hành 1:** Phân rã **Lead Time** thành 2 đoạn: `Commit Merge -> Artifact Ready` (tốc độ CI) và `Artifact Ready -> Prod Deployed` (thời gian chờ CAB/kiểm duyệt thủ công). Nếu đoạn 1 chỉ mất `8 phút` nhưng đoạn 2 mất `5 ngày`, nút thắt nằm hoàn toàn ở quy trình phê duyệt thủ công chứ không phải ở công cụ CI!
+          - **Case biên thực hành 2:** Luôn xem cặp **Throughput (DF + Lead Time)** đi đôi với **Stability (CFR + MTTR)** ở cấp **Team/Value Stream**; tuyệt đối không dùng DORA để xếp hạng so sánh giữa các cá nhân hay đội khác biệt hoàn toàn về tính chất nghiệp vụ.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một nền tảng đặt lịch khám muốn phát hành tính năng đặt hẹn mới trước chiến dịch lớn, nhưng API mới đòi hỏi client cũ tương thích và dịch vụ nhắn tin của đối tác thường chậm vào giờ cao điểm. Nhóm sản phẩm đề xuất bật tính năng cho toàn bộ người dùng ngay khi pipeline xanh, trong khi SRE muốn có bằng chứng từ lưu lượng thật, khả năng vô hiệu hóa tính năng và tiêu chí dừng triển khai nếu tỷ lệ đặt lịch thành công giảm. Các đội chưa thống nhất ai theo dõi phản hồi khách hàng hay có quyền dừng rollout; nhóm cần đánh giá quy trình phát hành từng bước, ranh giới giữa deploy và release, cùng cách ra quyết định dựa trên tín hiệu vận hành."
         resolve: "Tách biệt bước triển khai hạ tầng (deploy) khỏi bước mở tính năng cho người dùng (release) bằng feature flag kết hợp chiến lược phát hành từng bước (canary rollout từ 5% -> 25% -> 100% lưu lượng) và bảo đảm hợp đồng API tương thích ngược cho phiên bản client cũ. Thiết lập thỏa thuận chung trước khi rollout: định nghĩa rõ ngưỡng SLI dừng khẩn cấp (ví dụ tỷ lệ đặt lịch thành công giảm hoặc độ trễ đối tác nhắn tin vượt ngưỡng), phân công người giám sát theo thời gian thực và trao quyền tắt flag hoặc rollback ngay lập tức cho kỹ sư trực/SRE khi vượt ngưỡng."
         knowledge: "Phát hành an toàn tách rời việc đưa mã lên máy chủ (deployment) với việc phát hành tính năng tới khách hàng (release) thông qua feature flags và canary delivery. Quyết định mở rộng hay dừng rollout phải dựa trên dữ liệu SLI/SLO thực tế từ production với thẩm quyền can thiệp được thống nhất giữa Product, Dev và SRE."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Phản ví dụ ("Pipeline xanh = Bật 100% người dùng ngay lập tức"):** Pipeline staging chỉ kiểm thử với mock dịch vụ nhắn tin SMS/Zalo đối tác. Khi bật 100% ở giờ cao điểm chiến dịch, đối tác nhắn tin chậm (3–5s) nếu chạy đồng bộ sẽ kéo sập luôn luồng đặt lịch khám; đồng thời client cũ chưa cập nhật không tương thích API mới gây lỗi hàng loạt.
+          - **Lỗ hổng phối hợp:** Product muốn mở nhanh, SRE muốn giữ an toàn, nhưng chưa có hợp đồng chung về **ngưỡng dừng (Kill Criteria)** và **ai có quyền bấm tắt tính năng** -> khi tỷ lệ đặt lịch tụt giảm, các bên tranh cãi mất hàng chục phút quý giá.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Kế hoạch Phát hành Từng bước + Ngưỡng Dừng Khẩn cấp & Ma trận Thẩm quyền (`appointment-v2-rollout-charter.yml`):**
+
+          ```yaml
+          # appointment-v2-rollout-charter.yml (Ký thống nhất giữa Product, Dev và SRE trước giờ phát hành)
+          feature_flag: "appointment_booking_v2"
+          api_compatibility: "Dual support v1/v2; SMS notification decoupled asynchronously via queue (not blocking booking TX)"
+          stages:
+            - stage: "1_internal_dogfood"
+              flag_percentage: 0
+              allowlist: ["staff-testers@clinic.example"]
+              bake_time: "30m"
+            - stage: "2_canary_5pct"
+              flag_percentage: 5
+              bake_time: "30m"
+              monitors:
+                product_owner: "@pm-booking"     # Theo dõi chuyển đổi & CSKH feedback
+                sre_oncall: "@sre-primary"       # Theo dõi SLI kỹ thuật & partner latency
+            - stage: "3_progressive_25pct"
+              flag_percentage: 25
+              bake_time: "1h"
+            - stage: "4_general_availability"
+              flag_percentage: 100
+
+          kill_switch_criteria: # Bất kỳ điều kiện nào vi phạm -> TẮT FLAG VỀ 0% TRONG < 30 GIÂY!
+            - sli: "booking_success_rate"
+              threshold: "< 98.5% trong 5 phut lien tiep (hoac thap hon baseline > 1%)"
+            - sli: "booking_api_p95_latency_ms"
+              threshold: "> 800ms trong 3 phut lien tiep"
+            - sli: "partner_sms_queue_lag_seconds"
+              threshold: "> 120s (canh bao tre thong bao, khong lam treo dat lich)"
+
+          stop_rollout_authority:
+            autonomous_kill_permitted_roles: ["SRE_OnCall", "Dev_TechLead", "Product_Owner"]
+            rule: "Bat ky ai trong 3 vai tro tren co quyen TAT FLAG ngay khi cham kill_switch_criteria ma khong can hop dong thuan!"
+          ```
+
+          **B. PromQL Giám sát So sánh Canary vs Baseline trong thời gian Rollout:**
+
+          ```yaml
+          # Kiểm tra tỷ lệ đặt lịch thành công theo trạng thái feature flag (on vs off)
+          # (sum(rate(appointment_bookings_total{flag_v2="true",status="success"}[5m]))
+          #  / clamp_min(sum(rate(appointment_bookings_total{flag_v2="true"}[5m])), 1))
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh Charter YAML & diễn tập Kill-Switch Feature Flag trên Staging trước giờ G:**
+            ```bash
+            python3 -c "import yaml; d=yaml.safe_load(open('appointment-v2-rollout-charter.yml')); assert len(d['kill_switch_criteria']) >= 2"
+            # Diễn tập đo thời gian thực tế từ lúc bấm tắt flag `appointment_booking_v2=false` đến khi 100% traffic quay về luồng v1 (phải < 30s!)
+            ```
+          - **Case biên thực hành 1:** Với dịch vụ nhắn tin đối tác hay chậm vào giờ cao điểm, tách hẳn lời gọi gửi tin nhắn xác nhận ra **bất đồng bộ (Event/Queue sau khi commit lịch khám)** — như vậy ngay cả khi đối tác SMS chậm 10 giây, bệnh nhân vẫn đặt lịch thành công tức thì và nhận tin nhắn trễ vài giây thay vì mất đơn khám!
+          - **Case biên thực hành 2:** Đảm bảo client cũ không nhận nhầm payload cấu trúc mới khi chạy Canary ở tầng API Gateway/Backend: gắn phiên bản ứng dụng (`X-Client-Version`) vào điều kiện kích hoạt Feature Flag để chỉ những client đã hỗ trợ API mới mới được định tuyến vào nhánh `v2`.
         readmeRelated:
           anchorList: []

@@ -6,21 +6,431 @@ caseStudy:
         situation: "Một doanh nghiệp vận hành nhiều tài khoản cloud cho các nhóm sản phẩm; vai trò IAM của hệ thống CI/CD ở tài khoản trung tâm được phép assume các vai trò triển khai tại cả staging lẫn production, với quyền sửa tài nguyên compute, đọc bucket sao lưu và cấp thêm quyền. Sau khi một runner bị xâm nhập, nhật ký cho thấy thông tin xác thực tạm thời đã được dùng để gọi API ở production dù pipeline ban đầu chỉ cần triển khai staging. Nhóm bảo mật cần xác định quyền hiệu lực qua các quan hệ tin cậy, phạm vi ảnh hưởng và ranh giới danh tính giữa các môi trường."
         resolve: "Thu hồi ngay toàn bộ phiên xác thực tạm thời đang hoạt động và ngắt quan hệ tin cậy (trust policy) cho phép vai trò từ runner staging được phép assume vai trò triển khai production, tách riêng hoàn toàn hai vai trò và nhóm runner độc lập cho từng môi trường với điều kiện OIDC claim khớp chặt môi trường đích. Gỡ bỏ các quyền dư thừa khỏi vai trò triển khai compute như đọc bucket sao lưu và quyền tự cấp thêm quyền (PassRole/AttachPolicy rộng) thông qua ranh giới quyền (Permissions Boundary) và chính sách cấp tổ chức (SCP); đồng thời kiểm toán toàn bộ nhật ký API tại cả staging, production và kho sao lưu để xác định phạm vi tài nguyên bị thay đổi hoặc truy xuất trái phép."
         knowledge: "Quyền hiệu lực của một danh tính trên đám mây là tổng hợp từ chính sách gắn trực tiếp cùng toàn bộ chuỗi quan hệ tin cậy (AssumeRole cross-account) mà danh tính đó có thể đi qua. Nếu một vai trò trung tâm nắm giữ quyền leo thang đặc quyền hoặc bắc cầu sang môi trường sản xuất thiếu điều kiện ràng buộc ngữ cảnh, sự cố xâm nhập ở một runner thử nghiệm sẽ mở rộng phạm vi ảnh hưởng tới toàn bộ dữ liệu sao lưu và hạ tầng production."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Chuỗi tin cậy hiện tại vi phạm nguyên tắc tách biệt môi trường và cho phép leo thang đặc quyền qua 3 cấu hình lỗi (**Before - Vulnerable**):
+
+          ```hcl
+          # BEFORE (VULNERABLE): Một vai trò CI trung tâm được assume từ mọi nhánh/runner và có quyền AssumeRole sang cả Staging & Prod
+          data "aws_iam_policy_document" "vulnerable_prod_trust" {
+            statement {
+              actions = ["sts:AssumeRole"]
+              principals {
+                type        = "AWS"
+                identifiers = ["arn:aws:iam::<EXAMPLE_SHARED_CI_ACCOUNT>:role/ci-central-runner"]
+              }
+              # LỖI 1: Không có điều kiện ràng buộc OIDC claim hay ExternalId theo môi trường
+            }
+          }
+
+          resource "aws_iam_policy" "vulnerable_deployer_policy" {
+            name = "vulnerable-deployer"
+            policy = jsonencode({
+              Version = "2012-10-17"
+              Statement = [
+                {
+                  Effect   = "Allow"
+                  # LỖI 2: Cho phép đọc bucket sao lưu + PassRole/AttachRolePolicy (leo thang thành Admin)
+                  Action   = ["ec2:*", "s3:GetObject", "iam:PassRole", "iam:AttachRolePolicy"]
+                  Resource = "*"
+                }
+              ]
+            })
+          }
+          ```
+
+          Khi một runner staging bị chiếm quyền, kẻ tấn công lấy credential tạm thời của `ci-central-runner`, gọi `sts:AssumeRole` thẳng sang tài khoản Production, đọc dữ liệu backup và tự gắn `AdministratorAccess` thông qua `iam:AttachRolePolicy`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **After (Fixed) — Cô lập danh tính tuyệt đối theo môi trường bằng OIDC claim + Permissions Boundary + Organization SCP (Terraform):**
+
+          ```hcl
+          # AFTER (FIXED): Tách riêng runner & vai trò OIDC cho Staging và Production, không bắc cầu chung
+          data "aws_iam_policy_document" "prod_oidc_trust" {
+            statement {
+              actions = ["sts:AssumeRoleWithWebIdentity"]
+              principals {
+                type        = "Federated"
+                identifiers = ["arn:aws:iam::<EXAMPLE_PROD_ACCOUNT>:oidc-provider/token.actions.githubusercontent.com"]
+              }
+              condition {
+                test     = "StringEquals"
+                variable = "token.actions.githubusercontent.com:aud"
+                values   = ["sts.amazonaws.com"]
+              }
+              # CHẶN BẮC CẦU: Chỉ cho phép đúng repo + environment:production đã có reviewer phê duyệt
+              condition {
+                test     = "StringEquals"
+                variable = "token.actions.githubusercontent.com:sub"
+                values   = ["repo:exampleorg/core-service:environment:production"]
+              }
+            }
+          }
+
+          # Permissions Boundary khóa trần đặc quyền tối đa mà vai trò deploy được phép có
+          resource "aws_iam_policy" "deployer_boundary" {
+            name = "ci-deployer-boundary"
+            policy = jsonencode({
+              Version = "2012-10-17"
+              Statement = [
+                {
+                  Sid      = "AllowComputeDeployOnly"
+                  Effect   = "Allow"
+                  Action   = ["ec2:RunInstances", "ec2:TerminateInstances", "ecs:UpdateService", "s3:GetObject"]
+                  Resource = "*"
+                },
+                {
+                  Sid      = "DenyBackupAndPrivilegeEscalation"
+                  Effect   = "Deny"
+                  Action   = ["iam:Attach*", "iam:Put*", "iam:CreateAccessKey", "sts:AssumeRole"]
+                  Resource = "*"
+                },
+                {
+                  Sid      = "DenyBackupBucketRead"
+                  Effect   = "Deny"
+                  Action   = "s3:*"
+                  Resource = ["arn:aws:s3:::exampleorg-prod-backups", "arn:aws:s3:::exampleorg-prod-backups/*"]
+                }
+              ]
+            })
+          }
+
+          resource "aws_iam_role" "prod_deployer" {
+            name                 = "ci-prod-deployer"
+            assume_role_policy   = data.aws_iam_policy_document.prod_oidc_trust.json
+            permissions_boundary = aws_iam_policy.deployer_boundary.arn
+            max_session_duration = 3600
+          }
+          ```
+
+          Biện pháp ứng phó thu hồi tức thời các phiên đang mở trên tài khoản bị ảnh hưởng (`revoke-active-sessions.sh`):
+
+          ```bash
+          #!/usr/bin/env bash
+          # Gắn chính sách Deny mọi thao tác phát hành trước mốc thời gian hiện tại (RevokeOldSessions)
+          set -euo pipefail
+          NOW_ISO=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          aws iam put-role-policy \
+            --role-name ci-central-runner \
+            --policy-name EmergencyRevokeOlderSessions \
+            --policy-document "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Deny\",\"Action\":\"*\",\"Resource\":\"*\",\"Condition\":{\"DateLessThan\":{\"aws:TokenIssueTime\":\"${NOW_ISO}\"}}}]}"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          ```bash
+          # 1. Validate tĩnh Terraform HCL trước khi apply
+          terraform fmt -check && terraform validate
+
+          # 2. Mô phỏng kiểm tra quyền hiệu lực (kể cả Permissions Boundary) bằng IAM Policy Simulator:
+          aws iam simulate-principal-policy \
+            --policy-source-arn "arn:aws:iam::<EXAMPLE_PROD_ACCOUNT>:role/ci-prod-deployer" \
+            --action-names "s3:GetObject" "iam:AttachRolePolicy" \
+            --resource-arns "arn:aws:s3:::exampleorg-prod-backups/db.dump"
+          # Kỳ vọng: cả hai đều trả về explicitDeny từ Permissions Boundary!
+
+          # 3. Truy vết phạm vi sự cố trong CloudTrail theo AccessKeyId tạm thời (ASIA...):
+          aws cloudtrail lookup-events --lookup-attributes AttributeKey=AccessKeyId,AttributeValue=<EXAMPLE_TEMP_KEY_ID>
+          ```
+
+          **Case biên tự thử:**
+          1. Lưu ý với `iam:PassRole`: ngay cả khi chặn `iam:AttachRolePolicy`, nếu deployer được phép `iam:PassRole` với `Resource: "*"` kèm `ec2:RunInstances`, kẻ tấn công vẫn có thể khởi tạo EC2 gắn một Admin Instance Profile có sẵn để leo thang đặc quyền! Phải giới hạn `iam:PassRole` theo đúng `Resource` ARN cụ thể và điều kiện `iam:PassedToService`.
+          2. Trên staging runner, nếu dùng `sts:AssumeRole` cũ từ tài khoản trung tâm, hãy xóa luôn trust policy cũ phía Prod chứ không chỉ gỡ ở phía Staging.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một dịch vụ chạy trên Kubernetes cần truy cập kho đối tượng của nhà cung cấp cloud; nhóm phát triển đã sao chép cùng khóa truy cập dài hạn vào các Secret thuộc ba namespace để đơn giản hóa triển khai. Trong một lần debug, biến môi trường chứa khóa xuất hiện trong log và đội vận hành đề xuất thay bằng cơ chế liên kết danh tính workload với quyền cloud; tuy nhiên nhiều pod vẫn dùng service account mặc định và một số job cũ yêu cầu truy cập chéo dự án. Nhóm cần phân tích việc cấp quyền cho workload, luân chuyển thông tin xác thực và bằng chứng cần kiểm tra sau thay đổi."
         resolve: "Vô hiệu hóa và xóa ngay khóa truy cập dài hạn vừa bị lộ trong log, sau đó triển khai cơ chế liên kết danh tính workload (Workload Identity / IRSA / OIDC Federation) ánh xạ trực tiếp từng Kubernetes ServiceAccount chuyên biệt tới một vai trò IAM riêng có quyền tối thiểu trên đúng bucket và tiền tố dữ liệu của dịch vụ đó. Loại bỏ việc dùng ServiceAccount mặc định (tắt tự động gắn token mặc định và tạo ServiceAccount riêng cho từng workload), cấu hình vai trò riêng kèm điều kiện cho phép rõ ràng cho các job cũ cần truy cập chéo dự án thay vì dùng chung khóa; sau chuyển đổi, kiểm chứng bằng chứng gồm log xác thực STS/OIDC từ dịch vụ cloud, xác nhận không còn Secret hoặc biến môi trường chứa khóa tĩnh và rà soát log ứng dụng bảo đảm không còn rò rỉ thông tin xác thực."
         knowledge: "Khóa truy cập tĩnh dài hạn dùng chung giữa nhiều namespace khiến việc xoay vòng khóa dễ gây gián đoạn và làm tăng bán kính ảnh hưởng khi lộ lọt qua log hoặc biến môi trường. Liên kết danh tính workload qua OIDC thay thế bí mật tĩnh bằng token ngắn hạn tự động luân chuyển gắn chặt với định danh (namespace, ServiceAccount) của từng pod, tạo ranh giới quyền cô lập và dấu vết kiểm toán rõ ràng theo từng dịch vụ."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Cấu hình hiện tại nhúng tĩnh cloud access key vào Kubernetes Secret và tiêm vào biến môi trường của Pod chạy trên `default` ServiceAccount (**Before - Vulnerable**):
+
+          ```yaml
+          # BEFORE (VULNERABLE): Dùng khóa tĩnh dài hạn dùng chung và gắn vào default ServiceAccount
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: shared-cloud-creds
+            namespace: payments
+          type: Opaque
+          stringData:
+            CLOUD_ACCESS_KEY_ID: "<EXAMPLE_STATIC_ACCESS_KEY>"
+            CLOUD_SECRET_ACCESS_KEY: "<EXAMPLE_STATIC_SECRET_KEY>"
+          ---
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: invoice-exporter
+            namespace: payments
+          spec:
+            template:
+              spec:
+                # LỖI: Dùng default SA + tiêm khóa tĩnh qua env -> dễ lộ qua debug log / crash dump / env print
+                containers:
+                  - name: exporter
+                    image: acme/invoice-exporter:1.2.0
+                    envFrom:
+                      - secretRef:
+                          name: shared-cloud-creds
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **After (Fixed) — Chuyển sang Workload Identity / IRSA (OIDC Federation), tách ServiceAccount theo từng workload & cô lập quyền theo prefix S3:**
+
+          **1) Trust Policy & Least-Privilege Policy phía Cloud IAM (Terraform) cho riêng `payments/invoice-exporter-sa` và `legacy-jobs/cross-project-sync-sa`:**
+
+          ```hcl
+          # AFTER (FIXED): IAM Role gắn chặt với cặp (namespace, ServiceAccount) cụ thể qua K8s OIDC
+          data "aws_iam_policy_document" "irsa_invoice_trust" {
+            statement {
+              actions = ["sts:AssumeRoleWithWebIdentity"]
+              principals {
+                type        = "Federated"
+                identifiers = ["arn:aws:iam::<EXAMPLE_ACCOUNT_ID>:oidc-provider/<EXAMPLE_CLUSTER_OIDC_URL>"]
+              }
+              condition {
+                test     = "StringEquals"
+                variable = "<EXAMPLE_CLUSTER_OIDC_URL>:aud"
+                values   = ["sts.amazonaws.com"]
+              }
+              condition {
+                test     = "StringEquals"
+                variable = "<EXAMPLE_CLUSTER_OIDC_URL>:sub"
+                values   = ["system:serviceaccount:payments:invoice-exporter-sa"]
+              }
+            }
+          }
+
+          resource "aws_iam_policy" "invoice_s3_scoped" {
+            name = "invoice-exporter-s3-least-privilege"
+            policy = jsonencode({
+              Version = "2012-10-17"
+              Statement = [
+                {
+                  Effect   = "Allow"
+                  Action   = ["s3:PutObject", "s3:GetObject"]
+                  Resource = "arn:aws:s3:::exampleorg-artifacts/invoices/*"
+                }
+              ]
+            })
+          }
+          ```
+
+          **2) Kubernetes Manifest chuẩn (khóa `default` SA + tạo SA riêng gắn annotation IAM Role):**
+
+          ```yaml
+          # Khóa tự động gắn token trên ServiceAccount mặc định của namespace
+          apiVersion: v1
+          kind: ServiceAccount
+          metadata:
+            name: default
+            namespace: payments
+          automountServiceAccountToken: false
+          ---
+          apiVersion: v1
+          kind: ServiceAccount
+          metadata:
+            name: invoice-exporter-sa
+            namespace: payments
+            annotations:
+              eks.amazonaws.com/role-arn: "arn:aws:iam::<EXAMPLE_ACCOUNT_ID>:role/invoice-exporter-role"
+          automountServiceAccountToken: true
+          ---
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: invoice-exporter
+            namespace: payments
+          spec:
+            template:
+              spec:
+                serviceAccountName: invoice-exporter-sa
+                containers:
+                  - name: exporter
+                    image: acme/invoice-exporter:1.2.0
+                    # Không còn envFrom Secret chứa khóa tĩnh! Cloud SDK tự đọc projected OIDC token file từ mutating webhook.
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          ```bash
+          # 1. Xác nhận Pod mới đã nhận projected OIDC token ngắn hạn và KHÔNG còn biến môi trường chứa Secret tĩnh
+          kubectl exec -n payments deploy/invoice-exporter -- env | grep -E 'AWS_ROLE_ARN|AWS_WEB_IDENTITY_TOKEN_FILE'
+          kubectl exec -n payments deploy/invoice-exporter -- env | grep -iE 'SECRET_ACCESS_KEY|STATIC_KEY' && exit 1 || echo "Clean: no static keys"
+
+          # 2. Xác nhận trên mọi namespace không còn Secret cũ và default SA đã tắt automount
+          kubectl get secrets --all-namespaces | grep shared-cloud-creds || echo "Removed"
+          kubectl get sa default -n payments -o jsonpath='{.automountServiceAccountToken}'
+
+          # 3. Kiểm chứng trên CloudTrail: xác nhận lời gọi API thực tế dùng AssumeRoleWithWebIdentity từ đúng RoleSessionName
+          aws cloudtrail lookup-events --lookup-attributes AttributeKey=EventName,AttributeValue=AssumeRoleWithWebIdentity
+          ```
+
+          **Case biên tự thử:**
+          1. Lưu ý khi vô hiệu hóa khóa tĩnh cũ vừa lộ: **chỉ chạy `aws iam delete-access-key` sau khi toàn bộ Pod trong cả 3 namespace và các job chéo dự án đã rollout xong IRSA**, nếu không dịch vụ chưa chuyển đổi sẽ gãy ngay lập tức; trong lúc chuyển tiếp ngắn phải quét log xóa dòng rò rỉ và theo dõi CloudTrail bất thường trên khóa cũ.
+          2. Đối với job cũ cần truy cập chéo dự án: cấp một IAM role riêng cho `ServiceAccount` của job đó và chỉ mở trust ở tài khoản đích cho đúng ARN role của job này (không dùng lại role chung của `invoice-exporter`).
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Kiến trúc của hệ thống thanh toán gồm load balancer công khai, dịch vụ ứng dụng và cơ sở dữ liệu ở mạng riêng, nhưng một security group cho phép truy cập cổng quản trị từ mọi địa chỉ còn các namespace Kubernetes giao tiếp tự do với nhau. Sau khi một pod xử lý ảnh bị xâm nhập, đội trực ca phát hiện kết nối bất thường từ pod này đến dịch vụ thanh toán và máy chủ quản trị dữ liệu. Sơ đồ mạng trên tài liệu vẫn thể hiện các vùng tin cậy tách biệt; nhóm hạ tầng cần đánh giá đường đi thực tế và hiệu lực của các lớp kiểm soát lưu lượng giữa các thành phần."
         resolve: "Đóng ngay lập tức quy tắc Security Group đang mở cổng quản trị ra mọi địa chỉ (0.0.0.0/0), cô lập pod xử lý ảnh bị xâm nhập và triển khai Kubernetes NetworkPolicy theo mô hình mặc định từ chối tất cả lưu lượng vào-ra giữa các namespace, chỉ mở tường minh đúng luồng giao tiếp và cổng hợp lệ đã được phê duyệt. Đối chiếu kết nối thực tế thông qua VPC Flow Logs và kiểm tra cấu hình thực thi trên hạ tầng thay vì dựa vào sơ đồ tài liệu lỗi thời; về dài hạn tách biệt hoàn toàn hệ thống thanh toán sang VPC/cụm độc lập và bổ sung xác thực danh tính dịch vụ hai chiều (mTLS qua Service Mesh) ở tầng ứng dụng để ngăn di chuyển ngang khi một workload đầu vào bị chiếm quyền."
         knowledge: "Sơ đồ kiến trúc trên tài liệu không mang lại giá trị bảo vệ nếu các lớp kiểm soát kỹ thuật thực tế như Security Group hay NetworkPolicy bị cấu hình hở hoặc bỏ trống trong mạng phẳng mặc định của Kubernetes. Bảo vệ hệ thống thanh toán đòi hỏi phân đoạn mạng nhiều lớp kết hợp kiểm soát luồng L3/L4, xác thực L7 (mTLS) và xác minh thường xuyên bằng dữ liệu lưu lượng thực tế (Flow Logs)."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Hai lỗ hổng thực thi khiến mạng thực tế hoàn toàn phẳng dù sơ đồ tài liệu vẽ tách lớp (**Before - Vulnerable**):
+
+          ```hcl
+          # BEFORE (VULNERABLE): Security Group mở cổng quản trị SSH/DB Admin ra toàn Internet 0.0.0.0/0
+          resource "aws_security_group" "db_admin_sg" {
+            name   = "payment-db-admin-sg"
+            vpc_id = var.vpc_id
+            ingress {
+              from_port   = 5432
+              to_port     = 5432
+              protocol    = "tcp"
+              cidr_blocks = ["0.0.0.0/0"] # LỖI NGHIÊM TRỌNG: Mọi IP đều chạm được cổng DB/quản trị!
+            }
+          }
+          ```
+
+          Song song đó trong Kubernetes, namespace `payments` không có bất kỳ `NetworkPolicy` nào, nên pod `media/image-processor` bị xâm nhập có thể mở TCP trực tiếp tới `payments/payment-api:8080` và cả IP nội bộ của máy chủ quản trị dữ liệu.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **After (Fixed) — Phòng vệ 3 lớp đồng bộ: Khóa Security Group (L3/L4 Cloud) + Kubernetes Default-Deny NetworkPolicy (L3/L4 Cluster) + Istio Strict mTLS & AuthorizationPolicy (L7 Identity):**
+
+          **1) Khóa chặt Security Group trên Terraform (chỉ nhận kết nối từ SG của tier hợp lệ, không `0.0.0.0/0`):**
+
+          ```hcl
+          # AFTER (FIXED): Chỉ cho phép Security Group của payment-api truy cập cổng 5432 của payment-db
+          resource "aws_security_group" "payment_db_sg" {
+            name        = "payment-db-sg"
+            description = "Allow Postgres strictly from payment-api SG"
+            vpc_id      = var.vpc_id
+
+            ingress {
+              description     = "Postgres from payment-api only"
+              from_port       = 5432
+              to_port         = 5432
+              protocol        = "tcp"
+              security_groups = [aws_security_group.payment_api_sg.id]
+            }
+
+            egress {
+              from_port   = 0
+              to_port     = 0
+              protocol    = "-1"
+              cidr_blocks = [] # Không cho phép DB tự kết nối ra ngoài
+            }
+          }
+          ```
+
+          **2) Kubernetes NetworkPolicy mặc định từ chối tất cả + mở duy nhất luồng hợp lệ trong namespace `payments`:**
+
+          ```yaml
+          # 1. Default Deny Ingress + Egress cho toàn bộ namespace payments
+          apiVersion: networking.k8s.io/v1
+          kind: NetworkPolicy
+          metadata:
+            name: default-deny-all
+            namespace: payments
+          spec:
+            podSelector: {}
+            policyTypes: ["Ingress", "Egress"]
+          ---
+          # 2. Chỉ cho phép Ingress Gateway gọi payment-api:8080, và cô lập hoàn toàn khỏi namespace media
+          apiVersion: networking.k8s.io/v1
+          kind: NetworkPolicy
+          metadata:
+            name: allow-ingress-to-payment-api
+            namespace: payments
+          spec:
+            podSelector:
+              matchLabels:
+                app: payment-api
+            policyTypes: ["Ingress", "Egress"]
+            ingress:
+              - from:
+                  - namespaceSelector:
+                      matchLabels:
+                        kubernetes.io/metadata.name: ingress-system
+                ports:
+                  - protocol: TCP
+                    port: 8080
+            egress:
+              - to:
+                  - namespaceSelector:
+                      matchLabels:
+                        kubernetes.io/metadata.name: kube-system
+                ports:
+                  - protocol: UDP
+                    port: 53
+                  - protocol: TCP
+                    port: 53
+              - to:
+                  - ipBlock:
+                      cidr: 10.20.40.0/24 # Subnet của Payment DB
+                ports:
+                  - protocol: TCP
+                    port: 5432
+          ```
+
+          **3) Bắt buộc mTLS & phân quyền tầng L7 (Istio `PeerAuthentication` + `AuthorizationPolicy`):**
+
+          ```yaml
+          apiVersion: security.istio.io/v1
+          kind: PeerAuthentication
+          metadata:
+            name: strict-mtls
+            namespace: payments
+          spec:
+            mtls:
+              mode: STRICT
+          ---
+          apiVersion: security.istio.io/v1
+          kind: AuthorizationPolicy
+          metadata:
+            name: payment-api-authz
+            namespace: payments
+          spec:
+            selector:
+              matchLabels:
+                app: payment-api
+            action: ALLOW
+            rules:
+              - from:
+                  - source:
+                      principals: ["cluster.local/ns/ingress-system/sa/gateway-sa"]
+                to:
+                  - operation:
+                      methods: ["POST"]
+                      paths: ["/v1/charges"]
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          ```bash
+          # 1. Kiểm tra không còn Security Group nào mở cổng quản trị/DB ra 0.0.0.0/0:
+          aws ec2 describe-security-groups \
+            --filters Name=ip-permission.cidr,Values='0.0.0.0/0' \
+            --query 'SecurityGroups[*].{ID:GroupId,Name:GroupName,Perms:IpPermissions[?contains(IpRanges[].CidrIp,`0.0.0.0/0`)].FromPort}'
+
+          # 2. Kiểm thử chặn di chuyển ngang trực tiếp trong cụm K8s (phải bị timeout/reject):
+          kubectl exec -n media deploy/image-processor -- nc -zv -w 3 payment-api.payments.svc.cluster.local 8080 && exit 1 || echo "Blocked as expected"
+
+          # 3. Kiểm tra lưu lượng thực tế trong VPC Flow Logs tìm kết nối ACCEPT bất thường từ subnet pod media tới DB:
+          # (Lọc srcaddr = subnet của media pod, dstport = 5432/22, action = ACCEPT)
+          ```
+
+          **Case biên tự thử:**
+          1. Lưu ý về **CNI hỗ trợ NetworkPolicy**: một số cụm K8s dùng CNI đơn giản (như Flannel mặc định không cài Calico/Cilium) sẽ **âm thầm bỏ qua mọi đối tượng `NetworkPolicy`** mà không báo lỗi lúc `kubectl apply`! Luôn kiểm chứng thực tế bằng lệnh `nc -zv` giữa 2 namespace sau khi áp dụng policy.
+          2. Trong `NetworkPolicy` chặn `Egress`, nhớ mở cổng UDP/TCP `53` tới `kube-dns`/`CoreDNS` trong `kube-system` nếu không toàn bộ pod trong `payments` sẽ mất khả năng phân giải DNS.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -30,14 +440,270 @@ caseStudy:
         situation: "Đội vận hành tạo image máy chủ Linux chuẩn cho hệ thống build nội bộ, nhưng các máy đã chạy nhiều tháng có cấu hình SSH, sudo, dịch vụ nền và mức cập nhật bảo mật khác nhau do sửa thủ công trong lúc xử lý sự cố. Một đợt kiểm tra phát hiện tài khoản cũ vẫn đăng nhập được bằng khóa SSH, còn việc vá kernel đồng loạt có nguy cơ làm gián đoạn các runner đang phục vụ phát hành. Nhóm cần xác định cách đánh giá sai lệch so với cấu hình chuẩn, mức độ ưu tiên khắc phục và khả năng kiểm chứng sau hardening."
         resolve: "Chạy công cụ quét tuân thủ tự động đối chiếu với chuẩn hardening (như CIS Linux Benchmark qua OpenSCAP hoặc InSpec) trên toàn bộ cụm máy build để thống kê chi tiết độ sai lệch về SSH, sudo, dịch vụ nền và bản vá; ưu tiên xử lý khẩn cấp việc xóa tài khoản cũ, thu hồi khóa SSH tồn đọng và khóa quyền sudo dư thừa. Chấm dứt sửa tay trực tiếp trên máy chủ đang chạy bằng cách chuyển sang mô hình hạ tầng bất biến: đóng gói lại Golden Image chuẩn hóa đã vá kernel và hardening tự động, thay thế cuốn chiếu từng nhóm runner (rút tải runner khỏi hàng đợi rồi thay máy mới) để không gián đoạn phát hành, tắt truy cập SSH trực tiếp thường xuyên để thay bằng kênh phiên quản trị có kiểm toán và chạy quét định kỳ xác minh trạng thái tuân thủ sau thay thế."
         knowledge: "Việc chỉnh sửa thủ công trực tiếp trên máy chủ chạy dài ngày tạo ra trôi cấu hình (configuration drift), phá vỡ tính đồng nhất của Golden Image và làm sót lại tài khoản hoặc khóa SSH cũ. Áp dụng mô hình máy chủ bất biến tái tạo định kỳ từ mã nguồn (Packer/Ansible), đối chiếu chuẩn CIS Benchmark và thay thế cuốn chiếu giúp cập nhật bản vá kernel an toàn mà vẫn duy trì bằng chứng hardening kiểm chứng được."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Các máy build sống lâu bị sửa tay trực tiếp tạo ra sai lệch cấu hình (**Before - Vulnerable**):
+
+          ```text
+          # BEFORE (VULNERABLE): Cấu hình trôi dạt trên máy build thủ công:
+          # /etc/ssh/sshd_config:
+          PermitRootLogin yes
+          PasswordAuthentication yes
+          # /etc/sudoers.d/ci-override:
+          ci ALL=(ALL) NOPASSWD: ALL
+          # /home/former_dev/.ssh/authorized_keys: vẫn còn tồn tại khóa SSH của nhân viên đã nghỉ việc!
+          ```
+
+          Nếu vá kernel và khởi động lại đồng loạt toàn bộ máy build, toàn bộ pipeline phát hành bị gián đoạn; còn nếu tiếp tục sửa tay vá từng máy, configuration drift vẫn tiếp diễn.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **After (Fixed) — Quét tuân thủ CIS Benchmark (OpenSCAP) + Đóng gói Golden Image bất biến (Packer + Ansible Hardening) + Thay thế cuốn chiếu không gián đoạn:**
+
+          **1) Script quét drift tức thời & thu hồi khẩn cấp khóa/tài khoản cũ trên cụm đang chạy (`triage-cis-drift.sh`):**
+
+          ```bash
+          #!/usr/bin/env bash
+          # triage-cis-drift.sh: Đánh giá sai lệch SSH, sudo, tài khoản thừa và chạy OpenSCAP CIS Level 1
+          set -euo pipefail
+
+          echo "=== 1. Check SSHD Effective Settings ==="
+          sudo sshd -T | grep -E '^(permitrootlogin|passwordauthentication|pubkeyauthentication|x11forwarding|maxauthtries) '
+
+          echo "=== 2. Audit Sudoers NOPASSWD & Stale authorized_keys ==="
+          sudo grep -rn "NOPASSWD" /etc/sudoers /etc/sudoers.d/ || true
+          for home in /home/*; do
+              u=$(basename "$home")
+              if ! id "$u" >/dev/null 2>&1; then
+                  echo "ALERT: Orphan home dir with possible SSH keys: $home"
+              elif [ -f "${home}/.ssh/authorized_keys" ]; then
+                  echo "User $u authorized_keys count: $(wc -l < "${home}/.ssh/authorized_keys")"
+              fi
+          done
+
+          echo "=== 3. Run OpenSCAP CIS Linux Benchmark Evaluation ==="
+          sudo oscap xccdf eval \
+              --profile xccdf_org.ssgproject.content_profile_cis_level1_server \
+              --results /var/tmp/cis-results.xml \
+              --report /var/tmp/cis-report.html \
+              /usr/share/xml/scap/ssg/content/ssg-ubuntu2204-ds.xml || true
+          ```
+
+          **2) Ansible Hardening Role & Packer Golden Image (`hardening-ssh-sudo.yml` + `golden-runner.pkr.hcl`):**
+
+          ```yaml
+          # ansible/hardening-ssh-sudo.yml (áp dụng khi build Golden Image bằng Packer)
+          ---
+          - name: Harden Build Runner Golden Image (CIS Alignment)
+            hosts: all
+            become: true
+            tasks:
+              - name: Apply unattended security updates and latest kernel
+                ansible.builtin.apt:
+                  upgrade: dist
+                  update_cache: true
+
+              - name: Enforce hardened SSH daemon drop-in (chặn root, password, ép idle timeout)
+                ansible.builtin.copy:
+                  dest: /etc/ssh/sshd_config.d/99-cis-hardening.conf
+                  mode: '0600'
+                  content: |
+                    PermitRootLogin no
+                    PasswordAuthentication no
+                    PermitEmptyPasswords no
+                    ChallengeResponseAuthentication no
+                    X11Forwarding no
+                    MaxAuthTries 3
+                    ClientAliveInterval 300
+                    ClientAliveCountMax 2
+                    AllowUsers ops_bastion
+
+              - name: Lock down runner sudoers (remove NOPASSWD ALL)
+                ansible.builtin.file:
+                  path: /etc/sudoers.d/ci-override
+                  state: absent
+
+              - name: Disable legacy interactive SSH in favor of audited SSM / ephemeral Bastion
+                ansible.builtin.systemd:
+                  name: ssh
+                  state: stopped
+                  enabled: false
+          ```
+
+          ```hcl
+          # packer/golden-runner.pkr.hcl
+          packer {
+            required_plugins {
+              amazon  = { version = ">= 1.3.0", source = "github.com/hashicorp/amazon" }
+              ansible = { version = ">= 1.1.1", source = "github.com/hashicorp/ansible" }
+            }
+          }
+
+          source "amazon-ebs" "ubuntu_cis" {
+            ami_name      = "acme-ci-runner-cis-{{timestamp}}"
+            instance_type = "c6i.large"
+            region        = "ap-southeast-1"
+            source_ami_filter {
+              filters     = { name = "ubuntu/images/hvm-ssd/ubuntu-jammy-22.04-amd64-server-*", virtualized-type = "hvm" }
+              owners      = ["099720109477"]
+              most_recent = true
+            }
+            ssh_username = "ubuntu"
+          }
+
+          build {
+            sources = ["source.amazon-ebs.ubuntu_cis"]
+            provisioner "ansible" {
+              playbook_file = "../ansible/hardening-ssh-sudo.yml"
+            }
+          }
+          ```
+
+          **3) Quy trình thay thế cuốn chiếu không gián đoạn (Rolling Runner Replacement):**
+          Rút từng nhóm 20% runner khỏi hàng đợi CI (chờ job đang chạy xong) → khởi tạo máy mới từ Golden AMI đã vá kernel & hardening → kiểm tra health & quét CIS đạt chuẩn → hủy máy cũ bị drift.
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          ```bash
+          # 1. Validate tĩnh file Packer và Ansible trước khi build AMI
+          packer validate packer/golden-runner.pkr.hcl
+          ansible-playbook --syntax-check ansible/hardening-ssh-sudo.yml
+
+          # 2. Sau khi thay thế runner bằng Golden Image mới, xác nhận điểm tuân thủ CIS và kernel version:
+          uname -r
+          sudo sshd -T | grep -E 'permitrootlogin|passwordauthentication'
+          ```
+
+          **Case biên tự thử:**
+          1. Lưu ý với **SSM Session Manager / Identity-Aware Proxy**: khi tắt cổng 22 (`ssh` disabled) trên Golden Image, mọi phiên xử lý sự cố đều đi qua kênh control-plane có ghi nhận audit log đầy đủ (who/when/session transcript) và tự hết phiên, triệt tiêu hoàn toàn nguy cơ sót khóa SSH tĩnh khi nhân sự nghỉ việc.
+          2. Với các máy cũ chưa kịp thay thế ngay trong ngày: thực hiện thu hồi khẩn cấp toàn bộ khóa trong `authorized_keys` của tài khoản đã nghỉ ngay ở bước 1 trước khi lên lịch rolling replacement.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một hệ thống lưu dữ liệu khách hàng trong cơ sở dữ liệu được mã hóa bằng khóa KMS, nhưng bản snapshot sao chép sang tài khoản dự phòng có chính sách truy cập khác bản gốc và đường kết nối giữa hai dịch vụ nội bộ vẫn chấp nhận chứng chỉ TLS quá hạn trong một số trường hợp. Khi thử diễn tập khôi phục, tài khoản vận hành đọc được snapshot nhưng ứng dụng không giải mã được dữ liệu sau khi một khóa cũ bị vô hiệu hóa. Nhóm bảo mật cần phân tích quyền sử dụng khóa, vòng đời chứng chỉ và sự nhất quán giữa yêu cầu bảo mật với khả năng phục hồi."
         resolve: "Khôi phục hoặc tái kích hoạt tạm thời phiên bản khóa cũ nếu đang ở trạng thái chờ xóa để tái mã hóa các snapshot hiện hữu sang khóa KMS mới tại tài khoản dự phòng, đồng thời thiết lập chính sách khóa KMS nhất quán cấp quyền giải mã (kms:Decrypt) rõ ràng cho vai trò ứng dụng khôi phục tách biệt với quyền quản trị khóa; từ nay sử dụng cơ chế xoay vòng khóa tự động (key rotation) giữ lại vật liệu khóa cũ cho dữ liệu lưu trữ thay vì vô hiệu hóa khóa khi còn snapshot phụ thuộc. Đối với kết nối nội bộ, cấu hình bắt buộc xác thực nghiêm ngặt chuỗi tin cậy và thời hạn chứng chỉ TLS ở phía máy khách (loại bỏ cờ bỏ qua kiểm tra chứng chỉ hết hạn) và tự động hóa cấp phát-gia hạn chứng chỉ ngắn hạn qua PKI nội bộ hoặc Service Mesh."
         knowledge: "Trong kiến trúc mã hóa KMS, quyền truy cập tệp snapshot ở lớp lưu trữ độc lập với quyền giải mã ở lớp quản lý khóa; vô hiệu hóa một khóa KMS khi vẫn còn bản sao lưu sử dụng khóa đó sẽ làm mất khả năng phục hồi dữ liệu vĩnh viễn. Song song đó, bảo mật truyền dẫn TLS chỉ có hiệu lực khi máy khách kiểm tra chặt tính hợp lệ lẫn hạn dùng chứng chỉ và được hỗ trợ bởi cơ chế xoay vòng chứng chỉ tự động để tránh đứt kết nối lẫn chấp nhận chứng chỉ hết hạn."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Hai cấu hình lỗi làm mất khả năng khôi phục dữ liệu và phá vỡ xác thực TLS (**Before - Vulnerable**):
+
+          ```hcl
+          # BEFORE (VULNERABLE):
+          # 1. Tắt/xóa khóa KMS cũ thủ công thay vì bật key rotation -> snapshot cũ vĩnh viễn không giải mã được!
+          # 2. Key Policy tại tài khoản DR chỉ cấp quyền cho admin, thiếu kms:Decrypt/CreateGrant cho vai trò khôi phục DB.
+          ```
+
+          ```go
+          // BEFORE (VULNERABLE): TLS client nội bộ tắt kiểm tra chứng chỉ/hạn dùng -> chấp nhận cả cert hết hạn hoặc giả mạo!
+          tlsCfg := &tls.Config{
+              InsecureSkipVerify: true, // LỖI NGHIÊM TRỌNG: Bỏ qua toàn bộ xác thực chữ ký, SAN và ngày hết hạn!
+          }
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **After (Fixed) — Chính sách KMS tách quyền Quản trị vs Giải mã + Bật Auto Key Rotation + Tái mã hóa snapshot DR + TLS Client Verification chặt + cert-manager xoay chứng chỉ ngắn hạn:**
+
+          **1) KMS Key Policy tách biệt Key Admin và App Decrypt Role + Bật Automatic Key Rotation (Terraform):**
+
+          ```hcl
+          # AFTER (FIXED): KMS Key tại tài khoản dự phòng (DR) hỗ trợ xoay khóa tự động & phân tách quyền
+          resource "aws_kms_key" "customer_db_dr_key" {
+            description             = "DR CMK for Customer DB snapshots"
+            deletion_window_in_days = 30
+            enable_key_rotation     = true # Giữ lại backing key material cũ để luôn giải mã được snapshot lịch sử
+            policy                  = data.aws_iam_policy_document.kms_dr_policy.json
+          }
+
+          data "aws_iam_policy_document" "kms_dr_policy" {
+            statement {
+              sid       = "AllowKeyAdministrationOnly"
+              actions   = ["kms:Create*", "kms:Describe*", "kms:Enable*", "kms:List*", "kms:Put*", "kms:Update*", "kms:ScheduleKeyDeletion", "kms:CancelKeyDeletion"]
+              resources = ["*"]
+              principals {
+                type        = "AWS"
+                identifiers = ["arn:aws:iam::<EXAMPLE_DR_ACCOUNT>:role/kms-security-admin"]
+              }
+            }
+            statement {
+              sid       = "AllowDbRestoreAndAppDecrypt"
+              actions   = ["kms:Decrypt", "kms:Encrypt", "kms:ReEncrypt*", "kms:GenerateDataKey*", "kms:CreateGrant", "kms:DescribeKey"]
+              resources = ["*"]
+              principals {
+                type        = "AWS"
+                identifiers = [
+                  "arn:aws:iam::<EXAMPLE_DR_ACCOUNT>:role/dr-restore-operator",
+                  "arn:aws:iam::<EXAMPLE_DR_ACCOUNT>:role/customer-app-dr"
+                ]
+              }
+            }
+          }
+          ```
+
+          **2) Quy trình cứu hộ khóa cũ (nếu đang `PendingDeletion`/`Disabled`) và tái mã hóa snapshot DR sang khóa mới:**
+
+          ```bash
+          # Bước 1: Kích hoạt lại khóa cũ tạm thời (hoặc hủy lịch xóa) để giải mã snapshot hiện có
+          aws kms cancel-key-deletion --key-id <OLD_KEY_ID> 2>/dev/null || true
+          aws kms enable-key --key-id <OLD_KEY_ID>
+
+          # Bước 2: Copy và tái mã hóa toàn bộ snapshot sang CMK mới của tài khoản DR
+          aws rds copy-db-snapshot \
+            --source-db-snapshot-identifier "arn:aws:rds:ap-southeast-1:<EXAMPLE_PROD_ACCOUNT>:snapshot:cust-db-daily" \
+            --target-db-snapshot-identifier "cust-db-dr-reencrypted" \
+            --kms-key-id "arn:aws:kms:ap-southeast-1:<EXAMPLE_DR_ACCOUNT>:key/<NEW_DR_KEY_ID>"
+          ```
+
+          **3) Sửa TLS Client bắt buộc kiểm tra chứng chỉ & thời hạn + Tự động xoay vòng chứng chỉ nội bộ với `cert-manager`:**
+
+          ```go
+          // AFTER (FIXED): Bắt buộc xác thực đầy đủ chuỗi tin cậy CA nội bộ, hostname SAN và hạn dùng (không InsecureSkipVerify)
+          caCertPool := x509.NewCertPool()
+          caCertPool.AppendCertsFromPEM(internalCAPEM)
+          tlsCfg := &tls.Config{
+              MinVersion:         tls.VersionTLS12,
+              RootCAs:            caCertPool,
+              InsecureSkipVerify: false,
+          }
+          ```
+
+          ```yaml
+          # cert-manager Certificate: cấp chứng chỉ ngắn hạn (72h) tự gia hạn trước khi hết hạn 24h
+          apiVersion: cert-manager.io/v1
+          kind: Certificate
+          metadata:
+            name: internal-billing-tls
+            namespace: payments
+          spec:
+            secretName: internal-billing-tls-secret
+            duration: 72h
+            renewBefore: 24h
+            commonName: billing-svc.payments.svc.cluster.local
+            dnsNames:
+              - billing-svc.payments.svc.cluster.local
+            issuerRef:
+              name: internal-vault-ca-issuer
+              kind: ClusterIssuer
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          ```bash
+          # 1. Xác nhận bật automatic key rotation và trạng thái khóa mới Enabled
+          aws kms get-key-rotation-status --key-id <NEW_DR_KEY_ID>
+
+          # 2. Diễn tập khôi phục định kỳ từ snapshot mới đã tái mã hóa ở tài khoản DR (DR drill)
+          aws rds describe-db-snapshots --db-snapshot-identifier cust-db-dr-reencrypted --query 'DBSnapshots[0].{Status:Status,Encrypted:Encrypted,KmsKeyId:KmsKeyId}'
+
+          # 3. Kiểm chứng TLS client từ chối chứng chỉ hết hạn (lệnh phải báo lỗi verify error:num=10:certificate has expired):
+          openssl s_client -connect billing-svc.payments.svc.cluster.local:8443 -CAfile internal-ca.crt -verify_return_error
+          ```
+
+          **Case biên tự thử:**
+          1. Lưu ý khi cấp quyền `kms:Decrypt` cho bản sao lưu cross-account: một snapshot mã hóa bằng **AWS-managed default key (`aws/rds`)** không thể chia sẻ sang tài khoản khác; bắt buộc phải dùng **Customer Managed Key (CMK)** ngay từ bản DB gốc thì mới cấp quyền giải mã chéo tài khoản và copy sang DR được.
+          2. Khi chuyển sang chứng chỉ ngắn hạn (`72h` / `renewBefore: 24h`), đảm bảo ứng dụng hoặc sidecar proxy hỗ trợ **hot-reload TLS cert** từ đĩa khi `cert-manager` cập nhật Secret, tránh phải restart service mỗi 2 ngày.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -47,14 +713,209 @@ caseStudy:
         situation: "Một dự án quản lý hạ tầng cloud bằng Terraform vô tình đưa bucket chứa báo cáo nội bộ vào trạng thái có thể truy cập công khai sau khi cập nhật một module dùng chung; kiểm tra cú pháp và kế hoạch triển khai đều thành công, trong khi bước quét cấu hình chỉ chạy trên nhánh chính sau khi merge. Quản trị viên đã sửa quyền trực tiếp trên console để xử lý khẩn cấp, tạo ra khác biệt giữa trạng thái thực tế và mã IaC. Nhóm DevSecOps cần xem xét cách phát hiện cấu hình sai trước khi áp dụng, đánh giá drift và xác minh tài nguyên sau khắc phục."
         resolve: "Dịch chuyển bước quét bảo mật IaC (như Checkov hoặc Trivy) lên giai đoạn Pull Request và chạy trực tiếp trên tệp đầu ra của terraform plan (sau khi đã giải phân giải giá trị thực tế từ module dùng chung và biến đầu vào) để chặn merge và chặn apply trước khi bucket bị mở công khai. Để xử lý sai lệch cấu hình (drift) do sửa khẩn cấp trên console, tuyệt đối không chạy apply đè ngược lại gây mở lại lỗ hổng mà phải cập nhật đúng cấu hình chặn truy cập công khai vào mã Terraform/module, chạy terraform plan xác minh trạng thái sạch không còn sai lệch rồi mới áp dụng, kèm rà soát nhật ký truy cập bucket trong thời gian phơi bày và bật rào chắn chặn public ở cấp tài khoản cloud."
         knowledge: "Các lệnh terraform validate và terraform plan chỉ kiểm tra tính hợp lệ cú pháp và sự thay đổi tài nguyên chứ không đánh giá rủi ro bảo mật; nếu chỉ quét mã tĩnh sau khi merge thì lỗi cấu hình từ module phụ thuộc vẫn đi ra môi trường thật. Đánh giá chính sách trên bản plan đã giải phân giải giá trị tại bước PR kết hợp quy trình xử lý drift qua mã nguồn và chính sách phòng ngừa cấp tài khoản giúp ngăn cấu hình sai tái diễn."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Quy trình IaC hiện tại có 3 lỗ hổng phối hợp (**Before - Vulnerable**):
+          1. Module dùng chung mặc định cho phép truyền `is_public = true` hoặc bỏ trống `aws_s3_bucket_public_access_block`.
+          2. Pipeline chỉ chạy quét bảo mật trên nhánh `main` **sau khi merge** (hoặc chỉ quét file `.tf` thô không giải phân giải biến từ module ngoài).
+          3. Sau khi sửa khẩn cấp trên Web Console, nếu chạy lại `terraform apply` từ mã cũ chưa sửa, Terraform sẽ **áp đè ngược lại mở công khai bucket lần nữa**!
+
+          ```hcl
+          # BEFORE (VULNERABLE): Module S3 không khóa Public Access Block + dùng ACL public-read qua biến mặc định
+          resource "aws_s3_bucket_acl" "reports_acl" {
+            bucket = aws_s3_bucket.reports.id
+            acl    = var.bucket_acl # Module update đổi mặc định hoặc truyền nhầm "public-read"
+          }
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **After (Fixed) — Khóa chặt trong mã Terraform (Public Access Block + Account-level Guardrail) + Quét Pull Request trực tiếp trên `tfplan.json` đã giải phân giải biến/module:**
+
+          **1) Cập nhật Terraform cố định chặn public trên chính bucket và cấp tài khoản (đồng bộ trạng thái console vào mã IaC trước khi apply để xử lý drift an toàn):**
+
+          ```hcl
+          # AFTER (FIXED): Khóa Public Access Block ở cả bucket lẫn cấp Account AWS
+          resource "aws_s3_bucket" "internal_reports" {
+            bucket = "exampleorg-internal-reports"
+          }
+
+          resource "aws_s3_bucket_public_access_block" "internal_reports_pab" {
+            bucket                  = aws_s3_bucket.internal_reports.id
+            block_public_acls       = true
+            block_public_policy     = true
+            ignore_public_acls      = true
+            restrict_public_buckets = true
+          }
+
+          resource "aws_s3_account_public_access_block" "account_guardrail" {
+            block_public_acls       = true
+            block_public_policy     = true
+            ignore_public_acls      = true
+            restrict_public_buckets = true
+          }
+          ```
+
+          **2) GitHub Actions Pull Request Gate quét trực tiếp `tfplan.json` đã giải phân giải giá trị thực tế từ mọi module dùng chung bằng Trivy / Checkov:**
+
+          ```yaml
+          # .github/workflows/iac-pr-security-gate.yml
+          name: IaC Plan Security Gate (PR)
+          on:
+            pull_request:
+              branches: [main]
+
+          jobs:
+            plan-and-scan:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - uses: hashicorp/setup-terraform@v3
+
+                - name: Terraform Init, Validate & Resolved Plan
+                  run: |
+                    terraform init -backend=false
+                    terraform validate
+                    terraform plan -out=tfplan.binary
+                    terraform show -json tfplan.binary > tfplan.json
+
+                - name: Scan Resolved Terraform Plan with Checkov & Trivy
+                  run: |
+                    checkov -f tfplan.json --framework terraform_plan --soft-fail=false
+                    trivy config --exit-code 1 --severity HIGH,CRITICAL tfplan.json
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          ```bash
+          # 1. Xử lý drift sau khi đã sửa khẩn cấp trên Console:
+          # Cập nhật mã HCL khớp trạng thái bảo mật -> chạy plan phải thấy "0 to change" hoặc chỉ bổ sung PublicAccessBlock=true:
+          terraform plan -detailed-exitcode
+
+          # 2. Kiểm tra rà soát nhật ký truy cập trong khoảng thời gian bucket bị mở public (S3 Server Access Logs / CloudTrail Data Events):
+          aws s3api get-bucket-acl --bucket exampleorg-internal-reports
+          aws s3api get-public-access-block --bucket exampleorg-internal-reports
+          ```
+
+          **Case biên tự thử:**
+          1. Lưu ý khi quét `tfplan.json` so với quét `.tf` tĩnh: một module nằm ở registry ngoài (`source = "git::..."`) hoặc giá trị tính toán từ `locals`/`tfvars` chỉ hiện ra đầy đủ trong `tfplan.json`; luôn quét trên **`tfplan.json`** ở bước PR để không bỏ sót cấu hình sai từ module phụ thuộc.
+          2. Nếu bucket thực sự chứa báo cáo mật đã từng public dù chỉ 10 phút, ngoài việc đóng public, phải **kiểm tra Access Logs tìm IP ngoài đã `GetObject`** và **xoay vòng dữ liệu/bí mật** nếu file báo cáo có chứa thông tin nhạy cảm.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Doanh nghiệp dùng policy as code để chặn tài nguyên cloud mở cổng quản trị ra Internet, nhưng một nhóm sản phẩm được cấp ngoại lệ tạm thời cho môi trường kiểm thử và sau đó sao chép cấu hình này sang production. Báo cáo pipeline vẫn hiển thị đạt vì chính sách chỉ kiểm tra một số thuộc tính trong Terraform plan, còn tài nguyên tạo bằng module khác không bị đánh giá; hồ sơ ngoại lệ không ghi người phê duyệt và ngày hết hạn. Nhóm kiểm soát cần phân tích phạm vi áp dụng chính sách, chất lượng bằng chứng và quy trình quản lý ngoại lệ khi triển khai ở nhiều môi trường."
         resolve: "Mở rộng phạm vi kiểm tra của Policy as Code (ví dụ OPA/Rego) đánh giá toàn bộ tài nguyên đích trong Terraform plan bất kể được sinh ra từ module nào, kết hợp kiểm tra liên tục trên hạ tầng đang chạy (CSPM/rào chắn cấp tổ chức) để không bỏ sót thuộc tính ngoài phạm vi mẫu ban đầu và áp đặt quy tắc cứng cấm tuyệt đối cổng quản trị công khai tại môi trường production. Chuẩn hóa quy trình ngoại lệ dưới dạng mã (Exception-as-Code) lưu trong kho kiểm soát riêng với các trường bắt buộc gồm định danh tài nguyên, môi trường áp dụng, người phê duyệt an toàn thông tin, biện pháp kiểm soát bù đắp và ngày hết hạn tự động (TTL) nhằm từ chối pipeline nếu ngoại lệ hết hạn hoặc bị sao chép sai môi trường."
         knowledge: "Chất lượng bằng chứng từ Policy as Code phụ thuộc vào độ bao phủ toàn diện trên dữ liệu cấu hình thực tế và tính cô lập của chính sách theo từng mức nhạy cảm môi trường. Một cơ chế miễn trừ thiếu người phê duyệt có thẩm quyền, không khóa phạm vi môi trường và không gắn thời hạn tự thu hồi sẽ biến ngoại lệ tạm thời thành lỗ hổng bảo mật thường trực trên production."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Hai lỗ hổng trong hệ thống Policy as Code hiện tại (**Before - Vulnerable**):
+          1. **Chính sách Rego viết theo đường dẫn module cứng hoặc thiếu tài nguyên rule riêng (`aws_security_group_rule`):** Tài nguyên tạo qua `aws_security_group.ingress` bị kiểm tra, nhưng tài nguyên tạo qua `aws_security_group_rule` hoặc `aws_vpc_security_group_ingress_rule` lại lọt qua!
+          2. **Ngoại lệ không ràng buộc môi trường và không có TTL:** Chỉ cần gắn tag `skip-policy: "true"` là vượt qua cả `test` lẫn `production` vĩnh viễn!
+
+          ```rego
+          # BEFORE (VULNERABLE): Chỉ duyệt root_module (bỏ sót child_modules) và cho phép skip vô điều kiện bằng tag!
+          deny[msg] {
+            r := input.planned_values.root_module.resources[_]
+            r.type == "aws_security_group"
+            not r.values.tags["skip-policy"] == "true" # Sao chép tag sang prod là bypass!
+            ...
+          }
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **After (Fixed) — Chính sách OPA/Rego quét toàn bộ `resource_changes` (không phụ thuộc tên module, bắt cả inline ingress lẫn rule rời) + Hệ thống Exception-as-Code khóa cứng theo môi trường & TTL hết hạn:**
+
+          **1) Tệp chính sách OPA/Rego (`policies/no_public_admin_ports.rego`):**
+
+          ```rego
+          # AFTER (FIXED): Đánh giá trên toàn bộ resource_changes đã giải phân giải từ mọi module
+          package terraform.security
+
+          import future.keywords.in
+
+          admin_ports := {22, 3389, 5432, 3306, 27017}
+
+          # Gom mọi rule mở 0.0.0.0/0 hoặc ::/0 từ cả inline ingress và standalone security_group_rule
+          public_cidr(cidrs) {
+            some c in cidrs
+            c in {"0.0.0.0/0", "::/0"}
+          }
+
+          port_overlaps_admin(from_p, to_p) {
+            some p in admin_ports
+            from_p <= p
+            to_p >= p
+          }
+
+          # Kiểm tra ngoại lệ hợp lệ (cấm tuyệt đối ngoại lệ trên production; bắt buộc có approver & chưa hết hạn)
+          has_valid_exception(address, env) {
+            env != "production"
+            some ex in data.exceptions
+            ex.resource_address == address
+            ex.environment == env
+            ex.approved_by != ""
+            ex.compensating_control != ""
+            time.parse_rfc3339_ns(ex.expires_at) > time.now_ns()
+          }
+
+          # Rule 1: Inline ingress trong aws_security_group
+          deny[msg] {
+            rc := input.resource_changes[_]
+            rc.type == "aws_security_group"
+            not "delete" in rc.change.actions
+            ing := rc.change.after.ingress[_]
+            public_cidr(ing.cidr_blocks)
+            port_overlaps_admin(ing.from_port, ing.to_port)
+            not has_valid_exception(rc.address, input.variables.environment.value)
+            msg := sprintf("DENY [%s]: Security group %s exposes admin port (%d-%d) to Internet", [input.variables.environment.value, rc.address, ing.from_port, ing.to_port])
+          }
+
+          # Rule 2: Standalone aws_security_group_rule / aws_vpc_security_group_ingress_rule
+          deny[msg] {
+            rc := input.resource_changes[_]
+            rc.type in {"aws_security_group_rule", "aws_vpc_security_group_ingress_rule"}
+            not "delete" in rc.change.actions
+            rc.change.after.type == "ingress"
+            public_cidr(rc.change.after.cidr_blocks)
+            port_overlaps_admin(rc.change.after.from_port, rc.change.after.to_port)
+            not has_valid_exception(rc.address, input.variables.environment.value)
+            msg := sprintf("DENY [%s]: SG rule %s exposes admin port (%d-%d) to Internet", [input.variables.environment.value, rc.address, rc.change.after.from_port, rc.change.after.to_port])
+          }
+          ```
+
+          **2) Tệp dữ liệu Exception-as-Code được phê duyệt riêng (`exceptions/data.json` — lưu trong repo bảo mật do Security team duyệt PR):**
+
+          ```json
+          {
+            "exceptions": [
+              {
+                "id": "EXC-2026-014",
+                "resource_address": "module.lab_bastion.aws_security_group.temp_ssh",
+                "environment": "staging",
+                "approved_by": "sec-lead@exampleorg.com",
+                "compensating_control": "Temporary IP-restricted lab bastion; MFA + Ephemeral SSH cert enabled",
+                "expires_at": "2026-12-15T00:00:00Z"
+              }
+            ]
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          ```bash
+          # 1. Chạy OPA / Conftest đánh giá tfplan.json cùng tệp exceptions đã phê duyệt:
+          conftest test tfplan.json --policy policies/ --data exceptions/data.json
+
+          # 2. Kiểm thử Unit Test chính sách OPA (bảo đảm cả rule staging hợp lệ, rule hết hạn và rule sao chép sang production đều bị chặn!):
+          opa test policies/ -v
+          ```
+
+          **Case biên tự thử:**
+          1. Thử đổi `input.variables.environment.value` thành `"production"` với cùng `resource_address` có trong `exceptions/data.json`: điều kiện `env != "production"` trong `has_valid_exception` lập tức vô hiệu hóa ngoại lệ và trả về `DENY`!
+          2. Thử lùi `expires_at` về ngày trong quá khứ: `time.parse_rfc3339_ns(ex.expires_at) > time.now_ns()` trả `false` và pipeline tự động từ chối build ngay khi ngoại lệ hết hạn.
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -64,20 +925,339 @@ caseStudy:
         situation: "Một nhóm vận hành Kubernetes chia sẻ quyền `cluster-admin` cho tài khoản tự động của hệ thống triển khai để tránh lỗi cập nhật CRD; sau khi token của tài khoản này bị lộ, audit log ghi nhận các thao tác tạo ClusterRoleBinding và đọc Secret tại namespace không thuộc ứng dụng. Các nhóm sản phẩm cho rằng RoleBinding theo namespace đã giới hạn được quyền, nhưng một số ClusterRoleBinding và quyền tạo workload vẫn tồn tại ngoài phạm vi đã kiểm tra. Đội nền tảng cần đánh giá quyền thực tế, khả năng leo thang đặc quyền và dấu vết cần dùng để xác định tác động của sự cố."
         resolve: "Thu hồi và vô hiệu hóa ngay token bị lộ, gỡ bỏ quyền cluster-admin khỏi tài khoản tự động triển khai ứng dụng để thay bằng danh tính tách biệt theo đặc quyền tối thiểu (tách riêng quyền quản trị CRD vào pipeline hạ tầng độc lập thay vì gộp vào tài khoản deploy app). Dựa trên Kubernetes audit log (nhóm sự kiện authorization, tạo ClusterRoleBinding, đọc Secret và tạo Pod), rà soát toàn cụm để xóa bỏ các ràng buộc quyền và workload trái phép ngoài phạm vi, đồng thời xoay vòng toàn bộ Secret thuộc các namespace đã bị truy cập. Kiểm kê tổng hợp mọi ClusterRoleBinding cùng các động từ nhạy cảm (bind, escalate, impersonate, create pods) trên toàn cụm vì RoleBinding theo từng namespace không thể thu hồi quyền đã cấp ở tầng cụm."
         knowledge: "Mô hình phân quyền Kubernetes RBAC hoạt động theo cơ chế cộng dồn thuần túy (additive-only) và không có quy tắc phủ định: một ClusterRoleBinding có hiệu lực trên toàn bộ các namespace bất kể RoleBinding cục bộ hẹp đến đâu. Các quyền cấp cụm hoặc quyền tạo ClusterRoleBinding, tạo Pod ở namespace nhạy cảm cho phép leo thang đặc quyền toàn cụm, đòi hỏi tách bạch tài khoản hạ tầng với tài khoản ứng dụng và lưu giữ đầy đủ API Server audit log để điều tra sự cố."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Tài khoản CI/CD `ci-app-deployer` được gắn `cluster-admin` chỉ để tiện cập nhật CRD (**Before - Vulnerable**):
+
+          ```yaml
+          # BEFORE (VULNERABLE): Cấp cluster-admin toàn cụm cho tài khoản deploy ứng dụng thông thường!
+          apiVersion: rbac.authorization.k8s.io/v1
+          kind: ClusterRoleBinding
+          metadata:
+            name: ci-app-deployer-admin
+          subjects:
+            - kind: ServiceAccount
+              name: ci-app-deployer
+              namespace: ci-system
+          roleRef:
+            kind: ClusterRole
+            name: cluster-admin
+            apiGroup: rbac.authorization.k8s.io
+          ```
+
+          Dù nhóm phát triển có thêm `RoleBinding` hẹp bên trong từng namespace, **Kubernetes RBAC là cơ chế cộng dồn (additive-only, không có Deny)**: `ClusterRoleBinding` mở toàn quyền trên mọi namespace, nên khi token lộ, kẻ tấn công tạo thêm `ClusterRoleBinding` dự phòng (`backdoor-admin`) và đọc toàn bộ `Secret` trên cụm.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **After (Fixed) — Tách bạch 2 tài khoản (Infra CRD Deployer riêng có điều kiện phê duyệt vs App Deployer chỉ giới hạn theo namespace, không có `bind`/`escalate`/`impersonate`/đọc Secret toàn cụm) + Audit Policy:**
+
+          **1) Tách RBAC tối thiểu cho App Deployer (chỉ dùng `Role`/`RoleBinding` trong đúng namespace đích `app-orders`, không cấp `ClusterRoleBinding` và không đọc Secrets bừa bãi):**
+
+          ```yaml
+          # AFTER (FIXED): App deployer chỉ được quản lý Deployment/Service/ConfigMap trong namespace app-orders
+          apiVersion: rbac.authorization.k8s.io/v1
+          kind: Role
+          metadata:
+            name: orders-app-deployer-role
+            namespace: app-orders
+          rules:
+            - apiGroups: ["apps"]
+              resources: ["deployments", "replicasets"]
+              verbs: ["get", "list", "watch", "create", "update", "patch"]
+            - apiGroups: [""]
+              resources: ["services", "configmaps"]
+              verbs: ["get", "list", "watch", "create", "update", "patch"]
+            # KHÔNG cấp quyền secrets, pods/exec, roles, rolebindings, clusterrolebindings!
+          ---
+          apiVersion: rbac.authorization.k8s.io/v1
+          kind: RoleBinding
+          metadata:
+            name: orders-app-deployer-binding
+            namespace: app-orders
+          subjects:
+            - kind: ServiceAccount
+              name: orders-deployer-sa
+              namespace: ci-system
+          roleRef:
+            kind: Role
+            name: orders-app-deployer-role
+            apiGroup: rbac.authorization.k8s.io
+          ```
+
+          **2) Script kiểm kê toàn cụm tìm các quyền leo thang đặc quyền tiềm ẩn (`bind`, `escalate`, `impersonate`, `cluster-admin`, `secrets` cluster-wide) & truy vết sự cố:**
+
+          ```bash
+          #!/usr/bin/env bash
+          # audit-k8s-rbac-escalation.sh
+          set -euo pipefail
+
+          echo "=== 1. List all ClusterRoleBindings granting cluster-admin or admin ==="
+          kubectl get clusterrolebindings -o json | jq -r '
+            .items[] | select(.roleRef.name | test("admin")) |
+            "\(.metadata.name) -> role=\(.roleRef.name) subjects=\(.subjects | tostring)"'
+
+          echo "=== 2. Find ClusterRoles containing dangerous verbs (bind, escalate, impersonate) or wildcard ==="
+          kubectl get clusterroles -o json | jq -r '
+            .items[] | select(.rules[]? |
+              ((.verbs // []) | any(. == "*" or . == "bind" or . == "escalate" or . == "impersonate")) or
+              ((.resources // []) | any(. == "*"))
+            ) | .metadata.name' | sort -u
+
+          echo "=== 3. Verify compromised/new deployer permissions via can-i ==="
+          kubectl auth can-i create clusterrolebindings --as=system:serviceaccount:ci-system:orders-deployer-sa
+          kubectl auth can-i get secrets --all-namespaces --as=system:serviceaccount:ci-system:orders-deployer-sa
+          ```
+
+          **3) Quy tắc Kubernetes API Server Audit Policy lưu dấu vết đọc Secret và sửa RBAC (`audit-policy.yaml`):**
+
+          ```yaml
+          apiVersion: audit.k8s.io/v1
+          kind: Policy
+          rules:
+            - level: Metadata
+              resources:
+                - group: ""
+                  resources: ["secrets", "configmaps"]
+                - group: "rbac.authorization.k8s.io"
+                  resources: ["clusterrolebindings", "clusterroles", "rolebindings", "roles"]
+            - level: RequestResponse
+              verbs: ["create", "update", "patch", "delete"]
+              resources:
+                - group: "rbac.authorization.k8s.io"
+                  resources: ["clusterrolebindings", "rolebindings"]
+                - group: ""
+                  resources: ["pods", "pods/exec"]
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          ```bash
+          # 1. Xác nhận tài khoản deploy mới bị từ chối quyền cấp cụm (phải trả về "no")
+          kubectl auth can-i create clusterrolebindings --as=system:serviceaccount:ci-system:orders-deployer-sa
+          kubectl auth can-i get secrets -n kube-system --as=system:serviceaccount:ci-system:orders-deployer-sa
+
+          # 2. Thu hồi token/ServiceAccount bị lộ, xóa ClusterRoleBinding trái phép và xoay vòng Secret các namespace bị truy cập:
+          # kubectl delete clusterrolebinding <rogue-binding>
+          # kubectl delete secret <leaked-sa-token> -n ci-system
+          ```
+
+          **Case biên tự thử:**
+          1. Lưu ý **leo thang gián tiếp qua `pods/create`:** Dù không cấp quyền `get secrets`, nếu một tài khoản được phép **tạo Pod (`create pods`)** trong một namespace chứa Secret nhạy cảm, kẻ tấn công có thể tạo Pod mount Secret đó hoặc chạy `ServiceAccount` đặc quyền cao sẵn có trong namespace rồi đọc ra!
+          2. Với tài khoản hạ tầng riêng phụ trách cài **CRD**: dùng GitOps pull-based controller (như ArgoCD/Flux) hoặc pipeline tách biệt chỉ chạy khi Platform team duyệt thay đổi CRD, tuyệt đối không cấp vào pipeline deploy ứng dụng hằng ngày.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một ứng dụng chạy trong Kubernetes liên tục gặp lỗi quyền ghi khi chuyển sang image mới; nhóm phát triển đề xuất chạy container ở chế độ privileged, mount thư mục máy chủ qua hostPath và cho phép chạy dưới quyền root để kịp lịch phát hành. Môi trường thử nghiệm chấp nhận cấu hình này, nhưng cụm production áp dụng Pod Security Admission cùng các chính sách bổ sung khiến pod bị từ chối; trong khi đó ứng dụng chỉ cần ghi vào một thư mục tạm và đọc cấu hình. Nhóm cần phân tích quyền tối thiểu của workload, sự khác biệt giữa các cụm và cách kiểm chứng rủi ro trước khi thay đổi chính sách."
         resolve: "Từ chối bật chế độ privileged, hostPath và quyền root trên production; thay vào đó điều chỉnh cấu hình Pod và Dockerfile tuân thủ Pod Security Standards mức Restricted: đặt runAsNonRoot: true, allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, loại bỏ toàn bộ Linux capabilities (drop ALL), và gắn một emptyDir volume cho thư mục ghi tạm cùng ConfigMap chỉ đọc cho tệp cấu hình (căn chỉnh đúng UID/fsGroup với image mới). Đồng thời bật Pod Security Admission và các chính sách cụm tương đồng ngay trên môi trường thử nghiệm để nhóm phát triển kiểm chứng trước mọi vi phạm bảo mật trước khi tiến hành triển khai lên production."
         knowledge: "Cấu hình privileged, quyền root và hostPath phá vỡ ranh giới cách ly namespace/cgroups của container, cho phép tiến trình bên trong thao tác trực tiếp lên nhân và hệ thống tệp máy chủ nút (nguy cơ container escape). Áp dụng nhất quán Pod Security Admission mức Restricted từ môi trường thử nghiệm tới sản xuất kết hợp readOnlyRootFilesystem và emptyDir giúp đáp ứng nhu cầu ghi tạm của ứng dụng mà vẫn giữ vững nguyên tắc đặc quyền tối thiểu."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Đề xuất tạm thời của nhóm phát triển phá vỡ hoàn toàn lớp cô lập container (**Before - Vulnerable**):
+
+          ```yaml
+          # BEFORE (VULNERABLE): Bị Pod Security Admission (Restricted) trên Production từ chối ngay!
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: image-service
+          spec:
+            template:
+              spec:
+                containers:
+                  - name: app
+                    image: acme/image-service:2.0.0
+                    securityContext:
+                      privileged: true       # NGUY HIỂM: Toàn quyền thiết bị & kernel node (container escape!)
+                      runAsUser: 0           # Chạy bằng root
+                    volumeMounts:
+                      - name: host-var
+                        mountPath: /app/tmp
+                volumes:
+                  - name: host-var
+                    hostPath:                # NGUY HIỂM: Cho phép đọc/ghi thẳng lên filesystem của Worker Node
+                      path: /var/tmp/app
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **After (Fixed) — Chuẩn hóa đồng bộ: Namespace Pod Security Admission `restricted` trên CẢ Staging lẫn Production + Dockerfile non-root + Deployment dùng `readOnlyRootFilesystem: true` + `emptyDir` cho dữ liệu tạm:**
+
+          **1) Bật Pod Security Admission `restricted` đồng nhất trên Staging & Production:**
+
+          ```yaml
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: app-media
+            labels:
+              pod-security.kubernetes.io/enforce: restricted
+              pod-security.kubernetes.io/enforce-version: latest
+              pod-security.kubernetes.io/audit: restricted
+              pod-security.kubernetes.io/warn: restricted
+          ```
+
+          **2) Dockerfile chuẩn chạy bằng user không đặc quyền (UID 10001):**
+
+          ```dockerfile
+          FROM eclipse-temurin:21-jre-alpine
+          RUN addgroup -g 10001 -S appgroup && adduser -u 10001 -S appuser -G appgroup \
+              && mkdir -p /app/config /app/tmp && chown -R 10001:10001 /app
+          COPY --chown=10001:10001 target/app.jar /app/app.jar
+          USER 10001:10001
+          ENTRYPOINT ["java", "-Djava.io.tmpdir=/app/tmp", "-jar", "/app/app.jar"]
+          ```
+
+          **3) Deployment tuân thủ 100% Pod Security Standards `restricted` (cho phép ghi vào `/app/tmp` qua `emptyDir` mà vẫn khóa cứng root filesystem):**
+
+          ```yaml
+          # AFTER (FIXED): Tuân thủ Pod Security Standards Restricted + Least Privilege
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: image-service
+            namespace: app-media
+          spec:
+            template:
+              spec:
+                automountServiceAccountToken: false
+                securityContext:
+                  runAsNonRoot: true
+                  runAsUser: 10001
+                  runAsGroup: 10001
+                  fsGroup: 10001
+                  seccompProfile:
+                    type: RuntimeDefault
+                containers:
+                  - name: app
+                    image: acme/image-service:2.0.1
+                    securityContext:
+                      allowPrivilegeEscalation: false
+                      readOnlyRootFilesystem: true
+                      capabilities:
+                        drop: ["ALL"]
+                    volumeMounts:
+                      - name: scratch-tmp
+                        mountPath: /app/tmp
+                      - name: app-config
+                        mountPath: /app/config
+                        readOnly: true
+                volumes:
+                  - name: scratch-tmp
+                    emptyDir:
+                      sizeLimit: "512Mi"
+                  - name: app-config
+                    configMap:
+                      name: image-service-config
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          ```bash
+          # 1. Dry-run kiểm tra Pod Security Admission & policy ngay từ CLI trước khi deploy
+          kubectl apply --dry-run=server -f deployment-fixed.yaml
+
+          # 2. Xác nhận bên trong Pod chạy đúng UID 10001, rootfs chỉ đọc, và chỉ ghi được vào /app/tmp:
+          kubectl exec -n app-media deploy/image-service -- id
+          kubectl exec -n app-media deploy/image-service -- sh -c 'touch /etc/should_fail 2>&1 || true; touch /app/tmp/ok && rm /app/tmp/ok'
+
+          # 3. Quét tĩnh manifest bằng Kyverno CLI / Trivy / kube-score trước khi merge PR:
+          trivy config --severity HIGH,CRITICAL deployment-fixed.yaml
+          ```
+
+          **Case biên tự thử:**
+          1. Nguyên nhân hay gặp khiến ứng dụng lỗi quyền khi đổi sang image mới dù đã gắn `emptyDir`: **lệch `UID` giữa image mới và `fsGroup`**, hoặc ứng dụng Java/Python/Nginx tự ghi vào `/tmp`, `/var/cache/nginx`, `/var/run` ngoài thư mục `/app/tmp` được mount! Phải kiểm tra đường dẫn app thực sự ghi và gắn `emptyDir` đúng điểm đó (hoặc dùng `TMPDIR=/app/tmp`).
+          2. Bật PSA `enforce: restricted` trên môi trường **Dev/Staging** chính là biện pháp "shift-left" bắt buộc để lỗi quyền được phát hiện sớm trước khi chạm Production.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Hệ thống giám sát cloud gửi cảnh báo khi một máy ảo phát sinh kết nối ra ngoài bất thường, nhưng đội trực ca chỉ nhận được cảnh báo sau vài giờ vì log mạng và sự kiện IAM được thu gom theo lịch. Khi điều tra, máy đã bị thay thế bởi cơ chế tự phục hồi, ổ đĩa tạm không còn và một khóa dịch vụ vẫn được dùng từ địa chỉ IP lạ; trưởng nhóm muốn ngắt toàn bộ mạng production để ngăn rủi ro lan rộng. Đội ứng cứu cần đánh giá nguồn bằng chứng còn lại, phạm vi cô lập, thứ tự xử lý danh tính bị ảnh hưởng và cách xác minh dịch vụ an toàn sau khôi phục."
         resolve: "Thực hiện cô lập có mục tiêu thay vì ngắt toàn bộ mạng production gây sập dịch vụ diện rộng: vô hiệu hóa và thu hồi ngay lập tức khóa dịch vụ đang bị sử dụng từ địa chỉ IP lạ, chặn IP/tên miền đích độc hại tại tường lửa đầu ra và cô lập các máy khác dùng chung khóa hoặc chung phiên bản image bị nghi nhiễm. Do máy ảo cũ và ổ đĩa tạm đã bị thay thế, khai thác các nguồn bằng chứng bất biến lưu ngoài máy chủ gồm nhật ký IAM/Control Plane (xác định toàn bộ API mà khóa dịch vụ đã gọi), VPC Flow Logs, nhật ký DNS và dữ liệu cảnh báo từ agent an toàn; sau khi vá lỗ hổng nguồn, xoay vòng bí mật liên quan và xác minh dịch vụ sạch bằng giám sát hành vi mạng, nâng cấp hệ thống thu thập log IAM/mạng sang luồng thời gian thực kèm quy trình tự động chụp snapshot ổ đĩa trước khi auto-healing thu hồi máy nghi vấn."
         knowledge: "Trong hạ tầng đám mây có tính tự phục hồi, vòng đời ngắn hạn của máy ảo và ổ đĩa tạm khiến nhật ký tập trung ngoài máy chủ (Control Plane audit logs, Flow Logs, DNS logs) trở thành chứng cứ điều tra cốt lõi. Ứng phó sự cố hiệu quả cần kết hợp thu thập cảnh báo gần thời gian thực, thứ tự ngăn chặn ưu tiên thu hồi danh tính bị xâm nhập, cô lập đúng bán kính ảnh hưởng thay vì cắt toàn mạng sản xuất, và lưu snapshot điều tra trước khi thay thế máy."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Ba sai lầm trong kiến trúc giám sát và phản ứng sự cố (**Before - Vulnerable**):
+          1. **Thu gom log theo batch chậm nhiều giờ:** Kẻ tấn công đã lấy khóa dịch vụ và thoát ra ngoài từ lâu trước khi cảnh báo nổ.
+          2. **Auto-healing xóa mất bằng chứng:** Khi máy ảo bất thường bị thay thế ngay lập tức không chụp snapshot, toàn bộ file hệ thống tạm và RAM hiện trường biến mất.
+          3. **Phản ứng cực đoan (ngắt toàn bộ mạng production):** Gây ngừng phục vụ 100% khách hàng trong khi **vẫn không chặn được kẻ tấn công đang dùng khóa dịch vụ bị đánh cắp để gọi Cloud API từ IP lạ bên ngoài**!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **After (Fixed) — Runbook Ứng cứu có Mục tiêu (T+0 → T+60m) + Truy vấn Bằng chứng Ngoài máy chủ + Cấu hình Cảnh báo Thời gian thực & Chụp Snapshot trước Auto-Healing:**
+
+          **1) Runbook Ứng phó Sự cố Có Mục tiêu (Targeted Containment, không đánh sập mạng Prod):**
+
+          ```text
+          T+0m..T+5m (Chặn danh tính & C2 — ưu tiên cao nhất):
+            1. Vô hiệu hóa/thu hồi ngay khóa dịch vụ bị dùng từ IP lạ (IAM AccessKey / Service Principal / Revoke Sessions).
+            2. Chặn IP/Domain đích độc hại ở Egress Firewall / Network Firewall / Route53 DNS Firewall.
+            3. Cô lập có mục tiêu (gắn Quarantine Security Group chỉ cho forensic SSH/SSM, chặn mọi Egress/Ingress khác)
+               cho các VM đang chạy cùng phiên bản Image/AMI hoặc cùng Secret với máy đã bị thay thế.
+
+          T+5m..T+25m (Điều tra từ nguồn bằng chứng bất biến ngoài máy chủ):
+            4. Truy vấn Control Plane Audit Log (CloudTrail) tìm toàn bộ API calls của khóa bị lộ trong 24-72h.
+            5. Truy vấn VPC Flow Logs + Route53 Resolver DNS Logs của IP máy bị nhiễm cũ để tìm dấu hiệu lateral movement / exfiltration.
+            6. Rà soát Agent telemetry (EDR/Falco/CloudWatch Logs) đã đẩy ra ngoài trước lúc máy bị terminate.
+
+          T+25m..T+60m (Khôi phục sạch & Xác minh):
+            7. Vá lỗ hổng nguồn trên Golden Image mới, xoay vòng toàn bộ bí mật/khóa mà VM cũ từng tiếp cận được.
+            8. Triển khai bản thay thế sạch, kiểm tra lại VPC Flow Logs + CloudTrail xác nhận 0 kết nối lạ & 0 API call trái phép.
+          ```
+
+          **2) Lệnh thu hồi danh tính & truy vấn bằng chứng tức thời (AWS CLI):**
+
+          ```bash
+          # 1. Thu hồi ngay Access Key / Session bị lộ (tránh ngắt nhầm toàn mạng)
+          aws iam update-access-key --user-name svc-media-worker --access-key-id <EXAMPLE_LEAKED_KEY_ID> --status Inactive
+
+          # 2. Truy vết toàn bộ Cloud API mà khóa bị lộ đã gọi (từ ngoài máy chủ, không mất khi VM bị xóa)
+          aws cloudtrail lookup-events \
+            --lookup-attributes AttributeKey=AccessKeyId,AttributeValue=<EXAMPLE_LEAKED_KEY_ID> \
+            --max-results 50 \
+            --query 'Events[*].{Time:EventTime,Event:EventName,IP:SourceIPAddress,Resources:Resources[*].ResourceName}'
+          ```
+
+          **3) Nâng cấp dài hạn: EventBridge Real-time Alerting + Auto Scaling Lifecycle Hook giữ máy/snapshot để điều tra trước khi Terminate:**
+
+          ```hcl
+          # AFTER (FIXED): Cảnh báo GuardDuty / IAM thời gian thực + Pause termination để chụp EBS snapshot điều tra
+          resource "aws_cloudwatch_event_rule" "realtime_finding_alert" {
+            name        = "realtime-guardduty-critical-findings"
+            description = "Trigger real-time SNS/PagerDuty alert on anomalous outbound C2/credential use"
+            event_pattern = jsonencode({
+              source      = ["aws.guardduty"]
+              detail-type = ["GuardDuty Finding"]
+              detail = {
+                severity = [{ numeric = [">=", 7] }]
+              }
+            })
+          }
+
+          resource "aws_autoscaling_lifecycle_hook" "forensic_pause_before_terminate" {
+            name                   = "forensic-snapshot-hook"
+            autoscaling_group_name = var.app_asg_name
+            default_result         = "ABANDON"
+            heartbeat_timeout      = 900 # Chờ 15 phút để Lambda chụp EBS snapshot + thu thập metadata trước khi xóa VM
+            lifecycle_transition   = "autoscaling:EC2_INSTANCE_TERMINATING"
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          ```bash
+          # 1. Validate tĩnh cấu hình Terraform lifecycle hook & EventBridge rule:
+          terraform validate
+
+          # 2. Kiểm tra CloudTrail không còn sự kiện gọi API từ IP lạ sau khi vô hiệu hóa khóa:
+          aws cloudtrail lookup-events \
+            --lookup-attributes AttributeKey=AccessKeyId,AttributeValue=<EXAMPLE_LEAKED_KEY_ID> \
+            --start-time "$(date -u -d '10 minutes ago' +%Y-%m-%dT%H:%M:%SZ)"
+          ```
+
+          **Case biên tự thử:**
+          1. Lưu ý với **IAM Role từ EC2 Instance Metadata (IMDSv1 vs IMDSv2)**: nếu khóa dịch vụ bị lộ thực chất là **temporary credentials lấy từ IMDSv1 qua lỗi SSRF**, việc vô hiệu hóa một key tĩnh không tồn tại — phải lập tức `RevokeOldSessions` cho IAM Role đó **và** bắt buộc bật **`IMDSv2` (`http_tokens = "required"`)** để chặn SSRF lấy metadata token!
+          2. Đảm bảo tất cả các kênh log cốt lõi (CloudTrail, VPC Flow Logs, DNS Query Logs) được đẩy thẳng sang một **Security Log Archive Account riêng biệt** có bật S3 Object Lock (WORM), để kể cả khi tài khoản workload bị chiếm quyền, kẻ tấn công cũng không thể xóa hoặc sửa dấu vết điều tra.
         readmeRelated:
           anchorList: []

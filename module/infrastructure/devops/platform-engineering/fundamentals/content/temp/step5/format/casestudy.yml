@@ -6,14 +6,176 @@ caseStudy:
         situation: "Một công ty có 12 nhóm phát triển Java, mỗi nhóm phải tự tìm người cấp repository, runner CI, namespace Kubernetes và quyền truy cập log trước khi tạo dịch vụ mới; thời gian từ ý tưởng đến bản chạy thử dao động từ hai ngày đến ba tuần. Ban lãnh đạo yêu cầu đội Platform xây ngay một portal, nhưng chưa có dữ liệu về bước nào gây chậm nhất hoặc nhóm nào chịu ảnh hưởng nhiều nhất. Đội Platform cần phân tích cách xác định developer là người dùng, thu thập nhu cầu và lựa chọn vấn đề sản phẩm nội bộ cần giải quyết trước."
         resolve: "Áp dụng quy trình khám phá sản phẩm (product discovery) coi developer là khách hàng nội bộ thay vì vội vàng xây giao diện portal ngay lập tức: thực hiện phỏng vấn, khảo sát và lập bản đồ dòng giá trị (value stream mapping) cho hành trình khởi tạo dịch vụ ở cả 12 nhóm để định lượng thời gian chờ ở từng khâu (cấp repository, runner CI, namespace Kubernetes, quyền log). Từ dữ liệu nút thắt cổ chai đó, chọn bài toán có tác động lớn nhất tới số đông (ví dụ tự động hóa luồng cấp phát cốt lõi qua CLI/API hoặc quy trình GitOps tối giản) để xây dựng bản thử nghiệm khả thi tối thiểu (MVP) kiểm chứng mức giảm thời gian chờ trước khi đầu tư giao diện portal hoàn chỉnh. Cách tiếp cận theo vấn đề giúp tránh xây dựng công cụ đồ sộ nhưng không giải quyết đúng điểm nghẽn thực tế."
         knowledge: "Nguyên lý nền tảng là sản phẩm nội bộ (Platform as a Product) xem các nhóm phát triển ứng dụng là người dùng cuối với nhu cầu quy trình và gánh nặng nhận thức (cognitive load) khác nhau, đòi hỏi nghiên cứu người dùng và đo lường điểm nghẽn trước khi thiết kế giải pháp. Việc xây ngay một Internal Developer Portal khi chưa xác định nút thắt cổ chai dễ rơi vào bẫy thiên kiến giải pháp, chỉ tạo thêm lớp giao diện bọc ngoài các quy trình thủ công chậm chạp bên dưới. Tự động hóa đúng các bước chờ đợi có tần suất cao và độ trễ lớn mang lại giá trị rõ rệt hơn việc gom biểu mẫu lên một trang web."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc (Solution Bias trước Product Discovery):** Xây ngay một Internal Developer Portal (IDP) đồ sộ khi chưa đo đạc xem khâu nào trong 4 bước (Git repo, CI runner, K8s namespace, quyền log) thực sự chiếm 80% thời gian chờ của 12 nhóm Java sẽ dẫn tới "portal bọc ticket thủ công" (developer điền form trên web đẹp nhưng phía sau vẫn mở Jira chờ người duyệt 2 tuần!).
+          - **Phản ví dụ (bản đồ dòng giá trị thiếu định lượng / xây UI trước API tự động hóa):**
+            ```text
+            # SAI: Đầu tư 3 tháng dựng React/Backstage Portal nhưng backend vẫn gửi email/Jira cho SysAdmin tạo Namespace!
+            Developer -> [IDP Web Form] -> [Jira Ticket] -> (Chờ 10 ngày) -> Ops chạy tay `kubectl create ns`
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **1) Bảng Value Stream Mapping (VSM) khảo sát 12 nhóm Java để định vị điểm nghẽn số 1:**
+          | Bước hành trình tạo dịch vụ mới | Touch Time (Làm thật) | Wait Time (Chờ duyệt/tìm người) | Tỷ lệ gặp lỗi/trả lại | Ưu tiên MVP |
+          |---|---|---|---|---|
+          | 1. Tạo Git Repo + Branch Protection | 5 phút | 0.5 ngày | 10% | P2 |
+          | 2. Gắn CI Runner + Registry Auth | 15 phút | 2 ngày | 25% | P1 |
+          | 3. Cấp K8s Namespace + RBAC + Quota | 20 phút | **7–14 ngày (cao nhất!)** | **45%** | **P0 (MVP #1)** |
+          | 4. Cấp quyền xem Log/Metrics | 10 phút | 3 ngày | 20% | P1 (gộp vào RBAC Namespace) |
+
+          **2) Thử nghiệm khả thi tối thiểu (Thinnest Viable Platform — MVP CLI/GitOps Manifest) tự động hóa bước nghẽn số 1 (`service-bootstrap.yaml` + script `platform-init.sh`) trước khi dựng Portal UI:**
+          ```yaml
+          # platform/requests/orders-v2.yaml (Developer chỉ nộp 1 file YAML khai báo theo schema chuẩn qua PR)
+          apiVersion: platform.company.internal/v1alpha1
+          kind: ServiceBootstrap
+          metadata:
+            name: orders-v2
+            team: checkout-squad
+          spec:
+            language: java21
+            environments: [dev, staging]
+            cpuQuota: "4"
+            memoryQuota: "8Gi"
+            logAccessGroup: "aad-group-checkout-devs" # Tự động gán quyền xem log theo nhóm
+          ```
+          ```bash
+          #!/usr/bin/env bash
+          # Script chạy trong GitOps Pipeline sau khi PR pass schema check (rút 14 ngày chờ xuống < 3 phút!):
+          set -euo pipefail
+          SVC_NAME=$(yq -r '.metadata.name' "$1")
+          TEAM=$(yq -r '.metadata.team' "$1")
+          LOG_GROUP=$(yq -r '.spec.logAccessGroup' "$1")
+
+          # Sinh manifest K8s Namespace + ResourceQuota + RoleBinding xem log tự động vào repo GitOps (ArgoCD sync)
+          cat <<EOF > "gitops/clusters/nonprod/namespaces/${SVC_NAME}.yaml"
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: ${SVC_NAME}-dev
+            labels:
+              owner-team: ${TEAM}
+              managed-by: platform-mvp
+          ---
+          apiVersion: rbac.authorization.k8s.io/v1
+          kind: RoleBinding
+          metadata:
+            name: ${TEAM}-log-viewer
+            namespace: ${SVC_NAME}-dev
+          roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: view }
+          subjects: [{ kind: Group, name: "${LOG_GROUP}", apiGroup: rbac.authorization.k8s.io }]
+          EOF
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng giả thuyết MVP với 2–3 nhóm thử nghiệm trước khi mở rộng sang 12 nhóm và dựng Portal UI:**
+            ```bash
+            # 1. Đo thời gian thực tế từ lúc mở PR `ServiceBootstrap` tới lúc Pod Hello-World chạy & developer xem được log:
+            #    Mục tiêu MVP: giảm từ 2-21 ngày xuống < 15 phút!
+            # 2. Validate cấu trúc YAML đầu vào trước khi sinh manifest:
+            kubeconform -strict gitops/clusters/nonprod/namespaces/orders-v2.yaml
+            ```
+          - **Case biên thực hành:**
+            1. Đừng chỉ hỏi developer "bạn muốn portal có nút gì?" (họ sẽ trả lời theo thói quen hiện tại); hãy ngồi **shadowing (quan sát trực tiếp)** một developer mới tạo dịch vụ mẫu và bấm giờ từng đoạn chờ đợi thực tế.
+            2. Khi CLI + GitOps MVP đã chứng minh giảm > 70% Lead Time và đạt CSAT cao ở 3 nhóm đầu, lúc đó mới gắn giao diện Portal UI (như Backstage Software Template) đè lên chính API/GitOps workflow đã chạy ổn định này!
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Đội Platform mở tính năng self-service tạo cơ sở dữ liệu PostgreSQL cho môi trường thử nghiệm; developer có thể bấm tạo tài nguyên mà không cần ticket, nhưng vài dự án để database tồn tại nhiều tháng, một nhóm chọn nhầm cấu hình truy cập rộng và chi phí tăng ngoài dự kiến. Bộ phận bảo mật muốn khôi phục phê duyệt thủ công cho mọi yêu cầu. Nhóm cần đánh giá ranh giới tự phục vụ, quyền và hạn mức tài nguyên, vòng đời sử dụng cùng cách xác minh trải nghiệm phát triển vẫn thuận tiện."
         resolve: "Thay vì quay lại phê duyệt thủ công làm chậm luồng phát triển, triển khai mô hình tự phục vụ có lan can bảo vệ (self-service with guardrails): thiết lập cấu hình mẫu an toàn mặc định (secure-by-default khóa truy cập mạng trong phạm vi VPC/namespace nội bộ), áp đặt hạn mức kích thước tài nguyên (quota) và gắn bắt buộc thời gian sống (TTL tự động thông báo gia hạn hoặc thu hồi) cho cơ sở dữ liệu môi trường thử nghiệm. Đồng thời nhúng kiểm tra tuân thủ bằng policy-as-code ngay tại thời điểm khởi tạo để chỉ kích hoạt phê duyệt ngoại lệ khi developer yêu cầu vượt ngưỡng chuẩn, kết hợp theo dõi tỷ lệ thành công luồng tạo tài nguyên tự động nhằm bảo đảm trải nghiệm thuận tiện không bị suy giảm."
         knowledge: "Bản chất của self-service hiệu quả trong Platform Engineering không phải là trao quyền tự do vô hạn, mà là thiết kế luồng chuẩn đi kèm hàng rào kỹ thuật tự động (automated guardrails và policy-as-code). Khi các ràng buộc về bảo mật mạng, đặc quyền tối thiểu, hạn mức chi phí và vòng đời thu hồi (TTL) được tích hợp sẵn vào hợp đồng cấp phát, hệ thống loại bỏ được rủi ro vận hành mà vẫn giữ được tốc độ tự phục vụ không ma sát. Ngược lại, khôi phục phê duyệt thủ công đại trà sẽ tái tạo nút thắt ticket và thúc đẩy developer tìm cách lách quy trình."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ (Before - Vulnerable Unbounded Self-Service)
+          - **Nguyên nhân gốc (Self-Service thiếu Guardrails):** Giao cho developer toàn quyền chỉnh thông số hạ tầng thô (`publicly_accessible = true`, `cidr_blocks = 0.0.0.0/0`, `instance_class = db.r6i.8xlarge`, không có `ttl_days`) biến self-service thành rủi ro bảo mật và lỗ hổng FinOps. Tuy nhiên, quay lại duyệt tay 100% ticket sẽ phá hủy tốc độ giao hàng (tạo lại hàng chờ nhiều ngày).
+          - **Phản ví dụ (Before - Vulnerable Terraform/XRD template mở cho phép chọn public IP và instance khổng lồ):**
+            ```yaml
+            # VULNERABLE: Cho phép tự do điền publicAccess=true, instanceSize=8xlarge và không bắt buộc TTL!
+            spec:
+              parameters:
+                publicAccess: true
+                allowedCidr: "0.0.0.0/0"
+                instanceClass: "db.r6i.8xlarge"
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After - Fixed: Secure-by-Default Abstraction + Kyverno Guardrails + Auto-TTL Reaper)
+          **1) Hợp đồng Self-Service trừu tượng hóa an toàn mặc định (`Crossplane XRD` / `Backstage Schema` — developer chỉ chọn T-shirt size `small`/`medium`, KHÔNG được nhập CIDR public):**
+          ```yaml
+          # platform/apis/postgres-ephemeral-xrd.yaml (Secure-by-default: luôn private VPC, mã hóa KMS, có TTL mặc định 14 ngày)
+          apiVersion: database.platform.internal/v1alpha1
+          kind: EphemeralPostgres
+          metadata:
+            name: orders-feature-42
+            namespace: orders-dev
+          spec:
+            tier: small        # Enum bị khóa: small (2 vCPU/20GB) | medium (4 vCPU/50GB)
+            ttlDays: 14        # Tối đa 30 ngày cho môi trường thử nghiệm
+            ownerTeam: checkout-squad
+            slackChannel: "#checkout-dev"
+          ```
+
+          **2) Lan can Policy-as-Code (Kyverno `ClusterPolicy`) chặn ngay tại cửa API nếu ai cố vượt hạn mức, mở public access hoặc thiếu TTL:**
+          ```yaml
+          apiVersion: kyverno.io/v1
+          kind: ClusterPolicy
+          metadata:
+            name: enforce-ephemeral-db-guardrails
+          spec:
+            validationFailureAction: Enforce
+            rules:
+              - name: block-oversized-or-missing-ttl
+                match:
+                  any:
+                    - resources:
+                        kinds: [EphemeralPostgres]
+                validate:
+                  message: "Dev/Test DB tier must be small|medium and ttlDays between 1 and 30 (contact #platform-help for exception)."
+                  pattern:
+                    spec:
+                      tier: "small | medium"
+                      ttlDays: ">=1 & <=30"
+              - name: forbid-public-rds-instance
+                match:
+                  any:
+                    - resources:
+                        kinds: [Instance] # Crossplane RDS managed resource
+                validate:
+                  message: "PubliclyAccessible RDS instances are strictly forbidden."
+                  pattern:
+                    spec:
+                      forProvider:
+                        publiclyAccessible: false
+          ```
+
+          **3) TTL Reaper Script tự động nhắc gia hạn trước 48h và thu hồi DB hết hạn (chạy qua CronJob hàng ngày):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          NOW_EPOCH=$(date -u +%s)
+          kubectl get ephemeralpostgres -A -o json | jq -c '.items[]' | while read -r item; do
+            NS=$(echo "$item" | jq -r '.metadata.namespace')
+            NAME=$(echo "$item" | jq -r '.metadata.name')
+            CREATED=$(echo "$item" | jq -r '.metadata.creationTimestamp')
+            TTL_DAYS=$(echo "$item" | jq -r '.spec.ttlDays // 14')
+            EXP_EPOCH=$(( $(date -d "$CREATED" +%s) + TTL_DAYS * 86400 ))
+
+            if [ "$NOW_EPOCH" -ge "$EXP_EPOCH" ]; then
+              echo "TTL EXPIRED: Deleting ${NS}/${NAME} (created=${CREATED}, ttl=${TTL_DAYS}d)"
+              kubectl delete ephemeralpostgres "$NAME" -n "$NS"
+            fi
+          done
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng Policy-as-Code chặn cấu hình nguy hiểm nhưng vẫn cho phép luồng chuẩn tự chạy không cần ticket:**
+            ```bash
+            # 1. Thử nộp yêu cầu vượt quota (tier: xlarge hoặc ttlDays: 180) -> Kyverno phải từ chối ngay kèm thông điệp hướng dẫn!
+            kyverno apply enforce-ephemeral-db-guardrails.yaml --resource bad-db-request.yaml
+            # 2. Thử nộp yêu cầu chuẩn (tier: small, ttlDays: 14) -> Pass 100% không cần chờ con người duyệt
+            kyverno apply enforce-ephemeral-db-guardrails.yaml --resource good-db-request.yaml
+            ```
+          - **Case biên thực hành:**
+            1. Trước khi xóa tự động ở `EXP_EPOCH`, bổ sung bước gửi thông báo Slack kèm nút bấm gia hạn (+7 ngày, tối đa 2 lần) ở `T - 48h` để tránh xóa nhầm DB mà developer đang demo cho khách hàng!
+            2. Theo dõi 2 chỉ số UX song song: **Auto-Provisioning Success Rate (mục tiêu > 98%)** và **Policy Rejection Rate** — nếu nhiều developer bị chặn ở 1 rule, nghĩa là thông điệp lỗi hoặc thiết kế mặc định của form chưa đủ trực quan.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -23,14 +185,154 @@ caseStudy:
         situation: "Một golden path mới cung cấp mẫu dịch vụ Java với CI/CD, Dockerfile, logging và cấu hình triển khai chuẩn; ba nhóm REST API áp dụng nhanh, nhưng nhóm xử lý batch và nhóm dùng kiến trúc event-driven phải xóa nhiều phần mẫu mới chạy được. Đội Platform muốn bắt buộc mọi dự án đi theo template để dễ quản trị, còn developer lo mất khả năng chọn giải pháp phù hợp. Nhóm cần xác định phạm vi tiêu chuẩn hóa, chỗ cho ngoại lệ và cách đánh giá liệu golden path thực sự giảm công sức tạo và vận hành dịch vụ."
         resolve: "Chuyển từ ép buộc cứng một mẫu duy nhất sang mô hình chuẩn hóa theo mặc định nhưng mở rộng theo mô-đun (opinionated by default, modular & optional): giữ golden path Java hiện tại làm đường chuẩn cho REST API, đồng thời tách các năng lực lõi dùng chung (CI/CD, logging chuẩn, đóng gói container) thành khối lắp ghép độc lập để phát triển biến thể phù hợp cho xử lý batch và event-driven, kèm lối thoát có kiểm soát (escape hatch) miễn tuân thủ các chuẩn bắt buộc ở ranh giới bảo mật và quan sát. Đánh giá hiệu quả golden path bằng tỷ lệ chấp nhận tự nguyện (voluntary adoption), thời gian từ lúc khởi tạo dịch vụ tới lần triển khai đầu tiên và mức giảm sự cố cấu hình giữa nhóm dùng chuẩn so với nhóm tự cấu hình."
         knowledge: "Golden path (paved road) là lộ trình được hỗ trợ tốt nhất giúp developer giải quyết các bài toán phổ biến nhanh và an toàn, nhưng không đồng nghĩa với việc đồng phục hóa cưỡng bức cho mọi mô hình kiến trúc như REST, batch hay event-driven. Một golden path hiệu quả tách bạch phần chuẩn bắt buộc ở tầng nền tảng (bảo mật, telemetry, đóng gói) khỏi phần kiến trúc ứng dụng có thể tùy biến theo ngữ cảnh. Tỷ lệ áp dụng tự nguyện chính là tín hiệu trung thực nhất phản ánh chất lượng và mức độ phù hợp của sản phẩm nền tảng."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc (Monolithic Template Anti-pattern):** Nhồi cứng cấu hình đặc thù của REST Web Server (Tomcat HTTP port 8080, Ingress, Liveness HTTP `/health`, Spring WebMVC) vào cùng một khuôn đúc duy nhất rồi ép buộc cả dịch vụ Batch (CronJob chạy xong rồi thoát) và Event-Driven (Kafka consumer không mở cổng HTTP) phải theo. Kết quả: các nhóm không thuộc REST tốn hàng giờ cắt bỏ code thừa — biến "Golden Path" thành gánh nặng (paved road thành forced road)!
+          - **Phản ví dụ (Template đơn khối ép chung Helm chart web vào Batch/Consumer):**
+            ```yaml
+            # SAI: Golden Path bắt buộc tạo Service + Ingress + HTTP Probe cho cả Job Batch/Kafka Consumer!
+            kind: Service
+            spec:
+              ports: [{ port: 80, targetPort: 8080 }]
+            # Batch Job không mở port 8080 -> Pod bị kubelet kill liên tục vì failed livenessProbe!
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **1) Kiến trúc Golden Path phân lớp (Core Mandatory Guardrails + Modular Workload Flavors + Escape Hatch):**
+          | Tầng năng lực | Bắt buộc (Non-negotiable Guardrails) | Mô-đun tùy chọn theo Workload (Golden Path Flavors) |
+          |---|---|---|
+          | **Bảo mật & Đóng gói** | Base image ký số, non-root UID, SBOM/SCA fail-closed, JSON structured log | `java-rest-api` (Deployment + Ingress + HTTP health)<br>`java-batch-job` (K8s CronJob + restartPolicy)<br>`java-event-consumer` (Deployment + KEDA lag scaler) |
+          | **CI/CD Pipeline** | Reusable security gates (build-once, SBOM, Trivy) | Workflow chọn flavor hoặc **Escape Hatch** (tự viết pipeline nhưng vẫn phải gọi `security-gates@v2`) |
+
+          **2) Backstage Software Template mô-đun (`templates/java-service/template.yaml`) tách rõ `workloadType`:**
+          ```yaml
+          apiVersion: scaffolder.backstage.io/v1beta3
+          kind: Template
+          metadata:
+            name: java-service-modular
+            title: Java Service (Modular Golden Path)
+          spec:
+            owner: platform-team
+            type: service
+            parameters:
+              - title: Choose Workload Flavor
+                required: [name, workloadType, owner]
+                properties:
+                  name: { type: string }
+                  owner: { type: string, ui:field: OwnerPicker }
+                  workloadType:
+                    type: string
+                    default: rest-api
+                    enum: [rest-api, batch-job, event-consumer]
+            steps:
+              - id: fetch-base-ci-and-logging
+                action: fetch:template
+                input:
+                  url: ./skeleton-core # Chỉ chứa Dockerfile chuẩn, logback JSON, reusable CI security gates
+              - id: fetch-workload-flavor
+                action: fetch:template
+                input:
+                  url: ./flavors/${{ parameters.workloadType }} # Chọn đúng skeleton REST / Batch / Kafka!
+          ```
+
+          **3) Hợp đồng Escape Hatch cho nhóm có nhu cầu đặc thù (`policy/golden-path-compliance.yml`):**
+          - Developer được phép rời khỏi Golden Path ("off-road") nếu có lý do kiến trúc hợp lệ, với điều kiện: (1) tự chịu trách nhiệm bảo trì phần tùy biến, và (2) vẫn đi qua bộ kiểm tra bắt buộc ở biên (non-root container, SCA pass, OTel trace/log chuẩn, có `owner` trong catalog).
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng hiệu quả thực chất của Golden Path qua các chỉ số sản phẩm:**
+            ```bash
+            # 1. Đo Tỷ lệ chấp nhận tự nguyện (Voluntary Adoption Rate) qua catalog-info.yaml tags/annotations:
+            curl -s "https://backstage.company.internal/api/catalog/entities?filter=kind=Component" \
+              | jq '[.[] | {name: .metadata.name, template: .metadata.annotations["platform.company.internal/template"]}] | group_by(.template) | map({template: .[0].template, count: length})'
+            # 2. So sánh Time-to-First-Deploy & tỷ lệ sự cố cấu hình giữa nhóm dùng flavor chuẩn vs nhóm off-road
+            ```
+          - **Case biên thực hành:**
+            1. Nếu tỷ lệ nhóm chọn `off-road` vượt quá 30–40%, đừng ra lệnh cấm — đó là tín hiệu sản phẩm cho thấy Golden Path đang thiếu một flavor quan trọng (như gRPC hoặc Scheduled Batch) hoặc cấu hình mặc định quá cứng nhắc!
+            2. Đảm bảo phần **tái sử dụng CI/CD** (`uses: company/platform-workflows/.github/workflows/java-ci.yml@v2`) cho phép truyền tham số đầu vào (vd `deploy_type: cronjob`) để đội Platform không phải bảo trì 3 bản copy-paste workflow rời rạc.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Khi hệ thống thanh toán gặp sự cố, đội trực vận hành tra cứu software catalog nội bộ nhưng service đã đổi tên, owner vẫn là người chuyển bộ phận và quan hệ phụ thuộc tới dịch vụ hóa đơn chưa được cập nhật. Catalog có hàng trăm mục do các nhóm tạo thủ công, không rõ mục nào còn triển khai production. Người phụ trách Platform cần phân tích dữ liệu sở hữu và vòng đời dịch vụ, nguồn đồng bộ thông tin và mức độ tin cậy cần có để catalog hỗ trợ tìm kiếm, phối hợp và ứng phó sự cố."
         resolve: "Chuyển software catalog từ mô hình nhập tay rời rạc sang đồng bộ tự động gắn với nguồn chân lý thực thi (GitOps metadata kết hợp phát hiện trạng thái runtime): yêu cầu mỗi dịch vụ khai báo tệp mô tả (như `catalog-info.yaml`) ngay trong repository kèm kiểm tra tự động trên CI (gắn owner theo nhóm/team thay vì cá nhân và ghi nhận trạng thái vòng đời `experimental`/`production`/`deprecated`), đồng thời đối soát định kỳ với hệ thống nhân sự, dữ liệu triển khai thực tế trên Kubernetes và dấu vết phân tán (distributed tracing) để cập nhật tên dịch vụ, phụ thuộc tới dịch vụ hóa đơn và phát hiện mục ngừng chạy. Gắn việc kiểm chứng độ chính xác catalog vào quy trình rà soát sau sự cố để duy trì mức độ tin cậy khi vận hành."
         knowledge: "Danh mục phần mềm nội bộ (internal software catalog) chỉ hỗ trợ hiệu quả công tác phối hợp và ứng phó sự cố khi dữ liệu sở hữu ở cấp nhóm (team-based ownership), trạng thái vòng đời (lifecycle) và đồ thị phụ thuộc phản ánh đúng trạng thái chạy thực tế. Mô hình cập nhật thủ công hầu như luôn dẫn tới dữ liệu lỗi thời (stale catalog) khi nhân sự luân chuyển hoặc kiến trúc thay đổi. Kết hợp khai báo gần mã nguồn (GitOps descriptor) với tín hiệu kiểm chứng từ hạ tầng triển khai và observability giúp catalog tự động thích ứng và giữ vững độ tin cậy."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc (Stale Manual Catalog):**
+            1. **Gắn sở hữu theo cá nhân (`owner: user:nguyen.van.a`):** Khi nhân sự nghỉ việc hoặc chuyển bộ phận, metadata trở thành mồ côi.
+            2. **Tách rời khỏi mã nguồn và runtime:** Catalog nhập tay trên UI wiki/portal không đồng bộ với lúc dịch vụ đổi tên trong Kubernetes, thêm kết nối tới `invoice-service`, hoặc bị tắt bỏ (decommissioned). Khi sự cố lúc nửa đêm, thông tin sai làm chậm điều phối ứng phó (tăng MTTR).
+          - **Phản ví dụ (`catalog-info.yaml` lỗi thời nhập tay):**
+            ```yaml
+            # SAI: Owner là cá nhân, thiếu lifecycle thực tế, thiếu pagerduty/slack, dependsOn sai lệch
+            metadata:
+              name: payment-old-name
+            spec:
+              owner: user:default/alice.tran # Đã chuyển team từ 6 tháng trước!
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **1) Chuẩn `catalog-info.yaml` đặt ngay trong Git Repo của dịch vụ (gắn Team Ownership, On-call & Lifecycle):**
+          ```yaml
+          # Đặt tại gốc repo của dịch vụ -> quản lý qua PR cùng thay đổi code (GitOps)
+          apiVersion: backstage.io/v1alpha1
+          kind: Component
+          metadata:
+            name: payment-gateway-v2
+            annotations:
+              pagerduty.com/service-id: P9X8Y7Z
+              github.com/project-slug: company/payment-gateway-v2
+              platform.company.internal/k8s-label-selector: "app.kubernetes.io/name=payment-gateway-v2"
+            links:
+              - url: https://runbooks.internal/payment-gateway-v2
+                title: Incident Runbook
+          spec:
+            type: service
+            lifecycle: production # Bắt buộc: experimental | production | deprecated
+            owner: group:default/payments-core-squad # BẮT BUỘC là Team/Group đồng bộ từ HRIS/IdP (Okta/AD), CẤM cá nhân!
+            system: checkout-domain
+            dependsOn:
+              - component:default/invoice-service
+              - resource:default/payments-postgres-prod
+          ```
+
+          **2) Pipeline đối soát tự động (Catalog Reconciliation Job) phát hiện dịch vụ ma, owner chết và tự cập nhật đồ thị phụ thuộc từ Runtime K8s + OpenTelemetry Traces (`reconcile_catalog.py`):**
+          ```python
+          #!/usr/bin/env python3
+          import json, subprocess, sys, yaml
+
+          # 1. Lấy tập các Group hợp lệ từ HRIS / Identity Provider (Okta/GitHub Teams)
+          valid_teams = {"group:default/payments-core-squad", "group:default/invoice-squad"}
+
+          # 2. Lấy danh sách service thực tế đang chạy trên K8s Production
+          k8s_apps = set(subprocess.check_output([
+              "kubectl", "get", "deployments", "-n", "prod",
+              "-o", "jsonpath={.items[*].metadata.labels['app\\.kubernetes\\.io/name']}"
+          ], text=True).split())
+
+          # 3. Kiểm tra từng catalog-info.yaml: validate owner là group sống + đối chiếu runtime + trace dependencies
+          entity = yaml.safe_load(open("catalog-info.yaml"))
+          owner = entity["spec"]["owner"]
+          name = entity["metadata"]["name"]
+          lifecycle = entity["spec"]["lifecycle"]
+
+          if not owner.startswith("group:") or owner not in valid_teams:
+              print(f"ERROR: {name} has invalid/individual owner '{owner}'. Must be an active team group!", file=sys.stderr)
+              sys.exit(1)
+
+          if lifecycle == "production" and name not in k8s_apps:
+              print(f"WARN: {name} marked 'production' in catalog but NOT running in K8s prod namespace (drift!)")
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng độ tin cậy của Catalog trong CI & Post-Incident Review:**
+            ```bash
+            # 1. Kiểm tra schema catalog-info.yaml ngay trong PR của mỗi dịch vụ
+            npx @backstage/cli entity:validate catalog-info.yaml
+            # 2. Truy vấn OTel Service Graph / Jaeger Dependencies API để so sánh cạnh gọi thực tế (`payment-gateway-v2 -> invoice-service`) với trường `spec.dependsOn`:
+            curl -s "https://tempo.internal/api/traces/dependencies?lookback=24h" | jq '.[] | select(.parent=="payment-gateway-v2")'
+            ```
+          - **Case biên thực hành:**
+            1. Thiết lập đồng bộ tự động nhóm từ IdP (Okta/GitHub Org) vào Backstage Catalog hàng giờ: khi kỹ sư chuyển nhóm, quyền và thông tin thành viên trong `group:default/payments-core-squad` tự cập nhật mà không cần sửa `catalog-info.yaml` của từng dịch vụ!
+            2. Đưa câu hỏi *"Thông tin trên Software Catalog (owner, runbook, dependencies) có chính xác lúc sự cố không?"* làm mục kiểm tra bắt buộc trong mọi mẫu **Postmortem**.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -40,14 +342,138 @@ caseStudy:
         situation: "Đội Platform cung cấp năng lực dùng chung gồm quản lý secrets, thu thập metrics và phát hành artifact cho nhiều nhóm ứng dụng. Sau một thay đổi trong dịch vụ cấp credentials, các pipeline mới chạy được nhưng một số dịch vụ cũ không thể triển khai; đội Platform cho rằng ứng dụng phải tự cập nhật, trong khi nhóm sản phẩm không được thông báo về thay đổi giao diện. Nhóm cần đánh giá hợp đồng giữa nền tảng và nhóm tiêu thụ, trách nhiệm vận hành, tương thích phiên bản và cách truyền thông thay đổi của năng lực chia sẻ."
         resolve: "Thiết lập hợp đồng giao diện tường minh (platform-consumer contract) cho mọi năng lực chia sẻ: áp dụng đánh phiên bản ngữ nghĩa (semantic versioning) cho API và bước pipeline cấp credentials, duy trì giai đoạn tương thích song song đủ dài trước khi loại bỏ phiên bản cũ (deprecation window) và phát hành thông báo thay đổi có chủ đích tới đúng chủ sở hữu các dịch vụ đang tiêu thụ. Phân định rõ mô hình trách nhiệm chia sẻ — đội Platform chịu trách nhiệm giữ ổn định giao diện, cung cấp hướng dẫn hoặc công cụ nâng cấp tự động và chạy kiểm thử hồi quy với các phiên bản pipeline hiện hành trước khi phát hành, còn nhóm ứng dụng thực hiện chuyển đổi trong khung thời gian cam kết. Cách làm này tránh đứt gãy triển khai dây chuyền và xây dựng niềm tin vào năng lực dùng chung."
         knowledge: "Các năng lực chia sẻ (shared capabilities) của nền tảng vận hành như các dịch vụ nội bộ có nhiều khách hàng phụ thuộc; mọi thay đổi phá vỡ tương thích ngược (breaking changes) mà thiếu thông báo trước đều chuyển gánh nặng sự cố sang nhóm sản phẩm. Quản trị vòng đời dịch vụ nền tảng đòi hỏi kỷ luật hợp đồng giao diện: đánh phiên bản rõ ràng, chính sách ngừng hỗ trợ minh bạch (deprecation policy), kiểm thử tương thích đa phiên bản và truyền thông chủ động dựa trên dữ liệu sử dụng thực tế từ catalog."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ (Before - Unversioned Breaking Shared Capability)
+          - **Nguyên nhân gốc:** Đội Platform vận hành dịch vụ cấp credentials như script nội bộ không có hợp đồng phiên bản: sửa thẳng nhánh chính (`@main` hoặc endpoint `/v1/credentials` đổi schema JSON trả về) khiến mọi pipeline sản phẩm đang phụ thuộc tự động gãy hàng loạt. Đẩy trách nhiệm sang nhóm ứng dụng khi không thông báo trước làm mất hoàn toàn niềm tin vào nền tảng dùng chung.
+          - **Phản ví dụ (Before - Vulnerable/Fragile Reusable Workflow tham chiếu nhánh động `@main`):**
+            ```yaml
+            # SAI: Các dịch vụ sản phẩm trỏ thẳng vào @main của đội Platform -> 1 commit sửa input/output là gãy toàn công ty!
+            uses: company/platform-actions/fetch-credentials@main
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After - Fixed: Versioned Contract + Parallel Compatibility + Consumer Notification)
+          **1) Đánh phiên bản SemVer cho Shared Credential Capability & Duy trì song song `v1` và `v2` trong cửa sổ Deprecation (90 ngày):**
+          ```yaml
+          # platform-actions/fetch-credentials/v2/action.yml (Breaking change tạo ở major v2, giữ nguyên v1 ổn định!)
+          name: "Fetch Short-Lived Credentials v2"
+          inputs:
+            workload_identity: { required: true }
+            target_env:        { required: true }
+          outputs:
+            oidc_token:        { description: "Short-lived OIDC token (replaces static v1 secret_blob)" }
+          ```
+          ```yaml
+          # platform-actions/fetch-credentials/v1/action.yml (Giữ tương thích ngược + cảnh báo Deprecation có ngày kết thúc!)
+          runs:
+            using: "composite"
+            steps:
+              - shell: bash
+                run: |
+                  echo "::warning::[DEPRECATION] fetch-credentials@v1 is deprecated and will be retired on 2027-02-28. Migrate to @v2: https://docs.platform.internal/migrations/creds-v2"
+                  # Tiếp tục cấp định dạng v1 bình thường để không làm gãy pipeline cũ trong suốt deprecation window!
+          ```
+
+          **2) Bảng Hợp đồng Trách nhiệm Chia sẻ (Platform ↔ Consumer Shared Responsibility Matrix):**
+          | Hạng mục | Trách nhiệm Đội Platform | Trách nhiệm Nhóm Sản phẩm |
+          |---|---|---|
+          | **Tính ổn định API/Action** | Giữ tương thích ngược trong cùng Major (`v1.*`), không sửa schema phá vỡ `v1` | Ghim phiên bản theo Major (`@v1` hoặc `@v2`), **không** dùng `@main` |
+          | **Deprecation & Nâng cấp** | Thông báo trước ≥ 90 ngày tới đúng owner từ Software Catalog + cung cấp codemod/PR tự động | Lập kế hoạch nâng cấp sang `v2` trong cửa sổ 90 ngày |
+          | **Kiểm thử hồi quy** | Chạy contract test với cả consumer `v1` và `v2` trước khi release | Chạy CI pipeline của dịch vụ khi nhận PR nâng cấp `v2` |
+
+          **3) Script truy vấn danh sách dịch vụ còn dùng `v1` từ Catalog/Code Search để truyền thông có mục tiêu & tự động mở PR nâng cấp:**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          # Tìm chính xác repo + owner_team đang gọi fetch-credentials@v1 để gửi thông báo đúng người cần chuyển đổi:
+          gh search code "fetch-credentials@v1" --owner company --json repository \
+            | jq -r '.[].repository.nameWithOwner' | sort -u
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng tương thích song song `v1` và `v2` trước khi phát hành thay đổi của Platform:**
+            ```bash
+            # Chạy ma trận contract test cả 2 phiên bản consumer cũ (v1) và mới (v2) trên CI của repo Platform:
+            act -W .github/workflows/test-v1-v2-contracts.yml
+            ```
+          - **Case biên thực hành:**
+            1. Với trường hợp bắt buộc phải vá lỗ hổng bảo mật nghiêm trọng trên `v1` trong cửa sổ chuyển tiếp: phát hành patch `v1.4.1` (cập nhật con trỏ tag `v1` -> `v1.4.1`) giữ nguyên schema đầu vào/ra cho tới hết hạn deprecation.
+            2. Đặt **Usage Telemetry** trên dịch vụ cấp credentials (đếm số lượt gọi `v1` theo từng `service_name`) để biết chính xác ngày nào lưu lượng `v1` thực sự về `0` trước khi tắt hoàn toàn endpoint `v1`.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một developer mới làm theo hướng dẫn onboarding của nền tảng để triển khai dịch vụ mẫu, nhưng tài liệu chỉ tới phiên bản workflow cũ, đường dẫn liên kết bị hỏng và quyền truy cập registry cần một ticket không được đề cập. Dashboard của portal vẫn báo toàn bộ thành phần khả dụng vì các API đều trả kết quả thành công; sau ba ngày developer mới đưa được ứng dụng lên staging. Nhóm cần phân tích hành trình đầu cuối, khả năng khám phá tài liệu, các điểm cần trợ giúp và cách kiểm chứng trải nghiệm thực tế thay vì chỉ dựa vào trạng thái hệ thống."
         resolve: "Áp dụng kiểm chứng hành trình đầu-cuối (end-to-end journey testing và dogfooding) thay cho việc chỉ theo dõi trạng thái API rời rạc: định kỳ chạy quy trình onboarding mẫu bằng tài khoản sạch quyền để phát hiện ngay các bước ẩn như ticket cấp quyền registry, hướng dẫn lệch phiên bản workflow hoặc liên kết hỏng. Hợp nhất tài liệu theo mô hình Docs-as-Code đặt sát mã nguồn template kèm kiểm tra liên kết tự động trong CI, đồng thời tự động hóa bước cấp quyền registry ngay trong quy trình khởi tạo dịch vụ và bổ sung thông báo lỗi chỉ dẫn bước khắc phục tại chỗ. Giải pháp này rút ngắn thời gian tiếp cận ban đầu và giải quyết tận gốc những ma sát ẩn giữa các bước công cụ."
         knowledge: "Trạng thái khả dụng của từng thành phần kỹ thuật (component-level API health) không phản ánh trải nghiệm thực tế của người dùng, bởi ma sát thường nảy sinh tại các điểm chuyển giao giữa tài liệu, phân quyền và phiên bản công cụ. Tư duy hành trình đầu-cuối (end-to-end developer journey) yêu cầu quản trị tài liệu đồng bộ với mã nguồn (Docs-as-Code), tối ưu khả năng tự khám phá (discoverability) và giám sát tổng hợp theo kịch bản thao tác thật của developer mới (synthetic user journey checks). Đo lường thời gian tới bản triển khai đầu tiên giúp phát hiện nhanh sự xuống cấp của trải nghiệm onboarding."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc (Component Green vs. Journey Broken):**
+            1. **Giám sát rời rạc từng API:** Portal, GitHub API, Registry API và K8s API đều trả HTTP 200 độc lập, nhưng **hành trình đầu-cuối** của developer mới bị gãy ở 3 điểm chuyển giao: tài liệu lệch phiên bản workflow, link 404, và thiếu bước cấp quyền Registry ẩn sau ticket thủ công -> tốn 3 ngày để lên staging!
+            2. **Tài liệu tách rời mã nguồn:** Viết hướng dẫn onboarding trên Confluence riêng biệt nên khi template đổi phiên bản workflow từ `v1` sang `v2`, không ai nhớ sửa trang Confluence.
+          - **Phản ví dụ (Health check chỉ ping từng API rời rạc):**
+            ```text
+            # SAI: Portal health = UP (200), Registry = UP (200), K8s = UP (200) -> Dashboard xanh 100%
+            # Nhưng developer mới không có quyền push Registry và chạy mẫu workflow v1 đã hỏng!
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **1) Docs-as-Code đặt sát Template + Kiểm tra link hỏng & lệch phiên bản tự động trong CI (`.github/workflows/docs-and-onboarding-e2e.yml`):**
+          ```yaml
+          name: Onboarding Docs & Synthetic E2E Journey Check
+          on:
+            push:
+              branches: [main]
+            schedule:
+              - cron: "0 */6 * * *" # Synthetic journey check chạy mỗi 6 giờ!
+
+          jobs:
+            docs-lint:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - name: Check Broken Links & Stale Workflow Version References
+                  run: |
+                    # 1. Phát hiện mọi URL 404 trong tài liệu onboarding
+                    lychee --no-progress docs/**/*.md templates/**/README.md
+                    # 2. Chặn tài liệu tham chiếu phiên bản workflow cũ đã deprecated
+                    if grep -rn "platform-workflows.*@v1" docs/ templates/; then
+                      echo "::error::Docs reference deprecated @v1 workflow!"
+                      exit 1
+                    fi
+
+            synthetic-new-dev-journey:
+              runs-on: ubuntu-latest
+              steps:
+                - name: Run Clean-Account Onboarding E2E (From Template to Staging Healthcheck)
+                  env:
+                    TEST_USER_TOKEN: ${{ secrets.SYNTHETIC_CLEAN_DEV_TOKEN }} # Tài khoản sạch quyền, KHÔNG dùng quyền Admin!
+                  run: |
+                    START_TS=$(date +%s)
+                    SVC="synthetic-hello-$(date +%s)"
+                    # 1. Khởi tạo dịch vụ qua API/CLI của Platform (tự động cấp repo + quyền push Registry + K8s staging)
+                    platform-cli init --template java-rest-api --name "$SVC" --owner "group:synthetic-qa"
+                    # 2. Chờ pipeline build & deploy tới staging trả HTTP 200
+                    platform-cli wait-deploy --service "$SVC" --env staging --timeout 600s
+                    # 3. Dọn dẹp tài nguyên test sau khi xác minh
+                    platform-cli destroy --service "$SVC" --env staging
+                    DURATION=$(( $(date +%s) - START_TS ))
+                    echo "platform_onboarding_journey_duration_seconds=${DURATION}"
+          ```
+
+          **2) Tự động hóa cấp quyền Registry ngay trong bước Khởi tạo dịch vụ + Thông báo lỗi có hướng dẫn tại chỗ (`Actionable Error Message`):**
+          - Khi `platform-cli init` hoặc Backstage Scaffolder chạy xong, bước tự động gán **IAM/Registry Push Robot Token (OIDC)** vào repo mới -> loại bỏ hoàn toàn ticket thủ công!
+          - Nếu thiếu quyền ở bước nào, log CLI/CI in rõ link trực tiếp để tự xử lý (`Run 'platform-cli auth fix' or see https://docs.platform.internal/registry-access`).
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng hành trình bằng tài khoản không có đặc quyền Admin:**
+            ```bash
+            # Chạy kiểm tra liên kết cục bộ và đo Time-to-First-Staging của synthetic test:
+            lychee docs/ templates/
+            # Theo dõi metric thành công và thời gian hoàn tất synthetic onboarding trên Prometheus:
+            # platform_onboarding_journey_success_total / platform_onboarding_journey_duration_seconds
+            ```
+          - **Case biên thực hành:**
+            1. **Cạm bẫy khi viết test bằng tài khoản Admin:** Nếu script synthetic dùng token của đội Platform (đã có sẵn quyền admin trên GitHub, Registry, K8s), bài test vẫn xanh nhưng một developer mới vào công ty vẫn bị lỗi `403 Forbidden`! Bắt buộc dùng tài khoản test mới cấp quyền chuẩn tối thiểu của developer.
+            2. Tổ chức **Dogfooding định kỳ** (mỗi quý nhờ 1–2 kỹ sư mới vào công ty thực hiện onboarding và ghi chép lại mọi điểm vướng mắc).
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -57,14 +483,138 @@ caseStudy:
         situation: "Portal của nền tảng bị gián đoạn hai giờ vì dịch vụ catalog không phản hồi; các ứng dụng đang chạy vẫn phục vụ khách hàng, nhưng developer không thể tạo service mới hoặc lấy thông tin liên hệ để khắc phục sự cố. Đội SRE chỉ đo uptime của cụm Kubernetes bên dưới nên báo hạ tầng khỏe mạnh, trong khi nhiều nhóm sản phẩm mất thời gian chờ. Nhóm Platform cần xác định ranh giới dịch vụ nền tảng, hành trình quan trọng của developer và cách đo độ tin cậy phản ánh tác động tới người sử dụng."
         resolve: "Phân tách ranh giới đo lường giữa mặt phẳng chạy ứng dụng khách hàng và mặt phẳng dịch vụ nền tảng nội bộ, đồng thời thiết lập các chỉ số SLI/SLO ở tầng hành trình quan trọng của developer thay vì chỉ giám sát uptime cụm Kubernetes. Phân cấp mức độ nghiêm trọng theo hành trình người dùng: luồng tra cứu thông tin sở hữu và liên hệ khi ứng phó sự cố cần mục tiêu sẵn sàng cao kèm cơ chế dự phòng tách biệt (như bản sao chỉ đọc hoặc tra cứu trực tiếp từ tệp khai báo trong Git) để không bị chặn khi portal lỗi, còn luồng tạo dịch vụ mới được đo riêng tỷ lệ thành công và độ trễ đầu-cuối. Cách tiếp cận này giúp đội Platform và SRE nhận diện đúng gián đoạn thực tế của người dùng nội bộ."
         knowledge: "Độ tin cậy của nền tảng (platform reliability) phải được đo bằng khả năng hoàn thành hành trình của developer chứ không phải chỉ số sức khỏe của hạ tầng lớp dưới như node hay cụm Kubernetes. Trong một hệ sinh thái sản phẩm nội bộ, các hành trình có yêu cầu độ tin cậy khác nhau: năng lực phục vụ ứng phó sự cố (tra cứu owner, quy trình khôi phục) đòi hỏi SLO cao hơn và kiến trúc cô lập lỗi (graceful degradation) so với các tác vụ khởi tạo tài nguyên mới. Xác định rõ ranh giới ảnh hưởng giữa lỗi nền tảng phát triển và dịch vụ khách hàng cũng giúp điều phối xử lý sự cố chính xác hơn."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc (Plane Boundary Confusion & Wrong Reliability Layer):**
+            1. **Đo sai tầng:** SRE chỉ đo `kube_node_status_condition` của cụm K8s nền tảng (xanh 100%) trong khi dịch vụ Backstage Catalog ở tầng ứng dụng nền tảng bị treo kết nối DB suốt 2 giờ -> báo cáo "hạ tầng khỏe" dù developer tê liệt!
+            2. **Không tách mức độ tới hạn của từng hành trình:** Khi Catalog sập, không chỉ việc tạo service mới (có thể đợi 1–2h) bị dừng mà **luồng ứng phó sự cố** (tra cứu Owner, On-call, Runbook) cũng chết theo vì phụ thuộc đơn điểm vào cùng một Portal DB!
+          - **Phản ví dụ (cảnh báo chỉ kiểm tra Pod/Node cụm K8s thay vì hành trình của Developer):**
+            ```promql
+            # SAI: Cụm K8s khỏe nhưng Catalog API trả 503 liên tục không bị phát hiện!
+            kube_node_status_condition{condition="Ready",status="true"} == 1
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **1) Phân định Ranh giới & Bảng Phân cấp SLO theo Hành trình Developer (Platform Reliability Tiers):**
+          | Mặt phẳng / Hành trình | Tác động khi lỗi | SLO Khả dụng mục tiêu | Kiến trúc dự phòng / Cô lập lỗi |
+          |---|---|---|---|
+          | **Data Plane (App phục vụ khách hàng cuối)** | Mất doanh thu trực tiếp | **99,95% – 99,99%** | Tách cụm/node hoàn toàn khỏi Internal Portal |
+          | **Control Plane — Incident Lookup (Tra cứu Owner/Runbook)** | Kéo dài MTTR mọi sự cố khác | **99,9%** (Tier-1 nội bộ) | **Read-only static snapshot / Git fallback** độc lập với Portal DB |
+          | **Control Plane — Service Scaffolding (Tạo service mới)** | Chậm khởi tạo dự án mới | **99,5%** | Hàng đợi retry bất đồng bộ, không ảnh hưởng app đang chạy |
+
+          **2) Bộ SLI/SLO PromQL đo từng hành trình của Developer (`platform-journey-slo.yml`):**
+          ```yaml
+          groups:
+            - name: platform-developer-journey-slo
+              rules:
+                # Hành trình 1 (Tier-1): Tra cứu thông tin sở hữu & sự cố từ Catalog API
+                - record: platform:sli_catalog_incident_lookup_success:ratio5m
+                  expr: |
+                    sum(rate(http_server_requests_seconds_count{app="platform-catalog",route=~"/api/catalog/entities.*",status=~"2.."}[5m]))
+                    /
+                    clamp_min(sum(rate(http_server_requests_seconds_count{app="platform-catalog",route=~"/api/catalog/entities.*"}[5m])), 1)
+
+                # Hành trình 2: Tạo dịch vụ mới qua Scaffolder thành công
+                - record: platform:sli_scaffolder_success:ratio1h
+                  expr: |
+                    sum(rate(platform_scaffolder_tasks_total{outcome="completed"}[1h]))
+                    /
+                    clamp_min(sum(rate(platform_scaffolder_tasks_total[1h])), 1)
+
+                - alert: PlatformIncidentLookupSLOBreach
+                  expr: platform:sli_catalog_incident_lookup_success:ratio5m < 0.99
+                  for: 2m
+                  labels: { severity: critical, owner_team: platform-core }
+                  annotations:
+                    summary: "Platform Catalog lookup degraded - Engineers cannot look up service owners!"
+                    fallback: "Use Git read-only mirror: https://git.company.internal/platform/catalog-snapshot"
+          ```
+
+          **3) Cơ chế Fallback độc lập cho Incident Lookup (`export_catalog_fallback.sh` — đồng bộ bản chỉ đọc tĩnh lên Git/S3 mỗi 15 phút):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          # Xuất danh bạ Service -> Owner Squad -> PagerDuty -> Runbook URL thành 1 file JSON/Markdown tĩnh lưu trên S3/Git riêng:
+          curl -fsS "https://backstage.company.internal/api/catalog/entities?filter=kind=Component" \
+            | jq '[.[] | {service: .metadata.name, owner: .spec.owner, pagerduty: .metadata.annotations["pagerduty.com/service-id"], runbook: .metadata.links[0].url}]' \
+            > /tmp/emergency-catalog-index.json
+          aws s3 cp /tmp/emergency-catalog-index.json s3://company-emergency-runbooks-static/catalog-index.json
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng cấu hình PromQL và thử nghiệm kịch bản Catalog sập:**
+            ```bash
+            promtool check rules platform-journey-slo.yml
+            # Diễn tập ngắt kết nối DB của Backstage trong 10 phút trên staging:
+            # 1. Xác nhận ứng dụng Data Plane (orders-api) không bị ảnh hưởng 0%.
+            # 2. Xác nhận alert PlatformIncidentLookupSLOBreach nổ trong <= 2 phút.
+            # 3. Xác nhận kỹ sư trực vẫn tra được owner + runbook trong < 10 giây qua emergency-catalog-index.json!
+            ```
+          - **Case biên thực hành:**
+            1. Đảm bảo Portal/Catalog không dùng chung cơ sở dữ liệu hay Ingress Controller với ứng dụng khách hàng (Control Plane không được phép trở thành điểm lỗi chung làm sập Data Plane!).
+            2. Đặt **Synthetic Probe** gọi thật endpoint `/api/catalog/entities/by-name/component/default/orders` mỗi 30 giây từ bên ngoài pod để đo SLI ngay cả khi lưu lượng người dùng vào portal lúc nửa đêm bằng 0.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Sáu tháng sau khi ra mắt internal developer portal, báo cáo cho thấy 85% kỹ sư đã đăng nhập và số lượt tạo repository tăng mạnh, nhưng thời gian từ commit đầu tiên đến bản triển khai staging không giảm; nhiều nhóm vẫn gửi ticket thủ công để sửa lỗi cấu hình sinh ra từ template. Ban điều hành muốn coi tỷ lệ đăng nhập là bằng chứng thành công và mở rộng ngân sách ngay. Nhóm cần đánh giá cách phân biệt mức độ sử dụng với giá trị nhận được và xây dựng bằng chứng về hiệu quả phát triển, chất lượng và chi phí hỗ trợ."
         resolve: "Chuyển trọng tâm báo cáo từ các chỉ số bề nổi (vanity metrics như tỷ lệ đăng nhập và số lượng repository tạo mới) sang bộ chỉ số đo giá trị đầu ra thực chất: theo dõi thời gian chu kỳ từ commit đầu tiên đến bản triển khai staging thành công (lead time to deploy), tỷ lệ khởi tạo dự án thành công ngay lần đầu mà không phát sinh ticket sửa cấu hình (first-pass yield) và tổng số giờ hoặc ticket hỗ trợ lặp lại của đội Platform. Khoan đề xuất mở rộng ngân sách ngay mà tập trung phân tích nhóm lỗi phổ biến từ template để sửa tận gốc chất lượng mẫu sinh sẵn, kết hợp khảo sát mức độ hài lòng developer (CSAT/NPS nội bộ) làm bằng chứng toàn diện về hiệu quả thực sự."
         knowledge: "Trong quản trị sản phẩm nền tảng, lưu lượng truy cập hay tỷ lệ đăng nhập chỉ phản ánh mức độ tiếp xúc ban đầu chứ không chứng minh nền tảng tạo ra giá trị (outcome vs. output). Nếu portal sinh ra cấu hình lỗi khiến developer vẫn phải mở ticket thủ công và không rút ngắn được thời gian đưa mã lên staging, nền tảng chỉ đang dịch chuyển gánh nặng công việc chứ chưa giải phóng năng suất. Khung đo lường giá trị bền vững cần kết hợp đồng thời tốc độ chuyển giao (DORA lead time), chất lượng tự phục vụ (tỷ lệ không cần hỗ trợ thủ công) và chi phí vận hành hỗ trợ."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc (Vanity Metrics / Output vs. Outcome Trap):**
+            1. **85% login & số repo tạo mới** là chỉ số bề nổi (output/exposure) — developer buộc phải đăng nhập để tạo repo nhưng sau đó lại bị kẹt vì template sinh ra cấu hình lỗi (sai Helm values, thiếu secret/IAM, lệch phiên bản CI).
+            2. Kết quả thực chất (**Outcome**) đi lùi: Lead time lên staging không giảm, trong khi đội Platform lại tốn thêm giờ trực xử lý ticket sửa lỗi do chính template của mình đẻ ra! Nếu xin mở rộng ngân sách ngay lúc này để thêm nhiều tính năng mới lên Portal chỉ làm phình thêm nợ kỹ thuật và số ticket hỗ trợ.
+          - **Phản ví dụ (báo cáo chỉ khoe lượt login / tạo repo):**
+            ```text
+            # SAI: "Portal thành công rực rỡ: 85% MAU login, +140 repos created!"
+            # Thực tế ẩn giấu: 68% số repo mới phải mở Jira ticket nhờ Ops sửa lỗi Dockerfile/Helm mới chạy được!
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **1) Bảng chuyển đổi Thước đo Giá trị Nền tảng (Vanity Output → Value Outcome Scorecard):**
+          | Loại chỉ số | Chỉ số cũ (Vanity) | Chỉ số mới đo giá trị thật (Outcome Metrics) | Ngưỡng mục tiêu trước khi mở rộng ngân sách |
+          |---|---|---|---|
+          | **Tốc độ (DORA)** | Số lượt login Portal | **Lead Time from First Commit → Staging Deploy (p50/p90)** | Giảm ≥ 50% (vd từ 3 ngày xuống < 2 giờ) |
+          | **Chất lượng tự phục vụ** | Số repo được tạo | **First-Pass Yield (FPY):** % dịch vụ tạo xong chạy staging xanh **không cần ticket hỗ trợ** | **≥ 90%** (hiện tại đang thấp do lỗi template) |
+          | **Chi phí hỗ trợ (Toil)** | Không đo | **Template-related Support Tickets / Month** & **Platform Support Hours** | Giảm ≥ 60% ticket lặp lại về cấu hình |
+          | **Trải nghiệm người dùng** | Không đo | **Internal Developer CSAT / eNPS** + khảo sát định kỳ theo quý | CSAT ≥ 4.2 / 5.0 |
+
+          **2) Script phân tích nguyên nhân gốc ticket hỗ trợ & tính chỉ số First-Pass Yield (FPY) (`compute_platform_outcomes.sql` trên dữ liệu Jira + CI/CD):**
+          ```sql
+          -- Tính First-Pass Yield (tỷ lệ dịch vụ tạo từ template lên staging trong <= 24h mà KHÔNG phát sinh ticket sửa cấu hình)
+          WITH scaffolded AS (
+            SELECT service_name, created_at, first_staging_deploy_at, template_version
+            FROM platform_scaffold_events
+            WHERE created_at >= CURRENT_DATE - INTERVAL '90 days'
+          ),
+          tickets AS (
+            SELECT service_name, COUNT(*) AS fix_tickets, SUM(hours_spent) AS support_hours
+            FROM platform_support_tickets
+            WHERE category IN ('template-config-error', 'ci-permission-missing', 'helm-failure')
+            GROUP BY service_name
+          )
+          SELECT
+            s.template_version,
+            COUNT(*) AS total_services,
+            ROUND(AVG(EXTRACT(EPOCH FROM (s.first_staging_deploy_at - s.created_at)) / 3600.0), 2) AS avg_hours_to_staging,
+            ROUND(100.0 * SUM(CASE WHEN COALESCE(t.fix_tickets, 0) = 0 AND s.first_staging_deploy_at IS NOT NULL THEN 1 ELSE 0 END) / COUNT(*), 1) AS first_pass_yield_pct,
+            COALESCE(SUM(t.support_hours), 0) AS total_support_hours
+          FROM scaffolded s
+          LEFT JOIN tickets t ON s.service_name = t.service_name
+          GROUP BY s.template_version
+          ORDER BY total_services DESC;
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng kế hoạch hành động trước khi đề xuất mở rộng ngân sách:**
+            ```bash
+            # 1. Thống kê Top 3 lỗi template gây ra nhiều Jira ticket nhất trong 6 tháng qua
+            # 2. Sau khi vá 3 lỗi đó trong template v2.1, theo dõi bảng kết quả query trên trong 4 tuần:
+            #    Kỳ vọng thấy first_pass_yield_pct tăng lên >= 90% và total_support_hours giảm rõ rệt -> dùng làm bằng chứng ROI thuyết phục ban điều hành!
+            ```
+          - **Case biên thực hành:**
+            1. Đừng biến Lead Time thành KPI ép buộc gây áp lực ngược cho developer (Goodhart's Law): dùng nó để đánh giá **ma sát của nền tảng** (đo chênh lệch giữa nhóm dùng template vs nhóm tự dựng) chứ không dùng để đánh giá cá nhân kỹ sư!
+            2. Gắn một nút khảo sát 1-click nhỏ ngay cuối luồng `Scaffolder` hoặc trong Slack khi deploy lần đầu thành công (*"Trải nghiệm tạo dịch vụ vừa rồi thế nào? [1..5]"*) để thu thập CSAT ngay đúng ngữ cảnh thay vì chờ khảo sát cuối năm.
         readmeRelated:
           anchorList: []
   - groupID: 5
@@ -74,13 +624,113 @@ caseStudy:
         situation: "Ba nhóm sản phẩm có dịch vụ Java lâu năm, pipeline triển khai và dashboard giám sát riêng; đội Platform đề nghị chuyển sang golden path thống nhất nhưng một nhóm phụ thuộc thiết bị trong mạng nội bộ, nhóm khác đang phải duy trì SLA nghiêm ngặt và chưa có thời gian viết lại cấu hình. Kế hoạch hiện yêu cầu chuyển toàn bộ dịch vụ trong một tháng, không có đường đánh giá tương thích hay cơ chế quay về khi gặp lỗi. Nhóm cần phân tích chiến lược tiếp nhận nền tảng, rủi ro di chuyển và cách đo tiến độ mà không làm gián đoạn sản phẩm."
         resolve: "Hủy bỏ lộ trình cưỡng bức di chuyển toàn bộ trong một tháng và chuyển sang chiến lược tiếp nhận phân tầng có đánh giá sẵn sàng (phased adoption & compatibility assessment): ưu tiên áp dụng golden path trước cho các dịch vụ mới hoặc ít ràng buộc, đồng thời xếp dịch vụ phụ thuộc thiết bị mạng nội bộ vào diện ngoại lệ hoặc bổ sung cầu nối kết nối trước khi di chuyển. Đối với nhóm đang giữ SLA nghiêm ngặt, hỗ trợ chuyển đổi từng phần (cho phép chạy song song pipeline/dashboard cũ và mới trong giai đoạn chuyển tiếp), xây dựng sẵn kịch bản hoàn nguyên (rollback) và chỉ nghiệm thu tiến độ khi dịch vụ vận hành ổn định sau chuyển đổi thay vì đếm số dịch vụ chuyển gấp. Cách làm này giảm thiểu rủi ro gián đoạn sản phẩm và tạo sự đồng thuận từ các nhóm ứng dụng."
         knowledge: "Chiến lược tiếp nhận nền tảng (platform adoption) bền vững dựa trên lực kéo giá trị và quản trị rủi ro di trú hơn là mệnh lệnh chuyển đổi đồng loạt theo hạn chót cứng nhắc. Các hệ thống lâu năm thường chứa ràng buộc hạ tầng đặc thù và cam kết SLA cao, do đó quá trình di chuyển đòi hỏi đánh giá tương thích trước (readiness check), mô hình cùng tồn tại tạm thời (coexistence) và phương án quay lui an toàn ở từng chặng. Thước đo tiến độ di trú đúng đắn phải gắn với độ ổn định sau chuyển đổi và mức giảm công sức bảo trì của nhóm sản phẩm."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc (Big-Bang Migration Mandate):** Ép cả 3 nhóm sản phẩm legacy có ràng buộc mạng nội bộ (on-prem hardware/VPN) và SLA nghiêm ngặt chuyển toàn bộ sang Golden Path mới trong 30 ngày không có đánh giá tương thích trước (readiness check) và không có cơ chế rollback sẽ dẫn tới một trong hai kết cục: (1) gãy SLA sản phẩm khi chuyển gấp, hoặc (2) các nhóm lách quy trình/kháng cự nền tảng.
+          - **Phản ví dụ (kế hoạch di trú thiếu đánh giá & ép cắt ngay pipeline cũ):**
+            ```text
+            # SAI: Deadline 30 ngày xóa toàn bộ Jenkins cũ + ép lên Golden Path K8s cùng lúc!
+            # Không kiểm tra egress tới thiết bị mạng nội bộ, không chạy song song, không có rollback!
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **1) Bảng Đánh giá Sẵn sàng & Chiến lược Tiếp nhận Phân tầng (Phased Adoption & Readiness Matrix):**
+          | Nhóm dịch vụ | Ràng buộc đặc thù | Phân loại di chuyển (Wave) | Cơ chế chạy song song & Rollback | Tiêu chí nghiệm thu |
+          |---|---|---|---|---|
+          | **Dịch vụ mới + Nhóm A** (Ít ràng buộc) | Chuẩn Cloud-native | **Wave 1 (Tuần 1–2):** Canary adopters | Shadow deploy ở staging trước, giữ Jenkins job cũ ở trạng thái paused | Deploy xanh 7 ngày không lỗi cấu hình |
+          | **Nhóm B** (SLA 99,99% nghiêm ngặt) | Không chấp nhận downtime lúc chuyển đổi | **Wave 2 (Tháng 2):** Chuyển từng phần (1) Observability -> (2) CI -> (3) CD Canary | **Coexistence:** Weighted LB (95% cụm cũ / 5% cụm Golden Path), đảo về 100% cũ trong < 60s | Độ trễ p99 & error rate ngang bằng hoặc tốt hơn bản cũ suốt 14 ngày soak |
+          | **Nhóm C** (Phụ thuộc thiết bị mạng nội bộ) | Cần kết nối IP allowlist/VPN riêng | **Wave 3 / Ngoại lệ có kiểm soát:** Hoãn chuyển CD tới khi Platform cấp xong VPC Peering / PrivateLink + Static Egress NAT | Giữ nguyên hạ tầng chạy hiện tại, chỉ tích hợp trước bộ logging/telemetry chung | Kiểm chứng kết nối mạng tới thiết bị nội bộ pass 100% trên staging |
+
+          **2) Công cụ tự động kiểm tra sẵn sàng trước di chuyển (`platform-readiness-check.sh`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          SERVICE_DIR="${1:-.}"
+
+          echo "=== 1. Checking Java/Container compatibility ==="
+          grep -qE "java.*(17|21)" "${SERVICE_DIR}/pom.xml" || echo "WARN: Legacy JDK < 17 detected - requires compatibility test"
+
+          echo "=== 2. Checking On-Prem / Private Network Dependencies ==="
+          if grep -rnE "192\.168\.|10\.99\.|serial|usb|onprem" "${SERVICE_DIR}/src/main/resources/"; then
+            echo "ACTION_REQUIRED: Private hardware/network dependency found -> Route to Wave 3 (Egress Bridge required)"
+          fi
+
+          echo "=== 3. Checking Rollback & Parallel Run Readiness ==="
+          test -f "${SERVICE_DIR}/legacy-rollback.md" && echo "OK: Rollback procedure documented"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng di trú từng bước an toàn cho Nhóm B (Canary Traffic Split 5% -> 100% + Instant Rollback):**
+            ```bash
+            # Thử nghiệm chuyển 5% lưu lượng sang bản triển khai trên Golden Path và theo dõi SLI 24h:
+            kubectl patch ingress checkout-canary -n prod --type=merge \
+              -p '{"metadata":{"annotations":{"nginx.ingress.kubernetes.io/canary-weight":"5"}}}'
+            # Nếu p99 hoặc 5xx tăng, hoàn nguyên tức thì về 0% (pipeline cũ giữ nguyên 100% traffic):
+            kubectl patch ingress checkout-canary -n prod --type=merge \
+              -p '{"metadata":{"annotations":{"nginx.ingress.kubernetes.io/canary-weight":"0"}}}'
+            ```
+          - **Case biên thực hành:**
+            1. Với các dịch vụ legacy sắp nghỉ hưu (end-of-life trong 6 tháng tới), **ROI của việc viết lại sang Golden Path là âm** — hãy xếp chúng vào nhóm ngoại lệ *Legacy Frozen* thay vì ép di chuyển tốn công vô ích.
+            2. Không dùng *"số lượng dịch vụ đã migrate"* làm KPI duy nhất (dễ tạo áp lực migrate cẩu thả); phải ghép cặp với **Post-Migration Stability (0 SEV-1/SEV-2 do migration)** và **CSAT của nhóm ứng dụng sau chuyển đổi**.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Đội Platform có sáu kỹ sư và đang được yêu cầu đồng thời xây cổng self-service, quản lý Kubernetes dùng chung, bộ template mới và hệ thống theo dõi chi phí. Báo cáo tài chính cho thấy cụm nền tảng tốn thêm tài nguyên, nhưng chưa thể xác định mỗi khả năng đã giảm bao nhiêu công sức cho các nhóm phát triển hoặc đội hỗ trợ; hai nhóm sản phẩm còn yêu cầu tính năng riêng rất tốn bảo trì. Người quản lý Platform cần đánh giá cách ưu tiên roadmap theo giá trị sản phẩm, chi phí vòng đời và mức độ ảnh hưởng tới nhiều developer."
         resolve: "Thiết lập khung ưu tiên roadmap dựa trên đòn bẩy giá trị sản phẩm và tổng chi phí vòng đời (TCO) cho đội ngũ sáu kỹ sư: tập trung dứt điểm vào 1-2 năng lực giải quyết nút thắt chung cho số đông nhóm phát triển thay vì dàn trải cả bốn đầu việc cùng lúc. Đối với yêu cầu tùy biến riêng của hai nhóm sản phẩm, từ chối đưa vào lõi bảo trì của đội Platform hoặc chuyển sang cơ chế tự đóng góp mở rộng (inner-source/plugin do nhóm yêu cầu tự duy trì theo chuẩn chung) để tránh phình nợ kỹ thuật. Song song đó, gắn mỗi năng lực nền tảng với chỉ số tiết kiệm công sức (giờ thao tác thủ công hoặc số ticket hỗ trợ giảm được) nhằm đối chứng minh bạch với chi phí tài nguyên cụm nền tảng tăng thêm."
         knowledge: "Với quy mô đội Platform nhỏ, quản trị danh mục sản phẩm đòi hỏi tối đa hóa tác động trên mỗi kỹ sư (high-leverage capabilities) và tính đủ tổng chi phí sở hữu dài hạn (lifecycle maintenance cost) của từng tính năng phát sinh. Chạy theo các tính năng đặc thù cho từng nhóm riêng lẻ (bespoke requests) làm đội Platform mất trọng tâm và kiệt quệ vì gánh nặng bảo trì về sau. Kết hợp đánh giá giá trị ròng (mức giảm tải lặp lại trên diện rộng trừ đi chi phí vận hành hạ tầng và hỗ trợ) cùng mô hình đóng góp nội bộ (inner-source) giúp duy trì roadmap bền vững."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc (WIP Overload + Bespoke Feature Trap + Thiếu hạch toán TCO):**
+            1. Đội 6 người nhưng ôm đồng thời 4 mảng lớn (Portal + Shared K8s + Templates + FinOps) làm công việc dở dang (WIP quá cao), không năng lực nào đạt độ chín để tạo ra giá trị thực.
+            2. Nhận phát triển tính năng đặc thù chỉ phục vụ 1–2 nhóm vào lõi nền tảng: đội Platform phải gánh chi phí bảo trì suốt vòng đời 3–5 năm trong khi giá trị mang lại cho toàn công ty rất thấp.
+            3. Chỉ thấy chi phí cụm K8s tăng lên trong báo cáo tài chính mà không đo **giờ kỹ sư tiết kiệm được** để chứng minh Net Value (ROI).
+          - **Phản ví dụ (nhận mọi yêu cầu vào cùng một backlog phẳng theo kiểu ai kêu to làm trước):**
+            ```text
+            # SAI: 6 kỹ sư chia làm 4 mảng + nhận 2 custom plugins cho riêng Team X & Team Y
+            # -> WIP = 6+ đầu việc song song -> Trễ tiến độ toàn bộ, kiệt sức vì bảo trì code đặc thù!
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **1) Ma trận ưu tiên Roadmap theo Tác động diện rộng & TCO (`Platform RICE + TCO Scoring Matrix` cho đội 6 kỹ sư):**
+          | Sáng kiến đề xuất | Reach (Số team hưởng lợi) | Tiết kiệm công sức / tháng | TCO Bảo trì dài hạn | Điểm đòn bẩy (Leverage) | Quyết định Roadmap Q1–Q2 |
+          |---|---|---|---|---|---|
+          | **1. Shared K8s + Core Golden Template** | **12/12 teams** | ~240 giờ/tháng | Trung bình | **Rất cao (P0)** | **Làm dứt điểm trước** (4 kỹ sư tập trung ổn định & tự động hóa) |
+          | **2. Self-Service Onboarding MVP** | **10/12 teams** | ~120 giờ/tháng | Thấp–TB | **Cao (P1)** | **Làm song song tinh gọn** (2 kỹ sư, dùng GitOps + CLI trước khi dựng UI nặng) |
+          | **3. Hệ thống theo dõi chi phí (FinOps)** | 12/12 (nhưng chưa khẩn cấp bằng nghẽn deploy) | Tiết kiệm $ hạ tầng | Thấp (dùng sẵn Kubecost/OpenCost) | Trung bình (P2) | **Cài sẵn công cụ OpenCost** trong Q2 thay vì tự code mới |
+          | **4. Tính năng đặc thù cho Team X & Y** | **2/12 teams** | ~15 giờ/tháng | **Rất cao (nợ kỹ thuật)** | **Rất thấp (Âm ROI)** | **Từ chối đưa vào lõi** -> chuyển sang mô hình **Inner-Source Plugin** |
+
+          **2) Mô hình Hợp đồng Đóng góp Nội bộ (Inner-Source Extension Contract `CONTRIBUTING_INNER_SOURCE.md`):**
+          ```markdown
+          ### Quy tắc mở rộng tính năng riêng theo cơ chế Inner-Source:
+          1. Đội Platform **không** xây và bảo trì tính năng chỉ phục vụ < 30% số nhóm sản phẩm.
+          2. Nhóm sản phẩm tự phát triển extension/plugin qua Extension Point chuẩn của nền tảng (kèm `CODEOWNERS` trỏ về chính nhóm đó).
+          3. Đội Platform chỉ review tính an toàn (security, API contract, resource limits) trước khi merge — nhóm đóng góp chịu trách nhiệm nâng cấp khi lõi Platform ra phiên bản mới.
+          ```
+
+          **3) Bảng đối chiếu Minh bạch Giá trị Ròng (Platform Net Value Ledger gửi Tài chính & Ban điều hành):**
+          ```yaml
+          # platform-roi-report.yml (báo cáo hàng quý)
+          quarter: "2026-Q4"
+          platform_costs:
+            shared_cluster_infra_usd: 4500
+            platform_team_fte: 6
+          measured_value_delivered:
+            deployments_via_golden_path_per_month: 620
+            manual_infra_tickets_avoided_per_month: 85
+            engineering_hours_saved_per_month: 340 # 85 tickets * 4h + 620 deploys tiết kiệm thời gian chờ
+            estimated_eng_cost_saved_usd_per_month: 27200 # 340h * $80/h loaded rate >> $4,500 infra cost!
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng kỷ luật WIP và theo dõi Net Value hàng tháng:**
+            ```bash
+            # 1. Kiểm tra tỷ lệ sử dụng năng lực cốt lõi so với tổng số team trong Software Catalog (Reach thực tế):
+            #    Đảm bảo >= 70% công sức đội Platform đầu tư vào các năng lực phục vụ đa số teams.
+            # 2. Kiểm tra CODEOWNERS các plugin mở rộng (Inner-Source) thuộc đúng nhóm sản phẩm yêu cầu:
+            cat plugins/*/CODEOWNERS
+            ```
+          - **Case biên thực hành:**
+            1. Chú ý trường hợp **Inner-Source biến thành "bãi rác mã nguồn"**: nếu nhóm sản phẩm đóng góp plugin vào repo chung rồi bỏ mặc không nâng cấp khi Platform lên version mới, phải quy định rõ điều kiện: plugin không vượt qua CI tương thích với bản lõi mới sau `N` ngày sẽ bị gắn cờ deprecated/tắt ở release kế tiếp.
+            2. Nếu một tính năng ban đầu tưởng chỉ có 2 nhóm cần nhưng 6 tháng sau có thêm 6 nhóm khác tự nguyện dùng/fork plugin đó -> đó chính là bằng chứng xác thực để **tốt nghiệp (graduate)** tính năng đó lên thành năng lực lõi được đội Platform chính thức tiếp quản bảo trì!
         readmeRelated:
           anchorList: []

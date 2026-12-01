@@ -6,21 +6,238 @@ caseStudy:
         situation: "Trong đợt phát hành dịch vụ tính cước, hai job CI chạy lại cùng thẻ Git v2.8.0 rồi lần lượt tải `billing-2.8.0.jar` lên kho Maven; QA đã kiểm thử bản đầu nhưng production lấy bản sau có SHA-256 khác. Nhóm phải phân tích cách định danh, gắn phiên bản và kiểm soát việc ghi đè để biết chính xác bản nào được triển khai."
         resolve: "Bật chính sách cấm ghi đè (Disable Redeploy / Immutable Release Repository) trên kho Maven release để từ chối mọi thao tác tải đè phiên bản 2.8.0 đã tồn tại. Nếu cần dựng lại từ cùng thẻ Git v2.8.0, bắt buộc cấp phiên bản mới theo SemVer (ví dụ 2.8.1) hoặc mã build đơn điệu tách biệt (còn bản thử nghiệm chưa chốt đẩy vào kho SNAPSHOT). Đồng thời, ghi nhận cả tọa độ Maven lẫn mã băm SHA-256 vào hồ sơ kiểm thử QA và đối chiếu đúng SHA-256 đó tại bước triển khai production để xác định chính xác bản dựng đang chạy. Áp dụng cho mọi quy trình xuất bản thư viện và dịch vụ qua kho artifact tập trung."
         knowledge: "Tọa độ groupId:artifactId:version chỉ là định danh logic, không bảo đảm tính duy nhất về nội dung nếu kho lưu trữ cho phép ghi đè (redeploy). Nguyên tắc Immutability trong quản lý artifact quy định bản release sau khi công bố không bao giờ bị thay thế; mã băm mật mã SHA-256 là định danh nội dung duy nhất để phân biệt hai lần build khác nhau từ cùng mã nguồn."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Tọa độ Maven (`com.company:billing:2.8.0`) chỉ là tên logic chứ không khóa chặt nội dung nhị phân. Ngay cả khi dựng lại từ cùng Git tag `v2.8.0`, các yếu tố không xác định (timestamp trong `MANIFEST.MF`, thứ tự file trong JAR, hoặc dependency `SNAPSHOT`/range) khiến job CI thứ hai tạo ra tệp `billing-2.8.0.jar` có **SHA-256 khác**. Vì kho Maven release cho phép ghi đè (`ALLOW_REDEPLOY`), job sau âm thầm thay thế file của QA đã kiểm thử mà Production vẫn tưởng mình kéo đúng bản `2.8.0`!
+          - **Phản ví dụ (kho Maven cho phép ghi đè & hồ sơ deploy chỉ ghi tên version):**
+            ```json
+            // SAI (Before - Sonatype Nexus / Artifactory): writePolicy = ALLOW cho release repo
+            {
+              "name": "maven-releases",
+              "storage": { "writePolicy": "ALLOW" }
+            }
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **1) Bật chính sách bất biến (Disable Redeploy) trên kho Maven Release (Terraform / Nexus API) và tách kho SNAPSHOT:**
+          ```hcl
+          # Terraform Nexus Repository Provider: Khóa bất biến kho maven-releases (trả HTTP 400/403 nếu ghi đè!)
+          resource "nexus_repository_maven_hosted" "releases" {
+            name   = "maven-releases"
+            online = true
+            storage {
+              blob_store_name = "default"
+              write_policy    = "ALLOW_ONCE" # Chỉ cho phép xuất bản 1 lần duy nhất cho mỗi GAV!
+            }
+            maven {
+              version_policy = "RELEASE"
+              layout_policy  = "STRICT"
+            }
+          }
+          ```
+
+          **2) Pipeline CI (`.github/workflows/billing-release.yml`) cấp phiên bản đơn điệu / SemVer mới nếu rebuild và xuất biên bản SHA-256 bất biến:**
+          ```yaml
+          name: Build & Publish Immutable Billing JAR
+          on:
+            push:
+              tags: ["v*"]
+
+          jobs:
+            publish:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - uses: actions/setup-java@v4
+                  with: { distribution: temurin, java-version: "21" }
+
+                - name: Build Reproducible JAR & Generate SHA-256
+                  run: |
+                    # project.build.outputTimestamp cố định theo Git commit timestamp để reproducible build
+                    COMMIT_TS=$(git show -s --format=%ct HEAD)
+                    mvn -B clean package -Dproject.build.outputTimestamp="${COMMIT_TS}"
+                    sha256sum target/billing-*.jar | tee target/billing.sha256
+
+                - name: Publish to Immutable Maven Releases (Fails on Redeploy)
+                  run: |
+                    mvn -B deploy:deploy-file \
+                      -DrepositoryId=nexus-releases \
+                      -Durl=https://artifacts.company.internal/repository/maven-releases/ \
+                      -Dfile=$(ls target/billing-*.jar | head -n1) \
+                      -DpomFile=pom.xml
+          ```
+
+          **3) Script xác minh SHA-256 tại bước triển khai Production trước khi khởi chạy dịch vụ:**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          EXPECTED_SHA256="e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" # lấy từ QA Approval Record
+          JAR_URL="https://artifacts.company.internal/repository/maven-releases/com/company/billing/2.8.0/billing-2.8.0.jar"
+
+          curl -fsSL -o /opt/billing/billing-2.8.0.jar "$JAR_URL"
+          echo "${EXPECTED_SHA256}  /opt/billing/billing-2.8.0.jar" | sha256sum -c -
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng chống ghi đè trên kho Maven Release:**
+            ```bash
+            # Thử đẩy lại cùng phiên bản 2.8.0 lần thứ 2 -> Kho lưu trữ PHẢI từ chối (HTTP 400 Repository does not allow updating assets)
+            mvn -B deploy:deploy-file -DrepositoryId=nexus-releases \
+              -Durl=https://artifacts.company.internal/repository/maven-releases/ \
+              -Dfile=target/billing-2.8.0.jar -DpomFile=pom.xml
+            ```
+          - **Case biên thực hành:**
+            1. Nếu bắt buộc sửa lỗi đóng gói từ thẻ `v2.8.0` mà không sửa logic chính, không bao giờ xóa artifact cũ để đẩy lại `2.8.0`; hãy phát hành `v2.8.1` (hoặc `2.8.0-build.2`) để lịch sử QA/Production không bị nhập nhằng.
+            2. Tìm hiểu thêm Maven `project.build.outputTimestamp` để đạt Reproducible Builds (hai lần build cùng commit cho ra đúng 1 SHA-256 giống hệt nhau).
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một nhóm phát triển công bố thư viện npm nội bộ `@company/ui-kit` phiên bản 3.1.0 cho nhiều dự án; máy CI ở mạng khác đôi khi tải gói từ registry công khai, còn nhóm ứng dụng không biết nên dùng nhánh thử nghiệm hay bản ổn định. Hãy xác định các rủi ro trong lưu trữ, phân phối và ánh xạ phiên bản gói mà nhóm cần xử lý trước lần phát hành tiếp theo."
         resolve: "Thiết lập mô hình kho npm ba tầng trên registry nội bộ: kho riêng cho bản thử nghiệm dùng phiên bản tiền phát hành SemVer (như 3.1.0-rc.1 kèm dist-tag next/beta), kho release bất biến cho bản ổn định (dist-tag latest), và một virtual registry làm điểm truy cập duy nhất cho mọi máy CI. Cấu hình quy tắc định tuyến theo scope @company/* (scoped registry trong .npmrc và routing rule trên virtual registry) chỉ trỏ vào kho nội bộ, chặn hoàn toàn việc chuyển tiếp sang registry công khai khi thiếu gói, đồng thời đăng ký giữ chỗ tên scope @company trên npm công khai để phòng chống tấn công Dependency Confusion. Yêu cầu các ứng dụng khóa phiên bản kèm integrity hash qua lockfile."
         knowledge: "Tấn công Dependency Confusion xảy ra khi công cụ cài gói tra cứu đồng thời registry nội bộ và công khai rồi chọn gói có số phiên bản cao hơn từ bên ngoài; Virtual Registry kết hợp Routing Rule cô lập scope nội bộ là lớp phòng vệ bắt buộc. Trong hệ sinh thái npm, việc tách bản thử nghiệm và bản ổn định phải kết hợp Prerelease SemVer với dist-tags (latest, next) để tránh người dùng cài nhầm bản chưa kiểm thử."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ (Before - Vulnerable)
+          - **Nguyên nhân gốc (Security & Supply Chain — Dependency Confusion + Thiếu phân tầng Release):**
+            1. **Dependency Confusion (RCE lúc `npm install`):** Khi máy CI ở mạng khác trỏ vào `registry.npmjs.org` (hoặc Virtual Registry cho phép fallback ra public npm nếu chưa tìm thấy gói nội bộ), kẻ tấn công chỉ cần đăng ký gói `@company/ui-kit` với version `99.0.0` trên npm công khai -> `npm install` sẽ tải mã độc từ bên ngoài thay vì bản `3.1.0` nội bộ!
+            2. **Lẫn lộn bản thử nghiệm và bản ổn định:** Không tách kho Prerelease/Staging và không dùng SemVer prerelease (`3.1.0-rc.1`) + `dist-tags` (`next` vs `latest`), khiến app sản xuất có thể cài nhầm bản chưa kiểm thử.
+          - **Phản ví dụ (Before - `.npmrc` trỏ public hoặc thiếu scope isolation):**
+            ```ini
+            # VULNERABLE .npmrc: Không khóa scope @company vào registry nội bộ!
+            registry=https://registry.npmjs.org/
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After - Fixed)
+          **1) Mô hình kho npm 3 tầng + Routing Rule chặn fallback ra public cho scope `@company/*` (Cấu hình Virtual Registry / Artifactory / Nexus):**
+          ```yaml
+          # Kiến trúc Virtual Registry (npm-virtual) làm điểm vào duy nhất cho mọi máy CI/Dev:
+          virtual_repository:
+            name: npm-virtual
+            members:
+              - npm-internal-releases    # Chỉ chứa @company/* bản ổn định (Immutable)
+              - npm-internal-prereleases # Chỉ chứa @company/* bản RC/beta
+              - npm-public-proxy         # Proxy cache từ registry.npmjs.org
+            routing_rules:
+              - name: isolate-internal-scope
+                pattern: "^@company/.*"
+                action: ALLOW_ONLY_FROM
+                targets: [npm-internal-releases, npm-internal-prereleases]
+                block_upstream_proxy: true # TUYỆT ĐỐI KHÔNG chuyển tiếp @company/* ra public npm!
+          ```
+
+          **2) Cấu hình `.npmrc` chuẩn trên toàn bộ dự án và CI (khóa scope + kiểm tra lockfile integrity):**
+          ```ini
+          # .npmrc (đặt trong repo dự án)
+          registry=https://artifacts.company.internal/repository/npm-virtual/
+          @company:registry=https://artifacts.company.internal/repository/npm-internal-releases/
+          always-auth=true
+          save-exact=true
+          ```
+
+          **3) Quy trình công bố tách bạch bản thử nghiệm (`--tag next`) và bản ổn định (`--tag latest`) + cài đặt khóa hash trên CI:**
+          ```bash
+          # A. Xuất bản bản thử nghiệm (Prerelease SemVer + dist-tag next -> npm install mặc định KHÔNG tự kéo bản này)
+          npm version 3.1.0-rc.1 --no-git-tag-version
+          npm publish --tag next --registry=https://artifacts.company.internal/repository/npm-internal-prereleases/
+
+          # B. Xuất bản bản ổn định sau khi kiểm thử đạt chuẩn (dist-tag latest)
+          npm version 3.1.0 --no-git-tag-version
+          npm publish --tag latest --registry=https://artifacts.company.internal/repository/npm-internal-releases/
+
+          # C. Trên máy CI của các ứng dụng: dùng `npm ci` để bắt buộc khớp chính xác version + integrity SHA-512 trong package-lock.json
+          npm ci --ignore-scripts=false
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng Routing Rule chặn Dependency Confusion và xác minh dist-tags:**
+            ```bash
+            # 1. Thử tra cứu một gói giả @company/non-existent-pkg qua npm-virtual -> phải trả 404 từ nội bộ, KHÔNG được lấy từ public npmjs.org!
+            npm view @company/non-existent-pkg --registry=https://artifacts.company.internal/repository/npm-virtual/
+            # 2. Kiểm tra phân tách dist-tags và integrity hash của @company/ui-kit
+            npm dist-tag ls @company/ui-kit
+            # Kỳ vọng: latest: 3.1.0 | next: 3.1.0-rc.1
+            grep -A4 '"node_modules/@company/ui-kit"' package-lock.json | grep "integrity"
+            ```
+          - **Case biên thực hành:**
+            1. Trên npmjs.org công khai, hãy **đăng ký giữ chỗ tổ chức/scope `@company`** (kể cả không công bố code nào lên đó) để chặn hoàn toàn bên thứ ba chiếm tên scope `@company` từ bên ngoài.
+            2. Đối với ứng dụng muốn thử nghiệm sớm bản mới, chỉ định tường minh `@company/ui-kit@next` hoặc `3.1.0-rc.1` trên nhánh staging; không dùng range lỏng (`^` hoặc `*`) trong `package.json` cho gói nội bộ khi không có `package-lock.json`.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Dịch vụ đặt hàng được đóng gói thành container image cho cả máy amd64 và arm64; môi trường kiểm thử chạy image có tag `release-47`, nhưng vài giờ sau production cũng kéo tag đó lại nhận nội dung khác do pipeline cập nhật tag. Nhóm cần làm rõ cách nhận diện image và manifest đa kiến trúc để đối chiếu chính xác thứ đã kiểm thử với thứ đã chạy."
         resolve: "Ngừng triển khai container bằng tag có thể thay đổi (như release-47 hoặc latest), chuyển sang tham chiếu trực tiếp bằng **Image Digest (sha256:...)** của OCI Image Index (Manifest List) đa kiến trúc. Khi CI đóng gói đồng thời hai kiến trúc amd64 và arm64, bộ dựng đẩy hai image con cùng một OCI Image Index gộp và xuất ra một index digest duy nhất; môi trường kiểm thử ghi nhận index digest này và production kéo đúng image@sha256:<index-digest> để runtime trên từng loại CPU tự chọn đúng manifest con bên trong Index. Kết hợp bật tính năng Immutable Tags trên Container Registry cho các tag phát hành để ngăn pipeline ghi đè tag cũ."
         knowledge: "Tag của container image chỉ là nhãn con trỏ có thể trỏ sang nội dung mới theo thời gian, còn Digest (sha256) là định danh bất biến gắn chặt với nội dung (content-addressable). Với image đa kiến trúc, OCI Image Index/Manifest List chứa danh mục trỏ tới từng manifest riêng cho mỗi nền tảng (linux/amd64, linux/arm64), nên tham chiếu bằng digest của Image Index giúp đối chiếu chính xác thứ đã kiểm thử và thứ đang chạy ở production."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Container tag (`release-47`) chỉ là một **con trỏ khả biến** (mutable pointer) trên Registry. Khi một pipeline khác đẩy bản dựng mới đè lên `orders:release-47`, staging chạy bản cũ nhưng production kéo sau lại nhận digest mới. Ngoài ra, với image đa kiến trúc (`amd64` + `arm64`), nếu vô tình gắn digest của *manifest con* `linux/amd64` thay vì digest của **OCI Image Index (Manifest List)** cha, các node ARM64 (AWS Graviton) sẽ lỗi `exec format error`!
+          - **Phản ví dụ (triển khai Kubernetes bằng tag động):**
+            ```yaml
+            # SAI: Chỉ ghi tag :release-47 -> không biết thực chất pod đang chạy SHA-256 nào!
+            image: registry.company.internal/prod/orders:release-47
+            imagePullPolicy: Always
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **1) Pipeline dựng & xuất OCI Image Index đa kiến trúc kèm Index Digest duy nhất (`.github/workflows/multiarch-image.yml`):**
+          ```yaml
+          name: Build Multi-Arch OCI Image & Capture Index Digest
+          on:
+            push:
+              tags: ["v*"]
+
+          jobs:
+            build-multiarch:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - uses: docker/setup-qemu-action@v3
+                - uses: docker/setup-buildx-action@v3
+
+                - name: Build and Push Multi-Arch Image (amd64 + arm64)
+                  id: build
+                  uses: docker/build-push-action@v6
+                  with:
+                    context: .
+                    platforms: linux/amd64,linux/arm64
+                    push: true
+                    tags: registry.company.internal/staging/orders:${{ github.ref_name }}
+
+                - name: Record Immutable OCI Image Index Digest
+                  run: |
+                    echo "INDEX_DIGEST=${{ steps.build.outputs.digest }}"
+                    # Xuất file metadata phát hành dùng làm đầu vào cho cả Staging và Production:
+                    cat <<EOF > release-image.txt
+                    registry.company.internal/staging/orders:${{ github.ref_name }}@${{ steps.build.outputs.digest }}
+                    EOF
+          ```
+
+          **2) Bật Immutable Tags trên Container Registry (Harbor / ECR Terraform) + Triển khai K8s bằng `@sha256:<index-digest>`:**
+          ```hcl
+          # AWS ECR: Khóa không cho ghi đè tag (IMMUTABLE)
+          resource "aws_ecr_repository" "orders" {
+            name                 = "prod/orders"
+            image_tag_mutability = "IMMUTABLE"
+          }
+          ```
+          ```yaml
+          # Kubernetes Deployment: Tham chiếu bằng Digest của OCI Image Index đa kiến trúc!
+          # Node amd64 và arm64 đều đọc cùng 1 Index Digest rồi tự chọn manifest con tương ứng với CPU của mình.
+          containers:
+            - name: orders
+              image: registry.company.internal/prod/orders:v2.8.0@sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+              imagePullPolicy: IfNotPresent
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng cấu trúc OCI Image Index và đối chiếu chính xác digest đang chạy trên cụm K8s:**
+            ```bash
+            # 1. Soi cấu trúc OCI Image Index chứa cả 2 manifest amd64 và arm64 từ 1 Index Digest duy nhất
+            docker buildx imagetools inspect registry.company.internal/prod/orders@sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+            # 2. Kiểm tra ImageID / RepoDigests thực tế các Pod đang chạy trên Staging và Production có khớp nhau không:
+            kubectl get pods -l app=orders -n prod -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.status.containerStatuses[0].imageID}{"\n"}{end}'
+            ```
+          - **Case biên thực hành:**
+            1. Chú ý phân biệt `status.containerStatuses[0].imageID` (thường ghi digest của **manifest con** kiến trúc node đó đang chạy, vd `amd64`) với `spec.containers[0].image` (ghi digest của **Image Index** chung): khi đối chiếu kiểm toán, dùng `imagetools inspect <index-digest>` để xác nhận digest con của node khớp với phần tử tương ứng bên trong Index cha!
+            2. Với AWS ECR / Harbor, giữ `IMMUTABLE` cho kho production/release; nếu dùng tag thử nghiệm trên nhánh PR, đặt theo `pr-<num>-<short-sha>` để không bao giờ đụng độ.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -30,14 +247,186 @@ caseStudy:
         situation: "Pipeline của ứng dụng Java dựng JAR tại bước kiểm thử staging, nhưng khi được duyệt lên production thì thực hiện build lại từ cùng nhánh Git; hai lần build sinh artifact khác checksum và hồ sơ phê duyệt chỉ ghi tên nhánh. Đội vận hành phải thiết kế quy trình promotion như thế nào để chứng minh bản lên production đúng là bản đã qua kiểm thử?"
         resolve: "Thiết kế lại pipeline theo nguyên tắc Build Once, Promote Many: chỉ biên dịch và đóng gói tệp JAR một lần duy nhất ở giai đoạn đầu, tính toán mã băm SHA-256 và xuất bản artifact vào kho ứng viên (candidate/staging repository). Sau khi kiểm thử tự động và kiểm thử trên staging thành công, phiếu phê duyệt phát hành phải ghi nhận chính xác tên, phiên bản và SHA-256 digest của artifact thay vì chỉ ghi tên nhánh Git; bước tiếp theo thực hiện Promotion (di chuyển, sao chép hoặc gắn trạng thái phê duyệt trong kho artifact từ staging sang production repository mà tuyệt đối không build lại). Hệ thống triển khai production chỉ được cấu hình lấy gói từ kho production và kiểm tra khớp SHA-256 trước khi chạy."
         knowledge: "Việc build lại từ cùng nhánh Git (hoặc cùng commit nhưng môi trường/thời điểm build thay đổi timestamp hay phụ thuộc động) không bảo đảm sinh ra cùng một tệp nhị phân, khiến bản chạy ở production chưa từng được kiểm thử trên staging. Mô hình Build Once, Promote Many kết hợp các kho theo giai đoạn vòng đời (Candidate -> Staging -> Production) đảm bảo bằng chứng kiểm thử gắn chặt với đúng một binary bất biến."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Mô hình "Build-per-Environment" (staging build 1 lần, lúc duyệt prod lại `git checkout` nhánh đó chạy `mvn package` lần 2) phá vỡ hoàn toàn chuỗi bằng chứng kiểm thử:
+            1. Nhánh Git có thể nhận thêm commit mới giữa lúc staging test và lúc deploy prod.
+            2. Ngay cả ở cùng 1 commit, thời điểm build khác nhau tạo `MANIFEST.MF` timestamp, file mtime trong ZIP, hoặc kéo dependency phiên bản động khác nhau -> **SHA-256 của JAR Production ≠ SHA-256 của JAR Staging**, nghĩa là binary chạy ở Production chưa từng được QA test!
+          - **Phản ví dụ (Pipeline CI dựng lại JAR ở job deploy production):**
+            ```yaml
+            # SAI: Job deploy-prod chạy lại `mvn clean package` từ branch main!
+            deploy-production:
+              steps:
+                - uses: actions/checkout@v4
+                  with: { ref: main }
+                - run: mvn clean package -DskipTests # Sinh ra JAR hoàn toàn khác với bản Staging đã test!
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **Pipeline chuẩn *Build Once, Promote Many* với kho Candidate/Staging -> Production Promotion (`.github/workflows/build-once-promote.yml`):**
+          ```yaml
+          name: Build Once, Promote Many (Java JAR)
+          on:
+            push:
+              branches: [main]
+
+          jobs:
+            build-candidate:
+              runs-on: ubuntu-latest
+              outputs:
+                version: ${{ steps.meta.outputs.version }}
+                sha256: ${{ steps.meta.outputs.sha256 }}
+              steps:
+                - uses: actions/checkout@v4
+                - uses: actions/setup-java@v4
+                  with: { distribution: temurin, java-version: "21" }
+
+                - name: Build Once & Compute SHA-256
+                  id: meta
+                  run: |
+                    VER="2.8.0-build.${GITHUB_RUN_NUMBER}"
+                    mvn -B versions:set -DnewVersion="${VER}"
+                    mvn -B clean verify
+                    JAR="target/orders-${VER}.jar"
+                    SHA=$(sha256sum "$JAR" | awk '{print $1}')
+                    echo "version=${VER}" >> "$GITHUB_OUTPUT"
+                    echo "sha256=${SHA}" >> "$GITHUB_OUTPUT"
+
+                    # Đẩy duy nhất 1 lần vào kho staging/candidate
+                    curl -fsS -u "${NEXUS_USER}:${NEXUS_PASS}" \
+                      --upload-file "$JAR" \
+                      "https://artifacts.company.internal/repository/maven-staging/com/company/orders/${VER}/orders-${VER}.jar"
+
+            deploy-staging:
+              needs: build-candidate
+              environment: staging
+              runs-on: ubuntu-latest
+              steps:
+                - name: Deploy Candidate JAR & Verify SHA-256
+                  run: |
+                    VER="${{ needs.build-candidate.outputs.version }}"
+                    EXPECTED="${{ needs.build-candidate.outputs.sha256 }}"
+                    curl -fsSL -o orders.jar "https://artifacts.company.internal/repository/maven-staging/com/company/orders/${VER}/orders-${VER}.jar"
+                    echo "${EXPECTED}  orders.jar" | sha256sum -c -
+                    echo "Running staging smoke & integration tests on SHA-256=${EXPECTED}..."
+
+            promote-and-deploy-prod:
+              needs: [build-candidate, deploy-staging]
+              environment: production # GitHub Environment Protection Rule yêu cầu QA/Change Approval ghi rõ version + SHA-256
+              runs-on: ubuntu-latest
+              steps:
+                - name: Promote Exact Binary (Staging -> Production Repo, NO REBUILD!)
+                  run: |
+                    VER="${{ needs.build-candidate.outputs.version }}"
+                    EXPECTED="${{ needs.build-candidate.outputs.sha256 }}"
+                    # Sao chép/Move binary nguyên trạng qua API Promotion (hoặc Nexus Move API) sau khi đối chiếu checksum
+                    curl -fsSL -o promoted.jar "https://artifacts.company.internal/repository/maven-staging/com/company/orders/${VER}/orders-${VER}.jar"
+                    echo "${EXPECTED}  promoted.jar" | sha256sum -c -
+                    curl -fsS -u "${NEXUS_USER}:${NEXUS_PASS}" \
+                      --upload-file promoted.jar \
+                      "https://artifacts.company.internal/repository/maven-production/com/company/orders/${VER}/orders-${VER}.jar"
+
+                - name: Deploy Production from Immutable Production Repo Only
+                  run: |
+                    VER="${{ needs.build-candidate.outputs.version }}"
+                    EXPECTED="${{ needs.build-candidate.outputs.sha256 }}"
+                    # Server production chỉ có quyền đọc từ maven-production và đối chiếu khớp SHA-256 đã duyệt
+                    curl -fsSL -o app.jar "https://artifacts.company.internal/repository/maven-production/com/company/orders/${VER}/orders-${VER}.jar"
+                    echo "${EXPECTED}  app.jar" | sha256sum -c -
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng truy vết từ Production về đúng bản QA đã test:**
+            ```bash
+            # 1. Tính SHA-256 của file JAR đang chạy thực tế trên máy chủ Production
+            sha256sum /opt/orders/app.jar
+            # 2. So sánh khớp tuyệt đối 64 ký tự hex với giá trị trong kho staging và biên bản QA Approval!
+            curl -fsSL https://artifacts.company.internal/repository/maven-production/com/company/orders/2.8.0-build.412/orders-2.8.0-build.412.jar.sha256
+            ```
+          - **Case biên thực hành:**
+            1. **Cấu hình đặc thù theo môi trường (Staging vs Prod DB URL):** Tuyệt đối không đóng gói file `application-prod.yml` riêng bằng cách rebuild JAR; giữ 1 file JAR duy nhất bất biến và truyền cấu hình môi trường từ bên ngoài qua biến môi trường / Kubernetes ConfigMap / Secret.
+            2. Khóa quyền trên máy chủ/cụm K8s Production chỉ cho phép kéo artifact từ `maven-production` (không được phép kéo từ `maven-staging` để ngăn bỏ qua bước duyệt QA).
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Công ty đồng bộ gói ZIP phát hành từ kho artifact chính sang hai registry tại các khu vực khác nhau để triển khai nhanh; bản tải ở một khu vực trả HTTP 200 nhưng checksum không khớp với bản gốc, trong khi hệ thống giám sát vẫn báo đồng bộ thành công. Nhóm cần xác định các điểm kiểm chứng tính toàn vẹn và cách xử lý một bản sao không đáng tin cậy trước khi triển khai."
         resolve: "Thiết lập kiểm chứng tính toàn vẹn ở ba điểm trong chuỗi phân phối thay vì tin vào mã HTTP 200 hoặc trạng thái hoàn tất của tác vụ đồng bộ: tại kho nguồn tạo ngay giá trị SHA-256 và chữ ký số (digital signature) cho gói ZIP; tại registry khu vực cấu hình kiểm tra checksum đối chiếu với bản gốc ngay sau khi nhận sao chép và đẩy cảnh báo sai lệch vào giám sát; và bắt buộc tại trình triển khai ở từng khu vực phải kiểm tra chữ ký số kèm SHA-256 so với giá trị gốc trong hồ sơ phát hành trước khi giải nén. Ngay khi phát hiện một bản sao khu vực lệch checksum, lập tức cách ly/xóa bản sao không tin cậy đó (quarantine), chặn triển khai từ mirror khu vực lỗi và kích hoạt đồng bộ lại từ kho chính hoặc tạm chuyển luồng tải về kho nguồn."
         knowledge: "Mã phản hồi HTTP 200 hay trạng thái sync job hoàn tất chỉ chứng minh phiên truyền dữ liệu kết thúc về mặt giao thức chứ không bảo đảm tệp không bị hỏng, cắt cụt hoặc giả mạo khi lưu trữ/sao chép liên vùng. Kiểm chứng toàn vẹn đầu cuối (End-to-End Integrity Verification) đòi hỏi đối chiếu Cryptographic Hash (SHA-256) và chữ ký số tại điểm tiêu thụ cuối cùng."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ (Before - Vulnerable)
+          - **Nguyên nhân gốc (Integrity Blindness & Compromised/Corrupt Mirror Risk):**
+            1. Tin tưởng mù quáng vào `HTTP 200 OK` hoặc trạng thái `Sync Completed`: lỗi proxy cắt cụt stream, lỗi đĩa lưu trữ (bit rot), cache CDN hỏng, hoặc thậm chí tấn công thay thế tệp trên mirror khu vực (MITM/compromised mirror) vẫn trả HTTP 200!
+            2. Nếu trình triển khai giải nén thẳng gói ZIP từ mirror lỗi mà không xác minh SHA-256 và chữ ký số so với nguồn tin cậy gốc, production tại khu vực đó sẽ chạy mã hỏng hoặc mã độc.
+          - **Phản ví dụ (Before - Deployer chỉ kiểm tra exit code của `curl`):**
+            ```bash
+            # VULNERABLE: Chỉ dựa vào HTTP 200 (`curl -f`), hoàn toàn không xác minh hash hay chữ ký số!
+            curl -fsSL -o release.zip "https://mirror-eu.company.internal/releases/app-3.0.zip"
+            unzip -o release.zip -d /opt/app
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After - Fixed: 3-Point Integrity & Quarantine Script)
+          **1) Điểm 1 (Tại kho nguồn lúc xuất bản): Sinh checksum SHA-256 + Ký số bằng Cosign blob (lưu kèm file `.sig` và `.pem` / public key):**
+          ```bash
+          sha256sum app-3.0.0.zip > app-3.0.0.zip.sha256
+          cosign sign-blob --key "${COSIGN_KEY_REF}" \
+            --output-signature app-3.0.0.zip.sig \
+            app-3.0.0.zip
+          ```
+
+          **2) Điểm 2 (Kiểm toán đồng bộ tại Registry khu vực): Đối chiếu hash bản gốc sau mỗi lần replication và cô lập (quarantine) nếu lệch:**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          ARTIFACT="app-3.0.0.zip"
+          PRIMARY_SHA=$(curl -fsSL "https://primary.company.internal/releases/${ARTIFACT}.sha256" | awk '{print $1}')
+          MIRROR_SHA=$(curl -fsSL "https://mirror-eu.company.internal/releases/${ARTIFACT}" | sha256sum | awk '{print $1}')
+
+          if [ "$PRIMARY_SHA" != "$MIRROR_SHA" ]; then
+            echo "ALERT: Checksum mismatch on mirror-eu! Primary=${PRIMARY_SHA} Mirror=${MIRROR_SHA}" >&2
+            # Cách ly/gắn cờ quarantine trên mirror khu vực và gửi cảnh báo P1 tới hệ thống giám sát
+            curl -fsS -X POST "https://mirror-eu.company.internal/api/quarantine" -d "{\"artifact\":\"${ARTIFACT}\"}" || true
+            exit 1
+          fi
+          echo "Replication integrity verified: ${MIRROR_SHA}"
+          ```
+
+          **3) Điểm 3 (Tại trình triển khai cuối cùng ở khu vực): Kiểm chứng SHA-256 + Chữ ký số so với hồ sơ phát hành trước khi giải nén, tự động fallback về kho chính nếu mirror lệch:**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          ARTIFACT="app-3.0.0.zip"
+          EXPECTED_SHA="<SHA256_FROM_SIGNED_RELEASE_RECORD>"
+          PUB_KEY="/etc/company-keys/release-cosign.pub"
+
+          download_and_verify() {
+            local base_url="$1"
+            rm -f "/tmp/${ARTIFACT}" "/tmp/${ARTIFACT}.sig"
+            curl -fsSL -o "/tmp/${ARTIFACT}" "${base_url}/${ARTIFACT}"
+            curl -fsSL -o "/tmp/${ARTIFACT}.sig" "${base_url}/${ARTIFACT}.sig"
+            echo "${EXPECTED_SHA}  /tmp/${ARTIFACT}" | sha256sum -c -
+            cosign verify-blob --key "${PUB_KEY}" --signature "/tmp/${ARTIFACT}.sig" "/tmp/${ARTIFACT}"
+          }
+
+          if ! download_and_verify "https://mirror-eu.company.internal/releases"; then
+            echo "WARN: mirror-eu integrity check FAILED! Quarantine triggered; falling back to primary..." >&2
+            download_and_verify "https://primary.company.internal/releases"
+          fi
+
+          unzip -tqq "/tmp/${ARTIFACT}"
+          unzip -o "/tmp/${ARTIFACT}" -d /opt/app
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng khả năng chặn tệp hỏng hoặc bị giả mạo dù HTTP 200:**
+            ```bash
+            # Thử sửa 1 byte trên tệp tải về (hoặc giữ nguyên file nhưng tráo chữ ký .sig)
+            printf '\x00' >> "/tmp/app-3.0.0.zip"
+            echo "${EXPECTED_SHA}  /tmp/app-3.0.0.zip" | sha256sum -c -
+            # Kỳ vọng: FAILED (exit code 1) -> trình triển khai tuyệt đối KHÔNG giải nén!
+            ```
+          - **Case biên thực hành:**
+            1. **Bẫy tự tin vào `.sha256` lấy từ cùng mirror bị xâm nhập:** Nếu kẻ tấn công sửa được `app.zip` trên mirror khu vực, nó cũng sửa luôn `app.zip.sha256` trên mirror đó! Vì vậy `EXPECTED_SHA` và Public Key (`release-cosign.pub`) phải lấy từ **hồ sơ phát hành độc lập hoặc được ký số bởi khóa riêng giữ ở kho chính/KMS**, không bao giờ chỉ tải cặp file+hash từ cùng một mirror không tin cậy.
+            2. Đừng để tác vụ fallback sang `primary` âm thầm chạy mãi mà không báo động — luôn bắn metric `mirror_integrity_mismatch_total` lên Prometheus/PagerDuty.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -47,14 +436,181 @@ caseStudy:
         situation: "Sau khi chuyển hệ thống build sang runner dùng chung, một image vẫn mang nhãn commit và số pipeline hợp lệ nhưng nhóm bảo mật không truy được ai tạo image, môi trường build nào đã dùng và các bước tạo ra nó; một đối tác yêu cầu chứng minh nguồn gốc trước khi nhận hàng. Nhóm cần đề xuất những bằng chứng nguồn gốc nào phải đi cùng artifact và tiêu chí nào để tin cậy bằng chứng đó."
         resolve: "Tạo và đính kèm tài liệu chứng thực nguồn gốc dựng (Build Provenance Attestation theo chuẩn SLSA / in-toto) đi kèm trực tiếp với image digest trong OCI Registry: ghi rõ danh tính nền tảng/runner dựng (builder ID), kho mã nguồn, mã commit gốc, danh sách tham số đầu vào, nguyên liệu phụ thuộc và nhật ký các bước thực thi tạo ra image. Để bằng chứng có thể tin cậy ngay cả trên runner dùng chung, sử dụng cơ chế ký số mật mã gắn với danh tính OIDC của hệ thống CI hoặc khóa lưu trên KMS/HSM độc lập (không lưu khóa ký tĩnh trên runner), đảm bảo chữ ký phủ lên cả image digest lẫn nội dung provenance để đối tác dùng khóa công khai kiểm chứng trước khi nhận."
         knowledge: "Nhãn (label/tag) trên container image rất dễ bị chỉnh sửa thủ công và không đủ bằng chứng pháp chứng khi build trên hạ tầng dùng chung. Chuẩn chứng thực nguồn gốc phần mềm (như SLSA Provenance) yêu cầu bằng chứng phải được sinh tự động bởi hệ thống build cô lập, gắn chặt với định danh nội dung (digest) của artifact và được ký số chống giả mạo bằng hạ tầng khóa độc lập."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ (Before - Vulnerable)
+          - **Nguyên nhân gốc (Unverified Supply Chain Provenance):**
+            1. Các label trên `Dockerfile` (`org.opencontainers.image.revision`, `build_number`) chỉ là siêu dữ liệu tự khai — bất kỳ ai có quyền `docker push` (hoặc job bị xâm nhập trên shared runner) đều có thể sửa giả `LABEL git.commit=...`!
+            2. Chạy trên shared runner mà không có chữ ký ngoài tầm kiểm soát của job (hoặc lưu private key ký tĩnh trong env var của shared runner) không đáp ứng chuẩn **SLSA Build Level 2/3** vì mã trong job có thể đánh cắp khóa ký và giả mạo provenance.
+          - **Phản ví dụ (Before - Vulnerable chỉ dùng `LABEL` không có attestation ký số):**
+            ```dockerfile
+            # VULNERABLE: Label dễ dàng bị giả mạo bằng --label hoặc docker build thủ công từ laptop!
+            LABEL org.opencontainers.image.revision="abc1234"
+            LABEL ci.pipeline.id="9821"
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After - Fixed: SLSA Provenance Attestation + Keyless OIDC / KMS Signing)
+          **1) Pipeline GitHub Actions sinh SLSA v1.0 Provenance trên Builder độc lập (`slsa-github-generator`) hoặc Buildx + Cosign OIDC (không lưu khóa ký trên runner):**
+          ```yaml
+          # .github/workflows/release-with-slsa.yml
+          name: Build & Attach Signed SLSA Provenance
+          on:
+            push:
+              tags: ["v*"]
+
+          permissions:
+            contents: read
+            packages: write
+            id-token: write # Cấp OIDC token ngắn hạn gắn danh tính workflow cho Sigstore/KMS
+
+          jobs:
+            build-and-push:
+              runs-on: ubuntu-latest
+              outputs:
+                image_digest: ${{ steps.build.outputs.digest }}
+              steps:
+                - uses: actions/checkout@v4
+                - uses: docker/setup-buildx-action@v3
+                - uses: docker/login-action@v3
+                  with:
+                    registry: ghcr.io
+                    username: ${{ github.actor }}
+                    password: ${{ secrets.GITHUB_TOKEN }}
+                - id: build
+                  uses: docker/build-push-action@v6
+                  with:
+                    push: true
+                    tags: ghcr.io/myorg/payment-api:${{ github.ref_name }}
+
+            # Job tách biệt hoàn toàn (SLSA Level 3 reusable builder) sinh & ký Provenance gắn chặt với digest
+            provenance:
+              needs: [build-and-push]
+              permissions:
+                actions: read
+                id-token: write
+                packages: write
+              uses: slsa-framework/slsa-github-generator/.github/workflows/generator_container_slsa3.yml@v2.0.0
+              with:
+                image: ghcr.io/myorg/payment-api
+                digest: ${{ needs.build-and-push.outputs.image_digest }}
+          ```
+
+          **2) Các trường bằng chứng bắt buộc trong SLSA Provenance (`in-toto` Statement) đi cùng Digest:**
+          ```json
+          {
+            "_type": "https://in-toto.io/Statement/v1",
+            "subject": [{
+              "name": "ghcr.io/myorg/payment-api",
+              "digest": { "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08" }
+            }],
+            "predicateType": "https://slsa.dev/provenance/v1",
+            "predicate": {
+              "buildDefinition": {
+                "buildType": "https://slsa-framework.github.io/github-actions-buildtypes/container/v1",
+                "externalParameters": {
+                  "workflow": { "repository": "https://github.com/myorg/payment-api", "ref": "refs/tags/v2.8.0" }
+                },
+                "resolvedDependencies": [
+                  { "uri": "git+https://github.com/myorg/payment-api@refs/tags/v2.8.0", "digest": { "gitCommit": "a1b2c3d4..." } }
+                ]
+              },
+              "runDetails": {
+                "builder": { "id": "https://github.com/slsa-framework/slsa-github-generator/.github/workflows/generator_container_slsa3.yml@refs/tags/v2.0.0" },
+                "metadata": { "invocationId": "https://github.com/myorg/payment-api/actions/runs/998877" }
+              }
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng chữ ký và nguồn gốc trước khi đối tác nhận image (bằng `slsa-verifier` / `cosign`):**
+            ```bash
+            # 1. Xác minh cả chữ ký số lẫn nội dung builder ID, source repo và tag gốc:
+            slsa-verifier verify-image "ghcr.io/myorg/payment-api@sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08" \
+              --source-uri "github.com/myorg/payment-api" \
+              --source-tag "v2.8.0"
+
+            # 2. Hoặc kiểm tra attestation qua Cosign (nếu dùng KMS key nội bộ thay cho keyless Sigstore):
+            cosign verify-attestation --type slsaprovenance --key awskms:///alias/release-signing-key \
+              "ghcr.io/myorg/payment-api@sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+            ```
+          - **Case biên thực hành:**
+            1. **Lưu ý bảo mật cho doanh nghiệp private:** Nếu dùng Sigstore Fulcio/Rekor công cộng, metadata (như tên repo/email actor) sẽ lên transparency log công khai! Với repo nội bộ nhạy cảm, dùng **KMS/HSM riêng (`awskms://`, `azurekms://`) + Cosign private registry OCI referrers** hoặc triển khai Sigstore nội bộ.
+            2. Đảm bảo runner thực thi build là **ephemeral (hủy ngay sau mỗi job)** để job sau trên cùng runner không đọc trộm được token/cache của job trước.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Nhóm phát hành container image kèm SBOM tạo từ tập tin khai báo phụ thuộc trước bước đóng gói; khi xuất hiện lỗ hổng nghiêm trọng trong thư viện hệ điều hành bên trong image, công cụ tra cứu SBOM không tìm thấy thư viện này và không xác định được phiên bản image bị ảnh hưởng. Nhóm phải đánh giá việc tạo, gắn và tra cứu SBOM theo từng artifact phát hành."
         resolve: "Chuyển quy trình tạo SBOM sang giai đoạn sau khi đóng gói container image hoàn chỉnh, dùng công cụ quét trực tiếp toàn bộ các lớp của image (như Syft hoặc Trivy) để lập danh mục đầy đủ cả gói hệ điều hành (APT/APK/RPM, thư viện C hệ thống), runtime lẫn phụ thuộc ứng dụng thay vì chỉ đọc file lock trước đóng gói. Xuất SBOM theo chuẩn công nghiệp (SPDX hoặc CycloneDX), ký số và gắn trực tiếp SBOM vào đúng image digest thông qua OCI Referrer/Attestation, đồng thời đẩy toàn bộ SBOM vào kho quản lý tập trung (như Dependency-Track) lập chỉ mục theo phiên bản và digest. Khi xuất hiện CVE mới trên thư viện OS, đội bảo mật truy vấn tức thì trên kho SBOM để liệt kê chính xác những bản image nào bị ảnh hưởng mà không cần kéo lại toàn bộ image."
         knowledge: "Container image chứa nhiều lớp phần mềm ngoài mã nguồn ứng dụng, bao gồm base image hệ điều hành và thư viện hệ thống; do đó SBOM chỉ sinh từ tệp khai báo phụ thuộc ứng dụng luôn thiếu thông tin tầng OS. Sinh SBOM ở cấp độ artifact đóng gói cuối theo chuẩn SPDX/CycloneDX, gắn chặt với digest và lập chỉ mục tập trung là điều kiện để truy vết lỗ hổng (CVE impact analysis) nhanh và chính xác."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc (Build-time Source SBOM Blindspot):**
+            1. Sinh SBOM bằng `cyclonedx-maven-plugin` / `npm sbom` trên mã nguồn chỉ thấy phụ thuộc ứng dụng (`spring-web`, `lodash`), hoàn toàn **mù** trước hàng trăm gói hệ điều hành (`openssl`, `glibc`, `zlib`, `curl`, `libpng`) đến từ `FROM ubuntu:24.04` hoặc `apk add` bên trong `Dockerfile`.
+            2. Khi nổ ra CVE nghiêm trọng ở tầng OS (như lỗ hổng OpenSSL/glibc), tra cứu kho SBOM báo "0 ảnh hưởng" (âm tính giả cực kỳ nguy hiểm!).
+          - **Phản ví dụ (chỉ quét `pom.xml` trước `docker build`):**
+            ```bash
+            # SAI: Chỉ lập SBOM từ pom.xml -> thiếu 100% gói OS/runtime (JDK, OpenSSL, libc) trong container image!
+            mvn org.cyclonedx:cyclonedx-maven-plugin:makeAggregateBom
+            docker build -t orders:v2.8.0 .
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **Pipeline chuẩn: Quét toàn bộ lớp Container Image sau `push` -> Sinh CycloneDX/SPDX SBOM -> Ký & Gắn vào OCI Digest -> Đẩy lên Dependency-Track (`.github/workflows/sbom-lifecycle.yml`):**
+          ```yaml
+          name: Generate, Attach & Index Full-Image SBOM
+          on:
+            workflow_call:
+              inputs:
+                image_ref:
+                  required: true
+                  type: string # Định dạng registry/repo@sha256:...
+
+          jobs:
+            sbom:
+              runs-on: ubuntu-latest
+              steps:
+                # 1. Dùng Syft quét TOÀN BỘ các layer của image (OS packages + JVM/Node runtime + App JAR/npm)
+                - name: Generate CycloneDX SBOM from Final OCI Image
+                  run: |
+                    syft "${{ inputs.image_ref }}" \
+                      --scope all-layers \
+                      -o cyclonedx-json=sbom.cdx.json
+
+                # 2. Ký số và gắn trực tiếp SBOM vào đúng Image Digest trong OCI Registry (OCI Referrers / Cosign Attestation)
+                - name: Attach Signed SBOM Attestation to Image Digest
+                  run: |
+                    cosign attest --key "${{ secrets.COSIGN_KMS_KEY_REF }}" \
+                      --predicate sbom.cdx.json \
+                      --type cyclonedx \
+                      "${{ inputs.image_ref }}"
+
+                # 3. Đẩy SBOM vào kho quản lý tập trung Dependency-Track để lập chỉ mục CVE tức thì
+                - name: Upload SBOM to Dependency-Track
+                  run: |
+                    curl -fsS -X POST "https://dtrack.company.internal/api/v1/bom" \
+                      -H "X-Api-Key: ${{ secrets.DTRACK_API_KEY }}" \
+                      -F "projectName=orders-service" \
+                      -F "projectVersion=${{ inputs.image_ref }}" \
+                      -F "autoCreate=true" \
+                      -F "bom=@sbom.cdx.json"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng SBOM đã bao phủ tầng OS và tra cứu tức thì ảnh hưởng CVE mới không cần kéo lại image:**
+            ```bash
+            # 1. Kiểm tra danh sách gói OS (vd libssl/openssl/apk/deb) thực sự có mặt trong sbom.cdx.json
+            jq '.components[] | select(.name | test("openssl|glibc|zlib")) | {name, version, purl}' sbom.cdx.json
+
+            # 2. Xác minh và tải lại SBOM đã ký từ chính Image Digest trên Registry
+            cosign verify-attestation --type cyclonedx --key awskms:///alias/release-signing-key \
+              "registry.company.internal/prod/orders@sha256:9f86d0..." | jq -r '.payload' | base64 -d | jq '.predicate.components | length'
+
+            # 3. Tra cứu offline tức thì trên toàn bộ SBOM bằng Grype khi có CVE mới (không cần pull image GB!)
+            grype sbom:./sbom.cdx.json
+            ```
+          - **Case biên thực hành:**
+            1. Trường hợp dùng **multi-stage build** (`FROM maven:3.9 AS build` -> `FROM gcr.io/distroless/java21-debian12`): Syft chạy trên image cuối cùng sẽ loại bỏ sạch công cụ build ở stage 1 nhưng vẫn đọc được metadata dpkg/status của distroless và JAR trong layer cuối.
+            2. Với tệp nhị phân biên dịch tĩnh (Go/Rust strip symbol) trên `scratch`, hãy dùng thêm cờ `--source-name` / Go module metadata (Go lưu buildinfo trong binary) hoặc kết hợp SBOM nguồn + SBOM image (merge SBOM) để không bỏ sót thư viện tĩnh.
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -64,20 +620,304 @@ caseStudy:
         situation: "Kho lưu trữ CI gần hết dung lượng nên quản trị viên dự định xóa mọi artifact sau bảy ngày, trong khi bộ phận hỗ trợ phải có khả năng khôi phục các bản production đã phát hành trong 90 ngày và một vài bản còn phục vụ kiểm toán. Nhóm cần xây dựng quy tắc lưu giữ và dọn dẹp khác nhau ra sao cho bản thử nghiệm, bản phát hành và các bản đang được tham chiếu?"
         resolve: "Không áp dụng quy tắc xóa đồng loạt sau 7 ngày mà tách chính sách lưu giữ (Retention Policy) theo từng kho và vòng đời artifact: với các bản dựng thử nghiệm/PR/SNAPSHOT chỉ giữ 7–14 ngày hoặc giới hạn giữ N bản mới nhất cho mỗi nhánh; với kho bản phát hành production giữ tối thiểu 90 ngày (cộng thêm N bản phát hành gần nhất phục vụ rollback khẩn cấp). Bắt buộc gắn khóa bảo vệ (Retention Hold / Immutability Lock) cho các artifact đang được môi trường thực tế tham chiếu hoặc thuộc danh sách kiểm toán dài hạn để bộ dọn dẹp tự động bỏ qua, đồng thời đảm bảo tiến trình garbage collection trên registry kiểm tra đúng đồ thị tham chiếu (bao gồm cả attestation và SBOM đi kèm image) trước khi thu hồi blob."
         knowledge: "Chính sách lưu giữ và thu gom rác (Artifact Retention & Garbage Collection) phải phân biệt giữa bản dựng tạm thời trong CI, bản phát hành sản xuất phục vụ vận hành/rollback và bản lưu trữ tuân thủ kiểm toán. Dọn dẹp chỉ dựa trên thời gian mà thiếu cơ chế bảo vệ bản đang tham chiếu sẽ làm mất khả năng khôi phục sự cố và phá hủy bằng chứng kiểm toán bắt buộc."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc (Naive TTL Cleanup Disaster):**
+            1. Áp dụng 1 luật TTL chung `7 ngày` trên toàn bộ kho lưu trữ làm xóa sạch các bản Production phát hành 2 tuần trước (nhưng vẫn đang chạy hoặc cần rollback khẩn cấp khi nâng cấp lỗi!) và xóa luôn các bản lưu hồ sơ kiểm toán tài chính/y tế.
+            2. Chạy Garbage Collection (GC) trên Container Registry khi xóa tag mà không quét đúng đồ thị **OCI Referrers** có thể cắt mất chữ ký số (`.sig`), SLSA provenance hay SBOM đi kèm image, hoặc làm các Pod K8s đang `scale-up` gặp `ImagePullBackOff` vì blob đã bị xóa!
+          - **Phản ví dụ (chính sách xóa đồng loạt theo tuổi trên AWS ECR / Nexus):**
+            ```json
+            // SAI: Xóa mọi image quá 7 ngày bất kể là PR tạm, Production đang chạy hay bản Audit!
+            {
+              "rules": [{
+                "rulePriority": 1,
+                "selection": { "tagStatus": "any", "countType": "sinceImagePushed", "countUnit": "days", "countNumber": 7 },
+                "action": { "type": "expire" }
+              }]
+            }
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **1) Bảng thiết kế Ma trận Lưu giữ phân tầng (Artifact Retention Matrix):**
+          | Kho / Phân loại Artifact | Chính sách giữ lại (Retention) | Bảo vệ đặc biệt (Hold / Lock) |
+          |---|---|---|
+          | **CI PR / SNAPSHOT (`pr-*`, `*-SNAPSHOT`)** | Xóa sau **7 ngày** hoặc giữ tối đa **5 bản mới nhất/nhánh** | Không cần hold |
+          | **Staging / Candidate (`rc-*`)** | Giữ **30 ngày** hoặc **10 bản gần nhất** | Hold nếu đang gắn trên môi trường staging |
+          | **Production Release (`v*`, `prod/*`)** | Giữ tối thiểu **90 ngày** VÀ tối thiểu **10 bản release gần nhất** | Bảo vệ mọi digest đang chạy trên K8s cluster (`in-use`) |
+          | **Audit / Compliance Archive** | Lưu dài hạn **1–7 năm** theo quy định pháp lý | Bật **WORM / Object Lock / Retention Hold** |
+
+          **2) Chính sách Lifecycle đa tầng trên AWS ECR (hoặc Harbor Retention Rules) bảo vệ bản release & kiểm toán (`ecr-lifecycle.json`):**
+          ```json
+          {
+            "rules": [
+              {
+                "rulePriority": 1,
+                "description": "Giu vinh vien cac ban gan tag audit-* hoac đang khoa bao ve",
+                "selection": {
+                  "tagStatus": "tagged",
+                  "tagPrefixList": ["audit-", "compliance-"],
+                  "countType": "imageCountMoreThan",
+                  "countNumber": 9999
+                },
+                "action": { "type": "expire" }
+              },
+              {
+                "rulePriority": 2,
+                "description": "Kho Production v*: giu it nhat 15 ban moi nhat va tat ca ban trong 90 ngay",
+                "selection": {
+                  "tagStatus": "tagged",
+                  "tagPrefixList": ["v"],
+                  "countType": "sinceImagePushed",
+                  "countUnit": "days",
+                  "countNumber": 90
+                },
+                "action": { "type": "expire" }
+              },
+              {
+                "rulePriority": 3,
+                "description": "Ban build thu nghiem CI (pr-, sha-): xoa sau 7 ngay",
+                "selection": {
+                  "tagStatus": "tagged",
+                  "tagPrefixList": ["pr-", "dev-"],
+                  "countType": "sinceImagePushed",
+                  "countUnit": "days",
+                  "countNumber": 7
+                },
+                "action": { "type": "expire" }
+              },
+              {
+                "rulePriority": 4,
+                "description": "Don dep untagged image mo coi (tru manifest con cua OCI Index/Referrers) sau 3 ngay",
+                "selection": {
+                  "tagStatus": "untagged",
+                  "countType": "sinceImagePushed",
+                  "countUnit": "days",
+                  "countNumber": 3
+                },
+                "action": { "type": "expire" }
+              }
+            ]
+          }
+          ```
+
+          **3) Script Pre-GC kiểm tra các Digest đang chạy thực tế trên Kubernetes trước khi dọn dẹp hoặc gắn Retention Hold:**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          # Liệt kê toàn bộ Image Digest đang thực sự được Pod/Deployment/Rollout tham chiếu trên Production
+          kubectl get pods -A -o jsonpath='{range .items[*]}{range .status.containerStatuses[*]}{.imageID}{"\n"}{end}{end}' \
+            | sort -u > /tmp/prod_in_use_digests.txt
+          echo "Protected active digests count: $(wc -l < /tmp/prod_in_use_digests.txt)"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng chính sách Lifecycle theo chế độ Dry-Run (Preview) trước khi bật xóa thật:**
+            ```bash
+            # 1. Trên AWS ECR: chạy start-lifecycle-policy-preview để xem CHÍNH XÁC danh sách image nào sẽ bị xóa (không xóa thật!)
+            aws ecr start-lifecycle-policy-preview --repository-name prod/orders --lifecycle-policy-text file://ecr-lifecycle.json
+            aws ecr get-lifecycle-policy-preview --repository-name prod/orders --query "previewResults[?appliedRulePriority!=null]"
+
+            # 2. Trên Harbor / Sonatype Nexus: luôn chạy Dry-Run Retention Policy và kiểm tra không có bản release < 90d hay bản đang chạy K8s nằm trong danh sách xóa!
+            ```
+          - **Case biên thực hành:**
+            1. **Bẫy xóa `untagged` phá hỏng OCI Multi-Arch Index hoặc Cosign Attestation:** Một số registry cũ coi manifest con `amd64`/`arm64` bên trong Multi-Arch Index (hoặc chữ ký `.att`/`.sig` OCI Referrer) là `untagged` nếu chỉ tag ở Index cha! Luôn dùng registry hỗ trợ OCI 1.1 Referrers & manifest-list reference counting (như Harbor 2.8+, ECR, GAR) và kiểm chứng bằng `preview` trước khi chạy rule untagged!
+            2. Với quy định kiểm toán cần chống sửa/xóa kể cả admin, chuyển bản sao kiểm toán sang S3 Bucket bật **Object Lock (Compliance Mode)**.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một bản phát hành gồm Helm chart 1.9.0 và container image của ba dịch vụ; chart đã được duyệt trên staging nhưng một image phụ thuộc bị thay tag trước lúc triển khai sang production, khiến tổ hợp chạy thực tế khác hồ sơ phát hành. Nhóm cần xác định cách lập danh mục, gắn quan hệ phiên bản và công bố trọn bộ artifact để các môi trường nhận cùng một tổ hợp."
         resolve: "Khóa cố định các phụ thuộc bên trong Helm chart 1.9.0 bằng cách ghi rõ **image digest (sha256:...)** cho toàn bộ ba container image trong values.yaml/manifest thay vì để tag động có thể bị thay đổi. Đóng gói và công bố trọn bộ tổ hợp dưới dạng một **Release Bundle / Composite Release Manifest** bất biến liệt kê đầy đủ tên, phiên bản và digest của Helm chart lẫn ba container image, gắn chữ ký số rồi thực hiện promote nguyên khối từ staging sang production. Tại cụm Kubernetes production, bật chính sách kiểm soát (như Kyverno hoặc OPA Gatekeeper) yêu cầu mọi image triển khai phải dùng digest đã được ký và nằm trong danh mục phát hành đã duyệt."
         knowledge: "Trong phát hành đa dịch vụ (Composite Release), việc chỉ chốt phiên bản ở gói điều phối (Helm chart) là chưa đủ nếu các container image tham chiếu bên trong vẫn dùng tag động. Khóa toàn bộ phụ thuộc bằng Content Digest kết hợp đóng gói thành Release Bundle/Manifest và promote nguyên khối giúp bảo đảm tính nhất quán tuyệt đối giữa môi trường staging và production."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ (Before - Vulnerable)
+          - **Nguyên nhân gốc (Mutable Composite Dependency Drift):**
+            1. Helm Chart `1.9.0` không tự chứa các container image bên trong mà chỉ chứa **tham chiếu** tới chúng trong `values.yaml`. Khi `values.yaml` viết `tag: v1.9.0` (hoặc `release-47`) mà không ghim `@sha256:...`, việc sửa tag trên Registry trước lúc deploy Production biến tổ hợp chạy ở Production thành một phiên bản hoàn toàn khác với bản Staging đã duyệt!
+            2. Cụm Kubernetes Production không có Admission Controller chặn image thiếu digest hoặc chưa ký số.
+          - **Phản ví dụ (Before - Helm `values.yaml` dùng tag động không ghim digest):**
+            ```yaml
+            # VULNERABLE values.yaml: Helm chart 1.9.0 giữ tag động -> thay tag ở Registry là lệch tổ hợp!
+            services:
+              api:     { image: "registry.company.internal/orders/api",     tag: "1.9.0" }
+              worker:  { image: "registry.company.internal/orders/worker",  tag: "1.9.0" }
+              billing: { image: "registry.company.internal/orders/billing", tag: "1.9.0" }
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After - Fixed)
+          **1) Khóa chặt `values.yaml` trong Helm Chart `1.9.0` bằng Content Digest bất biến + Ký Helm Provenance:**
+          ```yaml
+          # charts/platform-suite/values.yaml (Digest-pinned immutable references)
+          services:
+            api:
+              repository: registry.company.internal/prod/orders-api
+              digest: sha256:1111111111111111111111111111111111111111111111111111111111111111
+            worker:
+              repository: registry.company.internal/prod/orders-worker
+              digest: sha256:2222222222222222222222222222222222222222222222222222222222222222
+            billing:
+              repository: registry.company.internal/prod/orders-billing
+              digest: sha256:3333333333333333333333333333333333333333333333333333333333333333
+          ```
+
+          **2) Composite Release Bundle Manifest (`release-bundle-1.9.0.json`) được ký số & promote nguyên khối:**
+          ```json
+          {
+            "bundleName": "platform-suite",
+            "bundleVersion": "1.9.0",
+            "promotedFrom": "staging",
+            "artifacts": [
+              {
+                "type": "helm-chart",
+                "ref": "oci://registry.company.internal/prod/charts/platform-suite:1.9.0",
+                "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              },
+              { "type": "oci-image", "name": "api",     "ref": "registry.company.internal/prod/orders-api@sha256:1111..." },
+              { "type": "oci-image", "name": "worker",  "ref": "registry.company.internal/prod/orders-worker@sha256:2222..." },
+              { "type": "oci-image", "name": "billing", "ref": "registry.company.internal/prod/orders-billing@sha256:3333..." }
+            ]
+          }
+          ```
+
+          **3) Chính sách Kyverno Admission Policy trên cụm K8s Production: Cấm tuyệt đối image không dùng Digest hoặc chưa được ký số bởi CI KMS Key (`kyverno-enforce-signed-digest.yaml`):**
+          ```yaml
+          apiVersion: kyverno.io/v1
+          kind: ClusterPolicy
+          metadata:
+            name: require-signed-digest-in-prod
+          spec:
+            validationFailureAction: Enforce
+            background: false
+            rules:
+              - name: require-image-digest
+                match:
+                  any:
+                    - resources:
+                        kinds: [Pod]
+                        namespaces: [prod]
+                validate:
+                  message: "Production images MUST be pinned with immutable @sha256:<digest>."
+                  pattern:
+                    spec:
+                      containers:
+                        - image: "*@sha256:*"
+              - name: verify-cosign-signature
+                match:
+                  any:
+                    - resources:
+                        kinds: [Pod]
+                        namespaces: [prod]
+                verifyImages:
+                  - imageReferences: ["registry.company.internal/prod/*"]
+                    attestors:
+                      - entries:
+                          - keys:
+                              publicKeys: |
+                                -----BEGIN PUBLIC KEY-----
+                                <EXAMPLE_COSIGN_PUBLIC_KEY>
+                                -----END PUBLIC KEY-----
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng Helm template sinh toàn bộ manifest dùng digest, chữ ký Bundle, và Kyverno chặn tag động:**
+            ```bash
+            # 1. Render Helm chart và xác nhận KHÔNG còn container image nào thiếu @sha256:
+            helm template platform-suite charts/platform-suite | grep "image:"
+            # 2. Xác minh chữ ký của Release Bundle Manifest trước khi promote/deploy
+            cosign verify-blob --key release-cosign.pub --signature release-bundle-1.9.0.json.sig release-bundle-1.9.0.json
+            # 3. Kiểm thử Kyverno từ chối Pod dùng tag động (dry-run server):
+            kubectl run test-mutable --image=registry.company.internal/prod/orders-api:1.9.0 -n prod --dry-run=server
+            # Kỳ vọng: Error from server: admission webhook "validate.kyverno.svc-fail" denied the request!
+            ```
+          - **Case biên thực hành:**
+            1. Nhớ xử lý cả `initContainers` và `ephemeralContainers` trong rule Kyverno (`spec.initContainers[]`) chứ không chỉ mỗi `spec.containers[]`!
+            2. Đóng gói và đẩy Helm Chart 1.9.0 lên chính **OCI Registry** (`helm push platform-suite-1.9.0.tgz oci://registry.company.internal/prod/charts`) để quản lý chung bằng một OCI digest và ký bằng `cosign` đồng bộ với 3 container image.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Một đối tác triển khai tại mạng tách biệt chỉ nhận được bộ cài ZIP qua cổng trao đổi tệp định kỳ; cùng tên `release.zip` được gửi nhiều lần, bộ phận hỗ trợ không biết đối tác đang dùng bản nào và không thể đối chiếu tính nguyên vẹn sau chuyển giao. Nhóm cần đề xuất cách đóng gói, định danh, xác thực và theo dõi việc phân phối artifact cho đối tác này."
         resolve: "Bỏ tên tệp chung release.zip và chuẩn hóa đóng gói chuyển giao cho mạng tách biệt (air-gapped): đặt tên tệp mang phiên bản bất biến duy nhất (như app-release-3.2.0+b45.zip), bên trong là gói tự chứa gồm đủ các tệp cài đặt, container image xuất dạng OCI layout/tar, SBOM và tệp manifest.json liệt kê SHA-256 của từng thành phần. Tạo tệp checksum .sha256 kèm chữ ký số ngoại tuyến (PGP hoặc Cosign với khóa công khai đã bàn giao trước cho đối tác) để đối tác tự xác minh tính nguyên vẹn sau khi qua cổng trao đổi tệp. Thiết lập sổ theo dõi phát hành (Distribution Ledger) ghi nhận mã phiên bản, SHA-256 gói tổng, ngày gửi và yêu cầu đối tác phản hồi xác nhận đúng cặp phiên bản–digest sau khi nạp cài đặt để bộ phận hỗ trợ nắm chính xác bản đang vận hành."
         knowledge: "Phân phối artifact sang môi trường tách biệt (Air-Gapped Environment) đòi hỏi gói chuyển giao phải tự chứa (self-contained), mang định danh phiên bản đơn điệu không ghi đè tên tệp và hỗ trợ kiểm chứng mật mã ngoại tuyến (Offline Checksum & Digital Signature Verification). Kết hợp sổ theo dõi chuyển giao theo digest giúp duy trì khả năng truy vết phiên bản dù không có kết nối mạng trực tiếp về kho trung tâm."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc (Air-Gapped Distribution Blindspot):**
+            1. Đặt tên chung `release.zip` mỗi lần xuất gói: tại cổng trao đổi tệp hoặc thư mục đối tác, bản mới ghi đè bản cũ hoặc lưu lẫn lộn nhiều file cùng tên `release (1).zip` -> hỗ trợ không thể biết đối tác đang chạy bản nào.
+            2. Không có chữ ký ngoại tuyến (Offline Signature) và gói không tự chứa (thiếu SBOM, thiếu image tar/OCI layout hoặc manifest nội bộ) -> không kiểm chứng được lỗi hỏng tệp/giả mạo sau khi qua cổng quét virus/DLP ở môi trường tách biệt.
+          - **Phản ví dụ (quy trình đóng gói thiếu phiên bản & thiếu xác thực ngoại tuyến):**
+            ```bash
+            # SAI: Tên file cố định, không manifest SHA-256, không chữ ký số!
+            zip -r release.zip bin/ configs/
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **1) Quy chuẩn cấu trúc Gói chuyển giao Air-Gapped tự chứa (`app-release-3.2.0+b45.zip`) & Script đóng gói ký số ngoại tuyến (`package-airgap.sh`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          VERSION="3.2.0"
+          BUILD_NUM="b45"
+          BUNDLE_NAME="app-release-${VERSION}+${BUILD_NUM}"
+          WORK_DIR="/tmp/${BUNDLE_NAME}"
+          rm -rf "$WORK_DIR" && mkdir -p "${WORK_DIR}/images" "${WORK_DIR}/sbom" "${WORK_DIR}/manifests"
+
+          # 1. Đóng gói container images dạng OCI archive tự chứa (không cần Internet lúc nạp ở đối tác)
+          skopeo copy \
+            "docker://registry.company.internal/prod/app:3.2.0" \
+            "oci-archive:${WORK_DIR}/images/app-3.2.0.oci.tar:3.2.0"
+
+          # 2. Kèm Helm chart/manifests, binary cài đặt và SBOM chuẩn CycloneDX
+          cp charts/app-3.2.0.tgz "${WORK_DIR}/manifests/"
+          cp sbom-3.2.0.cdx.json "${WORK_DIR}/sbom/"
+
+          # 3. Sinh RELEASE_MANIFEST.json liệt kê SHA-256 từng tệp thành phần bên trong gói
+          (cd "$WORK_DIR" && find . -type f ! -name "RELEASE_MANIFEST.sha256" -print0 | sort -z | xargs -0 sha256sum > RELEASE_MANIFEST.sha256)
+          cat <<EOF > "${WORK_DIR}/VERSION_INFO.json"
+          {
+            "product": "partner-app",
+            "version": "${VERSION}",
+            "build": "${BUILD_NUM}",
+            "builtAtUtc": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+            "gitCommit": "${GIT_COMMIT:-unknown}"
+          }
+          EOF
+
+          # 4. Nén thành gói bất biến duy nhất + tạo checksum tổng + ký số ngoại tuyến (PGP hoặc Cosign offline bundle)
+          (cd /tmp && zip -rq "${BUNDLE_NAME}.zip" "${BUNDLE_NAME}")
+          sha256sum "/tmp/${BUNDLE_NAME}.zip" > "/tmp/${BUNDLE_NAME}.zip.sha256"
+          gpg --batch --yes --armor --detach-sign \
+            --local-user "release-signing@company.internal" \
+            --output "/tmp/${BUNDLE_NAME}.zip.asc" \
+            "/tmp/${BUNDLE_NAME}.zip"
+          ```
+
+          **2) Script xác minh ngoại tuyến phía Đối tác + Mẫu Sổ theo dõi phân phối (`distribution-ledger.csv`):**
+          ```bash
+          #!/usr/bin/env bash
+          # Đối tác chạy trên mạng air-gapped (dùng Public Key đã bàn giao qua kênh riêng trước đó):
+          set -euo pipefail
+          PKG="app-release-3.2.0+b45.zip"
+          gpg --import /opt/keys/company-release-pub.asc
+          gpg --verify "${PKG}.asc" "${PKG}"
+          sha256sum -c "${PKG}.sha256"
+
+          unzip -q "${PKG}" -d /opt/staging/
+          (cd "/opt/staging/${PKG%.zip}" && sha256sum -c RELEASE_MANIFEST.sha256)
+          echo "VERIFIED OK! Send confirmation back: version=$(jq -r .version /opt/staging/${PKG%.zip}/VERSION_INFO.json) zip_sha256=$(awk '{print $1}' ${PKG}.sha256)"
+          ```
+          ```csv
+          release_id,partner_id,package_filename,zip_sha256,sent_at_utc,partner_confirmed_sha256,status
+          REL-3.2.0-b45,PARTNER_A,app-release-3.2.0+b45.zip,8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4,2026-11-30T08:00:00Z,8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4,DEPLOYED_CONFIRMED
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng quy trình xác thực ngoại tuyến khi giả lập hỏng file hoặc thiếu dependency:**
+            ```bash
+            # 1. Giả lập cổng truyền tệp làm biến đổi 1 byte trong ZIP -> gpg --verify và sha256sum -c phải từ chối ngay!
+            # 2. Kiểm tra tính tự chứa hoàn toàn: nạp thử OCI archive vào local registry air-gapped không có Internet:
+            skopeo copy "oci-archive:/opt/staging/app-release-3.2.0+b45/images/app-3.2.0.oci.tar:3.2.0" \
+              "docker://local-airgap-registry.internal/prod/app:3.2.0"
+            ```
+          - **Case biên thực hành:**
+            1. **Tránh phụ thuộc Rekor / Sigstore online lúc verify ở mạng air-gapped:** Nếu dùng `cosign` ký, phải xuất kèm `--bundle` chứa chữ ký + timestamp ngoại tuyến và khi đối tác kiểm chứng bắt buộc truyền cờ `--offline=true` (hoặc dùng PGP/RSA offline key) nếu không `cosign verify` sẽ treo do cố kết nối Internet tới Rekor transparency log!
+            2. Đưa file `VERSION_INFO.json` vào endpoint `/health/version` nội bộ của ứng dụng để nhân viên vận hành phía đối tác đọc nhanh được chính xác version + build + digest khi gọi hỗ trợ.
         readmeRelated:
           anchorList: []

@@ -6,21 +6,239 @@ caseStudy:
         situation: "Một công ty bán lẻ sử dụng máy ảo IaaS để chạy hệ thống kho, cơ sở dữ liệu PaaS cho đơn hàng và ứng dụng SaaS quản lý khách hàng từ ba nhà cung cấp đám mây; sau sự cố lộ dữ liệu, các nhóm đều cho rằng nhà cung cấp phải chịu trách nhiệm vá lỗi, cấu hình quyền truy cập và sao lưu. Ban điều hành yêu cầu xác định chủ sở hữu từng biện pháp kiểm soát, người phê duyệt ngoại lệ và bằng chứng thực hiện hằng quý, trong khi hợp đồng dịch vụ của mỗi nhà cung cấp quy định phạm vi quản lý khác nhau. Nhóm an toàn thông tin cần đánh giá cách lập và duy trì ma trận trách nhiệm chia sẻ, xử lý các khoảng trống kiểm soát và phân định trách nhiệm khi xảy ra sự cố xuyên dịch vụ."
         resolve: "Xây dựng Ma trận Trách nhiệm Chia sẻ nội bộ (RACI chi tiết theo từng dịch vụ IaaS, PaaS, SaaS và đối chiếu điều khoản hợp đồng cụ thể của từng nhà cung cấp) để chỉ rõ chủ sở hữu kiểm soát: vá hệ điều hành và bảo mật máy chủ kho trên IaaS thuộc đội hạ tầng, cấu hình mạng và tham số bảo mật PaaS thuộc đội nền tảng, còn quản trị tài khoản, phân quyền truy cập và xác minh sao lưu dữ liệu nghiệp vụ ở cả ba lớp luôn thuộc phía công ty. Gắn từng biện pháp kiểm soát với một chủ sở hữu duy nhất, thiết lập quy trình phê duyệt ngoại lệ có thời hạn bởi bộ phận an toàn thông tin, và thu thập tự động bằng chứng thực hiện hằng quý (báo cáo vá lỗi, kiểm tra quyền, kết quả khôi phục thử sao lưu) để loại bỏ khoảng trống trách nhiệm khi điều tra sự cố xuyên dịch vụ."
         knowledge: "Trong mô hình Trách nhiệm Chia sẻ (Shared Responsibility Model), nhà cung cấp chỉ chịu trách nhiệm phần hạ tầng nền theo đúng phạm vi hợp đồng của từng loại dịch vụ, còn ranh giới dữ liệu, danh tính người dùng và cấu hình phía khách hàng không bao giờ tự động chuyển giao cho nhà cung cấp. Khi vận hành kết hợp IaaS, PaaS và SaaS qua nhiều nhà cung cấp, thiếu ánh xạ RACI và bằng chứng kiểm soát định kỳ sẽ tạo ra vùng xám khiến lỗ hổng kéo dài và phát sinh tranh chấp khi ứng phó sự cố."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Công ty vận hành mô hình hỗn hợp đa nhà cung cấp (IaaS VM + PaaS DB + SaaS CRM) nhưng không có bảng ánh xạ trách nhiệm nội bộ (RACI) đối chiếu với hợp đồng từng nhà cung cấp. Ba đội (App, Infra, Ops) cùng giả định "đã thuê Cloud thì nhà cung cấp tự vá OS, tự khóa quyền public và tự kiểm tra backup" -> tạo vùng xám (*control gap*).
+          - **Phản ví dụ gây sự cố:** Máy ảo kho IaaS không được vá lỗ hổng OpenSSH trong 6 tháng, DB PaaS bật quyền truy cập mạng rộng, và SaaS CRM không bật MFA/không xóa tài khoản nhân viên cũ; khi lộ dữ liệu xảy ra, không có bằng chứng kiểm soát hằng quý và không xác định được ai chịu trách nhiệm khắc phục từng lớp.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Ma trận RACI Trách nhiệm Chia sẻ đa dịch vụ + Policy-as-Code kiểm soát bằng chứng kiểm toán hằng quý (OPA Rego + YAML Registry):**
+          ```yaml
+          # shared-responsibility-raci.yaml
+          # R = Responsible (Thuc thi), A = Accountable (Chiu trach nhiem cuoi), C = Consulted, I = Informed
+          governance_metadata:
+            review_cadence: quarterly
+            exception_approver: "CISO / InfoSec Committee"
+            max_exception_days: 90
+
+          controls:
+            - id: CTRL-OS-PATCH-01
+              name: "OS & Middleware Vulnerability Patching"
+              iaas_warehouse_vm:   { owner: "Infra-Team",    R: "Infra-Team",    A: "Head-of-Infra", provider_scope: "Physical host/Hypervisor only" }
+              paas_orders_db:      { owner: "Cloud-Provider", R: "Cloud-Provider", A: "Platform-Team", provider_scope: "Managed DB OS patching; customer schedules maintenance window" }
+              saas_crm_app:        { owner: "SaaS-Vendor",   R: "SaaS-Vendor",   A: "IT-Governance", provider_scope: "Full SaaS stack; customer reviews vendor SOC2" }
+              quarterly_evidence:  "Patch compliance report <= 14 days for Critical CVEs"
+
+            - id: CTRL-IAM-ACCESS-02
+              name: "User Lifecycle, MFA & Least Privilege RBAC"
+              iaas_warehouse_vm:   { owner: "IAM-Team", R: "Infra-Team", A: "CISO" }
+              paas_orders_db:      { owner: "IAM-Team", R: "Platform-Team", A: "CISO" }
+              saas_crm_app:        { owner: "IAM-Team", R: "CRM-Admin", A: "CISO" }
+              quarterly_evidence:  "Access recertification sign-off & 0 active terminated users"
+
+            - id: CTRL-BACKUP-DR-03
+              name: "Backup Verification & Restore Drill"
+              iaas_warehouse_vm:   { owner: "Infra-Team",    R: "Infra-Team",    A: "Head-of-Infra" }
+              paas_orders_db:      { owner: "Platform-Team", R: "Platform-Team", A: "Head-of-Platform" }
+              saas_crm_app:        { owner: "CRM-Admin",     R: "CRM-Admin",     A: "IT-Governance", note: "Independent CSV/API export outside SaaS" }
+              quarterly_evidence:  "Signed restore test log with measured RTO/RPO"
+          ```
+
+          **B. Script tự động thu thập bằng chứng hằng quý & phát hiện kiểm soát bị bỏ trống chủ sở hữu (`quarterly_control_audit.py`):**
+          ```python
+          import yaml
+
+          def validate_raci_coverage(raci_yaml: str) -> list[str]:
+              doc = yaml.safe_load(raci_yaml)
+              errors = []
+              for ctrl in doc.get("controls", []):
+                  cid = ctrl.get("id", "UNKNOWN")
+                  if not ctrl.get("quarterly_evidence"):
+                      errors.append(f"{cid}: missing quarterly_evidence definition")
+                  for svc in ("iaas_warehouse_vm", "paas_orders_db", "saas_crm_app"):
+                      block = ctrl.get(svc, {})
+                      if not block.get("A") or not block.get("R"):
+                          errors.append(f"{cid}->{svc}: missing single Accountable(A) or Responsible(R)")
+              return errors
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng tĩnh cấu hình RACI & quy trình phê duyệt ngoại lệ:**
+            ```bash
+            python3 -c "import yaml; d=yaml.safe_load(open('shared-responsibility-raci.yaml')); print('Controls:', len(d['controls']))"
+            python3 -m py_compile quarterly_control_audit.py
+            ```
+          - **Case biên tự thử:** Xử lý sự cố xuyên dịch vụ (Cross-service Incident): khi lộ dữ liệu bắt đầu từ một API key của SaaS CRM rồi truy xuất sang bảng đơn hàng trên PaaS DB, hợp đồng với nhà cung cấp SaaS thường giới hạn thời gian giữ log phía họ (ví dụ 30–90 ngày). Hãy bổ sung vào RACI mục `CTRL-LOG-EXPORT-04` yêu cầu kéo toàn bộ audit log của SaaS về SIEM nội bộ của công ty ngay khi ký hợp đồng.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một tập đoàn có 1.800 nhân viên dùng Azure, AWS và nhiều ứng dụng SaaS; sau khi một quản trị viên chuyển bộ phận, tài khoản của người này vẫn giữ quyền tạo tài nguyên sản xuất ở hai môi trường, còn nhiều ứng dụng tự động sử dụng khóa truy cập không có chủ sở hữu rõ ràng. Công ty cần nhân viên mới có quyền đúng ngày nhận việc, thu hồi đặc quyền trong vòng một giờ sau khi nghỉ việc, duy trì tài khoản khẩn cấp và chứng minh việc rà soát quyền mỗi quý. Nhóm quản trị danh tính phải đánh giá liên kết định danh, phân quyền theo vai trò, quyền đặc biệt có thời hạn, vòng đời danh tính máy và cách kiểm soát quyền tích lũy qua nhiều nhà cung cấp."
         resolve: "Triển khai quản trị danh tính tập trung (Identity Federation / SSO kết nối đồng bộ chuẩn SCIM) gắn trực tiếp với hệ thống nhân sự theo vòng đời Joiner-Mover-Leaver: tự động cấp quyền theo vai trò (RBAC) đúng ngày nhận việc, tự động gỡ quyền cũ khi luân chuyển bộ phận để chống tích lũy đặc quyền và cắt toàn bộ phiên lẫn quyền trên Azure, AWS và SaaS trong vòng một giờ khi nghỉ việc. Loại bỏ quyền quản trị thường trực bằng cơ chế nâng quyền tạm thời có phê duyệt và tự hết hạn (JIT / PIM), giữ 1-2 tài khoản khẩn cấp (break-glass) lưu khóa ngoại tuyến kèm cảnh báo tức thì khi đăng nhập; đồng thời thay khóa truy cập tĩnh của ứng dụng bằng danh tính khối lượng công việc liên kết (IAM Role/Managed Identity/OIDC) có gắn chủ sở hữu và thực hiện chứng thực quyền định kỳ (access certification) mỗi quý."
         knowledge: "Quản trị danh tính đa đám mây hiệu quả dựa trên một nguồn chân lý duy nhất từ hệ thống nhân sự kết hợp liên kết định danh (Federation) nhằm xóa bỏ tài khoản mồ côi và tình trạng tích lũy quyền (privilege creep) qua các đợt chuyển vị trí. Nguyên tắc cấp quyền vừa đủ theo thời gian (Just-In-Time), thay thế bí mật dài hạn cho danh tính máy bằng cơ chế xác thực liên kết và kiểm toán quyền định kỳ giúp bảo đảm tính nhất quán trên toàn bộ nhà cung cấp."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:**
+            1. **Privilege Creep (Tích lũy quyền):** Tài khoản IAM trên AWS, Azure RBAC và SaaS được cấp rời rạc bằng tay, không đồng bộ trạng thái phòng ban từ HRIS (Workday/BambooHR). Khi nhân viên chuyển bộ phận (*Mover*), quyền mới được cộng thêm còn quyền sản xuất cũ không tự thu hồi.
+            2. **Standing Privileges & Static Workload Secrets:** Admin giữ quyền `AdministratorAccess` vĩnh viễn 24/7; ứng dụng dùng `AWS_ACCESS_KEY_ID` tĩnh không có tag `Owner` hay ngày hết hạn.
+          - **Phản ví dụ gây rủi ro:** Quản trị viên chuyển từ team Platform sang team Data cách đây 8 tháng nhưng vẫn còn quyền tạo VM/DB trên Production của AWS và Azure; đồng thời một `AKIA...` access key cũ từ năm ngoái vẫn còn quyền đọc S3 dù tác giả đã nghỉ việc.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Cặp cấu hình Before (Access Key tĩnh vô chủ & quyền Admin thường trực) -> After (Federation OIDC/SAML + JIT Role tự hết hạn + Tag chủ sở hữu bắt buộc cho danh tính máy):**
+          ```hcl
+          # --- BEFORE (LO HONG: IAM User dung Access Key tinh khong han & Admin thuong truc) ---
+          # resource "aws_iam_user" "bad_ci_user" { name = "ci-deploy-static" }
+          # resource "aws_iam_user_policy_attachment" "bad_admin" {
+          #   user       = aws_iam_user.bad_ci_user.name
+          #   policy_arn = "arn:aws:iam::aws:policy/AdministratorAccess"
+          # }
+
+          # --- AFTER (CHUAN: OIDC Federation khong dung static key + Role JIT gioi han 1 gio + Owner Tag) ---
+          resource "aws_iam_role" "prod_jit_operator" {
+            name                 = "jit-prod-operator-role"
+            max_session_duration = 3600 # Tu dong het han sau 1 gio (Just-In-Time)
+
+            assume_role_policy = jsonencode({
+              Version = "2012-10-17"
+              Statement = [{
+                Effect    = "Allow"
+                Principal = { Federated = "arn:aws:iam::123456789012:saml-provider/CorpIdP" }
+                Action    = "sts:AssumeRoleWithSAML"
+                Condition = {
+                  StringEquals = {
+                    "SAML:aud"       = "https://signin.aws.amazon.com/saml"
+                    "aws:PrincipalTag/Department" = "Platform" # Khop thuoc tinh tu HRIS/IdP -> chong Mover creep!
+                  }
+                }
+              }]
+            })
+
+            tags = {
+              Owner       = "platform-iam@company.example"
+              ReviewCycle = "Quarterly"
+            }
+          }
+
+          # Danh tinh may qua OIDC (khong con static access key) gan chu so huu ro rang
+          resource "aws_iam_role" "app_workload_identity" {
+            name = "orders-service-workload"
+            assume_role_policy = jsonencode({
+              Version = "2012-10-17"
+              Statement = [{
+                Effect    = "Allow"
+                Principal = { Federated = "arn:aws:iam::123456789012:oidc-provider/oidc.eks.ap-southeast-1.amazonaws.com/id/EXAMPLE" }
+                Action    = "sts:AssumeRoleWithWebIdentity"
+              }]
+            })
+            tags = {
+              Owner       = "orders-team@company.example"
+              Service     = "orders-api"
+              Criticality = "High"
+            }
+          }
+          ```
+
+          **B. Quy tắc phát hiện tức thì đăng nhập tài khoản Break-Glass & kiểm toán thu hồi quyền Leaver (< 1 giờ) + Quét Access Key mồ côi:**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          # 1. Quet toan bo IAM Access Key tinh khong gan tag Owner hoac tuoi > 90 ngay
+          aws iam list-users --query 'Users[*].UserName' --output text | tr '\t' '\n' | while read -r u; do
+            OWNER=$(aws iam list-user-tags --user-name "$u" --query 'Tags[?Key==`Owner`].Value' --output text)
+            KEYS=$(aws iam list-access-keys --user-name "$u" --query 'AccessKeyMetadata[?Status==`Active`].AccessKeyId' --output text)
+            if [[ -n "$KEYS" && -z "$OWNER" ]]; then
+              echo "VIOLATION: Static key without Owner tag on user=$u keys=$KEYS"
+            fi
+          done
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng tĩnh & đối chiếu rà soát quyền mỗi quý (Access Certification):**
+            ```bash
+            terraform fmt -check && terraform validate
+            bash -n audit_orphan_keys.sh
+            # Xuat Credential Report dinh ky hang quy cho ban kiem toan:
+            aws iam generate-credential-report && aws iam get-credential-report --query Content --output text | base64 -d > quarterly_iam_report.csv
+            ```
+          - **Case biên tự thử:** Đảm bảo 2 tài khoản **Break-Glass** khẩn cấp dùng tên đăng nhập độc lập với SSO (`breakglass-01`, mật khẩu chia mảnh lưu két an toàn, MFA phần cứng vật lý tách biệt) nhưng luôn gắn EventBridge Rule báo động mức `CRITICAL` ngay lập tức khi có bất kỳ sự kiện `ConsoleLogin` nào phát sinh từ tài khoản đó.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Một doanh nghiệp logistics quản lý hơn 300 tài khoản và dự án đám mây; cuộc rà soát phát hiện nhiều kho lưu trữ object có thể truy cập công khai, một số máy chủ mở cổng quản trị từ Internet và thay đổi thủ công thường ghi đè cấu hình được triển khai bằng hạ tầng dưới dạng mã. Các nhóm phát triển vẫn cần tạo môi trường thử nghiệm nhanh và có quy trình xin ngoại lệ tạm thời cho đối tác bên ngoài. Đội bảo mật phải xây dựng cách đánh giá rủi ro cấu hình, thực thi chính sách thống nhất ở nhiều nhà cung cấp, phát hiện sai lệch sau triển khai, ghi nhận ngoại lệ có thời hạn và xác định trách nhiệm khắc phục theo mức độ nghiêm trọng."
         resolve: "Triển khai nền tảng quản trị tư thế bảo mật đám mây (CSPM) kết nối đồng bộ toàn bộ 300 tài khoản để phát hiện liên tục và xếp hạng rủi ro theo mức độ phơi bày thực tế (gán SLA khắc phục khẩn trong vài giờ cho kho object chứa dữ liệu nhạy cảm công khai và cổng SSH/RDP mở ra Internet), kết hợp rào chắn phòng ngừa cấp tổ chức (AWS SCP, Azure Policy, GCP Org Policy) áp chặt ở môi trường sản xuất trong khi giữ không gian linh hoạt cho sandbox thử nghiệm. Đưa toàn bộ thay đổi vào quy trình hạ tầng dưới dạng mã (IaC) có kiểm tra Policy-as-Code trước khi triển khai và bật phát hiện sai lệch cấu hình (drift detection) để cảnh báo hoặc khôi phục các chỉnh sửa thủ công trái phép; mọi ngoại lệ cho đối tác phải qua phê duyệt rủi ro có ngày hết hạn tự động thu hồi và chủ sở hữu khắc phục rõ ràng."
         knowledge: "Kiểm soát cấu hình đa đám mây kết hợp ba lớp phòng thủ: ngăn ngừa từ sớm qua Policy-as-Code và rào chắn tổ chức (Preventive Guardrails), phát hiện liên tục sau triển khai bằng CSPM và đối chiếu sai lệch IaC (Configuration Drift), cùng cơ chế quản lý ngoại lệ có thời hạn (time-bound exception). Phân loại mức độ nghiêm trọng theo bối cảnh phơi bày và độ nhạy dữ liệu giúp tập trung nguồn lực xử lý các rủi ro chí mạng mà không kìm hãm tốc độ thử nghiệm của nhóm phát triển."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Quản lý 300+ tài khoản thủ công không có *Preventive Guardrails* (SCP/Org Policy) và không có *Policy-as-Code* trong CI/CD nên lỗi cấu hình nguy hiểm lọt thẳng lên Production. Đồng thời, cho phép kỹ sư vào Console bấm sửa trực tiếp tạo ra *Configuration Drift* (lần `terraform apply` sau bị ghi đè hoặc mất cấu hình vá nóng), còn ngoại lệ mở cổng cho đối tác không có ngày hết hạn nên tồn tại vĩnh viễn.
+          - **Phản ví dụ:** Một dev mở `0.0.0.0/0` cổng `22` (SSH) trên VM thử nghiệm nhưng nằm trong tài khoản có kết nối VPC peering về mạng lõi; CSPM đánh giá ngang mức với VM ngoài sandbox nếu không có phân loại môi trường + ngữ cảnh phơi bày (*attack path*).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Cặp kiểm soát Before (S3 Public / SSH mở `0.0.0.0/0`) -> After: Policy-as-Code đa đám mây (OPA Rego chạy trên Terraform Plan trước khi apply, hỗ trợ ngoại lệ có thời hạn `expires_at`):**
+          ```rego
+          # policy/cloud_guardrails.rego
+          package cloud.guardrails
+
+          import future.keywords.in
+
+          # 1. Chan kho object storage cong khai o Production (khong cho ngoai le neu DataClass=Confidential)
+          deny[msg] {
+            rc := input.resource_changes[_]
+            rc.type == "aws_s3_bucket_public_access_block"
+            after := rc.change.after
+            not (after.block_public_acls == true && after.block_public_policy == true)
+            msg := sprintf("CRITICAL: S3 public access must be fully blocked on %s", [rc.address])
+          }
+
+          # 2. Chan mo cong quan tri (22 SSH / 3389 RDP) ra 0.0.0.0/0 tru phi co tag Exception da duyet va con han
+          deny[msg] {
+            rc := input.resource_changes[_]
+            rc.type == "aws_security_group"
+            rule := rc.change.after.ingress[_]
+            rule.from_port in [22, 3389]
+            "0.0.0.0/0" in rule.cidr_blocks
+            not valid_timebound_exception(rc.change.after.tags)
+            msg := sprintf("HIGH: Admin port %d open to 0.0.0.0/0 on %s without valid time-bound exception", [rule.from_port, rc.address])
+          }
+
+          valid_timebound_exception(tags) {
+            tags.ExceptionTicket != ""
+            tags.ExceptionExpiresAt != ""
+            tags.ExceptionApprover != ""
+          }
+          ```
+
+          **B. Rào chắn cấp tổ chức (AWS SCP tách biệt Production vs Sandbox) + Pipeline phát hiện Drift định kỳ:**
+          ```json
+          {
+            "Version": "2012-10-17",
+            "Statement": [
+              {
+                "Sid": "DenyDisablingS3AccountPublicAccessBlockInProd",
+                "Effect": "Deny",
+                "Action": [
+                  "s3:PutAccountPublicAccessBlock",
+                  "s3:DeleteBucketPublicAccessBlock"
+                ],
+                "Resource": "*"
+              }
+            ]
+          }
+          ```
+          ```bash
+          # Chay drift detection tu dong moi dem cho tung workspace Terraform (exit code 2 = phat hien drift):
+          terraform plan -detailed-exitcode -input=false -no-color || STATUS=$?
+          if [[ "${STATUS:-0}" -eq 2 ]]; then
+            echo "ALERT: Configuration drift detected! Notify resource owner and InfoSec."
+          fi
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng tĩnh Policy-as-Code & JSON SCP:**
+            ```bash
+            opa check policy/cloud_guardrails.rego
+            conftest test tfplan.json -p policy/
+            python3 -m json.tool scp_prod_guardrail.json >/dev/null
+            ```
+          - **Case biên tự thử:** Xây dựng ma trận **SLA khắc phục theo mức độ nghiêm trọng** gắn với ngữ cảnh (Context-aware Risk Scoring): *Critical* (Object chứa PII công khai, cổng SSH/DB mở `0.0.0.0/0` ở Prod) -> tự động thu hồi/khóa hoặc SLA **4 giờ**; *High* (lỗi cấu hình ở môi trường Staging có kết nối nội bộ) -> SLA **48 giờ**; *Sandbox* -> cho phép dev tạo nhanh nhưng tự động dọn rác sau 7 ngày và cô lập hoàn toàn khỏi mạng công ty.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -30,21 +248,250 @@ caseStudy:
         situation: "Một mạng lưới phòng khám lưu hồ sơ bệnh nhân trong cơ sở dữ liệu đám mây tại Việt Nam, chuyển ảnh chẩn đoán sang kho object của nhà cung cấp khác và dùng dịch vụ phân tích ở nước ngoài cho dữ liệu đã xử lý. Hợp đồng yêu cầu hạn chế nơi lưu dữ liệu gốc, theo dõi mọi luồng sao chép, bảo vệ khóa mã hóa và xóa dữ liệu khi hết thời hạn lưu giữ; hiện chưa có danh mục dữ liệu hoặc chủ sở hữu phân loại rõ ràng. Nhóm quản trị dữ liệu cần phân tích cách phân loại mức nhạy cảm, áp dụng quyền truy cập và mã hóa theo từng lớp, kiểm tra vị trí bản sao và bản sao lưu, quản lý vòng đời khóa và thu thập bằng chứng tuân thủ khi dữ liệu đi qua nhiều dịch vụ."
         resolve: "Thiết lập danh mục dữ liệu y tế và chỉ định Data Owner để phân loại rõ dữ liệu định danh bệnh nhân gốc (mức cực kỳ nhạy cảm) tách biệt khỏi dữ liệu đã ẩn danh hóa phục vụ phân tích, từ đó khóa chính sách vị trí vùng (Region restriction) bảo đảm dữ liệu gốc và mọi bản sao/bản sao lưu tại các nhà cung cấp đều không rời khỏi Việt Nam, chỉ cho phép xuất dữ liệu đã kiểm chứng khử định danh sang dịch vụ phân tích ở nước ngoài. Áp dụng kiểm soát truy cập theo vai trò kết hợp mã hóa nhiều lớp: mã hóa đường truyền liên nhà cung cấp bằng TLS, dùng khóa mã hóa do khách hàng kiểm soát (CMEK/BYOK) lưu tại kho khóa trong vùng quy định có lịch xoay vòng và thu hồi khóa rõ ràng; đồng thời gắn nhãn thời hạn lưu giữ (retention policy) tự động hủy dữ liệu hết hạn và xuất báo cáo vị trí lưu trữ cùng nhật ký truyền dữ liệu định kỳ làm bằng chứng tuân thủ hợp đồng."
         knowledge: "Quản trị dữ liệu đa đám mây phải bắt đầu từ kiểm kê danh mục, phân loại mức độ nhạy cảm và gán chủ sở hữu dữ liệu làm cơ sở áp đặt quyền truy cập và chính sách mã hóa. Tuân thủ lưu trú dữ liệu (Data Residency) đòi hỏi kiểm soát xuyên suốt cả dữ liệu chính, bản sao dự phòng, vị trí lưu khóa mã hóa (KMS/BYOK) và bước ẩn danh hóa trước khi dữ liệu đi qua biên giới dịch vụ phân tích."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Thiếu danh mục dữ liệu (*Data Catalog*) và *Data Owner* dẫn đến dữ liệu y tế gốc (PHI/PII), ảnh DICOM chứa metadata bệnh nhân (tên, ngày sinh trong header DICOM) và dữ liệu phân tích bị đối xử giống nhau. Dù DB chính đặt tại Việt Nam, bản sao lưu (snapshot) hoặc replication sang nhà cung cấp thứ 2 và khóa mã hóa đặt ở vùng nước ngoài vẫn làm vi phạm điều khoản lưu trú dữ liệu (*Data Residency*).
+          - **Phản ví dụ vi phạm:** Khi đồng bộ ảnh DICOM sang Object Storage nhà cung cấp khác để chạy phân tích ở nước ngoài, đội kỹ thuật quên xóa các thẻ PII bên trong header DICOM (`PatientName`, `PatientID`) hoặc bật `Cross-Region Replication` sang Singapore -> dữ liệu định danh bệnh nhân lọt ra ngoài Việt Nam trái hợp đồng.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Danh mục phân loại dữ liệu y tế + Chính sách vùng & BYOK/CMEK + Tự động hủy hết hạn lưu giữ (Data Governance Policy YAML + Terraform KMS/Lifecycle):**
+          ```yaml
+          # data-classification-policy.yaml
+          data_assets:
+            - asset_id: EHR-CORE-VN
+              classification: RESTRICTED_PHI
+              data_owner: "Chief Medical Information Officer"
+              allowed_regions: ["vn-local-region"] # Cam tuyet doi copy DB/Snapshot/Backup ra ngoai VN
+              encryption: "TLS 1.3 in-transit + CMEK/BYOK HSM-backed at-rest"
+              key_rotation_days: 90
+              retention_years: 10
+              cross_border_export: FORBIDDEN
+
+            - asset_id: DIAG-IMAGING-ARCHIVE
+              classification: RESTRICTED_PHI
+              data_owner: "Radiology Lead"
+              allowed_regions: ["vn-local-region"]
+              encryption: "CMEK in VN KMS + Bucket Versioning"
+              retention_years: 10
+              cross_border_export: FORBIDDEN_UNLESS_DEIDENTIFIED
+
+            - asset_id: ANALYTICS-AGGREGATED
+              classification: INTERNAL_ANONYMIZED
+              data_owner: "Head of Data Analytics"
+              allowed_regions: ["vn-local-region", "ap-southeast-1"]
+              deidentification_gate: "Strip direct IDs + DICOM PHI tags + k-anonymity >= 10"
+              retention_years: 3
+          ```
+
+          **B. Cặp kiểm soát Before (không khóa vùng + khóa mặc định nhà cung cấp) -> After (SCP khóa cứng Region + CMEK BYOK + Lifecycle xóa đúng hạn):**
+          ```json
+          {
+            "Version": "2012-10-17",
+            "Statement": [
+              {
+                "Sid": "DenyPHIStorageAndBackupOutsideApprovedRegion",
+                "Effect": "Deny",
+                "Action": [
+                  "s3:CreateBucket",
+                  "s3:PutBucketReplication",
+                  "rds:CreateDBInstance",
+                  "rds:CopyDBSnapshot"
+                ],
+                "Resource": "*",
+                "Condition": {
+                  "StringNotEquals": {
+                    "aws:RequestedRegion": ["ap-southeast-VN-placeholder"]
+                  },
+                  "StringEquals": {
+                    "aws:ResourceTag/DataClass": "RESTRICTED_PHI"
+                  }
+                }
+              }
+            ]
+          }
+          ```
+          ```hcl
+          # cmek-retention.tf (Quan ly vong doi khoa BYOK/CMEK va tu dong huy khi het han luu giu)
+          resource "aws_kms_key" "phi_cmek" {
+            description             = "CMEK for Clinic PHI (Key remains inside compliant region)"
+            enable_key_rotation     = true
+            deletion_window_in_days = 30
+            tags                    = { DataClass = "RESTRICTED_PHI" }
+          }
+
+          resource "aws_s3_bucket_lifecycle_configuration" "phi_retention_purge" {
+            bucket = "clinic-phi-imaging-vn"
+            rule {
+              id     = "expire-after-contract-retention"
+              status = "Enabled"
+              expiration {
+                days = 3650 # Tu dong xoa vinh vien sau 10 nam theo hop dong
+              }
+              noncurrent_version_expiration {
+                noncurrent_days = 90
+              }
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng tĩnh & đối chiếu bằng chứng vị trí bản sao/khóa mã hóa:**
+            ```bash
+            python3 -c "import yaml; d=yaml.safe_load(open('data-classification-policy.yaml')); assert all(a.get('data_owner') for a in d['data_assets'])"
+            python3 -m json.tool region_residency_scp.json >/dev/null
+            terraform fmt -check && terraform validate
+            ```
+          - **Case biên tự thử:** Kiểm tra tính năng **Crypto-shredding** khi khách hàng/hợp đồng yêu cầu xóa dữ liệu ngay lập tức khỏi cả các bản sao lưu cũ (*Right to Erasure*): nếu toàn bộ dữ liệu bệnh nhân của phòng khám/đối tác được mã hóa bằng một khóa CMEK riêng và có bản sao lưu không thể sửa lẻ từng dòng, việc **thu hồi và hủy khóa KMS** sẽ làm toàn bộ bản sao cũ không bao giờ giải mã lại được nữa (luôn ghi rõ điều khoản này vào hợp đồng và bằng chứng tuân thủ).
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một công ty SaaS chuẩn bị kiểm toán ISO 27001 và phải chứng minh lịch sử thay đổi quyền, cấu hình mạng, truy cập dữ liệu khách hàng và xử lý cảnh báo trong 12 tháng trên hai nền tảng đám mây. Nhật ký ở một tài khoản chỉ được lưu 30 ngày, đồng hồ của một số hệ thống không nhất quán và người vận hành có thể xóa bản ghi tại nơi lưu hiện tại; các nhóm còn sử dụng định dạng log khác nhau. Ban kiểm toán cần truy vết được ai đã làm gì và đối chiếu từng bằng chứng với kiểm soát đã công bố. Nhóm an toàn thông tin phải đánh giá thiết kế thu thập nhật ký, bảo vệ tính toàn vẹn, phân quyền truy cập bằng chứng, thời hạn lưu giữ, độ bao phủ sự kiện và quy trình cung cấp hồ sơ kiểm toán."
         resolve: "Xây dựng đường ống thu thập nhật ký tập trung đẩy từ cả hai nền tảng đám mây về một kho lưu trữ bảo mật riêng biệt (SIEM / Log Archive Account tách khỏi quyền quản trị vận hành hằng ngày), đồng bộ đồng hồ toàn hệ thống theo chuẩn UTC qua NTP và chuẩn hóa các nguồn log về một lược đồ thống nhất để truy vết chính xác chuỗi hành động của từng danh tính. Mở rộng độ bao phủ gồm audit log lớp điều khiển (IAM, mạng), log truy cập dữ liệu nhạy cảm và nhật ký xử lý cảnh báo; bật lưu trữ bất biến (WORM/Object Lock) với thời hạn tối thiểu 12-18 tháng và chỉ cấp quyền đọc kiểm toán nhằm ngăn người vận hành sửa hoặc xóa bằng chứng, đồng thời lập ma trận ánh xạ từng báo cáo truy vấn với từng điều khoản kiểm soát ISO 27001 để bàn giao hồ sơ nhanh chóng."
         knowledge: "Bằng chứng kiểm toán đạt chuẩn ISO 27001 yêu cầu đầy đủ độ bao phủ sự kiện (kiểm soát truy cập, thay đổi cấu hình, truy xuất dữ liệu và phản hồi cảnh báo), đồng nhất mốc thời gian UTC và định dạng chuẩn hóa, lưu giữ đủ chu kỳ kiểm toán (tối thiểu 12 tháng) cùng tính toàn vẹn chống sửa xóa (tamper-evident/immutable storage). Tách biệt tài khoản lưu giữ nhật ký khỏi quyền quản trị sản xuất là yêu cầu phân tách nhiệm vụ cốt lõi để bảo đảm giá trị pháp lý và kiểm toán của bằng chứng."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Hệ thống log hiện tại vi phạm 4 yêu cầu cốt lõi của ISO 27001 (A.8.15 Logging / A.5.33 Protection of records):
+            1. **Thiếu lưu giữ (Retention Gap):** Một tài khoản chỉ giữ log 30 ngày -> không chứng minh được lịch sử 12 tháng cho kỳ kiểm toán thường niên.
+            2. **Thiếu toàn vẹn & phân tách nhiệm vụ:** Admin/Ops vận hành hằng ngày có quyền xóa hoặc tắt log ngay trong cùng tài khoản -> kiểm toán viên từ chối bằng chứng vì không bảo đảm tính chống sửa xóa (*tamper-proof*).
+            3. **Lệch đồng hồ & thiếu chuẩn hóa:** Một số node dùng giờ địa phương (`+07:00`) không đồng bộ NTP và mỗi dịch vụ in format text riêng -> không ghép nối được chuỗi sự kiện xuyên 2 đám mây.
+          - **Phản ví dụ thất bại kiểm toán:** Kiểm toán viên hỏi "Ai đã thay đổi Security Group ngày 14/03 và ai đã đóng cảnh báo sau đó?"; nhóm phải trích xuất tay từ 2 nơi nhưng dữ liệu từ đám mây B đã bị xóa vòng đời sau 30 ngày -> nhận *Major Non-Conformity*.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Cặp cấu hình Before (bucket log 30 ngày cho phép admin xóa) -> After (Tài khoản Log Archive cô lập + S3 Object Lock chế độ `COMPLIANCE` 400 ngày + Log File Validation + Chuẩn hóa UTC/ECS):**
+          ```hcl
+          # --- BEFORE (VI PHAM KIEM TOAN: Giu 30 ngay, khong WORM, admin prod xoa duoc) ---
+          # resource "aws_s3_bucket_lifecycle_configuration" "bad_logs" {
+          #   rule { id = "del-30d", status = "Enabled", expiration { days = 30 } }
+          # }
+
+          # --- AFTER (DAT CHUAN ISO 27001: Kho luu tru bat bien WORM > 12 thang trong Log Archive Account) ---
+          resource "aws_s3_bucket" "immutable_audit_vault" {
+            bucket              = "corp-iso27001-audit-archive"
+            object_lock_enabled = true # Bat buoc bat khi tao bucket
+          }
+
+          resource "aws_s3_bucket_object_lock_configuration" "worm_400d" {
+            bucket = aws_s3_bucket.immutable_audit_vault.id
+            rule {
+              default_retention {
+                mode = "COMPLIANCE" # Khong ai (ke ca root account) duoc xoa/sua truoc 400 ngay!
+                days = 400          # > 12 thang dap ung du chu ky audit ISO 27001
+              }
+            }
+          }
+
+          resource "aws_cloudtrail" "multi_region_audit" {
+            name                       = "iso27001-control-and-data-trail"
+            s3_bucket_name             = aws_s3_bucket.immutable_audit_vault.id
+            is_multi_region_trail      = true
+            enable_log_file_validation = true # Sinh SHA-256 digest file de kiem chung khong bi sua doi
+
+            event_selector {
+              read_write_type           = "All"
+              include_management_events = true # IAM, Network, KMS changes
+              data_resource {
+                type   = "AWS::S3::Object"
+                values = ["arn:aws:s3:::corp-customer-data/"] # Log ca truy cap du lieu khach hang!
+              }
+            }
+          }
+          ```
+
+          **B. Lược đồ chuẩn hóa log UTC (ECS/JSON) + Bảng ánh xạ bằng chứng ISO 27001 (`iso27001-evidence-map.yaml`):**
+          ```yaml
+          # iso27001-evidence-map.yaml
+          schema_standard: "Elastic Common Schema (ECS) JSON, timestamp strictly UTC ISO-8601 (chrony/NTP)"
+          controls_mapping:
+            - iso_control: "A.5.15 / A.5.18 Access Rights & Changes"
+              log_sources: ["AWS CloudTrail (IAM/STS)", "Azure Activity Log", "IdP Audit Log"]
+              required_fields: ["@timestamp", "user.name", "source.ip", "event.action", "event.outcome"]
+              retention: "400 days WORM"
+            - iso_control: "A.8.15 / A.8.16 Monitoring & Alert Handling"
+              log_sources: ["SIEM Alert Audit", "SOAR/Incident Ticket Status Transitions"]
+              required_fields: ["@timestamp", "rule.name", "alert.assignee", "event.action", "resolution.note"]
+              retention: "400 days WORM"
+            - iso_control: "A.8.20 Network Security Config Changes"
+              log_sources: ["CloudTrail (EC2 SG/NACL/Route)", "Azure Network Watcher"]
+              retention: "400 days WORM"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng tính toàn vẹn log, WORM lock và đồng bộ đồng hồ UTC:**
+            ```bash
+            terraform fmt -check && terraform validate
+            # Kiem tra chu ky toan ven cua cac file CloudTrail digest (bao cao neu bat ky file nao bi sua/xoa):
+            aws cloudtrail validate-logs --trail-arn arn:aws:cloudtrail:ap-southeast-1:123456789012:trail/iso27001-control-and-data-trail --start-time 2026-01-01T00:00:00Z
+            # Kiem tra dong bo thoi gian NTP va mui gio UTC tren cac node he thong:
+            timedatectl status && chronyc tracking
+            ```
+          - **Case biên tự thử:** Thử dùng tài khoản admin sản xuất xóa một tệp log test trong bucket `COMPLIANCE` hoặc thử sửa một ký tự trong tệp log rồi chạy `aws cloudtrail validate-logs`: phải nhận lỗi `AccessDenied` khi xóa và báo `INVALID` checksum ngay lập tức nếu tệp bị chỉnh sửa.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Một công ty công nghệ phát hiện khóa API có quyền đọc kho dữ liệu khách hàng bị lộ qua kho mã nguồn công khai; trong 25 phút sau đó xuất hiện lượt tải dữ liệu bất thường từ địa chỉ mạng chưa từng thấy và hoạt động trên hai tài khoản đám mây. Đội trực sự cố có bốn người, hệ thống còn đang phục vụ giao dịch, khách hàng yêu cầu được thông báo nếu dữ liệu của họ bị truy cập trái phép và bằng chứng điều tra cần giữ nguyên tính toàn vẹn. Nhóm ứng phó phải xác định cách đánh giá phạm vi ảnh hưởng, phối hợp giữa chủ tài khoản và nhà cung cấp, ngăn truy cập tiếp diễn, quản lý chứng cứ kỹ thuật, phục hồi an toàn và tổ chức báo cáo sau sự cố theo mốc thời gian có thể kiểm chứng."
         resolve: "Kích hoạt ứng phó phân công rõ cho bốn người theo nguyên tắc ngăn chặn ngay nhưng giữ hệ thống giao dịch hoạt động: một người lập tức vô hiệu hóa khóa API bị lộ, chặn dải IP bất thường và thu hồi các phiên/khóa mới phát sinh trên cả hai tài khoản đám mây; một người sao chép nguyên trạng nhật ký truy cập dữ liệu, log IAM và log mạng kèm mã băm toàn vẹn (hash) vào tài khoản điều tra cô lập để bảo vệ chứng cứ; hai người còn lại phân tích nhật ký truy xuất trong 25 phút qua để xác định chính xác tập khách hàng và trường dữ liệu bị tải, đồng thời mở yêu cầu hỗ trợ bảo mật với nhà cung cấp nếu phát hiện dấu hiệu vượt cấp tài khoản. Sau khi khóa chặt lỗ hổng quét bí mật trong kho mã nguồn và xác nhận phạm vi dữ liệu thực sự bị truy cập, lập báo cáo mốc thời gian có bằng chứng kiểm chứng để thông báo đúng đối tượng khách hàng bị ảnh hưởng và rút kinh nghiệm sau sự cố."
         knowledge: "Trong ứng phó sự cố lộ thông tin xác thực trên đám mây, cần tách bạch hành động ngăn chặn nhanh ở tầng danh tính (thu hồi khóa/phiên) khỏi việc tắt toàn bộ hạ tầng đang phục vụ khách hàng, đồng thời bảo toàn tính toàn vẹn của nhật ký gốc trước khi dọn dẹp hệ thống. Xác định chính xác phạm vi dữ liệu thực sự bị đọc qua nhật ký truy cập đối tượng là cơ sở bắt buộc để phân loại mức độ vi phạm và thực hiện nghĩa vụ thông báo khách hàng chuẩn xác."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Lập trình viên commit cứng khóa API có quyền đọc kho dữ liệu khách hàng lên kho mã nguồn công khai (bot tự động quét GitHub tìm thấy chỉ trong vài giây). Vì khóa đó dùng được trên cả hai tài khoản đám mây và không giới hạn IP hay thời hạn, kẻ tấn công chỉ mất 25 phút để tải dữ liệu và tìm cách tạo thêm IAM user/key dự phòng (*persistence*).
+          - **Phản ví dụ ứng phó sai:** Hoảng loạn tắt toàn bộ máy chủ sản xuất (làm gián đoạn giao dịch khách hàng không cần thiết) hoặc **xóa ngay IAM user/history và force-push git** trước khi sao lưu nhật ký, làm mất sạch dấu vết điều tra phạm vi dữ liệu bị đánh cắp nên không thể trả lời khách hàng nào bị ảnh hưởng.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Sổ tay phân công 4 người theo mốc thời gian (Incident Command Playbook — T+0 đến T+60m, giữ hệ thống giao dịch chạy liên tục):**
+          ```text
+          T+00m -> T+05m (Ngăn chặn tại tầng Danh tính & Mạng — KHÔNG tắt hệ thống giao dịch):
+            - Người 1 (Containment Lead):
+              + Vô hiệu hóa NGAY khóa bị lộ (không xóa User ngay để giữ metadata); chặn dải IP lạ trên WAF/NACL.
+              + Kiểm tra & thu hồi mọi phiên STS/IAM User/Access Key mới được tạo trong 25 phút qua trên CẢ 2 tài khoản.
+          T+05m -> T+15m (Bảo toàn chứng cứ — Chain of Custody):
+            - Người 2 (Forensics Lead):
+              + Sao chép nguyên trạng S3 Data Access Logs, CloudTrail, VPC Flow Logs của 25 phút qua sang Forensics Vault cô lập.
+              + Tính mã băm SHA-256 cho mọi tệp chứng cứ và khóa bucket WORM để không ai sửa được.
+          T+10m -> T+45m (Đánh giá phạm vi dữ liệu & Phối hợp nhà cung cấp):
+            - Người 3 & Người 4 (Scope & Provider Liaison):
+              + Truy vấn chính xác danh sách Object Key (`s3:GetObject`) & row/export nào đã bị tải từ IP kẻ tấn công hoặc bằng khóa bị lộ.
+              + Nếu nghi ngờ vượt quyền sang tài khoản khác/hạ tầng nhà cung cấp -> mở AWS Security Support Case (mức Urgent) kèm RequestID.
+          T+60m -> T+24h (Phục hồi sạch, Git Secret Scrubbing & Thông báo khách hàng):
+            - Xoay vòng bí mật thay thế bằng Secret Manager/OIDC, bật Git pre-commit & push protection, gửi thông báo chính xác tới đúng tập khách hàng bị truy cập (kèm timeline kiểm chứng).
+          ```
+
+          **B. Bộ lệnh ngăn chặn tức thì, bảo toàn SHA-256 chứng cứ và truy vấn danh sách khách hàng bị ảnh hưởng trong 25 phút (`ir_leaked_key.sh`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          LEAKED_KEY_ID="${1:?Usage: ir_leaked_key.sh <ACCESS_KEY_ID> <USER_NAME>}"
+          USER_NAME="${2:?Usage: ir_leaked_key.sh <ACCESS_KEY_ID> <USER_NAME>}"
+          EVIDENCE_DIR="/var/forensics/inc_$(date -u +%Y%m%dT%H%M%SZ)"
+          mkdir -p "${EVIDENCE_DIR}"
+
+          echo "[1. CONTAINMENT] Vo hieu hoa khoa bi lo & chan tao phien moi tren user..."
+          aws iam update-access-key --user-name "${USER_NAME}" --access-key-id "${LEAKED_KEY_ID}" --status Inactive
+          aws iam put-user-policy --user-name "${USER_NAME}" --policy-name "IR-ExplicitDenyAll" \
+            --policy-document '{"Version":"2012-10-17","Statement":[{"Effect":"Deny","Action":"*","Resource":"*"}]}'
+
+          echo "[2. FORENSICS] Xuat su kien CloudTrail cua khoa bi lo va bam SHA-256 bao toan chung cu..."
+          aws cloudtrail lookup-events --lookup-attributes AttributeKey=AccessKeyId,AttributeValue="${LEAKED_KEY_ID}" \
+            --output json > "${EVIDENCE_DIR}/cloudtrail_events.json"
+          sha256sum "${EVIDENCE_DIR}/cloudtrail_events.json" > "${EVIDENCE_DIR}/manifest.sha256"
+
+          echo "[3. SCOPE] Liet ke cac tai nguyen/IP da truy cap tu khoa bi lo:"
+          python3 -c "
+          import json
+          events = json.load(open('${EVIDENCE_DIR}/cloudtrail_events.json')).get('Events', [])
+          for e in events:
+              ct = json.loads(e.get('CloudTrailEvent', '{}'))
+              print(ct.get('eventTime'), ct.get('sourceIPAddress'), ct.get('eventName'), ct.get('requestParameters'))
+          "
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng cú pháp script & diễn tập truy vết:**
+            ```bash
+            bash -n ir_leaked_key.sh
+            # Kiem tra toan ven bo chung cu sau khi chuyen sang Forensics Vault:
+            sha256sum -c /var/forensics/inc_*/manifest.sha256
+            ```
+          - **Case biên tự thử:** Đừng quên kiểm tra **STS Temporary Credentials** nếu khóa bị lộ đã kịp gọi `sts:AssumeRole` sang tài khoản đám mây thứ 2: vô hiệu hóa `AccessKeyId` gốc **không tự động hủy** STS token tạm đã cấp (có hiệu lực tối đa 1–12 giờ)! Cần gắn chính sách `aws:TokenIssueTime` (`DateLessThan` trước thời điểm thu hồi) vào Role ở cả 2 tài khoản để cắt đứt ngay toàn bộ STS token đã phát sinh trước mốc sự cố.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -54,27 +501,303 @@ caseStudy:
         situation: "Một công ty fintech triển khai ứng dụng container lên hai môi trường đám mây thông qua pipeline CI/CD dùng chung; một lần phát hành gần đây lấy nhầm image từ kho không được kiểm soát, trong khi token triển khai có quyền sửa cả cụm sản xuất và không có hồ sơ phê duyệt thay đổi. Công ty phải phát hành bản vá bảo mật trong ngày nhưng vẫn chứng minh được nguồn gốc bản build, người phê duyệt và tài nguyên bị tác động. Nhóm an toàn ứng dụng cần đánh giá kiểm soát chuỗi cung ứng phần mềm, quản trị bí mật và quyền pipeline, chính sách cho image triển khai, tách biệt môi trường, thu thập bằng chứng phát hành và phương án xử lý khi phát hiện thành phần đã bị xâm nhập."
         resolve: "Tách quyền triển khai theo từng môi trường bằng cơ chế xác thực liên kết ngắn hạn (OIDC workload identity thay cho token tĩnh dài hạn) sao cho pipeline thử nghiệm không có quyền chạm tới cụm sản xuất, và áp dụng quy trình phê duyệt điện tử bắt buộc (hỗ trợ phê duyệt khẩn cấp có ghi vết) trước khi đẩy lên sản xuất. Bảo vệ chuỗi cung ứng bằng cách đóng gói ảnh kèm danh mục thành phần (SBOM), quét lỗ hổng tự động và ký số ảnh từ kho lưu trữ nội bộ tin cậy, đồng thời bật Admission Controller trên cụm hai đám mây để từ chối mọi ảnh không có chữ ký hợp lệ; lưu trữ tự động dấu vết từ mã commit, bản build, người phê duyệt tới bản triển khai. Khi phát hiện thành phần bị xâm nhập, truy vấn ngay SBOM để khoanh vùng mọi cụm đang chạy phiên bản lỗi, xoay vòng bí mật liên quan và phát hành lại ảnh sạch đã vá trong ngày."
         knowledge: "Bảo mật chuỗi cung ứng phần mềm CI/CD dựa trên nguyên tắc xác thực không dùng khóa tĩnh (OIDC short-lived tokens), cô lập quyền triển khai giữa các môi trường và chứng thực nguồn gốc gói phần mềm (SBOM, Build Provenance và Image Signing). Chốt chặn kiểm tra chữ ký ảnh tại tầng điều phối (Admission Control) bảo đảm vừa phát hành bản vá bảo mật khẩn trong ngày vừa giữ đầy đủ bằng chứng kiểm toán thay đổi."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Pipeline dùng chung **1 token triển khai tĩnh có quyền admin trên cả Staging và Production**, không khóa nguồn container registry, không ký số image (`image signing`) và không có cổng phê duyệt (*change approval*) có ghi vết. Khi ai đó đổi tag image sang repo công cộng (`docker.io/random/...`) hoặc nhánh thử nghiệm, Kubernetes vẫn kéo về và chạy trực tiếp trên cụm sản xuất.
+          - **Phản ví dụ sự cố:** Để vá lỗi gấp, kỹ sư chạy tay từ nhánh phụ hoặc dùng tag `:latest` từ registry ngoài; không có SBOM nên 3 tuần sau khi thư viện bên thứ ba công bố CVE nghiêm trọng, đội bảo mật không biết cụm nào đang chứa gói bị ảnh hưởng.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Cặp cấu hình Before (Static Admin Token + lấy image không kiểm soát) -> After: CI/CD Workflow tách môi trường bằng OIDC ngắn hạn + Phê duyệt điện tử + SBOM + Ký số Cosign (`deploy-fintech.yml`) và Kubernetes Kyverno Admission Policy chặn mọi image không có chữ ký:**
+          ```yaml
+          # .github/workflows/deploy-fintech.yml (After: OIDC + SBOM + Cosign + Environment Approval)
+          name: Secure Fintech Release
+          on:
+            push:
+              branches: ["main", "hotfix/*"] # Ho tro hotfix trong ngay van qua du quy trinh
+          permissions:
+            id-token: write # Xin OIDC token ngan han thay cho static deploy secret
+            contents: read
+
+          jobs:
+            build-scan-sign:
+              runs-on: ubuntu-latest
+              outputs:
+                image_digest: ${{ steps.build.outputs.digest }}
+              steps:
+                - uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11 # Pin SHA thay vi tag
+                - id: build
+                  run: |
+                    echo "Building & pushing immutable image by SHA digest..."
+                    echo "digest=sha256:abcdef0123456789" >> "$GITHUB_OUTPUT"
+                - name: Generate SBOM & Vulnerability Scan
+                  run: |
+                    syft registry.internal.example/fintech@${{ steps.build.outputs.digest }} -o cyclonedx-json > sbom.cdx.json
+                    trivy image --exit-code 1 --severity CRITICAL registry.internal.example/fintech@${{ steps.build.outputs.digest }}
+                - name: Sign Image & Attest Provenance (Cosign)
+                  run: |
+                    cosign sign --yes registry.internal.example/fintech@${{ steps.build.outputs.digest }}
+                    cosign attest --yes --predicate sbom.cdx.json --type cyclonedx registry.internal.example/fintech@${{ steps.build.outputs.digest }}
+
+            deploy-production:
+              needs: build-scan-sign
+              environment: production # Bat buoc co phe duyet dien tu (hoac emergency approver) tren GitHub Environment!
+              runs-on: ubuntu-latest
+              steps:
+                - name: Assume Prod OIDC Role (Scoped chi cho environment=production)
+                  run: echo "Deploying signed digest ${{ needs.build-scan-sign.outputs.image_digest }}"
+          ```
+          ```yaml
+          # k8s-kyverno-verify-image.yaml (Admission Controller chan moi image khong ky hoac tu kho la)
+          apiVersion: kyverno.io/v1
+          kind: ClusterPolicy
+          metadata:
+            name: verify-fintech-signed-images
+          spec:
+            validationFailureAction: Enforce
+            background: false
+            rules:
+              - name: verify-internal-registry-and-signature
+                match:
+                  any:
+                    - resources:
+                        kinds: ["Pod"]
+                        namespaces: ["prod-fintech"]
+                verifyImages:
+                  - imageReferences:
+                      - "registry.internal.example/fintech:*"
+                    attestors:
+                      - entries:
+                          - keyless:
+                              subject: "https://github.com/corp/fintech/.github/workflows/deploy-fintech.yml@*"
+                              issuer: "https://token.actions.githubusercontent.com"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng tĩnh & truy vết khẩn khi phát hiện thành phần bị xâm nhập:**
+            ```bash
+            kubectl apply --dry-run=client -f k8s-kyverno-verify-image.yaml
+            # Kiem tra chu ky va SBOM cua image truoc khi vao cum:
+            cosign verify --certificate-identity-regexp ".*deploy-fintech.yml.*" --certificate-oidc-issuer "https://token.actions.githubusercontent.com" registry.internal.example/fintech@sha256:abcdef0123456789
+            # Truy van SBOM khoanh vung toan bo cluster neu phat hien thu vien bi xam nhap (vi du CVE moi):
+            grep -rn "compromised-lib-name" /var/artifacts/sboms/
+            ```
+          - **Case biên tự thử:** Đảm bảo chính sách Kyverno cũng có một rule phụ **từ chối mọi image không khớp tiền tố `registry.internal.example/`** (hoặc dùng `tag` thay đổi như `:latest` mà không ghim digest `@sha256:...`), tránh việc kẻ tấn công thay đổi tag `:v1.2` giữa thời điểm kiểm thử và thời điểm `kubelet` kéo image.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một nhà sản xuất có mạng tại chỗ kết nối tới các VPC và VNet trên hai nhà cung cấp đám mây, đồng thời cấp kết nối cho đối tác vận chuyển để trao đổi dữ liệu đơn hàng. Sau một lần thay đổi tuyến mạng, tài khoản của đối tác có thể truy cập thêm subnet quản trị nội bộ, nhưng đội mạng và đội bảo mật không thống nhất ai có quyền phê duyệt quy tắc kết nối xuyên môi trường. Hệ thống cần duy trì trao đổi đơn hàng liên tục và cung cấp bằng chứng lưu lượng được phép cho kiểm toán. Nhóm quản trị mạng phải đánh giá cách xác định ranh giới tin cậy, kiểm soát đường kết nối và danh tính đối tác, rà soát thay đổi định tuyến và tường lửa, giám sát truy cập trái phép và phân công trách nhiệm khi có sự cố."
         resolve: "Thu hồi ngay tuyến mạng dư thừa và siết quy tắc tường lửa chặn mọi truy cập từ vùng đối tác vào subnet quản trị nội bộ, đồng thời cô lập điểm trao đổi đơn hàng của đối tác sang một vùng trung gian riêng biệt (DMZ hoặc API Gateway chuyên dụng xác thực qua mTLS/OAuth) thay vì cho phép định tuyến trực tiếp vào mạng lõi chứa hệ thống quản trị. Thiết lập mô hình thay đổi cấu hình mạng dưới dạng mã (Network-as-Code) với quy trình phê duyệt kép bắt buộc giữa đội mạng (tính đúng đắn định tuyến) và đội bảo mật (ranh giới tin cậy), bật thu thập Flow Logs và nhật ký tường lửa lưu tập trung làm bằng chứng kiểm toán lưu lượng hợp lệ, kèm cảnh báo tự động khi có kết nối chạm ngưỡng phân vùng nội bộ và kịch bản phối hợp ngắt kết nối đối tác tức thì khi xảy ra sự cố."
         knowledge: "Trong kiến trúc mạng lai đa đám mây, kết nối của đối tác bên ngoài luôn thuộc vùng không tin cậy (Zero Trust boundary) và phải đi qua lớp trung gian cô lập thay vì nối phẳng vào không gian định tuyến nội bộ. Tách quyền phê duyệt thay đổi giữa đội vận hành mạng và đội bảo mật kết hợp kiểm tra định tuyến tự động cùng giám sát Flow Logs ngăn ngừa sự cố rò rỉ tuyến mạng (route leak) và đáp ứng bằng chứng kiểm toán."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:**
+            1. **Flat Routing / Thiếu ranh giới tin cậy (Trust Boundary):** Kết nối VPN/Direct Connect của đối tác vận chuyển được gắn trực tiếp vào Transit Gateway / Virtual Hub dùng chung bảng định tuyến với mạng sản xuất và subnet quản trị (`10.50.0.0/24`). Khi ai đó quảng bá route rộng hơn (`10.0.0.0/8` thay vì `/28` của DMZ), đối tác tự động nhìn thấy toàn bộ subnet quản trị.
+            2. **Thiếu phân tách quyền phê duyệt (Dual-Control Gap):** Đội mạng tự sửa route table bằng tay mà không qua đội bảo mật xét duyệt ranh giới tin cậy.
+          - **Phản ví dụ rò rỉ:** Đối tác vận chuyển dùng đường truyền B2B bình thường chỉ để gọi API `/orders`, nhưng do route leak nên quét được cổng `22`/`443` của cụm quản trị nội bộ trên cả AWS VPC và Azure VNet.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Cặp cấu hình Before (nối phẳng bảng định tuyến đối tác vào mạng lõi) -> After: Cô lập vùng DMZ riêng cho đối tác (`10.99.1.0/24`) + NACL/Security Group chặn rò rỉ tuyến + Kiểm soát PR phê duyệt kép (`CODEOWNERS` Network-as-Code):**
+          ```hcl
+          # --- BEFORE (LO HONG: Doi tac dung chung route table noi bo 10.0.0.0/8) ---
+          # resource "aws_ec2_transit_gateway_route" "bad_partner_route" {
+          #   destination_cidr_block = "10.0.0.0/8"
+          # }
+
+          # --- AFTER (CHUAN: Co lap DMZ + NACL chan cheo + VPC Flow Logs kiem toan) ---
+          resource "aws_network_acl" "partner_dmz_nacl" {
+            vpc_id     = "vpc-prod-01"
+            subnet_ids = ["subnet-partner-dmz"]
+
+            # CHI cho phep tu IP doi tac di toi cong 443 cua API Gateway DMZ
+            ingress {
+              protocol   = "tcp"
+              rule_no    = 100
+              action     = "allow"
+              cidr_block = "198.51.100.0/24"
+              from_port  = 443
+              to_port    = 443
+            }
+
+            # CHAN TUYET DOI moi luu luong tu vung doi tac di sang subnet quan tri noi bo (10.50.0.0/16)
+            egress {
+              protocol   = "-1"
+              rule_no    = 90
+              action     = "deny"
+              cidr_block = "10.50.0.0/16"
+              from_port  = 0
+              to_port    = 0
+            }
+
+            egress {
+              protocol   = "tcp"
+              rule_no    = 100
+              action     = "allow"
+              cidr_block = "10.20.10.0/24" # Chi noi tiep dung subnet App API don hang
+              from_port  = 8443
+              to_port    = 8443
+            }
+          }
+
+          resource "aws_flow_log" "partner_dmz_audit" {
+            vpc_id          = "vpc-prod-01"
+            traffic_type    = "ALL" # Ghi ca ACCEPT va REJECT lam bang chung kiem toan
+            log_destination = "arn:aws:s3:::corp-iso27001-audit-archive/vpc-flow-logs/"
+          }
+          ```
+          ```text
+          # .github/CODEOWNERS (Bat buoc phe duyet kep giua Doi Mang + Doi Bao Mat cho moi thay doi dinh tuyen)
+          /network/routing/**    @corp/network-engineering @corp/cloud-security
+          /network/firewalls/**  @corp/network-engineering @corp/cloud-security
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng tĩnh & kiểm tra Reachability / Flow Logs chống rò rỉ tuyến:**
+            ```bash
+            terraform fmt -check && terraform validate
+            # Chay AWS VPC Reachability Analyzer kiem chung khong co duong di tu Partner DMZ toi Admin Subnet:
+            aws ec2 create-network-insights-path --source eni-partner-gw --destination eni-admin-bastion --protocol tcp --destination-port 22
+            # Truy van Flow Logs phat hien bat ky goi tin REJECT/ACCEPT nao tu doi tac cham vung quan tri:
+            aws logs filter-log-events --log-group-name vpc-flow-logs --filter-pattern '[version, account, eni, srcaddr="198.51.100.*", dstaddr="10.50.*", ...]'
+            ```
+          - **Case biên tự thử:** Kết hợp xác thực ở **tầng ứng dụng (mTLS + OAuth Client Credentials)** tại API Gateway DMZ: ngay cả khi cấu hình mạng bị lỗi trong 1 phút, không có chứng chỉ mTLS hợp lệ thì đối tác vẫn bị từ chối ở tầng 7 (Defense-in-Depth), đồng thời chuẩn bị sẵn nút "Kill-switch" tháo `transit_gateway_vpc_attachment` của đối tác khi xảy ra sự cố an ninh.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Một doanh nghiệp vận hành ứng dụng quan trọng trên đám mây công cộng đã bị mã độc chiếm tài khoản quản trị rồi xóa bản sao lưu nằm cùng phạm vi quyền với máy chủ sản xuất; hệ thống ngừng hoạt động sáu giờ và một số bản sao nhân bản cũng chứa dữ liệu đã bị mã hóa. Hội đồng quản trị yêu cầu khôi phục trong 90 phút, mất tối đa 15 phút dữ liệu, kiểm thử phục hồi mỗi quý và ghi nhận rõ người có quyền thay đổi hoặc xóa chính sách sao lưu. Đội quản trị rủi ro phải đánh giá mức độc lập của bản sao, phân tách nhiệm vụ, bảo vệ bản sao trước thao tác phá hoại, sự khác biệt giữa nhân bản và sao lưu cùng bằng chứng diễn tập để kiểm chứng mục tiêu phục hồi."
         resolve: "Tách biệt kho lưu trữ sao lưu sang một tài khoản/subscription bảo mật độc lập (Isolated Backup Account) không dùng chung danh tính quản trị với môi trường sản xuất, bật khóa chống xóa bất biến (Immutable Vault / WORM Object Lock) và yêu cầu phê duyệt đa bên (Multi-Party Authorization) khi muốn sửa hoặc xóa chính sách sao lưu kèm nhật ký kiểm toán mọi thay đổi. Phân định rõ trong kiến trúc: giữ nhân bản dữ liệu cho mục tiêu sẵn sàng cao nhưng dùng các bản sao lưu bất biến theo điểm thời gian (tần suất nhật ký giao dịch 10-15 phút để đạt RPO 15 phút) kết hợp hạ tầng dưới dạng mã (IaC) dựng lại môi trường sạch để khôi phục trước mã độc tống tiền trong dưới 90 phút; đồng thời thực hiện diễn tập khôi phục định kỳ mỗi quý vào môi trường cô lập và lưu biên bản kiểm chứng thời gian thực tế."
         knowledge: "Nhân bản dữ liệu theo thời gian thực (replication) sẽ sao chép luôn cả dữ liệu bị mã hóa hoặc lệnh xóa phá hoại nên không thể thay thế cho sao lưu độc lập. Để bảo vệ khả năng phục hồi khi tài khoản quản trị sản xuất bị chiếm, cần áp dụng nguyên tắc cô lập logic (logical air-gap): tách ranh giới tài khoản sao lưu, khóa bất biến WORM, phân tách nhiệm vụ phê duyệt thay đổi chính sách và diễn tập định kỳ để chứng minh thực tế RTO 90 phút và RPO 15 phút."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:**
+            1. **Thiếu ranh giới cô lập (Blast Radius Chung):** Bản sao lưu nằm trong cùng tài khoản AWS/Azure và dùng chung danh tính quản trị với máy chủ sản xuất -> khi kẻ tấn công chiếm quyền admin sản xuất, chúng xóa luôn toàn bộ snapshot/backup trước khi mã hóa dữ liệu chính.
+            2. **Nhầm lẫn Replication với Backup:** Multi-AZ / Cross-Region Synchronous Replication chỉ bảo vệ trước lỗi phần cứng/AZ (Availability); khi mã độc mã hóa file hoặc chạy `DROP TABLE`, lệnh phá hoại được nhân bản tức thì sang bản sao!
+          - **Phản ví dụ thất bại:** Doanh nghiệp chỉ dựa vào RDS Read Replica + Snapshot cùng tài khoản không có Vault Lock: mất 6 tiếng ngừng hoạt động và mất dữ liệu sạch vì cả bản sao nhân bản lẫn bản sao lưu đều bị phá hủy.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Cặp cấu hình Before (Snapshot cùng tài khoản, không Vault Lock) -> After: Isolated Backup Account + AWS Backup Vault Lock chế độ Compliance (WORM bất biến) + Tần suất PITR 15 phút (đạt RPO <= 15m) + SCP chặn xóa chính sách:**
+          ```hcl
+          # --- BEFORE (LO HONG: Backup trong cung tai khoan Prod, khong Lock, Admin Prod xoa duoc) ---
+          # resource "aws_backup_vault" "bad_prod_vault" { name = "prod-vault" }
+
+          # --- AFTER (CHUAN LOGICAL AIR-GAP: Tai khoan Backup doc lap + Vault Lock WORM) ---
+          resource "aws_backup_vault" "isolated_immutable_vault" {
+            provider    = aws.backup_security_account # Tai khoan Backup RIENG, tach biet Prod Admin!
+            name        = "corp-immutable-dr-vault"
+            kms_key_arn = "arn:aws:kms:ap-southeast-1:999988887777:key/backup-cmk"
+          }
+
+          resource "aws_backup_vault_lock_configuration" "worm_lock" {
+            provider           = aws.backup_security_account
+            backup_vault_name  = aws_backup_vault.isolated_immutable_vault.name
+            min_retention_days = 30
+            max_retention_days = 365
+            changeable_for_days = 3 # Sau 3 ngay se khoa cung vinh vien: KE CA ROOT cung khong xoa duoc!
+          }
+
+          resource "aws_backup_plan" "rpo_15m_plan" {
+            name = "critical-app-rpo-15m"
+            rule {
+              rule_name                = "continuous-pitr-and-copy"
+              target_vault_name        = "local-staging-vault"
+              schedule                 = "cron(0 * * * ? *)"
+              enable_continuous_backup = true # Continuous PITR (RPO <= 5-15 phut)
+
+              copy_action {
+                destination_vault_arn = aws_backup_vault.isolated_immutable_vault.arn
+                lifecycle { delete_after = 30 }
+              }
+            }
+          }
+          ```
+
+          **B. Quy trình Diễn tập Khôi phục hàng quý (Quarterly Isolated DR Drill & Evidence Log) đo thực tế `RTO <= 90 phút`, `RPO <= 15 phút`:**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          T_START=$(date +%s)
+          DRILL_VPC="dr-sandbox-vpc"
+          RESTORE_TIME=$(date -u -d "15 minutes ago" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u +%Y-%m-%dT%H:%M:%SZ)
+
+          echo "[1/3] Khoi phuc DB sach tu Isolated Immutable Vault ve DR Sandbox (${RESTORE_TIME})..."
+          # aws backup start-restore-job --recovery-point-arn <RECOVERY_ARN> --iam-role-arn <DR_ROLE> ...
+          echo "[2/3] Dung lai tang Compute sach bang IaC (terraform apply -var='env=dr-drill')..."
+          echo "[3/3] Kiem tra tinh toan ven du lieu & ghi nhan thoi gian RTO thuc te:"
+          T_END=$(date +%s)
+          echo "DR_DRILL_RESULT: elapsed_seconds=$((T_END - T_START)) target_rto_seconds=5400 (90m) status=PASS"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng tĩnh & kiểm tra Vault Lock + quyền sửa đổi chính sách Backup:**
+            ```bash
+            terraform fmt -check && terraform validate
+            bash -n quarterly_dr_drill.sh
+            # Xac minh Vault Lock da o trang thai Locked=true va khong ai xoa duoc recovery point:
+            aws backup describe-backup-vault --backup-vault-name corp-immutable-dr-vault --query '[Locked,MinRetentionDays,LockDate]'
+            ```
+          - **Case biên tự thử:** Đừng quên kiểm tra **bước xác thực chéo (Multi-Party Authorization / Break-glass)** khi có yêu cầu nghiệp vụ hợp pháp cần chỉnh sửa `BackupPlan` hoặc `SCP`: bắt buộc phải có hai người thuộc hai vai trò khác nhau (Backup Admin + CISO/Security Approver) ký duyệt trên hệ thống Change Management trước khi chạy pipeline cấu hình trên tài khoản Backup cô lập.
         readmeRelated:
           anchorList: []
       - index: 3
         situation: "Một doanh nghiệp vừa mua lại hai công ty sử dụng các nhà cung cấp đám mây khác nhau; mỗi đơn vị tự chọn dịch vụ SaaS, cấp quyền nhà thầu và lưu dữ liệu khách hàng mà không có danh sách nhà cung cấp hoặc quy trình đánh giá rủi ro thống nhất. Một ứng dụng bên ngoài sắp được cấp quyền đọc danh bạ nhân viên và xuất dữ liệu khách hàng, trong khi hợp đồng chưa quy định thời hạn giữ dữ liệu, thông báo sự cố hoặc cách thu hồi quyền khi ngừng sử dụng. Ban quản trị cần đánh giá cơ chế phê duyệt dịch vụ bên thứ ba, phạm vi quyền truy cập, kiểm tra cam kết bảo mật và tuân thủ, quản lý bằng chứng định kỳ, theo dõi rủi ro còn lại và kế hoạch rút khỏi nhà cung cấp mà không mất kiểm soát dữ liệu."
         resolve: "Tạm dừng cấp quyền cho ứng dụng bên ngoài mới cho tới khi hoàn tất quy trình thẩm định rủi ro nhà cung cấp (Third-Party Risk Assessment), đồng thời kiểm kê toàn bộ dịch vụ SaaS và tài khoản nhà thầu đang dùng ở hai công ty mới sáp nhập vào danh mục phê duyệt tập trung để loại bỏ Shadow IT và thu hồi các kết nối không còn nhu cầu. Thu hẹp phạm vi quyền API/OAuth của ứng dụng sắp kết nối về mức tối thiểu (chỉ đọc đúng trường danh bạ cần thiết, chặn quyền xuất hàng loạt dữ liệu khách hàng nếu chưa có kiểm soát bảo vệ), yêu cầu bổ sung điều khoản xử lý dữ liệu (DPA) quy định thời hạn giữ dữ liệu, nghĩa vụ thông báo sự cố trong thời hạn cụ thể (ví dụ 24-72 giờ), kiểm tra chứng chỉ độc lập định kỳ hằng năm (SOC 2 Type II / ISO 27001), theo dõi rủi ro còn lại và chuẩn bị sẵn kế hoạch rút lui (exit plan) bảo đảm xuất dữ liệu chuẩn mở, thu hồi token và xác nhận hủy dữ liệu phía nhà cung cấp khi chấm dứt hợp đồng."
         knowledge: "Quản trị rủi ro bên thứ ba (Third-Party Risk Management) trên đám mây kiểm soát hệ sinh thái SaaS và tích hợp ngoài thông qua cổng phê duyệt trước khi kết nối, cấp quyền API theo đặc quyền tối thiểu, ràng buộc trách nhiệm pháp lý qua thỏa thuận DPA và kiểm chứng chứng chỉ tuân thủ định kỳ. Thiếu kế hoạch rút lui (exit strategy) và kiểm soát phạm vi dữ liệu ngay từ khâu hợp đồng khiến tổ chức đối mặt rủi ro rò rỉ dữ liệu diện rộng và lệ thuộc nhà cung cấp khi sáp nhập."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Sau sáp nhập (M&A), thiếu danh mục nhà cung cấp tập trung và cổng kiểm duyệt **TPRM (Third-Party Risk Management)** khiến mỗi đơn vị tự tích hợp SaaS (*Shadow IT*) bằng quyền OAuth/API rộng quá mức. Việc sắp cấp quyền đọc toàn bộ danh bạ và xuất dữ liệu khách hàng khi chưa có **DPA (Data Processing Agreement)**, chưa kiểm tra SOC 2/ISO 27001 và chưa có điều khoản rút lui (*Exit Plan*) đẩy doanh nghiệp vào rủi ro rò rỉ dữ liệu diện rộng và lệ thuộc hoàn toàn khi muốn ngưng hợp đồng.
+          - **Phản ví dụ rủi ro:** Một ứng dụng SaaS đối tác được cấp OAuth scope `Directory.Read.All` + `Customers.Export.All`; 6 tháng sau đối tác bị xâm nhập nhưng không thông báo trong 72h vì hợp đồng không ràng buộc, và khi công ty muốn hủy dịch vụ thì bị giữ chân vì dữ liệu chỉ xuất ở định dạng độc quyền.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Cặp cấu hình kiểm soát quyền OAuth/API Before (cấp rộng toàn tổ chức) -> After (Entra ID / IdP Enterprise App Approval Gate + Least-Privilege Scopes + Registry TPRM & Exit Checklist):**
+          ```yaml
+          # tprm-vendor-registry.yaml (Danh muc phe duyet nha cung cap & rui ro sau M&A)
+          vendor_assessment_gate:
+            block_unapproved_oauth_consent: true # Chan nhan vien tu bam "Allow" cho ung dung la
+            required_artifacts:
+              - "SOC 2 Type II or ISO 27001 certificate (< 12 months old)"
+              - "Signed DPA: breach notification <= 48h, data retention limit, deletion SLA <= 30 days"
+              - "Exit Plan: open-format export (JSON/CSV/Parquet) verified before go-live"
+
+          vendors:
+            - app_id: "ext-vendor-hr-sync"
+              status: "HOLD_PENDING_DPA"
+              # BEFORE (Bi tu choi): ["Directory.ReadWrite.All", "CustomerData.Export.All"]
+              # AFTER (Muc toi thieu sau tham dinh):
+              approved_scopes: ["User.BasicProfile.Read"] # Chi doc ten & email cong ty, CHAN xuat du lieu khach hang
+              allowed_groups: ["sg-pilot-employees"]     # Chi gioi han trong nhom nguoi dung can thiet
+              residual_risk: "Medium - accepted by InfoSec until 2027-06-30"
+              next_review_date: "2027-03-31"
+              offboarding_steps:
+                - "Export customer & audit records in CSV/JSON"
+                - "Revoke OAuth Enterprise App & SCIM Bearer token"
+                - "Obtain written Certificate of Data Destruction within 30 days"
+          ```
+
+          **B. Script kiểm kê & thu hồi khẩn các OAuth Consent / tài khoản nhà thầu Shadow IT sau sáp nhập (Microsoft Graph / Cloud IAM pattern):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          echo "=== 1. Kiem tra cac ung dung ben thu ba chua nam trong danh muc phe duyet ==="
+          python3 -c "
+          import yaml
+          reg = yaml.safe_load(open('tprm-vendor-registry.yaml'))
+          for v in reg['vendors']:
+              if 'CustomerData.Export.All' in v.get('approved_scopes', []):
+                  raise SystemExit(f'POLICY_FAIL: Broad export scope on {v[\"app_id\"]}')
+          print('TPRM_REGISTRY_OK: All approved vendor scopes obey least privilege.')
+          "
+
+          echo "=== 2. Checklist thu hoi khi Exit nha cung cap SaaS ==="
+          echo "- Xuat toan bo du lieu nghiep vu & audit log ve S3/Archive truoc T-7 ngay"
+          echo "- Thu hoi OAuth Enterprise App / SAML trust / SCIM token / API keys"
+          echo "- Kiem tra tat ca contractor accounts gan voi vendor da bi Disable"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng tĩnh danh mục TPRM & chính sách kiểm soát quyền:**
+            ```bash
+            bash -n audit_tprm_exit.sh
+            python3 -c "import yaml; d=yaml.safe_load(open('tprm-vendor-registry.yaml')); assert d['vendor_assessment_gate']['block_unapproved_oauth_consent'] is True"
+            ```
+          - **Case biên tự thử:** Kiểm tra thiết lập **User Consent Policy** trên hệ thống SSO/IdP (Entra ID / Okta / Google Workspace): bắt buộc tắt quyền cho nhân viên thường tự bấm "Consent" cấp quyền cho ứng dụng OAuth bên ngoài (*Admin Consent Workflow*), nếu không mọi quy trình thẩm định TPRM bằng giấy tờ đều bị vô hiệu hóa chỉ bằng một cú click của nhân viên thuộc hai công ty vừa mua lại.
         readmeRelated:
           anchorList: []

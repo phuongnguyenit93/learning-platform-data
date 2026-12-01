@@ -6,21 +6,273 @@ caseStudy:
         situation: "Một máy Jenkins vừa đảm nhiệm controller vừa chạy các job biên dịch Java nên giao diện phản hồi chậm khi nhiều pull request đến cùng lúc. Nhóm đã bổ sung hai agent Linux có JDK khác nhau, nhưng phần lớn build vẫn xếp hàng với thông báo không có executor phù hợp dù một agent đang rảnh. Đội DevOps cần phân tích cách phân công controller–agent, nhãn node và yêu cầu tài nguyên để xác định nguyên nhân nghẽn."
         resolve: "Đặt số executor trên built-in node (controller) về `0` để giải phóng CPU/RAM cho giao diện và điều phối pipeline, ép toàn bộ job biên dịch Java chạy trên các agent. Kiểm tra nhãn (`label`) khai báo trong khối `agent { label '...' }` của Jenkinsfile đối chiếu với nhãn thực tế gán cho hai agent Linux (và chế độ Usage: `Only build jobs with label expressions matching this node`), đồng thời rà soát cấu hình công cụ JDK (`tools { jdk '...' }`) trên từng agent để khớp đúng yêu cầu build."
         knowledge: "Trong kiến trúc controller–agent của Jenkins, controller chỉ nên phụ trách lập lịch, lưu cấu hình và phục vụ UI/API; chạy biên dịch nặng trực tiếp trên controller sẽ gây nghẽn toàn hệ thống. Jenkins khớp job với agent qua biểu thức nhãn (`label`), số executor và điều kiện Usage của node, nên cấu hình sai nhãn sẽ khiến job treo chờ dù vẫn còn agent nhàn rỗi."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Hai vấn đề kết hợp làm chậm giao diện và treo hàng đợi build:
+          1. **Controller vừa làm quản trị vừa làm worker:** Built-in node mặc định có `numExecutors >= 2`; khi các job Maven/Gradle biên dịch Java chạy ngay trên controller, JVM build chiếm 100% CPU/RAM gây lag giao diện Blue Ocean/Dashboard và làm chậm nhịp tim (heartbeat) tới các agent.
+          2. **Lệch nhãn (`label`) hoặc chế độ Usage `EXCLUSIVE`:** Jenkinsfile khai báo `agent { label 'linux && jdk21' }` (hoặc dùng `jdk17` mặc định), trong khi một agent Linux mới thêm lại gán nhãn `linux-21` (sai tên nhãn) hoặc để chế độ `Only build jobs with label expressions matching this node` (`EXCLUSIVE`) không khớp biểu thức `agent { any }` của job khác nên job bị kẹt trạng thái `There are no nodes with the label '...'` dù agent đó đang rảnh hoàn toàn!
+
+          **Phản ví dụ sai:** Tăng `numExecutors` của Built-in node lên `8` để "giải quyết nhanh hàng đợi" — làm controller OOM hoặc sập toàn bộ hệ thống CI/CD khi có đợt build cao điểm, đồng thời cho phép mã nguồn từ PR chạy trực tiếp trên filesystem chứa `$JENKINS_HOME` bí mật của controller!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (JCasC `jenkins.yaml` tắt executor trên Controller + Chuẩn hóa Label & Tool JDK trên Agent)
+
+          **Cấu hình JCasC (`jenkins.yaml`) chuẩn kiến trúc Controller–Agent:**
+          ```yaml
+          jenkins:
+            # 1. Tuyệt đối không chạy build trên Controller -> đặt numExecutors = 0
+            numExecutors: 0
+            mode: EXCLUSIVE
+            nodes:
+              - permanent:
+                  name: "linux-agent-jdk17"
+                  remoteFS: "/home/jenkins/agent"
+                  numExecutors: 4
+                  labelString: "linux maven jdk17"
+                  mode: EXCLUSIVE   # Chỉ nhận job khớp biểu thức nhãn (an toàn, rõ ràng)
+                  launcher:
+                    ssh:
+                      host: "10.20.1.11"
+                      port: 22
+                      credentialsId: "jenkins-agent-ssh-key"
+                  nodeProperties:
+                    - toolLocation:
+                        locations:
+                          - home: "/usr/lib/jvm/temurin-17-jdk"
+                            key: "hudson.model.JDK$DescriptorImpl@jdk-17"
+              - permanent:
+                  name: "linux-agent-jdk21"
+                  remoteFS: "/home/jenkins/agent"
+                  numExecutors: 4
+                  labelString: "linux maven jdk21"
+                  mode: EXCLUSIVE
+                  launcher:
+                    ssh:
+                      host: "10.20.1.12"
+                      port: 22
+                      credentialsId: "jenkins-agent-ssh-key"
+                  nodeProperties:
+                    - toolLocation:
+                        locations:
+                          - home: "/usr/lib/jvm/temurin-21-jdk"
+                            key: "hudson.model.JDK$DescriptorImpl@jdk-21"
+          tool:
+            jdk:
+              installations:
+                - name: "jdk-17"
+                - name: "jdk-21"
+          ```
+
+          **`Jenkinsfile` khớp chính xác Label và JDK Tool trên từng Agent:**
+          ```groovy
+          pipeline {
+              agent { label 'linux && jdk21' }
+              tools {
+                  jdk 'jdk-21'
+              }
+              stages {
+                  stage('Verify Environment & Build') {
+                      steps {
+                          sh 'java -version && ./mvnw -B test-compile'
+                      }
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh kiểm chứng trạng thái Executor, Labels và Hàng đợi (Queue) qua Jenkins REST API / CLI:**
+            ```bash
+            # Kiểm tra danh sách node, số executor, trạng thái idle/offline và labels thực tế:
+            curl -s -u "<EXAMPLE_USER>:<EXAMPLE_API_TOKEN>" \
+              "https://jenkins.example.internal/computer/api/json?tree=computer[displayName,numExecutors,idle,offline,assignedLabels[name]]" | jq .
+
+            # Kiểm tra lý do chính xác job đang xếp hàng trong Queue (why field):
+            curl -s -u "<EXAMPLE_USER>:<EXAMPLE_API_TOKEN>" \
+              "https://jenkins.example.internal/queue/api/json?tree=items[id,why,task[name]]" | jq .
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử đặt `labelString: "linux-jdk21"` (dùng dấu gạch ngang) nhưng trong Jenkinsfile lại viết `agent { label 'linux && jdk21' }`: Jenkins hiểu dấu cách là phân tách nhiều nhãn độc lập, còn dấu gạch ngang là 1 nhãn duy nhất nên không khớp.
+            2. Với pipeline chạy bằng **built-in lightweight flyweight executor** (nhiệm vụ điều phối khối `pipeline` trước khi cấp phát agent thật): ngay cả khi `numExecutors = 0` trên controller, flyweight executor của pipeline vẫn chạy nhẹ nhàng trên controller để chờ phân bổ heavyweight agent!
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một dự án Spring Boot dùng Multibranch Pipeline với Jenkinsfile lưu trong Git; webhook từ máy chủ Git kích hoạt cả cập nhật nhánh lẫn pull request, khiến cùng một commit được kiểm thử hai lần. Đáng lo hơn, một nhánh tính năng chưa được duyệt vẫn đi đến stage đóng gói bản phát hành do điều kiện trong Declarative Pipeline quá rộng. Nhóm cần đánh giá luồng sự kiện, mức độ tin cậy của nhánh và điều kiện thực thi từng stage."
         resolve: "Cấu hình chiến lược khám phá nhánh trong Multibranch Pipeline (Branch Sources -> Discover branches `Exclude branches that are also filed as PRs`) để tránh kích hoạt trùng một commit khi vừa đẩy nhánh vừa mở pull request. Siết chặt điều kiện thực thi stage đóng gói/phát hành trong Declarative Pipeline bằng khối `when { branch 'main' }` (hoặc `tag` phát hành hợp lệ kết hợp `not { changeRequest() }`) và bật kiểm soát bảo vệ nhánh trên Git server để mọi nhánh tính năng chưa được duyệt không thể kích hoạt luồng đóng gói."
         knowledge: "Multibranch Pipeline tự động quét và tạo job cho từng nhánh và pull request theo cấu hình Branch Discovery; nếu bật đồng thời khám phá mọi nhánh và mọi PR mà không loại trừ nhánh đã có PR, một push sẽ kích hoạt hai build song song. Khối `when` trong Declarative Pipeline cho phép lọc chính xác theo `branch`, `tag` hoặc `changeRequest()` nhằm cô lập hoàn toàn nhánh không tin cậy khỏi bước phát hành."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Hai lỗ hổng cấu hình trong Multibranch Pipeline:
+          1. **Chạy trùng 2 lần trên 1 commit:** Trong GitHub/GitLab/Bitbucket Branch Source, cấu hình mặc định bật đồng thời *"Discover branches: All branches"* và *"Discover pull requests"*. Khi lập trình viên push lên nhánh `feat/pay-123` đã có PR mở, webhook báo cả sự kiện `push` nhánh lẫn `pull_request` -> Jenkins tạo 2 job (`feat/pay-123` và `PR-45`) chạy song song cùng một commit!
+          2. **Nhánh tính năng chạy tới stage Release:** `Jenkinsfile` viết `when { not { branch 'experimental' } }` hoặc chỉ kiểm tra `when { expression { env.BRANCH_NAME != null } }` thay vì whitelist chính xác nhánh tin cậy (`main` hoặc tag `v*`). Một nhánh chưa qua review vẫn đóng gói và đẩy artifact lên repository!
+
+          **Phản ví dụ sai:** Tắt hẳn Pull Request discovery và chỉ build theo nhánh gốc — sẽ mất khả năng test tích hợp dạng **merged PR (`Merging the pull request with the current target branch revision`)**, khiến code xanh trên nhánh feature nhưng gãy ngay sau khi merge vào `main`!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (JCasC Multibranch Branch Discovery Strategy + `Jenkinsfile` Whitelist Release)
+
+          **Cấu hình JCasC / Job DSL cho Multibranch Pipeline (loại trừ nhánh đã có PR + chỉ merge PR trong nội bộ tin cậy):**
+          ```groovy
+          // jobdsl/springboot_multibranch.groovy
+          multibranchPipelineJob('orders-service') {
+              branchSources {
+                  branchSource {
+                      source {
+                          github {
+                              id('orders-service-gh')
+                              repoOwner('acme-corp')
+                              repository('orders-service')
+                              credentialsId('github-app-token')
+                              traits {
+                                  // AFTER: Strategy 1 = Exclude branches that are also filed as PRs (chống chạy trùng 2 lần!)
+                                  gitHubBranchDiscovery { strategyId(1) }
+                                  // Strategy 1 = Merging the PR with the current target branch revision (test trước kết quả sau merge)
+                                  gitHubPullRequestDiscovery { strategyId(1) }
+                                  gitHubTagDiscovery()
+                              }
+                          }
+                      }
+                  }
+              }
+              orphanedItemStrategy {
+                  discardOldItems { numToKeep(20) }
+              }
+          }
+          ```
+
+          **`Jenkinsfile` siết chặt điều kiện `when` cô lập nhánh chưa duyệt khỏi stage Đóng gói/Phát hành:**
+          ```groovy
+          pipeline {
+              agent { label 'linux && jdk21' }
+              stages {
+                  stage('Build & Test') {
+                      steps {
+                          sh './mvnw -B verify'
+                      }
+                  }
+                  // BEFORE (Quá rộng): stage chạy cho mọi nhánh khác 'tmp' -> feature branch cũng release!
+                  // AFTER: Chỉ cho phép đóng gói/đẩy artifact trên đúng nhánh 'main' (đã bảo vệ PR approval trên Git)
+                  // hoặc tag release hợp lệ, tuyệt đối loại trừ mọi Pull Request (changeRequest())!
+                  stage('Package & Publish Artifact') {
+                      when {
+                          allOf {
+                              not { changeRequest() }
+                              anyOf {
+                                  branch 'main'
+                                  tag pattern: '^v\\d+\\.\\d+\\.\\d+$', comparator: 'REGEXP'
+                              }
+                          }
+                      }
+                      steps {
+                          sh './mvnw -B package -DskipTests'
+                          echo "Publishing verified release from ${env.BRANCH_NAME ?: env.TAG_NAME}"
+                      }
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh kiểm chứng cú pháp Declarative Pipeline qua Jenkins Pipeline Linter trước khi đẩy lên Git:**
+            ```bash
+            curl -s -X POST -u "<EXAMPLE_USER>:<EXAMPLE_API_TOKEN>" \
+              -F "jenkinsfile=<Jenkinsfile" \
+              "https://jenkins.example.internal/pipeline-model-converter/validate"
+            ```
+          - **Case biên cần tự thử:**
+            1. Chú ý biến `env.BRANCH_NAME` đối với **Tag build**: khi kích hoạt theo Git tag `v1.2.0`, `env.TAG_NAME` mang giá trị `v1.2.0` (và `env.BRANCH_NAME` cũng có thể trùng tên tag), nên dùng `tag pattern: '^v\\d+\\.\\d+\\.\\d+$', comparator: 'REGEXP'` kết hợp `not { changeRequest() }` là an toàn nhất.
+            2. Trên Git server (GitHub/GitLab), bắt buộc bật **Branch Protection Rule** cho `main` (yêu cầu >= 1 approval và status check Jenkins `PR-*` xanh trước khi merge), vì `Jenkinsfile` nằm trong chính repo — nếu không bảo vệ `main`, ai đó vẫn có thể sửa `Jenkinsfile` trong nhánh feature!
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Jenkinsfile của ứng dụng Java có các stage build, unit test, kiểm thử tích hợp và đóng gói; gần đây stage kiểm thử tích hợp đôi khi báo kết quả UNSTABLE nhưng stage phát hành vẫn chạy, còn dashboard chỉ hiển thị tổng thời gian pipeline. Đội phát triển cần làm rõ cách Jenkins xác định trạng thái build và quyết định những kết quả kiểm thử nào phải chặn việc phát hành."
         resolve: "Thêm kiểm tra trạng thái ở đầu stage phát hành bằng điều kiện `when { expression { currentBuild.currentResult == 'SUCCESS' } }` (hoặc cấu hình plugin JUnit/kiểm thử đặt `healthScaleFactor` và đánh dấu thất bại thay vì chỉ UNSTABLE khi lỗi kiểm thử tích hợp xảy ra) để chặn ngay việc đóng gói/phát hành khi kiểm thử tích hợp không xanh hoàn toàn. Kích hoạt thu thập thống kê theo từng stage (Pipeline Stage View/Blue Ocean hoặc xuất metric OpenTelemetry/Prometheus) nhằm quan sát riêng tỷ lệ đạt và thời gian từng stage thay vì chỉ xem tổng thời gian."
         knowledge: "Trong Jenkins, kết quả build có thứ bậc `SUCCESS` -> `UNSTABLE` (thường do bước báo cáo test như `junit` phát hiện test fail mà tiến trình shell trả mã 0 hoặc plugin chỉ hạ cấp trạng thái) -> `FAILURE`. Theo mặc định, Declarative Pipeline vẫn tiếp tục chạy các stage kế tiếp khi `currentBuild.currentResult` chuyển sang `UNSTABLE`, trừ phi stage sau có điều kiện `when` kiểm tra trạng thái hoặc pipeline chủ động `error(...)`."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Trong Jenkins, thứ bậc mức độ nghiêm trọng của kết quả là: `SUCCESS < UNSTABLE < FAILURE < ABORTED`.
+          1. Khi chạy `./mvnw -B verify -Dmaven.test.failure.ignore=true` (hoặc dùng `catchError(buildResult: 'UNSTABLE', stageResult: 'UNSTABLE')` hay plugin `junit` khi một test fail nhưng shell trả exit code `0`), Jenkins đặt `currentBuild.currentResult = 'UNSTABLE'`.
+          2. Khác với `FAILURE` (dừng pipeline ngay lập tức), ở trạng thái **`UNSTABLE`**, Declarative Pipeline **vẫn đi tiếp qua toàn bộ các stage phía sau** trừ khi stage phát hành tự chặn lại! Do đó bản build lỗi integration test vẫn được đóng gói và phát hành bình thường.
+
+          **Phản ví dụ sai:** Chỉ kiểm tra `when { expression { currentBuild.result == 'SUCCESS' } }` — theo API của Jenkins, `currentBuild.result` có thể vẫn là `null` khi build chưa kết thúc; thuộc tính đúng để kiểm tra trạng thái tích lũy trong lúc đang chạy là **`currentBuild.currentResult`**!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`Jenkinsfile` chặn `UNSTABLE` trước Release + `post` per-stage metrics / OpenTelemetry)
+
+          ```groovy
+          pipeline {
+              agent { label 'linux && jdk21' }
+              stages {
+                  stage('Build') {
+                      steps {
+                          sh './mvnw -B compile'
+                      }
+                  }
+                  stage('Unit Tests') {
+                      steps {
+                          sh './mvnw -B test'
+                      }
+                      post {
+                          always {
+                              junit testResults: '**/target/surefire-reports/*.xml', allowEmptyResults: false
+                          }
+                      }
+                  }
+                  stage('Integration Tests') {
+                      steps {
+                          // AFTER: Không dùng -Dmaven.test.failure.ignore=true; nếu Failsafe test fail -> exit != 0 -> FAILURE ngay!
+                          sh './mvnw -B verify -DskipUnitTests'
+                      }
+                      post {
+                          always {
+                              // Kết hợp chặn cứng: nếu báo cáo test vẫn đẩy trạng thái xuống UNSTABLE, fail ngay lập tức
+                              junit testResults: '**/target/failsafe-reports/*.xml', allowEmptyResults: false
+                              script {
+                                  if (currentBuild.currentResult != 'SUCCESS') {
+                                      error("Integration Tests khong dat SUCCESS (currentResult=${currentBuild.currentResult}) -> Chan release!")
+                                  }
+                              }
+                          }
+                      }
+                  }
+                  stage('Package & Release') {
+                      // Lớp bảo vệ thứ 2 (Defense-in-depth): chỉ chạy release khi toàn bộ stage trước đạt SUCCESS tuyệt đối
+                      when {
+                          beforeAgent true
+                          expression { currentBuild.currentResult == 'SUCCESS' }
+                      }
+                      steps {
+                          sh './mvnw -B package -DskipTests'
+                          echo "Release artifact an toan vi moi stage deu SUCCESS."
+                      }
+                  }
+              }
+          }
+          ```
+
+          **Kích hoạt quan sát chi tiết thời gian & tỷ lệ đạt từng Stage (OpenTelemetry Plugin JCasC `jenkins.yaml`):**
+          ```yaml
+          unclassified:
+            openTelemetry:
+              endpoint: "http://otel-collector.monitoring.svc:4317"
+              exportOtelConfigurationAsEnvironmentVariables: true
+              # Xuất span/metric cho TỪNG stage (stage.name, stage.duration, status) về Grafana/Prometheus
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh kiểm chứng trạng thái từng stage qua Jenkins Workflow API (`wfapi`):**
+            ```bash
+            # Xem thời gian và trạng thái riêng lẻ của từng stage (thay cho chỉ tổng thời gian job):
+            curl -s -u "<EXAMPLE_USER>:<EXAMPLE_API_TOKEN>" \
+              "https://jenkins.example.internal/job/orders-service/job/main/lastBuild/wfapi/describe" \
+              | jq '.stages[] | {name, status, durationMillis}'
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử phân biệt `warnError` / `catchError(stageResult: 'UNSTABLE', buildResult: 'SUCCESS')`: nếu một bước phụ không trọng yếu (như SonarQube comment PR bị timeout tạm thời) được bọc bằng `catchError(buildResult: 'SUCCESS', stageResult: 'UNSTABLE')`, bản build tổng thể vẫn giữ `SUCCESS` để release chạy tiếp nhưng Blue Ocean/Stage View vẫn tô vàng đúng stage phụ để kỹ sư theo dõi riêng!
+            2. Luôn đặt `beforeAgent true` bên trong khối `when` của stage `Package & Release` để khi `Integration Tests` đã `UNSTABLE`/`FAILURE`, Jenkins không mất công cấp phát thêm agent container mới cho stage bị bỏ qua.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -30,21 +282,255 @@ caseStudy:
         situation: "Nhóm muốn kiểm thử một thư viện Java trên JDK 17 và 21, đồng thời chạy các bộ kiểm thử song song để rút ngắn pipeline. Sau khi chuyển sang các nhánh parallel trên cùng một workspace, báo cáo JUnit bị ghi đè và có lúc file JAR chứa đầu ra của nhánh khác. Người phụ trách cần phân tích ranh giới workspace, kết quả từng nhánh và tiêu chí tổng hợp để tránh công bố một bản build chưa được kiểm chứng."
         resolve: "Không để các nhánh `parallel` dùng chung một thư mục workspace trên cùng agent; cấu hình mỗi nhánh trong `parallel` tự cấp agent/workspace riêng (khai báo `agent { ... }` bên trong từng branch hoặc dùng `ws()` tách thư mục riêng theo phiên bản JDK) để cô lập hoàn toàn mã nguồn biên dịch và thư mục `target/`. Thu thập báo cáo JUnit và JAR theo định danh từng nhánh (ví dụ `target/surefire-reports-*.xml` hoặc lưu riêng theo biến `JDK_VERSION`) và dùng khối `post` kiểm tra mọi nhánh đều `SUCCESS` trước khi tổng hợp phát hành."
         knowledge: "Khi dùng khối `agent` ở cấp toàn pipeline, tất cả nhánh `parallel` sẽ mặc định chia sẻ cùng một thư mục workspace (trừ khi tách bằng `agent` riêng trong từng nhánh hoặc khối `ws`), dẫn đến xung đột ghi đè file biên dịch trong `target/` và kết quả kiểm thử. Cô lập workspace trên từng nhánh song song là điều kiện bắt buộc để kết quả test đa phiên bản JDK đáng tin cậy."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `pipeline` khai báo `agent { label 'linux' }` ở cấp cao nhất và đặt `parallel` bên dưới, mọi nhánh trong `parallel` (JDK 17 và JDK 21) có thể chạy đồng thời trên các executor khác nhau **của cùng một agent và trỏ vào cùng thư mục workspace** (`/home/jenkins/agent/workspace/my-lib@2` hoặc cùng workspace gốc khi dùng `reuseNode true` / container):
+          1. Nhánh JDK 17 đang viết bytecode `.class` và `TEST-*.xml` vào `target/`, đúng lúc nhánh JDK 21 chạy `mvn clean test` xóa trắng `target/`!
+          2. Tệ hơn, nhánh JDK 17 đóng gói file `.jar` lại chứa lẫn class biên dịch từ JDK 21 (gây `UnsupportedClassVersionError` khi người dùng chạy trên Java 17!).
+
+          **Phản ví dụ sai:** Chỉ truyền `-Dmaven.build.directory=target-jdk21` nhưng vẫn cho 2 nhánh chạy chung một thư mục git checkout và cùng cấu hình `clean` mà không tách workspace, hoặc dùng `agent any` ở đầu pipeline kèm `docker { reuseNode true }` ở bên trong các nhánh song song!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After `Jenkinsfile` Matrix/Parallel cô lập Agent & Workspace riêng biệt)
+
+          ```groovy
+          // BEFORE (Lỗi xung đột workspace):
+          // pipeline {
+          //     agent { label 'linux' }   // Cấp workspace chung cho toàn bộ pipeline!
+          //     stages { stage('Test') { parallel { stage('JDK17') { ... } stage('JDK21') { ... } } } }
+          // }
+
+          // AFTER: Đặt agent none ở cấp pipeline -> mỗi nhánh matrix/parallel tự cấp agent/workspace độc lập!
+          pipeline {
+              agent none
+              stages {
+                  stage('Matrix Test JDK 17 & 21') {
+                      matrix {
+                          axes {
+                              axis {
+                                  name 'JDK_VERSION'
+                                  values '17', '21'
+                              }
+                          }
+                          agent {
+                              // Mỗi axis cell chạy trên agent/workspace hoàn toàn riêng biệt (hoặc container Docker riêng)
+                              docker {
+                                  image "maven:3.9.9-eclipse-temurin-${JDK_VERSION}"
+                                  args '-v m2-cache:/root/.m2:ro'   // Hoặc cache volume an toàn
+                              }
+                          }
+                          stages {
+                              stage('Build & Test') {
+                                  steps {
+                                      // Cô lập cả tên báo cáo và artifact theo JDK_VERSION
+                                      sh """
+                                          ./mvnw -B test-compile verify \
+                                            -Dbuild.outputSuffix=jdk${JDK_VERSION}
+                                          mkdir -p reports-jdk${JDK_VERSION}
+                                          cp target/surefire-reports/*.xml reports-jdk${JDK_VERSION}/ || true
+                                      """
+                                  }
+                                  post {
+                                      always {
+                                          junit testResults: "reports-jdk${JDK_VERSION}/*.xml", allowEmptyResults: false
+                                      }
+                                  }
+                              }
+                          }
+                      }
+                  }
+
+                  stage('Build & Publish Release Artifact (JDK 17 Baseline)') {
+                      agent {
+                          docker { image 'maven:3.9.9-eclipse-temurin-17' }
+                      }
+                      when {
+                          beforeAgent true
+                          expression { currentBuild.currentResult == 'SUCCESS' }
+                          branch 'main'
+                      }
+                      steps {
+                          // Chỉ đóng gói từ 1 workspace sạch sau khi CẢ 2 nhánh JDK 17 và 21 đều xanh!
+                          sh './mvnw -B package -DskipTests'
+                          archiveArtifacts artifacts: 'target/*.jar', fingerprint: true, allowEmptyArchive: false
+                      }
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh kiểm chứng tách workspace & kiểm tra bytecode version trong file JAR phát hành:**
+            ```bash
+            # Kiểm tra cú pháp Jenkinsfile qua Jenkins Linter:
+            curl -s -X POST -u "<EXAMPLE_USER>:<EXAMPLE_API_TOKEN>" \
+              -F "jenkinsfile=<Jenkinsfile" \
+              "https://jenkins.example.internal/pipeline-model-converter/validate"
+
+            # Xác nhận major version của file .class bên trong JAR (61 = JDK 17, 65 = JDK 21):
+            unzip -p target/my-lib-1.0.0.jar com/acme/MyLib.class | file -
+            # Hoặc: javap -v -cp target/my-lib-1.0.0.jar com.acme.MyLib | grep "major version"
+            ```
+          - **Case biên cần tự thử:**
+            1. Nếu bắt buộc phải chạy nhiều nhánh `parallel` trên **cùng 1 node cố định** (ví dụ máy agent bare-metal duy nhất có license đặc thù), bọc thân từng nhánh bằng khối **`ws("workspace/${env.JOB_NAME}-${env.BUILD_NUMBER}-jdk${JDK_VERSION}") { checkout scm; ... }`** và nhớ dọn dẹp `cleanWs()` trong khối `post { always { ... } }` để không làm đầy ổ đĩa agent!
+            2. Chú ý xung đột khi chia sẻ **chung volume `.m2/repository` ở chế độ ghi (`rw`)** giữa nhiều nhánh `parallel` trên cùng host: hai tiến trình Maven ghi cùng một tệp `.part`/`.lastUpdated` có thể làm hỏng local repo (`Corrupt JAR`) trừ khi bật `-Dmaven.artifact.threads=1` hoặc dùng **Maven Resolver Sync Lock** / cache per-branch.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Các agent Jenkins tự động cấp phát để build dự án Maven sử dụng những kho phụ thuộc khác nhau: agent A đã tải thư viện SNAPSHOT từ hôm trước, còn agent B mới khởi tạo lấy bản mới nhất. Hai lượt chạy cùng commit và cùng Jenkinsfile nhưng cho kết quả kiểm thử không giống nhau; việc xóa toàn bộ cache lại làm thời gian build tăng mạnh. Nhóm cần điều tra tính tái lập của dependency, cấu hình Maven và cách quản lý bộ nhớ đệm trên agent."
         resolve: "Loại bỏ phụ thuộc `-SNAPSHOT` trong nhánh kiểm thử/phát hành ổn định và khóa phiên bản dependency tường minh trong `pom.xml`, hoặc buộc Maven kiểm tra cập nhật snapshot khi cần bằng cờ `-U` (`--update-snapshots`) đối với kho nội bộ mà không xóa toàn bộ `.m2/repository`. Thay vì xóa trắng cache mỗi lần chạy, lưu trữ bộ nhớ đệm `.m2` có kiểm soát theo khóa cố định kết hợp cấu hình mirror trỏ qua repository manager (như Nexus) và giữ tính bất biến cho các phiên bản release."
         knowledge: "Theo mặc định của Maven, kho local `.m2/repository` chỉ kiểm tra cập nhật `-SNAPSHOT` từ kho từ xa theo chính sách `updatePolicy` (mặc định là `daily`), nên các agent dùng cache cũ và agent mới sẽ tải khác phiên bản dù cùng commit Git. Để đảm bảo build tái lập (reproducible build) mà vẫn nhanh, cần giữ cache cho thư viện release bất biến và tránh dùng phiên bản động/snapshot ở các nhánh cần độ tin cậy cao."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Nguyên nhân gốc khiến cùng 1 commit Git lại ra 2 kết quả test khác nhau giữa Agent A và Agent B:
+          1. **Chính sách `updatePolicy=daily` mặc định của Maven:** Trên Agent A đã tồn tại bản `auth-sdk:2.1.0-SNAPSHOT` tải từ sáng nay, nên trong suốt 24 giờ tiếp theo Maven **không hỏi lại Nexus/Artifactory** xem có snapshot mới hơn chưa. Trong khi Agent B mới sinh chưa có cache nên tải bản `auth-sdk:2.1.0-SNAPSHOT` mới đẩy cách đây 10 phút!
+          2. **Dùng `-SNAPSHOT` ở nhánh cần tính tái lập:** Phiên bản `-SNAPSHOT` mang tính biến đổi theo thời gian (*mutable*), phá vỡ nguyên lý *deterministic build* (cùng commit Git không còn đảm bảo cùng bytecode dependency).
+
+          **Phản ví dụ sai:** Thêm `rm -rf ~/.m2/repository` vào đầu mỗi Jenkinsfile (tốn thêm 5–10 phút tải lại hàng trăm MB thư viện release bất biến từ mạng mỗi lần build!), hoặc thêm `-nsu` (`--no-snapshot-updates`) khiến agent cũ mãi không nhận được bản sửa lỗi của thư viện nội bộ.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Maven `settings.xml` dùng Nexus Mirror + `Jenkinsfile` Enforcer chặn SNAPSHOT khi Release & Cache thông minh)
+
+          **Cấu hình Maven `settings.xml` (cung cấp qua Jenkins Config File Provider `configFileProvider`) — tách riêng chính sách cache Release vs Snapshot:**
+          ```xml
+          <settings>
+            <mirrors>
+              <mirror>
+                <id>nexus-internal</id>
+                <mirrorOf>*</mirrorOf>
+                <url>https://nexus.example.internal/repository/maven-public/</url>
+              </mirror>
+            </mirrors>
+            <profiles>
+              <profile>
+                <id>ci-cache-policy</id>
+                <repositories>
+                  <repository>
+                    <id>nexus-internal</id>
+                    <url>https://nexus.example.internal/repository/maven-public/</url>
+                    <!-- Thư viện Release là bất biến: KHÔNG bao giờ phải kiểm tra lại trên mạng nếu đã có trong cache! -->
+                    <releases>
+                      <enabled>true</enabled>
+                      <updatePolicy>never</updatePolicy>
+                      <checksumPolicy>fail</checksumPolicy>
+                    </releases>
+                    <!-- Nếu nhánh dev buộc dùng SNAPSHOT, luôn kiểm tra metadata mới nhất (không xóa cả .m2!) -->
+                    <snapshots>
+                      <enabled>true</enabled>
+                      <updatePolicy>always</updatePolicy>
+                      <checksumPolicy>fail</checksumPolicy>
+                    </snapshots>
+                  </repository>
+                </repositories>
+              </profile>
+            </profiles>
+            <activeProfiles>
+              <activeProfile>ci-cache-policy</activeProfile>
+            </activeProfiles>
+          </settings>
+          ```
+
+          **`Jenkinsfile` kết hợp `maven-enforcer-plugin` cấm `-SNAPSHOT` trên nhánh release và dùng `-U` khi cần ở dev:**
+          ```groovy
+          pipeline {
+              agent { label 'linux && jdk21' }
+              stages {
+                  stage('Verify & Build') {
+                      steps {
+                          configFileProvider([configFile(fileId: 'maven-ci-settings', variable: 'MVN_SETTINGS')]) {
+                              script {
+                                  // Trên nhánh phát hành (main/tag): bắt buộc 100% dependency là release bất biến!
+                                  def extraFlags = (env.BRANCH_NAME == 'main' || env.TAG_NAME)
+                                      ? '-Denforcer.skip=false org.apache.maven.plugins:maven-enforcer-plugin:enforce@enforce-no-snapshots'
+                                      : '-U'   // Trên PR/dev: chỉ ép kiểm tra lại snapshot metadata mà vẫn giữ nguyên cache release!
+                                  sh "./mvnw -B -s ${MVN_SETTINGS} ${extraFlags} verify"
+                              }
+                          }
+                      }
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh kiểm chứng hiệu quả cache và phát hiện dependency SNAPSHOT trong `pom.xml`:**
+            ```bash
+            # 1. Xác nhận không còn dependency -SNAPSHOT nào trong cây phụ thuộc (kể cả transitive dependencies!):
+            ./mvnw -B dependency:tree | grep -i SNAPSHOT || echo "Khong co SNAPSHOT dependency - Build tai lap 100%"
+            # 2. So sánh thời gian build khi giữ cache release + updatePolicy=always cho snapshot vs xóa trắng .m2:
+            ./mvnw -B -s settings.xml -U test-compile
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử thêm cấu hình **`maven-enforcer-plugin` (`requireReleaseDeps`)** trực tiếp vào `pom.xml` (kích hoạt bằng `-Prelease`) để chặn từ gốc việc vô tình merge một `pom.xml` chứa `-SNAPSHOT` vào nhánh `main`.
+            2. Với **agent ngắn hạn (Kubernetes Pod / Docker ephemeral)**, gắn PVC dùng chung chỉ đọc hoặc đồng bộ cache `.m2` theo khóa hash `pom.xml` bằng `Job Cacher Plugin` (hoặc chạy Maven Build Cache Extension / Gradle Remote Build Cache) để vừa có cache nhanh vừa cô lập dữ liệu ghi mới của từng pod.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Stage kiểm thử của Jenkins chạy trên agent Linux ngắn hạn, tạo JAR đã vượt qua các bài kiểm thử; stage triển khai sau đó chạy trên agent khác và không tìm thấy file, nên pipeline tự biên dịch lại trước khi chuyển sang staging. Checksum bản được triển khai khác bản đã kiểm thử dù cả hai stage đều xanh. Đội vận hành cần xem xét cách bảo quản, chuyển giao và đối chiếu artifact giữa các stage và các lần chạy."
         resolve: "Cấm biên dịch lại ở stage triển khai; tại cuối stage kiểm thử, sử dụng `stash` (cho chuyển giao tạm trong cùng một lượt chạy pipeline) hoặc `archiveArtifacts` / đẩy lên repository artifact trung tâm (như Nexus) kèm tệp checksum SHA256. Ở stage triển khai trên agent khác, dùng `unstash` hoặc tải đúng artifact theo build/checksum đã lưu ở bước trước và đối chiếu lại mã băm trước khi đưa lên staging."
         knowledge: "Các agent Jenkins ngắn hạn (ephemeral agents) có workspace độc lập và bị hủy sau khi stage hoặc job kết thúc, nên tệp biên dịch ở agent này không tồn tại trên agent khác. Nguyên tắc CI/CD chuẩn là Build Once, Deploy Many: chỉ biên dịch một lần, lưu giữ kèm chữ ký/checksum và truyền đúng artifact đã kiểm thử qua các môi trường bằng `stash`/`unstash` hoặc artifact repository."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Việc biên dịch lại ở stage triển khai trên ephemeral agent thứ hai phá vỡ nguyên tắc cốt lõi **Build Once, Deploy Many**:
+          1. Ephemeral agent của stage Deploy là một container/VM mới hoàn toàn -> workspace của stage Test đã bị hủy, nên file `target/app.jar` không tồn tại.
+          2. Lệnh `mvn package` chạy lại ở stage Deploy có thể tải nhầm bản dependency mới, gắn timestamp build mới, hoặc bỏ qua bước kiểm thử khiến **mã băm SHA-256 của bản chạy trên staging khác hẳn bản vừa pass test** (mất tính toàn vẹn chuỗi cung ứng phần mềm!).
+
+          **Phản ví dụ sai:** Dùng `mvn package -DskipTests` ở stage Deploy sau khi stage Test chạy trên agent khác, hoặc gắn một thư mục NFS dùng chung `rw` cho tất cả job dùng cùng tên file `target/app.jar` không phân biệt `BUILD_NUMBER` (gây ghi đè chéo giữa các build song song!).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`Jenkinsfile` Build Once -> SHA-256 Checksum + `stash`/`unstash` + `fingerprint` & Nexus)
+
+          ```groovy
+          pipeline {
+              agent none
+              stages {
+                  stage('Build & Test (Build Once)') {
+                      agent { label 'linux && jdk21' }
+                      steps {
+                          sh '''
+                              ./mvnw -B clean verify
+                              # Tạo tệp checksum SHA-256 làm bằng chứng toàn vẹn bất biến cho đúng bản đã pass test
+                              sha256sum target/orders-app-*.jar > target/orders-app.sha256
+                              cat target/orders-app.sha256
+                          '''
+                          // 1. Truyền nội bộ giữa các ephemeral agent trong cùng pipeline run:
+                          stash name: 'verified-artifact', includes: 'target/orders-app-*.jar, target/orders-app.sha256'
+                          // 2. Lưu trữ + đánh dấu fingerprint trên Jenkins để truy vết qua nhiều job/môi trường:
+                          archiveArtifacts artifacts: 'target/orders-app-*.jar, target/orders-app.sha256',
+                                           fingerprint: true, allowEmptyArchive: false
+                      }
+                  }
+
+                  stage('Deploy to Staging (Verify Checksum)') {
+                      agent { label 'deploy-tools' }
+                      steps {
+                          // AFTER: Tuyệt đối KHÔNG chạy mvn package lại! Chỉ nhận đúng artifact từ stage trước
+                          cleanWs()
+                          unstash 'verified-artifact'
+                          sh '''
+                              # Đối chiếu toàn vẹn SHA-256 trước khi đẩy lên Nexus hoặc deploy Staging
+                              sha256sum -c target/orders-app.sha256
+                              echo "Checksum khop 100% voi ban da vuot qua kiem thu -> Tien hanh deploy Staging"
+                          '''
+                      }
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh kiểm chứng fingerprint và lịch sử truy xuất artifact qua Jenkins API / CLI:**
+            ```bash
+            # Từ checksum SHA-256 hoặc MD5 của file đang chạy trên Staging, truy ngược chính xác Build # nào đã tạo ra nó:
+            # (Trên Jenkins hỗ trợ tra cứu tại: https://jenkins.example.internal/fingerprint/<MD5_OR_SHA_HASH>/)
+            sha256sum target/orders-app-*.jar
+            ```
+          - **Case biên cần tự thử:**
+            1. **Giới hạn kích thước của `stash`/`unstash`:** `stash` lưu tệp tạm trên **controller** (`$JENKINS_HOME`), nên chỉ phù hợp với artifact nhỏ (< ~50–100 MB). Với container image hoặc gói binary hàng trăm MB/GB, **không dùng `stash`** mà đẩy thẳng lên **Artifact Registry / Nexus** với tag bất biến (`<version>-<git_sha>`) ở stage Build, rồi stage Deploy chỉ việc `pull` đúng tag + digest SHA256 đó!
+            2. Chú ý cờ `fingerprint: true` trên `archiveArtifacts`: tính năng này giúp đội vận hành chứng minh một file `.jar` đang nằm trên máy chủ Staging hay Production thực sự đến từ đúng lần build xanh `#142` của Jenkins chứ không phải bản build tay từ máy cá nhân.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -54,14 +540,165 @@ caseStudy:
         situation: "Kho credentials của Jenkins chứa token registry và tài khoản triển khai production được chia sẻ cho nhiều folder. Một Jenkinsfile trong nhánh pull request do cộng tác viên ngoài gửi được phép chạy trên agent có quyền truy cập các credential này, trong khi một bản báo cáo build còn đính kèm tệp cấu hình nhạy cảm. Nhóm bảo mật cần xác định phạm vi lộ lọt có thể xảy ra và cách kiểm soát danh tính, quyền truy cập, log và artifact của pipeline."
         resolve: "Chuyển ngay các credentials sản xuất và token registry từ cấp toàn cục (System/Global) vào đúng Folder hoặc Job phạm vi sản xuất (Folder-scoped Credentials), đồng thời tách riêng luồng PR từ fork/cộng tác viên ngoài chạy trên agent cô lập không có quyền truy cập secret sản xuất và yêu cầu người bảo trì duyệt trước khi chạy build từ PR bên ngoài. Sử dụng khối `withCredentials` kèm cơ chế che giấu log tự động, loại bỏ ngay các tệp cấu hình chứa mật khẩu khỏi danh sách `archiveArtifacts` và xoay vòng toàn bộ token/mật khẩu đã có nguy cơ lộ lọt."
         knowledge: "Trong Jenkins, Credentials lưu ở phạm vi Global có thể bị bất kỳ pipeline nào (kể cả Jenkinsfile bị sửa trong PR từ bên ngoài) gọi qua `withCredentials` nếu không cô lập theo Folder và Trust/Approval policy. Ngoài ra, cơ chế che giấu log của Jenkins không tự lọc nội dung nằm trong tệp đính kèm của `archiveArtifacts`, nên cần kiểm soát chặt đường dẫn tệp lưu trữ và phạm vi danh tính theo môi trường."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Sự cố tạo ra **3 bề mặt lộ lọt secret nghiêm trọng**:
+          1. **Lạm dụng `Global` Credentials từ PR bên ngoài:** Cộng tác viên ngoài mở PR có thể sửa trực tiếp `Jenkinsfile` trong nhánh fork (ví dụ thêm `withCredentials([string(credentialsId: 'prod-deploy-token', variable: 'T')]) { sh 'echo $T | base64' }`) — vì token lưu ở scope **Global**, mọi job đều đọc được!
+          2. **Rò rỉ qua `archiveArtifacts`:** Jenkins log masking chỉ che chuỗi bí mật in ra console log, **hoàn toàn không che nội dung trong tệp tải lên qua `archiveArtifacts`** (như `target/classes/application-prod.yml` hoặc `.env` chứa mật khẩu), nên bất kỳ ai có quyền `Job/Read` đều tải về đọc nguyên văn!
+          3. **Dùng GString `"` trong Groovy:** Viết `sh "curl -H 'Authorization: Bearer ${TOKEN}' ..."` khiến Groovy nội suy trước khi Jenkins shell mask hoặc in cảnh báo insecure interpolation.
+
+          **Phản ví dụ sai:** Chỉ ẩn màn hình Console Output hoặc đổi tên `credentialsId` sang tên khó đoán thay vì chuyển sang **Folder-scoped Credentials** và bật **Trust Policy** cho Multibranch PR!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After: Folder-Scoped Credentials JCasC + Trust Policy + `Jenkinsfile` an toàn)
+
+          **Bước 1 — Cô lập Credential vào đúng Folder `prod-release` và chặn auto-build PR từ fork không tin cậy (`jenkins.yaml` JCasC):**
+          ```yaml
+          jenkins:
+            clouds: []
+          # Phân chia Credential theo Folder (Folder-scoped): Job ở folder 'pr-sandbox' hay 'dev' KHÔNG THỂ đọc được secret trong 'prod-release'!
+          jobs:
+            - script: >
+                folder('pr-sandbox') {
+                  description('Vùng chạy PR công khai - KHÔNG chứa production credentials')
+                }
+                folder('prod-release') {
+                  description('Chỉ chạy nhánh main đã bảo vệ & có duyệt')
+                }
+          credentials:
+            folder:
+              - folderName: "prod-release"
+                credentials:
+                  - string:
+                      scope: GLOBAL   # Trong context folder = chỉ các job bên trong folder 'prod-release' mới thấy!
+                      id: "prod-registry-token"
+                      secret: "<EXAMPLE_SECRET>"
+                      description: "Registry push token - Prod only"
+          ```
+          *(Trên Multibranch Branch Source: đặt Trust Strategy = **"From users with Admin or Write permission"** hoặc **"Nobody"** cho PR từ fork, buộc maintainer review code trước khi kích hoạt build!)*
+
+          **Bước 2 — `Jenkinsfile` dùng `withCredentials` chuẩn (single-quote `sh '...'` + chặn lưu tệp nhạy cảm vào `archiveArtifacts`):**
+          ```groovy
+          pipeline {
+              agent { label 'linux && jdk21' }
+              stages {
+                  stage('Package & Safe Archive') {
+                      steps {
+                          // BEFORE (Lỗi lộ mật khẩu): archiveArtifacts artifacts: '**/*'
+                          // AFTER: Chỉ archive đúng file JAR/báo cáo sạch, loại trừ mọi file cấu hình/secret
+                          sh './mvnw -B package'
+                          archiveArtifacts artifacts: 'target/app-*.jar, target/surefire-reports/*.xml',
+                                           excludes: '**/*.yml, **/*.properties, **/*.env, **/*.pem, **/*.key',
+                                           fingerprint: true
+                      }
+                  }
+                  stage('Push to Registry (Prod Folder Only)') {
+                      when { branch 'main' }
+                      steps {
+                          withCredentials([usernamePassword(
+                              credentialsId: 'prod-registry-token',
+                              usernameVariable: 'REG_USER',
+                              passwordVariable: 'REG_PASS'
+                          )]) {
+                              // BẮT BUỘC dùng dấu nháy đơn ''' để shell tự mở rộng biến, tránh Groovy GString interpolation!
+                              sh '''
+                                  set +x
+                                  printf '%s' "$REG_PASS" | docker login registry.example.internal -u "$REG_USER" --password-stdin
+                                  docker push registry.example.internal/apps/orders:${GIT_COMMIT}
+                              '''
+                          }
+                      }
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh kiểm chứng rà soát scope Credentials & quét lộ lọt trên toàn bộ Jenkins:**
+            ```bash
+            # 1. Kiểm tra trong Script Console / JCasC xem còn credential nhạy cảm nào nằm ở System/Global root store không
+            # 2. Xoay vòng (Rotate) NGAY lập tức mọi token/password từng nằm ở Global scope hoặc trong archiveArtifacts cũ,
+            #    và xóa các bản build cũ có đính kèm file cấu hình chứa mật khẩu trên controller ($JENKINS_HOME/jobs/.../archive/)!
+            find "${JENKINS_HOME:-/var/jenkins_home}/jobs" -path "*/archive/*" \( -name "*.env" -o -name "*prod*.yml" -o -name "*.key" \)
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử hiểu lỗ hổng **"PR modifies Jenkinsfile"** trên các dự án cho phép Jenkinsfile chạy từ nhánh PR công khai: ngay cả khi PR chỉ chạy ở folder an toàn không có prod secret, kẻ tấn công vẫn có thể biến agent đó thành botnet hoặc tấn công mạng nội bộ; do đó với repo public/fork phải bật **ephemeral sandbox agent cô lập mạng** + **bắt buộc approval** từ maintainer!
+            2. Luôn dùng `set +x` (tắt trace câu lệnh shell) kết hợp `--password-stdin` khi truyền secret vào CLI; tuyệt đối tránh truyền qua tham số dòng lệnh (`-p "$REG_PASS"`) vì bất kỳ user nào trên máy agent chạy `ps -ef` đều nhìn thấy tham số dòng lệnh!
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Sau khi quản trị viên cập nhật một loạt plugin Jenkins liên quan tới Pipeline, Git và Credentials, nhiều job Java trước đây chạy tốt bắt đầu dừng ở bước nạp Jenkinsfile hoặc liên kết credential; một số job khác vẫn bình thường. Đội nền tảng chưa ghi lại danh sách phiên bản plugin và chỉ có bản sao lưu cấu hình từ tuần trước. Nhóm cần lập hướng điều tra tương thích plugin, đánh giá ảnh hưởng và yêu cầu khôi phục dịch vụ an toàn."
         resolve: "Thu thập ngay stack trace từ `jenkins.log` trên controller và kiểm tra trang Quản lý Plugin xem có plugin nào báo lỗi phụ thuộc không tương thích hoặc yêu cầu bản Jenkins core mới hơn. Không khôi phục mù toàn bộ bản sao lưu từ tuần trước (sẽ làm mất lịch sử build và thay đổi cấu hình gần đây); thay vào đó kiểm tra danh sách plugin đang cài ở `$JENKINS_HOME/plugins/` (và bản `.bak` của plugin vừa nâng cấp nếu Jenkins vừa giữ lại trước khi khởi động lại), hạ cấp có chọn lọc đúng cụm plugin gây lỗi hoặc nâng đồng bộ các plugin phụ thuộc còn thiếu trên môi trường thử nghiệm rồi áp dụng lại."
         knowledge: "Hệ sinh thái Jenkins gồm hàng trăm plugin phụ thuộc chéo nhau (Pipeline, Git, Credentials); nâng cấp hàng loạt không qua môi trường staging dễ gây lệch API giữa các plugin hoặc với phiên bản Jenkins core. Trước khi cập nhật plugin sản xuất, cần xuất danh sách phiên bản hiện tại (như `plugins.txt` qua Plugin Installation Manager/JCasC) và sao lưu `$JENKINS_HOME` ngay sát thời điểm bảo trì để có thể rollback chính xác."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Cụm plugin `workflow-cps` (Pipeline), `git`, `credentials` có đồ thị phụ thuộc rất chặt với nhau và với phiên bản Jenkins Core:
+          1. Khi nâng cấp hàng loạt plugin mà thiếu một plugin trung gian (ví dụ `workflow-api`, `credentials-binding`, `structs`, `script-security`), hoặc một plugin mới bỏ API cũ mà plugin anh em vẫn đang gọi, controller ném **`NoSuchMethodError`**, **`LinkageError`** hoặc **`ClassNotFoundException`** ngay lúc nạp `Jenkinsfile` hoặc gọi `withCredentials`.
+          2. Các job đơn giản không dùng bước bị thay đổi API vẫn chạy bình thường, dễ khiến người trực đánh giá sai mức độ ảnh hưởng.
+
+          **Phản ví dụ sai:** Đè toàn bộ bản backup `$JENKINS_HOME` từ tuần trước lên máy chủ production (xóa sạch toàn bộ lịch sử build, artifact fingerprint, job mới tạo và mật khẩu/token xoay vòng trong 7 ngày qua!), hoặc xóa ngẫu nhiên tệp `.jpi` trong thư mục `plugins/` mà không kiểm tra cây phụ thuộc.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runbook Triage `jenkins.log` + Rollback chọn lọc từ `.bak` & Đóng gói `plugins.txt` cho Staging/Prod)
+
+          **Bước 1 — Script điều tra nguyên nhân lỗi plugin & kiểm tra bản `.bak` ngay trên Controller:**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          JENKINS_HOME="${JENKINS_HOME:-/var/jenkins_home}"
+
+          echo "=== 1. Tìm ngoại lệ lệch API / phụ thuộc plugin trong jenkins.log ==="
+          grep -iE 'NoSuchMethodError|ClassNotFoundException|Failed to load|dependency.*not satisfied|Incompatible' \
+            "${JENKINS_HOME}/logs/jenkins.log" /var/log/jenkins/jenkins.log 2>/dev/null | tail -n 30 || true
+
+          echo "=== 2. Liệt kê các plugin vừa được nâng cấp gần đây (có file .bak hoặc mtime mới) ==="
+          ls -lt "${JENKINS_HOME}/plugins/"*.bak 2>/dev/null | head -n 20 || true
+
+          echo "=== 3. Xuất danh sách tất cả plugin + version đang chạy hiện tại ra plugins-snapshot.txt ==="
+          for mf in "${JENKINS_HOME}/plugins/"*/META-INF/MANIFEST.MF; do
+            name="$(basename "$(dirname "$(dirname "$mf")")")"
+            ver="$(awk -F': ' '/^Plugin-Version:/{gsub("\r","",$2); print $2}' "$mf")"
+            echo "${name}:${ver}"
+          done | sort > /tmp/plugins-current.txt
+          head -n 20 /tmp/plugins-current.txt
+          ```
+
+          **Bước 2 — Quy trình Rollback chọn lọc an toàn (giữ nguyên toàn bộ lịch sử build & job 7 ngày qua):**
+          ```bash
+          # 1. Sao lưu nhanh thư mục $JENKINS_HOME/plugins hiện tại trước khi đụng tay
+          # sudo tar -czf /tmp/plugins-before-rollback.tgz -C "${JENKINS_HOME}" plugins
+
+          # 2. Nếu Jenkins giữ lại bản .bak của plugin vừa nâng (ví dụ workflow-cps.jpi.bak):
+          #    Dừng Jenkins -> phục hồi đúng cụm plugin lỗi từ .bak (hoặc tải đúng bản cũ từ archive updates.jenkins.io)
+          # sudo systemctl stop jenkins
+          # mv "${JENKINS_HOME}/plugins/workflow-cps.bak" "${JENKINS_HOME}/plugins/workflow-cps.jpi"
+          # rm -rf "${JENKINS_HOME}/plugins/workflow-cps"   # Xóa thư mục giải nén cũ để Jenkins giải nén lại bản vừa khôi phục
+          # sudo systemctl start jenkins
+          ```
+
+          **Bước 3 — Chuẩn hóa `plugins.txt` ghim phiên bản (Immutable Container / Plugin Installation Manager CLI) để test Staging trước:**
+          ```text
+          # plugins.txt — Ghim chính xác phiên bản đã kiểm chứng trên staging (dùng với jenkins-plugin-cli)
+          workflow-aggregator:600.vb_57cdd26fdd7
+          git:5.6.0
+          credentials:1389.vd7a_b_f5fa_50a_2
+          credentials-binding:681.vf91669a_32e45
+          configuration-as-code:1850.va_a_8c31d3158b_
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh kiểm chứng tính nhất quán dependency của toàn bộ `plugins.txt` trên Staging trước khi lên Prod:**
+            ```bash
+            # Dùng jenkins-plugin-cli tải và kiểm tra mọi phụ thuộc chéo trước khi đóng gói container image mới:
+            jenkins-plugin-cli --plugin-file plugins.txt --verbose --dry-run
+            # Hoặc kiểm tra trang Manage Jenkins -> System Log & Script Console trên staging xem còn plugin nào bị disabled không
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử phân biệt **hạ cấp plugin có thay đổi định dạng XML cấu hình**: nếu phiên bản plugin mới đã viết lại tệp `config.xml` của các job theo schema mới (mà bản cũ không đọc được), hạ cấp plugin có thể làm job không nạp được XML cũ -> đó là lý do **bắt buộc phải snapshot `$JENKINS_HOME` (ít nhất `*.xml` + `plugins/`) ngay trước mỗi lần bảo trì nâng cấp plugin**!
+            2. Bật kiểm tra **Jenkins Plugin Compatibility Warning** và tránh chạy "Update All" trực tiếp trên UI production; thay vào đó nâng cấp theo mô hình **GitOps Containerized Jenkins** (rebuild Docker image Jenkins với `plugins.txt` mới -> test trên bản sao staging -> deploy production).
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -71,13 +708,223 @@ caseStudy:
         situation: "Pipeline phát hành ứng dụng Java triển khai trước lên staging rồi chờ người phụ trách duyệt để đưa lên production. Hai build từ hai commit khác nhau cùng chờ duyệt, sau đó lần lượt được chấp thuận nhưng tác vụ deploy chạy chồng lấp và bản cũ vô tình thay thế bản mới; lịch sử phê duyệt chỉ lưu số build. Nhóm cần thiết kế cách gắn danh tính artifact với lần duyệt, kiểm soát thứ tự triển khai và chứng minh production đang chạy đúng bản."
         resolve: "Thêm tùy chọn `disableConcurrentBuilds()` (hoặc khối `lock(resource: 'prod-deploy', inversePrecedence: true)`) và cấu hình `milestone` trong pipeline để khi có bản build mới hơn đi qua bước triển khai hoặc phê duyệt, các lượt cũ đang chờ hoặc chạy trước đó tự động bị hủy bỏ thay vì ghi đè ngược lên bản mới. Trong bước `input`, hiển thị và lưu lại đầy đủ mã commit Git, mã phiên bản artifact/checksum SHA256 và danh tính người duyệt (`submitterParameter`) vào thông tin bản build lẫn hệ thống theo dõi phát hành."
         knowledge: "Lệnh `input` mặc định tạm dừng pipeline trên controller mà không khóa tài nguyên triển khai hay ngăn các lượt build cũ tiếp tục chạy khi được duyệt muộn hơn lượt mới. Kết hợp `milestone` (hủy build cũ khi build mới vượt qua mốc), `lock` (tuần tự hóa tác vụ deploy) và định danh bất biến theo commit/checksum đảm bảo thứ tự phát hành nhất quán trên production."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi Build `#10` (commit `aaa111`) và Build `#11` (commit `bbb222`) đều dừng ở bước `input`:
+          1. **Không có `milestone`:** Khi `#11` được duyệt và deploy xong lên production, `#10` vẫn nằm chờ vô thời hạn; chỉ cần ai đó bấm nhầm "Proceed" trên `#10` sau đó, bản cũ `aaa111` ghi đè ngược lại bản mới `bbb222`!
+          2. **Không có `lock` & `disableConcurrentBuilds()`:** Nếu 2 người duyệt gần như cùng lúc, cả 2 tác vụ deploy chạy song song làm hỏng trạng thái deployment.
+          3. **Thiếu liên kết danh tính Artifact–Approval:** Lịch sử duyệt chỉ ghi "Build #10 Approved" mà không ghi `commit SHA`, `artifact SHA-256` hay `approver` (`submitterParameter`), nên khi sự cố xảy ra không chứng minh được bản nào đang chạy trên production.
+
+          **Phản ví dụ sai:** Đặt bước `input` **bên trong** một stage đang giữ `agent { label 'linux' }` (làm giam chết 1 executor agent suốt nhiều giờ/ngày chờ duyệt!) hoặc chỉ dùng `disableConcurrentBuilds(abortPrevious: true)` ở đầu job (hủy cả build đang test staging khi có commit mới nhưng **không kiểm soát thứ tự sau khi qua stage `input`**!).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`Jenkinsfile` dùng `milestone` + `lock(inversePrecedence: true)` + `input` kèm Commit/SHA-256 & `submitterParameter`)
+
+          ```groovy
+          pipeline {
+              agent none
+              options {
+                  // Chống tràn build cũ, giữ lịch sử rõ ràng
+                  buildDiscarder(logRotator(numToKeepStr: '30'))
+              }
+              stages {
+                  stage('Build, Test & Checksum') {
+                      agent { label 'linux && jdk21' }
+                      steps {
+                          sh '''
+                              ./mvnw -B clean verify
+                              sha256sum target/orders-*.jar > target/orders.sha256
+                          '''
+                          script {
+                              env.ARTIFACT_SHA256 = sh(script: "awk '{print \$1}' target/orders.sha256", returnStdout: true).trim()
+                              env.SHORT_SHA = env.GIT_COMMIT.take(8)
+                              currentBuild.displayName = "#${env.BUILD_NUMBER} (${env.SHORT_SHA})"
+                              currentBuild.description = "Commit=${env.GIT_COMMIT} | SHA256=${env.ARTIFACT_SHA256}"
+                          }
+                          stash name: 'release-pkg', includes: 'target/orders-*.jar, target/orders.sha256'
+                      }
+                  }
+
+                  stage('Deploy Staging') {
+                      agent { label 'deploy-tools' }
+                      steps {
+                          // Mốc 1: Nếu build mới hơn (#11) vượt qua mốc này, mọi build cũ (#10) còn kẹt trước đó tự động bị HỦY!
+                          milestone(ordinal: 10, label: 'Staging-Gate')
+                          unstash 'release-pkg'
+                          sh 'sha256sum -c target/orders.sha256 && echo "Deployed ${GIT_COMMIT} to Staging"'
+                      }
+                  }
+
+                  stage('Approve Production Release') {
+                      when { branch 'main' }
+                      // Lưu ý: agent none ở trên -> KHÔNG chiếm executor trong lúc chờ người duyệt!
+                      steps {
+                          timeout(time: 24, unit: 'HOURS') {
+                              script {
+                                  def approver = input(
+                                      id: 'prod-approval',
+                                      message: "Phê duyệt triển khai Production?\nBuild: #${env.BUILD_NUMBER}\nGit Commit: ${env.GIT_COMMIT}\nArtifact SHA256: ${env.ARTIFACT_SHA256}",
+                                      ok: 'Deploy Production',
+                                      submitter: 'release-managers,tech-leads',
+                                      submitterParameter: 'APPROVED_BY'
+                                  )
+                                  env.APPROVED_BY = approver
+                              }
+                          }
+                          // Mốc 2: Ngay sau khi được duyệt, chốt mốc để mọi build cũ đang chờ ở input (như #10) bị hủy lập tức!
+                          milestone(ordinal: 20, label: 'Prod-Approved-Gate')
+                      }
+                  }
+
+                  stage('Deploy Production') {
+                      when { branch 'main' }
+                      // Lockable Resources plugin: tuần tự hóa triển khai prod, ưu tiên build mới nhất (inversePrecedence)
+                      options {
+                          lock(resource: 'prod-orders-deploy', inversePrecedence: true)
+                      }
+                      agent { label 'deploy-tools' }
+                      steps {
+                          milestone(ordinal: 30, label: 'Prod-Deploying')
+                          unstash 'release-pkg'
+                          sh '''
+                              sha256sum -c target/orders.sha256
+                              echo "AUDIT: build=${BUILD_NUMBER} commit=${GIT_COMMIT} sha256=${ARTIFACT_SHA256} approved_by=${APPROVED_BY}"
+                              # Lưu metadata release lên cụm đích (ví dụ annotation Kubernetes Deployment hoặc tag Git/Registry)
+                          '''
+                      }
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh kiểm chứng trạng thái Lockable Resource & đối chiếu chứng cứ Artifact trên Production:**
+            ```bash
+            # Kiểm tra cú pháp Jenkinsfile (bao gồm milestone & lock options):
+            curl -s -X POST -u "<EXAMPLE_USER>:<EXAMPLE_API_TOKEN>" \
+              -F "jenkinsfile=<Jenkinsfile" \
+              "https://jenkins.example.internal/pipeline-model-converter/validate"
+
+            # Đối chiếu bản thực tế đang chạy trên server/K8s có khớp với mô tả trên Jenkins Build Audit hay không:
+            # kubectl -n prod get deploy orders -o jsonpath='{.spec.template.metadata.annotations.git-commit}{" "}{.spec.template.spec.containers[0].image}{"\n"}'
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử bấm duyệt Build `#11` trước rồi quay lại trang Build `#10`: giao diện nút duyệt của `#10` đã biến mất và trạng thái chuyển thành `ABORTED` (`Superseded by #11`) nhờ `milestone(ordinal: 20)`!
+            2. Chú ý cấu hình **`submitter: 'release-managers,tech-leads'`** trên `input`: bảo đảm chỉ đúng nhóm quản lý phát hành mới có nút bấm duyệt trên UI (người thường chỉ xem được mà không duyệt được), kết hợp bật **CSRF Protection** và audit log của Jenkins.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một pipeline Jenkins Java có tỉ lệ lỗi tăng đột biến sau khi chuyển sang agent chạy trong container; log kết thúc bằng thông báo mất kết nối agent, nhưng đôi khi job vẫn được đánh dấu SUCCESS dù không có báo cáo JUnit hoặc artifact lưu trữ. Nhóm trực vận hành cần phân biệt lỗi hạ tầng với lỗi kiểm thử, xác định thông tin cần thu thập từ controller và agent, đồng thời đánh giá cách ghi nhận kết quả khi stage hoặc agent kết thúc bất thường."
         resolve: "Thu thập đồng thời nhật ký kết nối agent trên controller (`jenkins.log`), trạng thái pod/container từ hệ thống điều phối (như `kubectl describe pod` và log sự kiện OOMKilled/Evicted/Spot preemption của container agent) để xác định nguyên nhân mất kết nối thường do cạn bộ nhớ JVM vượt giới hạn container hoặc nút bị thu hồi. Sửa Jenkinsfile để tắt chế độ bỏ qua lỗi kiểm thử/lưu trữ (đặt `allowEmptyResults: false` trên bước `junit`, bật `allowEmptyArchive: false` trên `archiveArtifacts` và không nuốt ngoại lệ trong khối `catchError` hoặc `post`) nhằm bảo đảm build kết thúc bất thường không thể báo `SUCCESS` giả."
         knowledge: "Khi container agent bị hủy đột ngột (thường do JVM heap + metaspace vượt giới hạn memory cgroup khiến kernel kích hoạt OOMKill), kênh JNLP/WebSocket với controller bị ngắt giữa chừng. Nếu Jenkinsfile dùng cấu trúc `try-catch` nuốt lỗi hoặc cấu hình `junit`/`archiveArtifacts` cho phép rỗng, Jenkins vẫn ghi nhận trạng thái `SUCCESS` dù bước kiểm thử thực tế chưa hoàn tất."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi di chuyển sang **Container Agent (Kubernetes Pod / Docker)**, 2 nguyên nhân kết hợp gây ra lỗi mất agent và báo `SUCCESS` giả:
+          1. **Agent Container bị giết đột ngột ở tầng hạ tầng:** Bên trong Pod/Container agent chạy cùng lúc tới **2–3 JVM** (`remoting.jar` agent + `maven` process + `surefire` forked test JVM!). Nếu container limit đặt `2Gi` nhưng Maven + Surefire không giới hạn `-Xmx` (hoặc tự tính theo RAM host `64GB`), tổng RSS vượt trần cgroup `memory.max` -> kernel Linux kích hoạt **`OOMKilled` (`Exit Code 137`)**, cắt đứt ngay kết nối JNLP/WebSocket (`Agent was removed` / `ChannelClosedException`).
+          2. **Job vẫn báo `SUCCESS` giả:** Trong `Jenkinsfile`, người viết đặt `catchError(buildResult: 'SUCCESS', stageResult: 'FAILURE')` hoặc bọc `try { ... } catch (Exception e) { echo e }` làm nuốt `ClosedChannelException`/`FlowInterruptedException`, kết hợp mặc định/cờ `allowEmptyResults: true` ở `junit` và `allowEmptyArchive: true` ở `archiveArtifacts`!
+
+          **Phản ví dụ sai:** Thêm `retry(3)` ở bên ngoài mà không kiểm tra Pod `OOMKilled` hay không đặt giới hạn `MAVEN_OPTS` / `JAVA_TOOL_OPTIONS` — cả 3 lần thử lại đều tiếp tục bị OOMKilled hoặc che giấu sự cố hạ tầng, hoặc chỉ tăng `timeout` kết nối agent trên controller!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runbook Triage Pod `OOMKilled` + Pod Template YAML & `Jenkinsfile` chống `SUCCESS` giả)
+
+          **Bước 1 — Runbook thu thập bằng chứng từ cả Controller và Kubernetes/Docker Host để phân biệt lỗi Hạ tầng vs lỗi Test:**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          NS="jenkins-agents"
+          POD_NAME="${1:?Truyen ten agent pod bi mat ket noi}"
+
+          echo "=== 1. Kiểm tra lý do Pod bị chấm dứt (OOMKilled / Evicted / Preempted) ==="
+          kubectl -n "${NS}" describe pod "${POD_NAME}" | grep -A12 -E 'State:|Last State:|Reason:|Exit Code:|Events:'
+          kubectl -n "${NS}" get events --field-selector "involvedObject.name=${POD_NAME}" --sort-by='.lastTimestamp'
+
+          echo "=== 2. Kiểm tra log của container jnlp & build container (nếu còn) ==="
+          kubectl -n "${NS}" logs "${POD_NAME}" -c jnlp --previous --tail=40 2>/dev/null || true
+          kubectl -n "${NS}" logs "${POD_NAME}" -c maven --previous --tail=40 2>/dev/null || true
+
+          # 3. Trên Jenkins Controller ($JENKINS_HOME/logs/jenkins.log): đối chiếu thời điểm mất kênh remoting
+          # grep -E "${POD_NAME}|ChannelClosedException|AgentOfflineException" /var/jenkins_home/logs/jenkins.log | tail -n 30
+          ```
+
+          **Bước 2 — Kubernetes Agent Pod Template (cân đối ngân sách RAM cho Remoting + Maven + Surefire Forked JVM) & `Jenkinsfile` nghiêm ngặt:**
+          ```yaml
+          # agent-pod-template.yaml: Tổng limit 4Gi chia rõ ngân sách cho từng container
+          apiVersion: v1
+          kind: Pod
+          spec:
+            containers:
+              - name: jnlp
+                image: jenkins/inbound-agent:3261.v9c670a_4748a_9-2-jdk17
+                env:
+                  - name: JAVA_TOOL_OPTIONS
+                    value: "-Xms128m -Xmx384m"   # Giới hạn chặt JVM remoting agent
+                resources:
+                  requests: { cpu: "200m", memory: "512Mi" }
+                  limits:   { memory: "512Mi" }
+              - name: maven
+                image: maven:3.9.9-eclipse-temurin-21
+                command: ["sleep", "99d"]
+                env:
+                  # Container 3.5Gi: chừa 1Gi cho Maven + 1.5Gi cho Surefire test JVM + 1Gi headroom off-heap/OS!
+                  - name: MAVEN_OPTS
+                    value: "-Xms256m -Xmx1024m"
+                resources:
+                  requests: { cpu: "2", memory: "3584Mi" }
+                  limits:   { memory: "3584Mi" }
+          ```
+
+          ```groovy
+          pipeline {
+              agent {
+                  kubernetes {
+                      yamlFile 'ci/agent-pod-template.yaml'
+                      defaultContainer 'maven'
+                  }
+              }
+              stages {
+                  stage('Build & Test') {
+                      steps {
+                          script {
+                              try {
+                                  // Giới hạn heap của tiến trình test fork riêng để không vượt container limit 3.5Gi
+                                  sh './mvnw -B test -DargLine="-Xmx1536m -XX:MaxMetaspaceSize=384m"'
+                              } catch (org.jenkinsci.plugins.workflow.steps.FlowInterruptedException e) {
+                                  // Tuyệt đối ném lại lỗi ngắt/mất agent để KHÔNG bao giờ báo SUCCESS giả!
+                                  throw e
+                              }
+                          }
+                      }
+                      post {
+                          always {
+                              // Chỉ ghi nhận JUnit khi chạy xong bình thường; nếu rỗng -> FAIL ngay (allowEmptyResults: false)!
+                              junit testResults: '**/target/surefire-reports/*.xml', allowEmptyResults: false
+                          }
+                      }
+                  }
+                  stage('Package') {
+                      steps {
+                          sh './mvnw -B package -DskipTests'
+                          // Bắt buộc phải có artifact đầu ra (allowEmptyArchive: false)
+                          archiveArtifacts artifacts: 'target/*.jar', allowEmptyArchive: false, fingerprint: true
+                      }
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh kiểm chứng tĩnh & theo dõi tiêu thụ RAM cgroup thực tế trong lúc build Maven:**
+            ```bash
+            kubectl apply --dry-run=client -f ci/agent-pod-template.yaml
+            # Trong lúc chạy build thử nghiệm, đo mức memory.peak của container maven để hiệu chỉnh limit chính xác:
+            # kubectl -n jenkins-agents exec <pod> -c maven -- cat /sys/fs/cgroup/memory.peak
+            ```
+          - **Case biên cần tự thử:**
+            1. Chú ý **tính toán lại hành vi `junit allowEmptyResults: false` trong `post { always }`**: nếu container bị `OOMKilled` trước khi Maven kịp tạo thư mục `surefire-reports/`, khối `always` chạy lại trên chính workspace bị mất kênh sẽ báo lỗi `ChannelClosedException` hoặc `No test report files were found` — cả hai đều đảm bảo build nhận kết quả `FAILURE` chứ không bao giờ thành `SUCCESS`!
+            2. Nếu chạy agent trên **Spot/Preemptible Nodes** của cloud, tách lỗi `Node preempted` (lỗi hạ tầng tạm thời) bằng cách cấu hình Kubernetes Pod toleration/nodeSelector lên node ổn định cho các job dài hoặc chỉ tự động `retry` đúng điều kiện ngoại lệ `AgentOfflineException` (không nuốt lỗi!).
         readmeRelated:
           anchorList: []

@@ -5,17 +5,112 @@ interviewQuestion:
       - index: 0
         question: "Khi quản lý hàng trăm máy chủ, bạn sẽ mô tả trạng thái mong muốn của gói phần mềm, tệp cấu hình và dịch vụ như thế nào, và làm sao xác nhận trạng thái thực tế đã khớp với mô tả?"
         knowledge: "Mô hình khai báo trạng thái mong muốn (declarative desired state) so với tập lệnh mệnh lệnh (imperative); các thuộc tính định danh tài nguyên (tên và phiên bản gói phần mềm, nội dung/checksum/quyền sở hữu/permissions của tệp, trạng thái chạy và tự khởi động của dịch vụ); cơ chế kiểm tra đối chiếu trạng thái thực tế (thu thập thông tin hệ thống, so sánh checksum, kiểm tra trạng thái tiến trình và cổng lắng nghe) và chế độ chạy thử không ghi nhận thay đổi (check mode/dry-run)."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Khi quản lý hàng trăm máy chủ, tôi dùng **mô hình khai báo trạng thái mong muốn (declarative desired state)** thay cho kịch bản mệnh lệnh (imperative): mô tả rõ tài nguyên cần đạt *trạng thái cuối cùng nào* (gói phần mềm + phiên bản, nội dung/checksum + quyền của tệp, trạng thái chạy + tự khởi động của dịch vụ), rồi để hệ thống đối chiếu trạng thái thực tế của từng máy qua **check mode / dry-run** và cơ chế kiểm chứng hệ thống trước khi ghi nhận đạt chuẩn.
+
+          **2. Mô tả trạng thái mong muốn và cơ chế xác nhận thực tế**
+          - **Khai báo (Declarative) vs Mệnh lệnh (Imperative):**
+            - *Mệnh lệnh (`apt-get install`, `sed -i`, `systemctl restart`):* Mô tả từng bước làm; dễ lỗi khi chạy lại lần hai trên máy đang ở trạng thái nửa vời hoặc lệch cấu hình giữa hàng trăm máy.
+            - *Khai báo trạng thái mong muốn:* Chỉ định đích đến bất biến cho từng loại tài nguyên:
+              - **Gói phần mềm:** Tên gói, phiên bản cụ thể (hoặc ràng buộc `present`/`installed`/`pinned`).
+              - **Tệp cấu hình:** Nguồn/nội dung chuẩn (hoặc checksum SHA-256), người sở hữu (`owner`/`group`), phân quyền (`mode`, ví dụ `0644` hoặc `0600`).
+              - **Dịch vụ:** Trạng thái tiến trình hiện tại (`running`/`stopped`) và chính sách khi boot (`enabled: true`).
+          - **Cơ chế đối chiếu & xác nhận thực tế khớp với mô tả:**
+            1. *Thu thập trạng thái hiện tại (Fact Gathering):* Agent hoặc bộ điều khiển đọc phiên bản gói từ package manager, tính checksum + stat quyền tệp đang có, kiểm tra trạng thái unit dịch vụ và cổng lắng nghe (`ss`/`netstat`).
+            2. *So sánh sai khác (Diff / Check Mode):* Chạy **dry-run (check mode)** trên toàn bộ tập máy để tạo báo cáo sai khác (`changed` / `compliant`) mà không sửa hệ thống thật.
+            3. *Xác nhận hậu áp dụng:* Sau khi áp dụng, đối chiếu lại `diff = 0` và kiểm tra hành vi thực thi (tiến trình sống, cổng mở, endpoint sức khỏe phản hồi đúng).
+
+          **3. Ví dụ minh họa cụ thể**
+          Khai báo trạng thái mong muốn cho dịch vụ Nginx theo kiểu trung lập công cụ:
+          ```yaml
+          desired_state:
+            package:
+              name: nginx
+              version: "1.24.*"
+              state: present
+            file:
+              path: /etc/nginx/nginx.conf
+              content_sha256: "e3b0c442..."
+              owner: root
+              group: root
+              mode: "0644"
+            service:
+              name: nginx
+              state: running
+              enabled: true
+          ```
+          Khi đối chiếu trên 100 máy: 98 máy có checksum trùng `e3b0c442...` và `nginx` đang chạy → báo **unchanged/compliant**; 2 máy có `mode: 0666` hoặc service đang dừng → hệ thống tự phát hiện sai khác đúng 2 máy đó để điều chỉnh.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Dùng trạng thái `latest` cho gói phần mềm trên production":** Khai báo `state: latest` phá vỡ tính dự đoán vì 100 máy chạy vào hai ngày khác nhau có thể nhận hai phiên bản khác nhau khi repo cập nhật — luôn pin version rõ ràng cho môi trường trọng yếu.
+          - **Bẫy "Chỉ kiểm tra file tồn tại mà quên quyền (`owner`/`mode`) hoặc trạng thái `enabled`":** Máy có đúng nội dung file cấu hình và service đang chạy tay, nhưng quên đặt `enabled: true` khiến dịch vụ chết hẳn sau lần reboot bảo trì tiếp theo.
         readmeRelated: {anchorList: []}
       - index: 1
         question: "Tính idempotency trong tự động hóa cấu hình là gì, và bạn sẽ phát hiện trường hợp một bước vô tình ghi lại tệp hoặc khởi động lại dịch vụ ở mọi lần chạy như thế nào?"
         knowledge: "Khái niệm idempotency (tính lũy đẳng: thực thi lặp lại nhiều lần cho cùng kết quả cuối và không tạo tác dụng phụ sau khi đã đạt trạng thái chuẩn); phân biệt trạng thái 'changed' và 'unchanged'; các nguyên nhân phá vỡ idempotency như dùng lệnh shell thuần thiếu điều kiện bảo vệ (guard), dấu thời gian động trong template hoặc thay đổi quyền tệp ngoài luồng; phương pháp kiểm chứng bằng chạy lặp hai lần liên tiếp (idempotency test), theo dõi diff/checksum và nhật ký sự kiện kích hoạt handler."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          **Idempotency (tính lũy đẳng)** nghĩa là chạy một quy trình cấu hình 1 lần hay 100 lần đều đưa hệ thống về đúng một trạng thái cuối, và **từ lần chạy thứ 2 trở đi không tạo thêm thay đổi hay tác dụng phụ nào (như ghi đè tệp hoặc restart dịch vụ vô ích)**. Cách phát hiện chắc chắn nhất là chạy **hai lần liên tiếp (idempotency test)** kết hợp kiểm tra diff, checksum và sự kiện kích hoạt handler để bắt mọi bước vẫn báo `changed`.
+
+          **2. Cơ chế phá vỡ Idempotency và phương pháp phát hiện**
+          - **Phân biệt `changed` vs `unchanged`:**
+            - Một bước đạt idempotent sẽ báo `changed` ở lần chạy đầu tiên (khi biến đổi từ chưa chuẩn sang chuẩn) và phải báo `unchanged` ở mọi lần chạy kế tiếp nếu môi trường không có ai sửa tay.
+          - **Ba nguyên nhân phổ biến làm hỏng Idempotency:**
+            1. *Lệnh shell thuần thiếu điều kiện bảo vệ (guard):* Ví dụ `echo "PATH=..." >> /etc/profile` khiến mỗi lần chạy lại chèn thêm một dòng mới, hoặc `command: systemctl restart app` chạy vô điều kiện thay vì qua trạng thái/handler.
+            2. *Dữ liệu động không tất định trong template:* Chèn timestamp (`Generated at {{ now() }}`), danh sách map/set không sắp xếp thứ tự (`sort`) làm nội dung file và checksum đổi liên tục sau mỗi lần render.
+            3. *Thay đổi ngoài luồng hoặc lệch cấu hình quyền:* Một tiến trình khác (hoặc chính daemon của dịch vụ) tự sửa lại quyền/nội dung file ngay sau khi công cụ cấu hình vừa áp đặt.
+          - **Cách phát hiện chủ động:**
+            - *Idempotency Test (Run-twice check):* Trong CI/sandbox, chạy cấu hình lần 1, sau đó chạy ngay lần 2 và bắt buộc **tổng số bước `changed == 0`**.
+            - *Theo dõi Diff & Handler Logs:* Bật cờ `--diff` và ghi log mọi sự kiện trigger handler; nếu ở lần chạy bình thường mà thấy diff chỉ khác dòng comment timestamp hoặc handler restart lặp lại, đó là lỗi phá vỡ idempotency.
+
+          **3. Ví dụ minh họa cụ thể**
+          So sánh bước không idempotent và bước đạt idempotent khi kiểm thử 2 lần liên tiếp:
+          ```yaml
+          # SAI (phá idempotency): template chứa biến thời gian động -> lần nào cũng changed + restart nginx
+          # Header: "# Rendered at {{ current_timestamp }}"
+          # -> Run 1: changed=1 (restart nginx) | Run 2: changed=1 (restart nginx -> GÂY GIÁN ĐOẠN!)
+
+          # ĐÚNG: bỏ timestamp động, sắp xếp thứ tự danh sách upstream, dùng guard khi chạy lệnh shell
+          # -> Run 1: changed=1 (apply config, notify reload)
+          # -> Run 2: changed=0 (checksum khớp 100%, handler KHÔNG kích hoạt)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Nhầm lẫn giữa kết quả cuối giống nhau với Idempotency an toàn cho dịch vụ":** Nếu một script xóa hết file cấu hình rồi tạo lại và khởi động lại database ở mỗi lần chạy, trạng thái file cuối cùng vẫn giống nhau nhưng dịch vụ bị downtime mỗi lần chạy — trong quản lý cấu hình, idempotency đòi hỏi **không ghi đè và không restart** khi trạng thái đã khớp (`test-before-act`).
+          - **Dùng `changed_when` / điều kiện bảo vệ (`creates`, `onlyif`, `unless`) cho tác vụ shell:** Bất cứ khi nào buộc phải gọi lệnh CLI thuần vì không có module khai báo sẵn, phải luôn định nghĩa rõ điều kiện kiểm tra trước khi chạy để không kích hoạt thay đổi giả.
         readmeRelated: {anchorList: []}
       - index: 2
         question: "Nếu quá trình áp dụng cấu hình bị ngắt giữa chừng vì mất kết nối, bạn sẽ thiết kế cơ chế hội tụ và xử lý thứ tự phụ thuộc như thế nào để lần chạy sau đưa hệ thống về trạng thái mong muốn?"
         knowledge: "Nguyên lý hội tụ (convergence) hướng hệ thống tự động tiến về trạng thái đích qua các lần chạy độc lập thay vì dựa vào trạng thái trung gian trong bộ nhớ; biểu diễn đồ thị phụ thuộc có hướng không chu trình (DAG) giữa cài đặt gói, sinh cấu hình, kiểm tra hợp lệ và khởi động dịch vụ; thiết kế từng tác vụ tự kiểm tra trạng thái hiện tại, ghi tệp nguyên tử (atomic write qua tệp tạm rồi đổi tên), tránh bước dở dang gây hỏng dịch vụ và cơ chế kích hoạt lại handler bị bỏ lỡ ở lần chạy kế tiếp."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để hệ thống tự phục hồi về đúng trạng thái đích sau khi bị ngắt kết nối giữa chừng, tôi kết hợp **nguyên lý hội tụ phi trạng thái (stateless convergence)** với **đồ thị phụ thuộc DAG** và **ghi tệp nguyên tử (atomic write)**: mỗi bước luôn tự kiểm tra thực tế trên máy đích chứ không nhớ tiến độ trong RAM bộ điều khiển, không để lại tệp cấu hình nửa vời, và bảo đảm lần chạy sau tự phát hiện dịch vụ chưa phản ánh cấu hình mới để khởi động lại đầy đủ.
+
+          **2. Cơ chế hội tụ, đồ thị DAG và xử lý sự cố ngắt giữa chừng**
+          - **Nguyên lý Hội tụ (Convergence) không phụ thuộc phiên trước:**
+            - Bộ điều khiển không lưu con trỏ kiểu "lần trước đang chạy dở ở bước 4 nên lần này nhảy cóc qua bước 1–3". Ở lần chạy mới, hệ thống đi lại từ đầu: các bước 1–3 thấy trạng thái thực tế đã khớp → bỏ qua nhanh (`unchanged`); đúng bước 4 bị ngắt chưa đạt → thực thi tiếp.
+          - **Mô hình hóa thứ tự phụ thuộc bằng DAG (Directed Acyclic Graph):**
+            - Khai báo rõ quan hệ nhân quả (`before`/`require`/`notify`) theo thứ tự: `Cài gói phần mềm` → `Tạo thư mục & quyền` → `Sinh tệp cấu hình` → `Kiểm tra cú pháp (validate)` → `Khởi động/Reload dịch vụ`.
+            - Dùng DAG giúp phát hiện sớm vòng lặp phụ thuộc (circular dependency) ngay lúc biên dịch/kiểm tra tĩnh và chỉ cho phép chạy các nhánh độc lập song song khi nút tiền đề đã thành công.
+          - **Ghi tệp nguyên tử & tránh handler bị "rơi" giữa hai lần chạy:**
+            - *Atomic Write:* Luôn render nội dung vào một **tệp tạm cùng phân vùng**, chạy bước kiểm tra cú pháp (ví dụ `nginx -t`), sau đó mới dùng thao tác **`rename()` nguyên tử** đè lên tệp chính; tránh tuyệt đối tình trạng rớt mạng lúc đang stream ghi file dở nửa chừng làm hỏng dịch vụ.
+            - *Giải bài toán "Handler bị bỏ lỡ":* Nếu ở lần 1 tệp cấu hình đã kịp ghi đè thành công nhưng kết nối đứt **ngay trước khi chạy handler restart service**, ở lần chạy 2 tệp cấu hình báo `unchanged` nên handler restart sẽ không tự kích hoạt! Cách xử lý: hoặc khai báo **trạng thái dịch vụ luôn chạy + kiểm tra config mới hơn PID/checksum đang nạp**, hoặc tách bước kiểm chứng trạng thái dịch vụ/reload theo checksum đã áp dụng.
+
+          **3. Ví dụ minh họa cụ thể**
+          Chuỗi DAG an toàn khi nâng cấp cấu hình HAProxy bị mất mạng ở bước 4:
+          ```text
+          [1. Install haproxy] -> [2. Render /etc/haproxy/haproxy.cfg.tmp] -> [3. Validate: haproxy -c -f .tmp]
+               -> [4. Atomic mv .tmp -> haproxy.cfg] -> [5. Reload haproxy & Verify port 443]
+
+          Kịch bản đứt mạng ở bước 3:
+          - Tệp haproxy.cfg đang chạy KHÔNG bị đụng vào (dịch vụ vẫn sống nguyên vẹn).
+          - Lần chạy sau: Bước 1 đã xong -> skip; Bước 2, 3, 4, 5 chạy lại hoàn chỉnh và hội tụ về trạng thái đích.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy kinh điển "Rơi mất notification (Lost Handler) khi fail giữa chừng":** Nếu lần chạy 1 ghi xong tệp `/etc/app.conf` (gửi notify restart) nhưng lại fail ở một tác vụ khác trước khi chạy đến cuối playbook/run, lần chạy 2 thấy `/etc/app.conf` đã giống đích nên không bắn lại notify — khiến app tiếp tục chạy cấu hình cũ trong RAM. Cần hiểu rõ cơ chế cache/marker hoặc kiểm tra PID so với thời gian sửa đổi tệp để bắt lại sự kiện này.
+          - **Không đặt các bước phá hủy lên trước bước kiểm tra:** Luôn `validate` trước khi thay thế tệp thật và trước khi gửi tín hiệu reload dịch vụ.
         readmeRelated: {anchorList: []}
   - groupID: 2
     groupName: "Inventory, Biến cấu hình, Template và Bí mật"
@@ -23,22 +118,149 @@ interviewQuestion:
       - index: 0
         question: "Bạn sẽ xây dựng inventory cho các máy chủ thuộc nhiều nhóm và liên tục thay đổi số lượng như thế nào để chọn đúng đích triển khai và tránh tác động nhầm môi trường production?"
         knowledge: "Phân loại inventory tĩnh và inventory động truy vấn từ nguồn chân lý (cloud API, CMDB, tag/metadata hạ tầng); nguyên tắc phân nhóm theo môi trường, vai trò ứng dụng và vùng mạng; cô lập tệp inventory hoặc thông số kết nối giữa các môi trường, áp dụng bộ lọc mục tiêu rõ ràng (limit/tag selector), kiểm tra danh sách host khớp trước khi chạy và cơ chế xác nhận an toàn khi nhắm tới nhóm production."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Với hạ tầng nhiều nhóm và co giãn liên tục, tôi dùng **Dynamic Inventory** truy vấn trực tiếp từ nguồn chân lý (Cloud API, CMDB, tag máy ảo) kết hợp **cô lập hoàn toàn inventory theo từng môi trường (`dev`/`staging`/`prod`)**, chọn đích bằng bộ lọc tổ hợp rõ ràng (giao giữa nhóm môi trường và vai trò) kèm bước liệt kê danh sách host kiểm chứng và cổng xác nhận trước khi thực thi trên production.
+
+          **2. Tổ chức Inventory động và lan can chống chạy nhầm môi trường**
+          - **Static vs Dynamic Inventory:**
+            - *Static Inventory:* Chỉ dùng cho thiết bị cố định hiếm đổi (switch, máy lab) vì file IP viết tay sẽ lỗi thời ngay khi Auto Scaling thêm/bớt VM.
+            - *Dynamic Inventory:* Đọc trực tiếp metadata/tag của máy chủ từ cloud provider hoặc CMDB tại thời điểm chạy, tự động gom nhóm theo tag (`env=prod`, `role=api`, `az=zone-1`).
+          - **Cô lập ranh giới môi trường (Environment Isolation):**
+            - Tách **thư mục inventory riêng biệt** cho từng môi trường (`inventories/dev/`, `inventories/staging/`, `inventories/prod/`) dùng khóa SSH/bastion và credential khác nhau, thay vì nhét chung mọi máy chủ vào một file duy nhất để chỉ lỡ gõ thiếu cờ `--limit` là áp dụng nhầm toàn bộ công ty.
+          - **Bộ lọc mục tiêu an toàn & Pre-flight Confirmation:**
+            - Dùng phép **giao (intersection)** thay vì phép hợp khi nhắm đích (ví dụ `env_staging:&role_web`, tức là vừa thuộc staging vừa là web).
+            - Luôn chạy bước xem trước danh sách host khớp (`--list-hosts`) + dry-run trước khi chạy thật, và yêu cầu **xác nhận thủ công hoặc phê duyệt trên CI/CD** khi mục tiêu là nhóm `prod`.
+
+          **3. Ví dụ minh họa cụ thể**
+          Cấu trúc tách thư mục và bộ lọc giao nhóm an toàn:
+          ```text
+          inventories/
+           ├── dev/     (dynamic plugin lọc tag env=dev, SSH key dev)
+           ├── staging/ (dynamic plugin lọc tag env=staging, SSH key staging)
+           └── prod/    (dynamic plugin lọc tag env=prod, bastion prod + approval gate)
+
+          Lệnh kiểm tra danh sách trước khi chạy thật:
+          > list-hosts -i inventories/staging --limit "role_api:&region_ap"
+            Matched 4 hosts: api-stg-01, api-stg-02, api-stg-03, api-stg-04
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Nhầm toán tử lọc hoặc quên truyền `--limit` khi dùng chung một inventory tổng":** Nếu chạy playbook không truyền `--limit` trên file inventory gộp cả `dev` và `prod`, lệnh mặc định áp xuống `all` gây thảm họa toàn hệ thống; việc tách file/credential theo môi trường giúp chặn lỗi sơ suất ở tầng kiến trúc.
+          - **Dynamic Inventory trả về rỗng hoặc dữ liệu cache cũ do lỗi mạng API:** Nếu plugin không gọi được Cloud API hoặc dùng cache quá hạn, bộ điều khiển có thể bỏ qua máy mới tạo hoặc tác động lên IP đã bị tái cấp phát — phải đặt TTL cache ngắn và fail-fast nếu nguồn inventory trả về lỗi.
         readmeRelated: {anchorList: []}
       - index: 1
         question: "Khi giá trị cấu hình được khai báo ở mức chung, môi trường, nhóm máy và từng máy, bạn sẽ xác định quy tắc ưu tiên và truy tìm nguồn gốc giá trị cuối cùng như thế nào?"
         knowledge: "Hệ thống phân cấp ưu tiên biến (variable precedence) từ phạm vi rộng đến hẹp (mặc định toàn cục -> môi trường -> nhóm -> từng máy -> tham số ghi đè lúc chạy) và quy tắc hợp nhất (override so với deep merge) cho cấu trúc lồng nhau; kỷ luật giữ số tầng biến tối thiểu để tránh mơ hồ; kỹ thuật truy vết nguồn gốc biến thông qua lệnh in biến đã phân giải (resolved variables), kiểm tra đầu ra ở chế độ xem trước (dry-run/diff) và quy ước đặt tên theo phạm vi."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi tuân thủ quy tắc **độ đặc hiệu tăng dần (most specific wins)** từ phạm vi rộng đến hẹp (`Mặc định chung → Môi trường → Nhóm vai trò → Từng máy → Tham số lúc chạy`), giữ số tầng khai báo tối thiểu, quy ước rõ hành vi **ghi đè hay hợp nhất sâu (override vs deep merge)** với dữ liệu lồng nhau, và truy vết giá trị cuối cùng bằng công cụ **resolved variables inspection** kèm `dry-run --diff`.
+
+          **2. Phân cấp ưu tiên, hợp nhất và cách truy vết nguồn biến**
+          - **Thứ tự ưu tiên chuẩn (từ thấp đến cao):**
+            1. *Role/Module Defaults:* Giá trị mặc định an toàn đi kèm mã cấu hình (`timeout: 30s`).
+            2. *Global / All Group:* Thiết lập chung toàn hạ tầng (NTP, DNS nội bộ).
+            3. *Environment (`prod`/`staging`):* Tham số đặc trưng môi trường (endpoint log, kích thước pool).
+            4. *Host Group (`db_servers`, `web_servers`):* Thông số theo vai trò nghiệp vụ.
+            5. *Host-specific (`host_vars`):* Ngoại lệ cho một máy cụ thể (rất hạn chế dùng).
+            6. *Runtime Extra Vars:* Tham số truyền khi chạy khẩn cấp (mức cao nhất).
+          - **Override vs Deep Merge với Dictionary/List lồng nhau:**
+            - *Override (thay thế hoàn toàn — mặc định ở nhiều hệ thống):* Khai báo lại cùng một object ở tầng cao hơn sẽ **xóa sạch các key con** ở tầng dưới nếu không cẩn thận.
+            - *Deep Merge (hợp nhất lồng nhau):* Giữ các key con không trùng và chỉ ghi đè key trùng — tiện nhưng làm tăng độ khó đoán, cần chọn một chuẩn thống nhất cho toàn dự án.
+          - **Kỷ luật thiết kế & Kỹ thuật truy vết nguồn gốc:**
+            - Không dùng hết mọi tầng ưu tiên có sẵn (ví dụ tránh nhét biến lung tung vào cả inventory lẫn playbook lẫn role vars); lý tưởng chỉ giữ **3–4 tầng rõ ràng**.
+            - Truy vết bằng lệnh debug/in **biến đã phân giải (resolved variables)** cho một host đích, đọc tệp nguồn hoặc chạy `--check --diff` để thấy chính xác chuỗi đã render trước khi chạm vào máy thật.
+
+          **3. Ví dụ minh họa cụ thể**
+          Phân giải biến `db_pool` cho máy `api-prod-01`:
+          ```yaml
+          # 1. Default role:      db_pool: { min: 2, max: 10, ssl: true }
+          # 2. Group prod:        db_pool: { min: 10, max: 100, ssl: true }
+          # 3. Host api-prod-01:  (không ghi đè)
+          # 4. Runtime override:  -e "db_pool_max_override=150" (hoặc in resolved var)
+
+          Kiểm tra thực tế trước khi chạy:
+          > inspect-vars --host api-prod-01 --var db_pool
+            Resolved: { min: 10, max: 100, ssl: true }  # Source: group_vars/prod.yml:14
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Mất cấu hình con do Dictionary Override":** Nếu mặc định có `app_config: { log_level: INFO, ssl: true }` và ở `prod` bạn chỉ viết `app_config: { log_level: WARN }`, cơ chế thay thế mặc định sẽ làm biến mất luôn `ssl: true` trên production — giải pháp an toàn nhất là làm phẳng biến (`app_log_level`, `app_ssl`) thay vì phụ thuộc deep merge ngầm.
+          - **Lạm dụng biến cấp `host_vars` và `extra_vars`:** Ghi đè nhiều ở từng máy riêng lẻ tạo ra "máy chủ bông tuyết" (snowflake servers) khác biệt không đồng nhất, làm mất ý nghĩa quản lý tập trung theo nhóm.
         readmeRelated: {anchorList: []}
       - index: 2
         question: "Bạn sẽ thiết kế, kết xuất và kiểm chứng template cấu hình dịch vụ như thế nào để xử lý khác biệt giữa môi trường, tránh lỗi cú pháp và chỉ khởi động lại dịch vụ khi nội dung thực sự thay đổi?"
         knowledge: "Tách biệt khung cấu trúc template dùng chung và dữ liệu biến theo môi trường; sử dụng kiểm soát khoảng trắng, giá trị mặc định rõ ràng và hàm chuẩn hóa dữ liệu trong bộ máy kết xuất (template engine); kiểm chứng cú pháp trước khi ghi đè lên tệp đang chạy (staging và chạy lệnh kiểm tra cấu hình của dịch vụ trước khi thay thế nguyên tử); cơ chế so sánh nội dung hoặc checksum sau khi render để chỉ phát tín hiệu thông báo (notify/handler) khởi động lại hoặc reload dịch vụ khi tệp thực sự biến đổi."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để dùng chung một template qua mọi môi trường mà vẫn an toàn, tôi **tách sạch cấu trúc template khỏi dữ liệu biến**, áp dụng kiểm soát giá trị mặc định/ép kiểu trong template engine, **kết xuất ra tệp tạm rồi chạy lệnh validate của chính dịch vụ trước khi thay thế nguyên tử**, và dùng so sánh checksum để **chỉ gửi tín hiệu reload/restart khi nội dung sau render thực sự thay đổi**.
+
+          **2. Quy trình thiết kế, kiểm chứng cú pháp và kích hoạt Handler**
+          - **Thiết kế Template dùng chung đa môi trường:**
+            - Không copy-paste nhiều file config gần giống nhau cho `dev` và `prod`; giữ **một template chuẩn** dùng biến cho phần thay đổi (`worker_processes`, `upstream_hosts`, `tls_enabled`).
+            - Bắt buộc khai báo giá trị mặc định an toàn hoặc hàm kiểm tra bắt buộc (fail-fast nếu thiếu biến trọng yếu thay vì render ra chuỗi rỗng), kiểm soát khoảng trắng (whitespace control) và **sort danh sách** đầu vào để kết quả render luôn tất định (deterministic).
+          - **Kết xuất & Kiểm chứng cú pháp trước khi đè tệp thật:**
+            - Template engine render nội dung vào tệp tạm thời (ví dụ `/etc/nginx/nginx.conf.tmp`).
+            - Gọi trực tiếp công cụ kiểm tra cú pháp gốc của dịch vụ trên tệp tạm (`nginx -t -c %s`, `sshd -t -f %s`, `visudo -cf %s`). Nếu validate thất bại, **hủy ngay bước ghi đè** để tệp đang chạy không bị hỏng.
+          - **So sánh Checksum & Kích hoạt Handler có điều kiện:**
+            - Tính checksum của tệp tạm vừa render và đối chiếu với tệp đích hiện có (bỏ qua nếu khớp 100%).
+            - Chỉ khi checksum khác (và quyền/nội dung thực sự đổi), mới thực hiện đổi tên nguyên tử sang tệp thật, đánh dấu trạng thái `changed`, và kích hoạt **handler** (ưu tiên **`reload` nhẹ nhàng trước `restart`** nếu dịch vụ hỗ trợ nạp lại cấu hình không rớt kết nối).
+
+          **3. Ví dụ minh họa cụ thể**
+          Mẫu kiểm soát template + validate nguyên tử + handler reload có điều kiện:
+          ```yaml
+          # Logic render an toàn (minh họa độc lập công cụ):
+          render_config:
+            template: "templates/nginx.conf.j2"
+            dest: "/etc/nginx/nginx.conf"
+            owner: "root"
+            mode: "0644"
+            # 1. Validate trên file tạm trước khi thay file thật
+            validate_cmd: "nginx -t -c %s"
+            # 2. Chỉ kích hoạt reload nếu nội dung (SHA-256) hoặc quyền thay đổi
+            on_change_notify: "reload_nginx"
+          ```
+          Trong template `nginx.conf.j2`, danh sách upstream luôn chạy bộ lọc sắp xếp (`for host in upstream_hosts | sort`) để tránh việc đổi thứ tự mảng gây thay đổi checksum giả.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Dịch vụ có hai file phụ thuộc hoặc thiếu `reload` graceful":** Dùng `validate` trên một tệp lẻ có thể pass, nhưng nếu nó `include` một thư mục khác chưa sẵn sàng thì `nginx -t` trên tệp tạm vẫn có thể hiểu nhầm đường dẫn tương đối — cần đặt tệp tạm hoặc kiểm tra trong ngữ cảnh thư mục chuẩn.
+          - **Dùng `restart` thay vì `reload` khi có thể:** Restart giết toàn bộ kết nối đang phục vụ khách hàng; với Nginx, HAProxy, systemd daemon hỗ trợ SIGHUP, luôn chọn **reload** cho thay đổi cấu hình thông thường và chỉ **restart** khi đổi tham số kernel/port bind bắt buộc khởi động lại tiến trình.
         readmeRelated: {anchorList: []}
       - index: 3
         question: "Nếu ứng dụng phải nhận mật khẩu cơ sở dữ liệu qua hệ thống quản lý cấu hình, bạn sẽ tổ chức lưu trữ, cấp phát, che giấu và xoay vòng bí mật thế nào để giá trị nhạy cảm không xuất hiện trong mã nguồn, log hoặc bản kiểm tra thay đổi?"
         knowledge: "Tách bí mật khỏi mã nguồn cấu hình bằng kho lưu trữ mã hóa hoặc dịch vụ quản lý bí mật chuyên dụng (secrets vault/KMS) và cấp quyền theo nguyên tắc đặc quyền tối thiểu; cơ chế giải mã muộn hoặc cấp phát động khi thực thi; gắn cờ nhạy cảm (no-log/sensitive) để che giá trị trong stdout, nhật ký tập trung và bản so sánh diff; quy trình xoay vòng bí mật (secret rotation) hỗ trợ hai thông tin xác thực song song hoặc nạp lại cấu hình không gián đoạn dịch vụ."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để mật khẩu DB không bao giờ lộ qua Git, terminal hay log, tôi **tách bí mật khỏi mã nguồn** bằng Vault/KMS hoặc kho mã hóa theo đặc quyền tối thiểu, thực hiện **giải mã muộn tại thời điểm chạy**, gắn cờ **`no-log`/`sensitive` cho mọi tác vụ đụng tới bí mật** để che hoàn toàn giá trị trong stdout và bản `--diff`, và thiết kế **xoay vòng (rotation) kiểu gối đầu hai credential song song** để cập nhật không gián đoạn dịch vụ.
+
+          **2. Quản trị vòng đời Bí mật qua 4 lớp bảo vệ**
+          - **Lưu trữ & Cấp phát theo đặc quyền tối thiểu:**
+            - Tuyệt đối không commit mật khẩu dạng rõ vào repository biến cấu hình.
+            - Với quy mô vừa/nhỏ: dùng tệp biến mã hóa đối xứng/bất đối xứng (như SOPS/Vault file với khóa KMS/AGE riêng theo từng môi trường `dev` vs `prod`).
+            - Với quy mô sản xuất chuẩn: lưu tập trung ở **Secrets Manager / Vault**, máy chủ hoặc bộ điều khiển chỉ được cấp quyền đọc đúng đường dẫn bí mật thuộc ứng dụng của mình trong thời gian thực thi (just-in-time retrieval / dynamic secret).
+          - **Che giấu đầu ra khi thực thi & kiểm tra thay đổi:**
+            - Mọi task render file chứa password hoặc truyền biến nhạy cảm bắt buộc bật thuộc tính **`no_log: true` / `sensitive: true`** để ẩn giá trị khỏi console CI, hệ thống log tập trung và **tắt hiển thị nội dung chi tiết ở bản xem trước `--diff`** (chỉ báo `<hidden>` hoặc trạng thái `changed`).
+            - Tệp chứa mật khẩu ghi xuống máy đích phải có quyền chặt (`0600` hoặc `0400`, chỉ thuộc user chạy service), ưu tiên nạp qua biến môi trường RAM/tmpfs thay vì ghi lên đĩa thường nếu có thể.
+          - **Xoay vòng bí mật không gián đoạn (Zero-Downtime Rotation):**
+            - Áp dụng cơ chế **Dual Credentials (Active/Next)**: DB tạo user/password thứ 2 (hoặc hỗ trợ 2 mật khẩu song song) → hệ thống cấu hình cập nhật mật khẩu mới xuống ứng dụng và reload nhẹ nhàng → xác minh 100% instance dùng mật khẩu mới thành công → cuối cùng mới thu hồi mật khẩu cũ.
+
+          **3. Ví dụ minh họa cụ thể**
+          Khai báo tác vụ cấp phát bí mật che giấu log và quy trình xoay vòng an toàn:
+          ```yaml
+          deploy_db_secret:
+            # Lấy động từ Vault tại runtime, không lưu trong Git
+            source: "vault://secret/data/prod/order-db#password"
+            dest: "/run/secrets/order_db.env" # tmpfs trong RAM
+            owner: "appuser"
+            mode: "0400"
+            sensitive: true   # Cấm in stdout, cấm lộ giá trị thực trong --diff và CI log
+            notify: "reload_order_app"
+          ```
+          *Lưu ý xoay vòng:* Khi đổi từ `<EXAMPLE_SECRET_OLD>` sang `<EXAMPLE_SECRET_NEW>`, DB giữ hiệu lực cả hai trong cửa sổ chuyển tiếp 15 phút trước khi vô hiệu hóa bản cũ.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Lộ bí mật trong bản chạy thử `--diff` hoặc thông báo lỗi của shell":** Nhiều người chỉ che biến trong file YAML bằng công cụ mã hóa, nhưng quên bật `no_log`/`sensitive` cho bước render template — khi chạy `--check --diff` trên CI/CD, hệ thống in ra nguyên dòng `+ DB_PASS=...` lên màn hình log công khai của cả team.
+          - **Bẫy "Đổi mật khẩu trên DB trước khi ứng dụng kịp nhận":** Khiến toàn bộ pool kết nối hiện hành chết đồng loạt; luôn phải có khoảng thời gian tồn tại song song hai credential (hoặc động cơ cấp token ngắn hạn tự gia hạn ở Vault).
         readmeRelated: {anchorList: []}
   - groupID: 3
     groupName: "Kiểm thử, Phát hiện Drift và Tự động hóa an toàn"
@@ -46,25 +268,161 @@ interviewQuestion:
       - index: 0
         question: "Bạn sẽ thiết kế bộ kiểm thử thay đổi cấu hình ra sao, từ kiểm tra tĩnh và mô phỏng thay đổi đến chạy trên môi trường thử nghiệm và xác nhận dịch vụ hoạt động đúng?"
         knowledge: "Kim tự tháp kiểm thử cho quản lý cấu hình: kiểm tra tĩnh (syntax check, linter, kiểm tra kiểu dữ liệu biến), chạy mô phỏng đối chiếu thay đổi (check mode và diff trên môi trường tham chiếu), kiểm thử hội tụ và idempotency trên máy ảo hoặc container dùng một lần (ephemeral sandbox: chạy lần 1 để áp dụng, chạy lần 2 xác nhận không phát sinh thay đổi), và kiểm thử hậu triển khai (post-deploy verification kiểm tra cổng lắng nghe, tiến trình, quyền tệp và endpoint sức khỏe ứng dụng)."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi xây dựng kiểm thử thay đổi cấu hình theo **4 lớp kim tự tháp từ nhanh đến thật**: (1) **kiểm tra tĩnh & schema biến**, (2) **hội tụ + idempotency trong ephemeral sandbox** (chạy lặp hai lần), (3) **mô phỏng `--check --diff` trên staging/tham chiếu**, và (4) **kiểm thử hậu triển khai** để xác nhận tiến trình, cổng lắng nghe và hành vi nghiệp vụ thực sự hoạt động đúng.
+
+          **2. Bốn tầng kiểm thử thay đổi cấu hình**
+          - **Tầng 1 — Kiểm tra tĩnh (Static Analysis & Linting):**
+            - Kiểm tra cú pháp YAML/DSL, linter chuẩn mực (bắt lệnh shell không guard, quyền file thiếu `mode`, biến chưa dùng), và validate schema/kiểu dữ liệu của biến cấu hình trước khi cấp môi trường test.
+          - **Tầng 2 — Ephemeral Sandbox (Convergence & Idempotency Test):**
+            - Dựng container hoặc VM dùng một lần phản ánh đúng OS production (`create -> converge -> idempotency -> verify -> destroy`).
+            - *Bắt buộc chạy 2 lần liên tiếp:* Lần 1 áp dụng cấu hình thành công từ trạng thái sạch (convergence); lần 2 phải đạt **`changed == 0`** (idempotency).
+          - **Tầng 3 — Dry-Run / Diff trên môi trường tham chiếu (Staging Plan):**
+            - Chạy chế độ chỉ đọc (`--check --diff`) đối chiếu với máy staging giống production nhất để thấy chính xác từng dòng cấu hình, gói phần mềm hoặc dịch vụ nào sắp thay đổi.
+          - **Tầng 4 — Kiểm thử hậu triển khai (Post-Deploy Verification):**
+            - Không chỉ kiểm tra tool cấu hình báo "xanh", mà phải xác minh trạng thái hệ điều hành & dịch vụ thực: gói đúng phiên bản, file có quyền `0644`/`0600`, systemd unit `active (running)`, cổng TCP đang `LISTEN`, và endpoint `/healthz` trả HTTP `200`.
+
+          **3. Ví dụ minh họa cụ thể**
+          Pipeline CI chuẩn 4 bước cho một PR sửa cấu hình Web/Proxy:
+          ```text
+          1. Static Check   : yamllint + config-linter + schema-check(vars/prod.yml)   [30 giây]
+          2. Sandbox Test   : dựng VM/container sạch -> Run #1 (apply) -> Run #2 (assert changed == 0) [2 phút]
+          3. InSpec/Verify  : assert package("nginx").installed, port(443).listening, curl("/health") == 200
+          4. Staging Dry-Run: chạy --check --diff trên staging và đính kèm bảng diff vào Pull Request
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Chỉ chạy `--syntax-check` rồi tự tin đẩy lên Production":** Syntax check chỉ biết file YAML/DSL viết đúng ngữ pháp chứ không phát hiện được biến thiếu trên production, lỗi template khi render dữ liệu thật hay service crash khi khởi động lại.
+          - **Test trên container Docker khác biệt với VM dùng `systemd`:** Nhiều lỗi unit file hoặc quyền kernel chỉ lộ ra khi test trên container có `systemd` hoặc VM thật; cần giữ môi trường sandbox sát với OS đích nhất có thể.
         readmeRelated: {anchorList: []}
       - index: 1
         question: "Khi một quản trị viên sửa trực tiếp cấu hình trên máy production, bạn sẽ phát hiện drift, xác định nguyên nhân và quyết định thời điểm tự động hòa giải với trạng thái mong muốn như thế nào?"
         knowledge: "Cơ chế phát hiện trôi cấu hình (configuration drift) bằng chạy kiểm tra định kỳ ở chế độ chỉ đọc (audit/dry-run) hoặc so sánh checksum và sự kiện hệ thống; thu thập ngữ cảnh nguyên nhân (nhật ký SSH/sudo, lịch sử gói phần mềm, sự cố khẩn cấp dẫn đến hotfix); tiêu chí phân loại drift để quyết định ghi đè tự động (auto-remediate) đối với cấu hình chuẩn hóa hay tạm dừng hòa giải, đưa bản vá hợp lệ ngược về mã nguồn (backport to code) trước khi đồng bộ lại nhằm tránh tái phát sự cố."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để kiểm soát tình trạng sửa tay trên production (configuration drift), tôi chạy kiểm tra định kỳ ở **chế độ chỉ đọc (audit/dry-run)** kết hợp giám sát toàn vẹn tệp để phát hiện ngay khi có sai khác, **điều tra ngữ cảnh nguyên nhân trước khi ghi đè mù quáng**, và chỉ bật **auto-remediate** cho cấu hình chuẩn hóa/bảo mật — còn nếu drift xuất phát từ hotfix cứu sự cố hợp lệ, phải **tạm khóa hòa giải và đưa bản vá về Git trước** rồi mới áp dụng đồng bộ lại.
+
+          **2. Phát hiện, phân tích nguyên nhân và quyết định hòa giải Drift**
+          - **Phát hiện Drift kịp thời:**
+            - *Scheduled Audit Run:* Chạy bộ điều khiển ở chế độ `--check --diff` định kỳ (ví dụ mỗi 30–60 phút) xuất báo cáo/alert các host và tài nguyên có trạng thái khác mã nguồn.
+            - *File Integrity Monitoring (FIM) / Auditd:* Bắt sự kiện ghi tệp nhạy cảm (`/etc/ssh/`, `/etc/nginx/`, `/etc/sudoers`) theo thời gian thực để biết drift ngay lúc vừa xảy ra chứ không đợi đến kỳ quét tiếp theo.
+          - **Xác định nguyên nhân & bối cảnh:**
+            - Đối chiếu nhật ký SSH/bastion, `sudo` log, `journald` và lịch sử `apt`/`dnf` xem **ai đã sửa, vào lúc nào, và có trùng với một ticket sự cố khẩn cấp hay không**.
+          - **Tiêu chí quyết định Tự động hòa giải vs Tạm dừng đưa về Code:**
+            | Loại Drift phát hiện | Hành động khuyến nghị | Lý do |
+            | :--- | :--- | :--- |
+            | **Sửa tay tùy tiện / lệch chuẩn bảo mật** (tắt firewall, mở quyền `777`, chỉnh thông số sai chuẩn) | **Auto-remediate** về trạng thái mong muốn + cảnh báo người vi phạm | Giữ kỷ luật bảo mật và tránh "máy chủ bông tuyết" |
+            | **Hotfix hợp lệ do trực sự cố** (tăng timeout/connection pool để cứu sập web) | **Tạm dừng auto-remediate trên máy đó** → **Backport vào Git/PR** → review & rollout toàn cụm | Nếu ghi đè tự động ngay lập tức, **sự cố vừa cứu sẽ bùng phát trở lại**! |
+
+          **3. Ví dụ minh họa cụ thể**
+          Xử lý tình huống 02:30 sáng On-call sửa tay `max_connections = 300` trên `db-prod-01` để dập sự cố hết kết nối:
+          ```text
+          02:45 - Audit job định kỳ báo DRIFT trên db-prod-01: /etc/postgresql/postgresql.conf (200 -> 300).
+          02:47 - Kiểm tra kênh trực thấy On-call vừa gắn ghi chú hotfix sự cố INC-789.
+          02:50 - SRE giữ tạm chế độ chỉ cảnh báo (không auto-overwrite) cho db-prod-01 để tránh sập lại.
+          09:00 - Đội tạo PR cập nhật `max_connections = 300` (kèm kiểm tra RAM) vào Git -> review -> áp dụng đồng nhất lên cụm và bật lại auto-remediate.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Tự động hòa giải mù quáng mỗi 15 phút bất kể ngữ cảnh":** Nghe rất "tự động hóa hiện đại", nhưng nếu On-call vừa sửa tay để chữa cháy production mà agent tự ý kéo cấu hình cũ đè ngược lại sau 10 phút, hệ thống sẽ rơi vào vòng lặp sập lên sập xuống và khiến kỹ sư mất niềm tin rồi tắt luôn agent.
+          - **Không giải quyết nguyên nhân gốc vì sao người ta phải SSH vào sửa tay:** Mỗi lần phát hiện drift do hotfix, phải cải thiện tốc độ pipeline (hoặc cấp cơ chế emergency break-glass qua Git nhanh hơn SSH tay) để loại bỏ nhu cầu sửa trực tiếp trên server.
         readmeRelated: {anchorList: []}
       - index: 2
         question: "Trước khi triển khai thay đổi tường lửa hoặc SSH trên hàng trăm máy chủ, bạn sẽ chọn chiến lược triển khai theo đợt, kiểm tra sức khỏe và kế hoạch khôi phục thế nào để giảm nguy cơ mất quyền quản trị?"
         knowledge: "Chiến lược triển khai lũy tiến (canary -> lô nhỏ -> mở rộng dần theo batch) kèm ngưỡng dừng khẩn cấp khi tỷ lệ lỗi vượt mức; kiểm tra giữ kết nối điều khiển (cho phép sẵn cổng/IP quản trị, kiểm tra cú pháp quy tắc trước khi nạp) và cơ chế tự hoàn nguyên theo thời gian chờ (dead-man switch/rollback timer) nếu mất liên lạc; kiểm tra sức khỏe xác nhận vẫn mở được phiên SSH mới trước khi chuyển lô tiếp theo và kênh dự phòng ngoài băng tần (out-of-band console) khi khôi phục."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Thay đổi tường lửa hoặc cấu hình SSH trên hàng trăm máy là thao tác **rủi ro khóa trắng quyền quản trị (lockout)** cao nhất. Tôi triển khai theo **lô lũy tiến (`1 máy Canary → 5% → 25% → 100%`) có ngưỡng tự dừng khẩn cấp**, kiểm tra cú pháp & luật cho phép IP quản trị trước khi nạp, gắn **cơ chế tự hoàn nguyên theo bộ đếm ngược (dead-man switch)** nếu mất liên lạc, và **bắt buộc xác nhận mở được phiên SSH mới** trước khi cho phép chạy tiếp lô sau.
+
+          **2. Chiến lược triển khai theo đợt, kiểm tra sức khỏe và kế hoạch khôi phục**
+          - **Triển khai lũy tiến theo lô (`serial` / `rolling batch`) + Max Fail Threshold:**
+            - Tuyệt đối không chạy song song lên 100% máy cùng lúc. Bắt đầu từ **1 máy Canary**, dừng kiểm tra rồi mới lên lô nhỏ (`5%`, `20%`, `50%`).
+            - Thiết lập **`max_fail_percentage = 0%`** (hoặc rất thấp): chỉ cần 1 máy trong lô lỗi kết nối sau khi áp dụng là **dừng toàn bộ chiến dịch ngay lập tức** để không lan sang các lô còn lại.
+          - **Bảo vệ chống khóa quyền quản trị ngay tại máy đích:**
+            - *Pre-check bắt buộc:* Kiểm tra cú pháp (`sshd -t`, kiểm tra quy tắc firewall), xác nhận danh sách rule mới luôn có quy tắc **ALLOW từ dải IP Bastion / Control Plane** trên cổng SSH hợp lệ.
+            - *Dead-man Switch (Rollback Timer):* Trước khi kích hoạt rule tường lửa mới, lập lịch `at`/`systemd-run` hẹn sau 3–5 phút sẽ **tự động nạp lại rule cũ**; chỉ hủy hẹn giờ hoàn nguyên khi bộ điều khiển kết nối lại thành công để xác nhận mọi thứ bình thường.
+          - **Kiểm tra sức khỏe chủ động (Post-batch Verification) & Kênh dự phòng:**
+            - *Chú ý kết nối SSH cũ vẫn sống dù SSH mới đã chết:* Phải thiết lập một **phiên SSH mới hoàn toàn (reset/new connection check)** thay vì chỉ dựa vào kết nối đang giữ sẵn để chứng minh không bị khóa.
+            - *Kênh khôi phục ngoài băng tần (Out-of-Band Console):* Xác minh trước quyền truy cập Serial/Cloud Console (hoặc IPMI/iLO ở on-prem) để cứu hộ máy Canary nếu mọi lớp phòng vệ đều trượt.
+
+          **3. Ví dụ minh họa cụ thể**
+          Quy trình 5 bước an toàn cho mỗi lô khi cập nhật rule firewall trên cụm 200 máy chủ:
+          ```text
+          1. Validate offline : kiểm tra rule mới chứa CIDR Bastion (10.10.0.0/24 -> TCP/22) và pass cú pháp.
+          2. Arm rollback     : chạy lệnh nền hẹn sau 180 giây tự động restore bản backup firewall cũ.
+          3. Apply batch (5%) : áp dụng rule mới và reload firewall trên 10 máy đầu tiên.
+          4. Verify new conn  : bộ điều khiển mở phiên SSH MỚI + kiểm tra service health -> nếu OK thì hủy timer rollback.
+          5. Gate to next     : đạt 10/10 mới mở batch 25%; chỉ cần 1 máy fail -> timer tự cứu 1 máy đó & DỪNG toàn bộ rollout.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Tưởng SSH vẫn ổn vì phiên triển khai hiện tại không bị rớt":** Nhiều tường lửa stateful (`iptables`/`nftables`/`ufw`) cho phép gói tin thuộc kết nối `ESTABLISHED` đi tiếp sau khi bạn vô tình xóa nhầm luật `NEW` cho cổng `22`; đến khi phiên triển khai kết thúc, **không một ai có thể SSH vào lại máy được nữa**. Bắt buộc phải test bằng một **kết nối TCP/SSH mới tinh** trong bước kiểm tra sức khỏe.
+          - **Áp dụng cùng lúc đổi cổng SSH và khóa cổng cũ trong một bước:** Phải mở song song cổng cũ + cổng mới ở đợt 1, xác minh kết nối qua cổng mới hoạt động trên toàn bộ máy, rồi mới đóng cổng cũ ở đợt 2.
         readmeRelated: {anchorList: []}
       - index: 3
         question: "Bạn sẽ tổ chức quản lý phiên bản, rà soát thay đổi và truy vết người phê duyệt cho inventory, template và biến cấu hình như thế nào để có thể kiểm toán và phục hồi một phiên bản cấu hình trước đó?"
         knowledge: "Áp dụng quy trình Configuration as Code trên hệ thống quản lý mã nguồn (Git): lưu trữ thống nhất template, biến không nhạy cảm và định nghĩa inventory (loại trừ bí mật thô), bảo vệ nhánh chính bằng Pull/Merge Request bắt buộc kiểm tra tự động và phê duyệt ngang hàng (code review); gắn thẻ phiên bản (release tag) cho mỗi đợt triển khai, lưu dấu vết liên kết giữa commit ID, người phê duyệt và nhật ký chạy thực tế (audit log) để phục hồi nhanh bằng revert về mốc ổn định trước đó."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi áp dụng chặt chẽ quy trình **Configuration as Code trên Git** cho toàn bộ template, biến không nhạy cảm và định nghĩa inventory: mọi thay đổi đều phải đi qua **Pull Request (PR) có kiểm tra tự động và phê duyệt ngang hàng**, gắn **Git release tag** cho mỗi đợt triển khai kết nối với **audit log thực thi** của công cụ cấu hình, cho phép kiểm toán đầy đủ "ai sửa gì, ai duyệt, chạy lúc nào" và khôi phục nhanh bằng `git revert`.
+
+          **2. Kiến trúc quản lý phiên bản, phê duyệt và phục hồi cấu hình**
+          - **Lưu trữ thống nhất trong Git (Single Source of Truth):**
+            - Gom toàn bộ roles/modules, templates, biến không nhạy cảm (`group_vars`/`host_vars`) và cấu hình inventory/dynamic-inventory filter vào repository Git chuẩn hóa (tuyệt đối tách riêng bí mật thô ra Vault hoặc tệp mã hóa).
+          - **Rà soát thay đổi & Bảo vệ nhánh chính (Branch Protection & PR Gate):**
+            - Khóa không cho push trực tiếp lên nhánh chính (`main`).
+            - Thiết lập **CODEOWNERS** cho các thư mục nhạy cảm (như `inventories/prod/`, `roles/firewall/`, `roles/iam/`): bắt buộc tối thiểu 1–2 người có thẩm quyền phê duyệt (peer/SRE review) kèm CI check pass (`lint + sandbox test + staging diff preview`).
+          - **Liên kết kiểm toán (Audit Trail) & Phục hồi nhanh:**
+            - Trước khi áp dụng lên production, gắn **immutable release tag** (ví dụ `cfg-v2026.11.30-01`).
+            - Pipeline triển khai cấu hình ghi lại **Commit SHA / Tag ID, PR approvers, người kích hoạt và kết quả diff thực tế** vào nhật ký kiểm toán tập trung.
+            - Khi phát hiện bản mới gây lỗi: thực hiện **`git revert <commit>`** (tạo commit đảo ngược giữ nguyên lịch sử thay vì `reset --force`) và chạy lại pipeline hội tụ để đưa toàn bộ đội máy về đúng trạng thái ổn định trước đó.
+
+          **3. Ví dụ minh họa cụ thể**
+          Dấu vết kiểm toán liên thông từ Git đến lần chạy thực tế:
+          ```text
+          Git PR #512 ("Tang worker_connections cho nginx prod")
+           ├── Author: Minh | Approvers: Lan (SRE Lead), Hùng (Security) | CI: lint+molecule PASS
+           ├── Merged Commit: 9f3c2a1 | Release Tag: cfg-v1.18.4
+           └── Execution Audit Log #8821:
+                Target: inventories/prod (40 hosts) | Dry-run diff: attached | Outcome: 40/40 converged
+          -> Nếu phát sinh lỗi: `git revert 9f3c2a1` -> PR khẩn -> chạy hội tụ về lại trạng thái cfg-v1.18.3.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Quản lý template bằng Git nhưng lại sửa `inventory` hoặc biến `prod` trực tiếp trên giao diện web (UI) của công cụ mà không đồng bộ Git":** Khi đó lịch sử Git không phản ánh trạng thái thật trên production, khiến kiểm toán bị đứt gãy và `git revert` không khôi phục được tham số vừa sửa qua UI.
+          - **Dùng `git revert` nhưng quên rằng cấu hình có tính chất không đối xứng:** Revert một thay đổi thêm dòng cấu hình thì đưa file về nguyên bản, nhưng nếu commit trước đó có tác dụng phụ kiểu *xóa* dữ liệu hay *tạo user* mà không khai báo trạng thái ngược (`state: absent` đối với tài nguyên phụ), chỉ xóa block khai báo trong Git sẽ **không tự xóa user đã tạo** — luôn phải kiểm tra bản `--check --diff` khi revert.
         readmeRelated: {anchorList: []}
       - index: 4
         question: "Nếu hai quy trình tự động cùng quản lý một tệp hoặc dịch vụ và liên tục đảo ngược thay đổi của nhau, bạn sẽ chẩn đoán xung đột quyền sở hữu và thiết kế cách phối hợp để tránh vòng lặp cấu hình như thế nào?"
         knowledge: "Nguyên tắc sở hữu đơn nhất cho mỗi tài nguyên (single source of truth / single owner cho từng tệp hoặc dịch vụ); kỹ thuật chẩn đoán vòng lặp cấu hình (config flapping) qua đối chiếu dấu thời gian thay đổi tệp, nhật ký kiểm toán hệ thống (auditd/journald) và lịch sử chạy giữa agent định kỳ (pull) với pipeline triển khai (push); cách tái cấu trúc để loại bỏ xung đột như tách thành thư mục drop-in (conf.d) theo phạm vi trách nhiệm, dùng khóa thực thi hoặc hợp nhất quyền quản lý về một luồng điều phối duy nhất."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Hiện tượng hai quy trình tự động liên tục ghi đè lẫn nhau (config flapping) xuất phát từ việc vi phạm **nguyên tắc sở hữu đơn nhất (Single Owner per Resource)**. Để xử lý triệt để, tôi **chẩn đoán nguồn ghi qua `auditd`/timestamp và lịch sử chạy của agent vs pipeline**, sau đó tái cấu trúc bằng cách **tách tệp thành thư mục `conf.d/` (drop-in) phân ranh giới sở hữu** hoặc **hợp nhất quyền quản lý về một luồng điều phối duy nhất** kèm khóa thực thi.
+
+          **2. Chẩn đoán xung đột và kiến trúc phân tách quyền sở hữu**
+          - **Cách chẩn đoán vòng lặp cấu hình (Config Flapping):**
+            - *Dấu hiệu:* Biểu đồ thay đổi cấu hình báo `changed` lặp đi lặp lại theo chu kỳ đều (ví dụ cứ 30 phút đổi một lần), dịch vụ bị reload liên tục không rõ nguyên nhân.
+            - *Truy vết trên hệ điều hành:* Bật rule **`auditd`** (`auditctl -w /etc/app/app.conf -p wa`) hoặc xem `journald`/`stat` để đối chiếu dấu thời gian sửa file với **lịch chạy của Agent định kỳ (pull mode)** và **CI/CD pipeline / cloud-init (push mode)**.
+          - **Ba cách tái cấu trúc để chấm dứt xung đột:**
+            1. *Hợp nhất về một chủ sở hữu (Single Source of Truth):* Chỉ giữ một công cụ duy nhất nắm quyền cấu hình toàn bộ tệp/dịch vụ đó (ví dụ toàn bộ `/etc/nginx/nginx.conf` do một role quản lý; tắt phần sửa tệp trùng trong script deploy ứng dụng hoặc cron nội bộ).
+            2. *Chia nhỏ phạm vi bằng thư mục Drop-in (`*.d/`):* Nếu hai đội/quy trình bắt buộc phải cấu hình cùng một dịch vụ (ví dụ hạ tầng quản lý bảo mật nền, đội app quản lý virtual host), tách tệp nguyên khối thành cấu trúc include: `conf.d/10-infra-baseline.conf` (thuộc Agent) và `conf.d/20-app-routes.conf` (thuộc App Pipeline) — **không hai luồng nào đụng chung một tệp**.
+            3. *Dùng khóa thực thi (Execution Lock) & phân tầng vòng đời:* Phân biệt rõ phần chạy một lần lúc khởi tạo ảnh (Image Bake / Cloud-init) với phần duy trì liên tục (Configuration Agent), và không để agent chạy chồng lấn thời điểm pipeline đang deploy ứng dụng.
+
+          **3. Ví dụ minh họa cụ thể**
+          Tách xung đột khi Agent bảo mật cứ 30 phút ghi đè `/etc/sysctl.conf` làm mất tham số tuning mạng của đội Database chạy qua pipeline:
+          ```text
+          Chẩn đoán qua auditd:
+          - 10:00:02 pid=4120 (deploy-pipeline) ghi net.core.somaxconn=4096 vào /etc/sysctl.conf
+          - 10:30:00 pid=8912 (cf-agent)        ghi đè /etc/sysctl.conf từ template cứng -> mất somaxconn!
+
+          Giải pháp Drop-in (Single Owner per File):
+          - Agent bảo mật chỉ sở hữu: /etc/sysctl.d/10-security-hardening.conf
+          - Pipeline DB chỉ sở hữu : /etc/sysctl.d/20-db-tuning.conf
+          -> Chấm dứt 100% vòng lặp ghi đè, cả hai đạt idempotency (changed = 0).
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Thêm `chattr +i` (khóa bất biến file ở OS) để chặn quy trình kia ghi đè":** Cách chữa cháy này chỉ làm quy trình kia báo lỗi thất bại liên tục ở mọi lần chạy thay vì giải quyết xung đột kiến trúc; khi cần nâng cấp hợp lệ sau này lại gây kẹt không ai biết vì sao ghi không được.
+          - **Xung đột ngầm giữa Dịch vụ hệ thống (như NetworkManager / cloud-init) và Công cụ quản lý cấu hình:** Rất nhiều vòng lặp xảy ra khi công cụ cấu hình sửa `/etc/resolv.conf` hoặc cấu hình card mạng, nhưng `cloud-init` sau mỗi lần reboot hoặc `NetworkManager` định kỳ lại sinh lại file gốc — phải cấu hình đúng tầng sở hữu thay vì đấu tay đôi với daemon OS.
         readmeRelated: {anchorList: []}

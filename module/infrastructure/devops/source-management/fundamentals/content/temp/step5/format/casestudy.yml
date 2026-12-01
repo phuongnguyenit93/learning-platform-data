@@ -6,14 +6,172 @@ caseStudy:
         situation: "Một lập trình viên đang sửa lỗi kiểm tra đơn hàng đồng thời thử cấu hình ghi log cho ứng dụng Java. Trước khi commit, toàn bộ thư mục làm việc được đưa vào vùng staging, gồm mã xử lý nghiệp vụ, tệp cấu hình chứa token thử nghiệm và các báo cáo build tự sinh; pull request dự kiến chỉ liên quan đến lỗi kiểm tra đầu vào. Đội phát triển cần đánh giá ranh giới của một commit, sự khác nhau giữa thay đổi trong working tree và index, cùng cách kiểm chứng nội dung thực sự sẽ đi vào lịch sử được chia sẻ."
         resolve: "Chưa thực hiện commit khi vùng staging vẫn chứa lẫn nhiều nhóm thay đổi: sử dụng `git restore --staged` (hoặc `git reset`) để đưa tệp cấu hình có token thử nghiệm và các báo cáo build tự sinh ra khỏi vùng index mà vẫn giữ nguyên công việc thử nghiệm trong working tree nếu cần. Sau đó chỉ thêm có chọn lọc các phần sửa lỗi kiểm tra đơn hàng bằng `git add -p`, đối chiếu lại chính xác nội dung sắp ghi vào lịch sử qua `git status` và `git diff --staged`, đồng thời bổ sung thư mục báo cáo build vào `.gitignore` và dùng mẫu cấu hình tách bí mật để không lặp lại nguy cơ đẩy token lên pull request."
         knowledge: "Git tách biệt ba không gian trạng thái: thư mục làm việc (working tree), vùng chuẩn bị (staging area / index) và lịch sử commit (repository). Thao tác `git add .` đưa toàn bộ nội dung chưa bị loại trừ từ working tree vào index, khiến một commit gom lẫn mã sửa lỗi, bí mật thử nghiệm và tệp sinh tự động, làm mờ phạm vi code review và gây rủi ro bảo mật. Một commit chuẩn mực phải tuân thủ tính nguyên tử (chỉ phục vụ một mục đích rõ ràng) và luôn được kiểm chứng qua `git diff --staged` trước khi đưa vào lịch sử chung."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Git lưu lịch sử dựa trên **Index (Staging Area)** chứ không phải trực tiếp từ Working Tree. Khi chạy `git add .` lúc vừa sửa code vừa thử nghiệm config:
+          1. Toàn bộ 3 nhóm thay đổi không liên quan (`OrderValidator.java`, `application-local.yml` chứa `<EXAMPLE_TOKEN>`, và `target/surefire-reports/*`) bị chụp chung vào **Index**.
+          2. Nếu chạy `git commit` ngay lúc này, token thử nghiệm và hàng nghìn dòng báo cáo build sẽ bị đóng gói vào commit SHA — kể cả nếu bạn xóa token ở commit sau, token vẫn nằm vĩnh viễn trong lịch sử Git và xuất hiện trên Pull Request!
+
+          Phản ví dụ **Before (gom mù quáng mọi thứ từ Working Tree vào Index)**:
+
+          ```bash
+          # SAI: đưa toàn bộ file rác, secret thử nghiệm và thay đổi logging vào chung 1 commit!
+          git add .
+          git commit -m "fix order validation"
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **1. Quy trình tách vùng Staging (`Index`) và tạo Atomic Commit sạch mà KHÔNG làm mất công việc thử nghiệm đang có trong Working Tree:**
+
+          ```bash
+          # Bước 1: Kiểm tra những gì đang nằm trong Staging (Index) vs Working Tree
+          git status -s
+          git diff --staged --stat
+
+          # Bước 2: Rút toàn bộ khỏi Index (giữ nguyên 100% file trong Working Tree, KHÔNG mất code thử nghiệm!)
+          git restore --staged .
+
+          # Bước 3: Chỉ stage có chọn lọc từng hunk sửa lỗi OrderValidator.java (interactive patch staging)
+          git add -p src/main/java/com/example/order/OrderValidator.java
+
+          # Bước 4: Đưa file báo cáo build & config local vào .gitignore (và xóa khỏi index nếu từng lỡ track)
+          # Nếu target/ đã bị track trước đó: git rm -r --cached target/
+
+          # Bước 5: Kiểm chứng LẦN CUỐI chính xác từng dòng sắp đi vào lịch sử trước khi commit
+          git diff --staged
+          git commit -m "fix(order): validate positive quantity before pricing"
+          ```
+
+          **2. Cấu hình `.gitignore` + mẫu cấu hình tách bí mật (`application-local.yml.example`) và `pre-commit` hook chặn đẩy token:**
+
+          ```gitignore
+          # .gitignore
+          target/
+          build/
+          *.log
+          .env
+          .env.*
+          application-local.yml
+          !application-local.yml.example
+          ```
+
+          ```yaml
+          # src/main/resources/application-local.yml.example (commit file mẫu an toàn, dùng biến môi trường!)
+          logging:
+            level:
+              com.example.order: DEBUG
+          app:
+            test-token: ${LOCAL_TEST_TOKEN}
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Xác minh nội dung thực tế của commit vừa tạo chỉ chứa đúng phần sửa lỗi kiểm tra đơn hàng:**
+
+          ```bash
+          # Xem chính xác toàn bộ diff của commit vừa tạo (HEAD)
+          git show --stat HEAD
+          git show HEAD
+
+          # Xác nhận các tệp thử nghiệm & báo cáo build còn an toàn trong Working Tree nhưng KHÔNG nằm trong HEAD:
+          git status --ignored
+          ```
+
+          - **Thực hành mở rộng:**
+            1. Thử trường hợp **cùng một tệp `OrderValidator.java`** vừa có hunk sửa lỗi kiểm tra đơn hàng, vừa có hunk thêm `System.out.println` debug: dùng `git add -p` bấm `s` (split) để tách hunk, chọn `y` cho hunk sửa lỗi và `n` cho hunk debug, sau đó chạy `git diff` (xem phần chưa stage) vs `git diff --staged` (xem phần sắp commit).
+            2. Cài đặt **gitleaks** vào `.pre-commit-config.yaml` để tự động quét chặn ngay trên máy developer trước khi commit bất kỳ chuỗi có định dạng API key/token nào.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Hai nhánh tính năng cùng sửa phương thức xác thực tài khoản: một nhánh thay đổi kiểu dữ liệu của mã khách hàng, nhánh còn lại bổ sung kiểm tra quyền và sửa các bài test. Khi hợp nhất, Git báo xung đột ở một tệp nhưng tự ghép các thay đổi ở tệp khác; sau khi người phụ trách chọn các đoạn mã để kết thúc merge, ứng dụng biên dịch được nhưng xử lý sai trường hợp tài khoản cũ. Nhóm cần phân tích xung đột văn bản và xung đột ngữ nghĩa, lịch sử của hai nhánh và bằng chứng kiểm thử trước khi chấp nhận kết quả hợp nhất."
         resolve: "Không chấp nhận kết quả hợp nhất chỉ dựa trên việc xử lý xong đánh dấu xung đột và biên dịch thành công: rà soát lại tập thay đổi đầy đủ của cả hai nhánh tính từ tổ tiên chung (`git merge-base`) đối với mọi tệp liên quan — kể cả các tệp Git tự động ghép mà không báo xung đột — để đối chiếu giả định về kiểu dữ liệu mã khách hàng mới với logic kiểm tra quyền và dữ liệu tài khoản cũ. Tổ chức đối soát chung giữa tác giả hai nhánh, cập nhật lại bài test bao phủ ca tài khoản cũ và chạy toàn bộ bộ kiểm thử tích hợp trên trạng thái sau merge làm bằng chứng xác nhận tính đúng đắn trước khi đẩy nhánh hợp nhất."
         knowledge: "Git chỉ phát hiện xung đột văn bản (textual conflict) khi hai nhánh sửa chồng lấn lên cùng một vùng dòng tệp, còn xung đột ngữ nghĩa (semantic conflict) phát sinh khi hai nhánh sửa ở các vị trí hoặc tệp khác nhau nhưng làm thay đổi giả định về kiểu dữ liệu, hợp đồng hàm hoặc hành vi nghiệp vụ. Vì thế việc tự động ghép sạch sẽ (clean auto-merge) và biên dịch qua không bảo đảm chương trình chạy đúng. Kiểm tra lịch sử từ tổ tiên chung kết hợp chạy đầy đủ kiểm thử hồi quy sau khi hợp nhất là điều kiện bắt buộc để phát hiện xung đột ngữ nghĩa."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Git thực hiện merge ở mức **văn bản theo dòng (line-based 3-way merge)** dựa trên tổ tiên chung (`merge-base`), hoàn toàn không hiểu ngữ nghĩa chương trình:
+          - **Nhánh A** đổi định dạng `customerId` từ số nguyên cũ (`"1042"`) sang chuỗi có tiền tố mới (`"CUST-1042"`) ở `AuthService.java`.
+          - **Nhánh B** sửa ở một tệp khác (`PermissionChecker.java`) thêm quy tắc kiểm tra tài khoản cũ (`legacyId.matches("\\d+")` hoặc parse `Long`), hoặc chọn `ours`/`theirs` vội vàng ở tệp xung đột -> Git báo *auto-merged cleanly* ở `PermissionChecker.java` và dự án biên dịch xanh, nhưng khi chạy tài khoản cũ bị từ chối hoặc phân sai quyền (**Semantic Conflict**)!
+
+          Phản ví dụ **Before (Chỉ giải quyết conflict markers rồi commit merge ngay mà không đối soát diff từ `merge-base` và không chạy test tích hợp)**:
+
+          ```bash
+          git merge origin/feat-role-check
+          # Sửa vội marker <<<<<<< ======= >>>>>>> ở 1 file, bỏ qua file kia Git tự auto-merge!
+          mvn test-compile   # SAI: chỉ check biên dịch, không chạy kiểm thử hồi quy cho tài khoản cũ!
+          git commit --no-verify
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **1. Quy trình truy vết lịch sử 2 nhánh từ `merge-base` & đối soát mọi tệp bị chạm (kể cả tệp auto-merged):**
+
+          ```bash
+          # Bước 1: Tìm tổ tiên chung (common ancestor) của 2 nhánh
+          BASE=$(git merge-base HEAD origin/feat-role-check)
+          echo "Common ancestor: ${BASE}"
+
+          # Bước 2: Xem toàn bộ thay đổi của từng nhánh kể từ tổ tiên chung (phát hiện giả định lệch pha!)
+          git diff --stat "${BASE}..HEAD"
+          git diff --stat "${BASE}..origin/feat-role-check"
+
+          # Bước 3: Bật conflictstyle=zdiff3 để thấy CẢ code gốc tại merge-base khi giải quyết conflict
+          git config merge.conflictstyle zdiff3
+          git merge --no-commit --no-ff origin/feat-role-check
+
+          # Bước 4: Xem kết quả hợp nhất tổng hợp (kể cả các file Git tự ghép không báo conflict!)
+          git diff "${BASE}"
+          ```
+
+          **2. Bài kiểm thử hồi quy Java (`AuthSemanticMergeTest.java`) bao phủ cả tài khoản cũ lẫn tài khoản định dạng mới để chứng minh xung đột ngữ nghĩa đã được xử lý đúng sau merge:**
+
+          ```java
+          public class AuthSemanticMergeTest {
+              record AuthContext(String customerId, boolean legacyAccount) {}
+
+              static boolean canAccess(AuthContext ctx, String requiredPrefix) {
+                  if (ctx.customerId() == null || ctx.customerId().isBlank()) {
+                      return false;
+                  }
+                  // Xử lý tương thích ngược: tài khoản cũ dùng mã số thuần, tài khoản mới dùng tiền tố CUST-
+                  if (ctx.legacyAccount()) {
+                      return ctx.customerId().chars().allMatch(Character::isDigit);
+                  }
+                  return ctx.customerId().startsWith(requiredPrefix);
+              }
+
+              public static void main(String[] args) {
+                  // Ca 1: Tài khoản mới (từ Nhánh A)
+                  if (!canAccess(new AuthContext("CUST-1042", false), "CUST-")) {
+                      throw new AssertionError("New customer format failed");
+                  }
+                  // Ca 2: Tài khoản cũ (từ Nhánh B - dễ bị gãy do semantic conflict!)
+                  if (!canAccess(new AuthContext("1042", true), "CUST-")) {
+                      throw new AssertionError("Legacy customer format failed after merge!");
+                  }
+                  System.out.println("PASS: Semantic conflict resolved for both legacy and new customer IDs.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Xác minh sau merge trước khi push (`git merge --no-commit` -> test -> commit):**
+
+          ```bash
+          javac AuthSemanticMergeTest.java && java AuthSemanticMergeTest
+          # Chạy toàn bộ test suite trên trạng thái đã merge trước khi chốt merge commit:
+          ./mvnw -B verify
+          # Hoàn tất merge commit và kiểm tra đồ thị kết quả merge (git show HEAD cho combined diff):
+          git commit
+          git show --cc HEAD
+          ```
+
+          - **Thực hành mở rộng:**
+            1. Kích hoạt **GitHub Merge Queue** (hoặc bắt buộc `Require branches to be up to date before merging` trong Branch Protection) để mọi PR phải chạy lại CI trên trạng thái **đã ghép với `main` mới nhất**, bắt trọn semantic conflict trước khi code lọt vào `main`.
+            2. Tìm hiểu cài đặt `git config merge.conflictstyle zdiff3`: ngoài phần của nhánh hiện tại và nhánh merge vào, nó hiển thị thêm khối `||||||| base` (nội dung gốc trước khi cả 2 nhánh sửa), giúp hiểu ngay mỗi nhánh đã thay đổi giả định gì so với ban đầu!
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -23,14 +181,141 @@ caseStudy:
         situation: "Một nhánh tính năng dài ngày được ba kỹ sư cùng đẩy lên remote để phát triển chức năng thanh toán. Trước lúc mở pull request, một thành viên viết lại lịch sử bằng rebase tương tác để gộp commit rồi cập nhật cưỡng bức nhánh remote; commit của đồng nghiệp vừa đẩy trong lúc thao tác không còn xuất hiện trên đầu nhánh. Các bản sao cục bộ giờ có những chuỗi commit khác nhau. Đội dự án cần đánh giá tình trạng lịch sử phân nhánh, khả năng bảo toàn công việc và quy tắc phối hợp khi thay đổi lịch sử đã công bố."
         resolve: "Khôi phục ngay công việc bị mất dấu trên remote từ bản sao cục bộ của đồng nghiệp (hoặc tra cứu `git reflog` trên các máy đã đồng bộ trước đó) bằng cách tạo nhánh tích hợp mới hoặc `cherry-pick` các commit vừa bị ghi đè lên trên chuỗi lịch sử mới, bảo đảm không đánh mất mã nguồn thanh toán của cả nhóm. Thiết lập quy tắc dứt khoát không chạy rebase tương tác và `git push --force` trên các nhánh đã chia sẻ cho nhiều người cùng đẩy mã; thay vào đó giữ nguyên lịch sử append-only trong quá trình làm việc và dùng `Squash and merge` lúc hợp nhất Pull Request (hoặc chỉ dùng `--force-with-lease` trên nhánh cá nhân một người sở hữu)."
         knowledge: "Rebase tương tác viết lại toàn bộ chuỗi commit với các mã băm SHA mới, làm phân kỳ lịch sử giữa bản cục bộ của các thành viên với nhánh trên remote. Khi dùng `git push --force`, con trỏ nhánh remote bị ghi đè không kiểm tra điều kiện, khiến các commit đồng đội vừa đẩy lên trước đó bị tách khỏi đầu nhánh (dangling commits) và mất khỏi luồng chính. Quy tắc nền tảng của cộng tác Git là tránh viết lại lịch sử đã công bố trên nhánh dùng chung; lệnh `--force-with-lease` đóng vai trò chốt kiểm tra an toàn ngăn ghi đè nhầm cập nhật mới từ người khác."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi Kỹ sư A chạy `git rebase -i` trên nhánh chung `feat/payment`, Git tạo ra các commit mới với **SHA-1/SHA-256 hoàn toàn mới**. Trong lúc Kỹ sư A đang sắp xếp lại commit, Kỹ sư B đẩy commit `c9f12ab` lên `origin/feat/payment`. Khi Kỹ sư A chạy `git push --force`:
+          1. Remote di chuyển con trỏ `origin/feat/payment` sang chuỗi commit mới của A mà **không hề kiểm tra** nhánh remote đã có `c9f12ab` của B.
+          2. Commit `c9f12ab` biến mất khỏi lịch sử nhánh remote (trở thành dangling commit chờ GC) và 2 máy còn lại rơi vào trạng thái phân kỳ lịch sử (*divergent branches*).
+
+          Phản ví dụ **Before (Rebase nhánh dùng chung + `push --force` không kiểm tra)**:
+
+          ```bash
+          # SAI: viết lại lịch sử nhánh chia sẻ cho 3 người và ép ghi đè mù quáng lên remote!
+          git rebase -i origin/main
+          git push --force origin feat/payment
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **1. Quy trình khôi phục ngay commit bị ghi đè (Recovery Runbook) không làm mất code của cả 3 người:**
+
+          ```bash
+          # Trên máy của Kỹ sư B (người vừa đẩy commit bị ghi đè, vẫn còn bản gốc trong local repo / reflog):
+          # Bước 1: Tạo nhánh backup tại commit cũ đang có đầy đủ công việc của B trước khi fetch đè
+          git branch backup/payment-b HEAD
+          # Hoặc nếu đã lỡ pull/reset: tìm lại SHA cũ trong nhật ký cục bộ reflog
+          git reflog origin/feat/payment
+          git log --oneline -n 10 backup/payment-b
+
+          # Bước 2: Cập nhật chuỗi lịch sử mới nhất từ remote về nhánh làm việc sạch
+          git fetch origin
+          git checkout -b feat/payment-recovered origin/feat/payment
+
+          # Bước 3: Lấy các commit riêng của Kỹ sư B (chưa có trên chuỗi mới) ghép sang bằng cherry-pick
+          # Giả sử `c9f12ab` là commit bị ghi đè của B:
+          git cherry-pick c9f12ab
+
+          # Bước 4: Đẩy lên bằng `--force-with-lease` (hoặc tạo PR mới tích hợp sạch) và thông báo cả 3 máy reset đồng bộ:
+          git push --force-with-lease origin feat/payment-recovered:feat/payment
+          ```
+
+          Trên máy các thành viên còn lại (sau khi xác nhận không còn commit chưa push trên local):
+
+          ```bash
+          git fetch origin
+          git checkout feat/payment
+          git reset --hard origin/feat/payment
+          ```
+
+          **2. Quy tắc chuẩn cho nhánh chia sẻ dài ngày (Shared Branch Policy):**
+          - **Trên nhánh shared (`feat/payment` có >= 2 người cùng push):** chỉ dùng `git merge` (append-only, cấm `rebase` và cấm `push --force` bằng Branch Protection rule tắt *Allow force pushes*). Khi hợp nhất PR vào `main` mới dùng **Squash and merge** để làm sạch lịch sử `main`.
+          - **Trên nhánh cá nhân 1 người sở hữu:** nếu cần dọn commit trước khi mở PR, luôn dùng **`git push --force-with-lease --force-if-includes`** (Git sẽ từ chối push nếu remote có bất kỳ commit mới nào mà máy local chưa `fetch` về kiểm tra!).
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng toàn bộ commit của 3 kỹ sư đã có mặt đầy đủ trên nhánh mới và thiết lập alias an toàn:**
+
+          ```bash
+          # 1. Đối chiếu danh sách commit của B (`backup/payment-b`) so với nhánh khôi phục bằng git cherry
+          # Dấu '-' nghĩa là nội dung thay đổi đã có mặt trên feat/payment; '+' nghĩa là còn thiếu!
+          git cherry -v origin/feat/payment backup/payment-b
+
+          # 2. Cài alias nhắc nhở dùng --force-with-lease thay cho --force
+          git config --global alias.pushf "push --force-with-lease --force-if-includes"
+          ```
+
+          - **Thực hành mở rộng:**
+            1. Tìm hiểu sự khác biệt giữa `--force-with-lease` và `--force-with-lease --force-if-includes`: nếu bạn bật `fetch` ngầm tự động trong IDE (cập nhật `origin/feat/payment` trong nền mà bạn chưa gộp/xem vào local branch), `--force-with-lease` thuần có thể vẫn cho phép force-push, còn `--force-if-includes` bảo vệ thêm bằng cách xác minh commit đầu remote phải nằm trong `reflog` của nhánh local!
+            2. Bật rule **"Block force pushes"** trên cả `main` lẫn các nhánh `feat/*` chia sẻ nhiều người trên GitHub/GitLab.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một kỹ sư cộng tác với dự án mã nguồn mở qua fork, có remote riêng để đẩy nhánh và remote của dự án gốc để theo dõi thay đổi. Sau ba tuần, nhánh đề xuất sửa lỗi của kỹ sư dựa trên phiên bản cũ, còn nhánh chính của dự án gốc đã đổi cấu trúc thư mục và bổ sung nhiều commit; pull request hiện hiển thị cả các thay đổi không liên quan vì chọn sai nhánh đích. Nhóm cần phân tích quan hệ giữa local branch, các remote-tracking branch, điểm chung lịch sử và cách kiểm chứng phạm vi thay đổi trước khi gửi lại đóng góp."
         resolve: "Đồng bộ lại kho cục bộ với dự án gốc trước khi cập nhật đóng góp: chạy `git fetch upstream` để cập nhật các remote-tracking branch (`upstream/main`), tìm điểm phân nhánh chung bằng `git merge-base` và đưa các commit sửa lỗi lên nền mới nhất của `upstream/main` (qua `git rebase upstream/main` hoặc tách nhánh mới từ `upstream/main` rồi `cherry-pick` commit sửa lỗi vào cấu trúc thư mục mới), sau đó đẩy nhánh cập nhật lên fork cá nhân (`origin`). Trước khi gửi lại Pull Request, đối chiếu phạm vi thay đổi thực tế bằng `git diff upstream/main...HEAD` và xác nhận chọn đúng nhánh gốc lẫn nhánh đích để PR chỉ hiển thị đúng phần sửa lỗi."
         knowledge: "Trong quy trình đóng góp qua fork, kho cục bộ liên kết đồng thời với `origin` (bản fork cá nhân có quyền đẩy) và `upstream` (dự án gốc chỉ đọc) thông qua các remote-tracking branch được làm mới bằng `git fetch`. Khi nhánh đề xuất tách từ một phiên bản cũ hoặc chọn nhầm nhánh đích lúc mở PR, tập diff tính từ tổ tiên chung (`merge-base`) sẽ chứa thêm hàng loạt thay đổi lệch phiên bản không liên quan. Kiểm tra so sánh ba chấm (`base...head`) trước khi mở PR giúp xác minh chính xác các thay đổi riêng của đóng góp."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Trong mô hình Fork-and-Pull:
+          - **`origin`** trỏ tới bản fork cá nhân (có quyền push).
+          - **`upstream`** trỏ tới repository gốc (chỉ đọc).
+          - **`upstream/main`** là *remote-tracking branch* cục bộ chỉ cập nhật khi bạn chạy `git fetch upstream`.
+
+          Khi nhánh `fix/auth-bug` tách từ `main` cũ 3 tuần trước (hoặc PR chọn nhầm nhánh đích `upstream:release-1.0` thay vì `upstream:main`), phép tính diff của Pull Request (ba chấm: `target...source`, tức từ `merge-base(target, source)` đến `source`) sẽ kéo theo hàng loạt file từ nhánh cũ hoặc cấu trúc thư mục cũ không liên quan!
+
+          Phản ví dụ **Before (Không cấu hình `upstream`, không `fetch` và mở PR đối chiếu sai nhánh đích)**:
+
+          ```bash
+          # SAI: chỉ làm việc với origin cũ kỹ; khi mở PR nhắm vào base branch sai hoặc cấu trúc thư mục cũ!
+          git checkout -b fix/auth-bug
+          git push origin fix/auth-bug
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Workflow đồng bộ `upstream` -> đưa bản vá lên nền mới nhất -> kiểm chứng chính xác PR diff ba chấm (`upstream/main...HEAD`) trước khi push lại fork:**
+
+          ```bash
+          # Bước 1: Kiểm tra và bổ sung remote `upstream` trỏ tới dự án gốc (nếu chưa có)
+          git remote -v
+          git remote add upstream https://github.com/opensource-org/project.git 2>/dev/null || true
+
+          # Bước 2: Cập nhật toàn bộ remote-tracking branches từ dự án gốc (không làm bẩn working tree)
+          git fetch upstream --prune
+
+          # Bước 3: Kiểm tra nhánh sửa lỗi hiện tại đang chứa những commit riêng nào so với điểm rẽ nhánh cũ
+          git log --oneline upstream/main..fix/auth-bug
+
+          # Bước 4: Tạo nhánh sạch mới từ nền `upstream/main` mới nhất (an toàn hơn nếu cấu trúc thư mục đổi nhiều)
+          # và lấy riêng commit sửa lỗi sang (hoặc dùng `git rebase upstream/main`)
+          git checkout -b fix/auth-bug-v2 upstream/main
+          git cherry-pick <FIX_COMMIT_SHA>
+          # (Nếu cấu trúc thư mục đổi, giải quyết di chuyển file vào đường dẫn mới và `git cherry-pick --continue`)
+
+          # Bước 5: KIỂM CHỨNG PHẠM VI PR TRƯỚC KHI PUSH bằng cú pháp ba chấm (...)!
+          git diff --stat upstream/main...HEAD
+          git diff upstream/main...HEAD
+
+          # Bước 6: Đẩy lên fork cá nhân (`origin`) và mở/cập nhật PR nhắm chính xác vào `upstream:main`
+          git push -u origin fix/auth-bug-v2
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Phân biệt rõ `git diff A..B` (2 chấm) vs `git diff A...B` (3 chấm) trước khi tạo PR:**
+
+          ```bash
+          # Hai chấm (..): so sánh ảnh chụp cuối cùng của A và B -> sẽ hiện cả các thay đổi mới của upstream nếu chưa rebase!
+          # Ba chấm (...): so sánh từ `merge-base(A, B)` đến B -> ĐÂY CHÍNH LÀ NỘI DUNG HIỂN THỊ TRÊN GITHUB PR!
+          git diff --name-status upstream/main...HEAD
+          ```
+
+          Kỳ vọng `git diff --name-status upstream/main...HEAD` chỉ liệt kê đúng 1–2 tệp sửa lỗi của bạn (không còn hàng chục tệp rác của nhánh khác).
+
+          - **Thực hành mở rộng:**
+            1. Luôn giữ nhánh `main` trên fork cá nhân đồng bộ sạch 1–1 với `upstream/main` (`git checkout main && git merge --ff-only upstream/main && git push origin main`), và mọi công việc mới đều tạo nhánh tính năng riêng (không bao giờ sửa code trực tiếp lên `main` của fork!).
+            2. Dùng GitHub CLI để tạo PR chỉ định tường minh cả `--repo`, `--base` và `--head`: `gh pr create --repo opensource-org/project --base main --head myuser:fix/auth-bug-v2`.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -40,14 +325,188 @@ caseStudy:
         situation: "Repository của dịch vụ tài chính có quy định pull request phải qua hai người review, kiểm thử CI và phê duyệt của nhóm sở hữu thư mục thanh toán. Một thay đổi đã nhận đủ phê duyệt, nhưng tác giả sau đó đẩy thêm commit sửa logic quyền truy cập; quản trị viên dùng quyền bỏ qua bảo vệ nhánh để merge khi job kiểm thử mới chưa hoàn tất. Sự cố xảy ra sau phát hành nhưng nhật ký review không chỉ rõ phiên bản nội dung nào từng được xem xét. Nhóm cần đánh giá bằng chứng phê duyệt, điều kiện bảo vệ nhánh và khả năng kiểm toán đường đi từ thay đổi tới merge."
         resolve: "Bịt lỗ hổng kiểm soát trên quy tắc bảo vệ nhánh của kho mã dịch vụ tài chính: bật cơ chế tự động hủy hiệu lực các lượt duyệt trước đó mỗi khi tác giả đẩy thêm commit mới vào PR (`dismiss stale approvals on new commits`), bắt buộc mọi kiểm tra CI phải hoàn tất thành công trên đúng commit đầu nhánh mới nhất (`required status checks`) và yêu cầu phê duyệt lại từ chủ sở hữu thư mục thanh toán (`CODEOWNERS`). Thu hồi quyền bỏ qua bảo vệ nhánh đối với quy trình phát hành thông thường kể cả với quản trị viên (chỉ giữ ngoại lệ khẩn cấp có quy trình audit riêng), đồng thời lưu giữ mã commit SHA gắn với từng phiếu duyệt và kết quả CI làm bằng chứng kiểm toán minh bạch."
         knowledge: "Giá trị pháp lý và kỹ thuật của một phiếu phê duyệt Pull Request chỉ gắn liền với đúng trạng thái commit SHA mà reviewer đã kiểm tra; nếu nhánh nguồn nhận thêm commit mới mà không vô hiệu hóa phê duyệt cũ, thay đổi nhạy cảm mới đẩy sẽ lọt qua không cần review. Khi cộng thêm hành vi dùng quyền quản trị bỏ qua chính sách nhánh lúc CI chưa hoàn tất, chuỗi kiểm soát chất lượng bị phá vỡ và lịch sử kiểm toán mất tính liên kết giữa nội dung đã duyệt với bản được hợp nhất."
-        answer: ""
+        answer: |-
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          * **Lỗ hổng kỹ thuật (Before — cấu hình bảo vệ nhánh lỏng lẻo & lạm dụng quyền admin):**
+            * Không bật `dismiss_stale_reviews` và `require_last_push_approval`, khiến các lượt duyệt (`APPROVED`) trên commit `A` vẫn giữ nguyên hiệu lực khi tác giả đẩy thêm commit `B` sửa logic phân quyền truy cập.
+            * Không ép buộc `enforce_admins: true`, cho phép quản trị viên dùng nút *Merge without waiting for requirements to be met* khi job kiểm thử trên commit `B` đang ở trạng thái `pending` hoặc `failed`.
+            * Thiếu ràng buộc `require_code_owner_reviews: true` gắn với tệp `CODEOWNERS` cho thư mục thanh toán (`payments/`), khiến thay đổi nhạy cảm không bắt buộc người sở hữu nghiệp vụ xác nhận lại trên HEAD mới nhất.
+          * **Đứt gãy chuỗi bằng chứng kiểm toán (Audit Trail):**
+            * Trong lịch sử merge, phiếu duyệt ghi nhận cho commit SHA cũ (`A`) nhưng mã được đưa lên nhánh `main` lại là commit SHA mới (`B`).
+            * Khi kiểm toán sự cố tài chính, nhóm không chứng minh được ai đã xem xét các dòng sửa quyền truy cập ở commit `B` và kết quả CI nào xác nhận commit `B` đạt chuẩn trước lúc phát hành.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### 2.1. Khai báo quyền sở hữu thư mục nhạy cảm (`.github/CODEOWNERS`)
+
+          ```text
+          # Quy tắc mặc định cho toàn repository
+          * @platform-core-reviewers
+
+          # Thư mục thanh toán và logic phân quyền bắt buộc nhóm sở hữu duyệt lại
+          /src/main/java/com/example/finance/payments/ @finance-payments-owners @appsec-reviewers
+          /src/main/java/com/example/finance/auth/ @appsec-reviewers
+          /.github/workflows/ @platform-security-admins
+          ```
+
+          #### 2.2. Cấu hình Branch Protection chuẩn kiểm toán (`After` — GitHub REST API)
+
+          So với cấu hình lỗi (`dismiss_stale_reviews: false`, `enforce_admins: false`), cấu hình khắc phục khóa chặt theo đúng `head_sha` mới nhất của PR:
+
+          ```json
+          {
+            "required_status_checks": {
+              "strict": true,
+              "contexts": [
+                "ci / unit-and-integration-tests",
+                "ci / security-static-scan"
+              ]
+            },
+            "enforce_admins": true,
+            "required_pull_request_reviews": {
+              "dismiss_stale_reviews": true,
+              "require_code_owner_reviews": true,
+              "required_approving_review_count": 2,
+              "require_last_push_approval": true
+            },
+            "restrictions": null,
+            "required_linear_history": false,
+            "allow_force_pushes": false,
+            "allow_deletions": false
+          }
+          ```
+
+          #### 2.3. Lệnh áp dụng chính sách và thu thập bằng chứng audit theo SHA
+
+          ```bash
+          # 1. Áp dụng cấu hình bảo vệ nhánh main (thực hiện với token có quyền repo admin)
+          export GH_TOKEN="<EXAMPLE_ADMIN_TOKEN>"
+          gh api \
+            --method PUT \
+            -H "Accept: application/vnd.github+json" \
+            /repos/example-org/finance-service/branches/main/protection \
+            --input branch-protection.json
+
+          # 2. Thu thập bằng chứng kiểm toán gắn với một PR đã merge (commit SHA, reviewer và status checks)
+          PR_NUMBER=418
+          HEAD_SHA=$(gh pr view "$PR_NUMBER" --json headRefOid --jq '.headRefOid')
+          echo "PR #$PR_NUMBER head_sha=$HEAD_SHA"
+
+          # Liệt kê từng lượt review kèm commit_id thực sự được người đó xem xét
+          gh api "/repos/example-org/finance-service/pulls/$PR_NUMBER/reviews" \
+            --jq '.[] | {user: .user.login, state: .state, commit_id: .commit_id, submitted_at: .submitted_at}'
+
+          # Đối chiếu check-runs trên đúng HEAD_SHA cuối cùng
+          gh api "/repos/example-org/finance-service/commits/$HEAD_SHA/check-runs" \
+            --jq '.check_runs[] | {name: .name, status: .status, conclusion: .conclusion, completed_at: .completed_at}'
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          * **Kiểm chứng thực địa trên PR thử nghiệm:**
+            1. Mở PR chỉnh sửa tệp trong `/src/main/java/com/example/finance/payments/`, xin đủ 2 lượt duyệt (trong đó có `@finance-payments-owners`).
+            2. Đẩy thêm 1 commit mới vào nhánh PR và quan sát các lượt duyệt cũ tự động chuyển sang trạng thái `DISMISSED` (hết hiệu lực), đồng thời nút merge bị khóa cho đến khi CI chạy xong trên `head_sha` mới và `CODEOWNERS` phê duyệt lại.
+            3. Kiểm tra bằng tài khoản admin rằng nút bỏ qua bảo vệ nhánh (*bypass*) đã bị vô hiệu (`enforce_admins: true`).
+          * **Quy trình Break-Glass (ngoại lệ khẩn cấp) có kiểm soát:**
+            * Tuyệt đối không mở `enforce_admins: false` lâu dài; nếu có sự cố nghiêm trọng buộc phải sửa khẩn cấp, sử dụng GitHub Rulesets với **Bypass list** giới hạn vào một tài khoản/nhóm Break-Glass riêng, kích hoạt cảnh báo thời gian thực gửi về kênh bảo mật và yêu cầu mở PR hậu kiểm (*post-incident audit*) ngay sau đó.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Nhóm phát triển làm việc trên Windows và Linux cùng một repository chứa cấu hình triển khai; một kỹ sư đổi tên tệp chỉ khác chữ hoa, người khác chuẩn hóa xuống dòng, khiến pull request có hàng trăm dòng thay đổi ngoài ý muốn. Trên máy Windows, hai đường dẫn chỉ khác hoa thường không thể cùng tồn tại như trên Linux, còn pipeline Linux báo thiếu tệp tham chiếu trong script triển khai. Nhóm cần phân tích cách hệ thống tệp, quy tắc tên tệp và kết thúc dòng ảnh hưởng tới lịch sử Git, quá trình review và tính tái lập của build."
         resolve: "Chuẩn hóa quy tắc tên tệp và ký tự xuống dòng ngay trong cấu hình kho Git để đảm bảo nhất quán đa nền tảng: bổ sung tệp `.gitattributes` quy định rõ kiểu xuống dòng chuẩn (ví dụ `* text=auto eol=lf` cho cấu hình triển khai và script chạy trên Linux) nhằm loại bỏ các diff giả hàng trăm dòng do chuyển đổi qua lại giữa CRLF và LF. Để sửa lỗi lệch chữ hoa-thường giữa Windows và Linux, kiểm tra index bằng `git ls-files` và thực hiện đổi tên tường minh bằng `git mv` hai bước (qua tên trung gian nếu cần trên Windows) để chỉ giữ một đường dẫn duy nhất khớp chính xác với script triển khai, đồng thời thêm kiểm tra phát hiện xung đột tên không phân biệt hoa-thường và kiểm tra định dạng dòng vào bước CI của PR."
         knowledge: "Hệ thống tệp mặc định của Windows không phân biệt chữ hoa-thường (case-insensitive) còn Linux phân biệt tuyệt đối (case-sensitive), khiến các thao tác đổi tên chỉ khác hoa-thường hoặc tồn tại song song hai tệp trùng tên khác chữ hoa trong Git index gây lỗi checkout trên Windows và lỗi thiếu tệp trên pipeline Linux. Tương tự, sự khác biệt ký tự kết thúc dòng (`CRLF` vs. `LF`) nếu không được cố định bằng `.gitattributes` sẽ tạo ra diff nhiễu khi code review và làm gãy script thực thi trên môi trường Linux, ảnh hưởng trực tiếp tới tính tái lập của bản dựng."
-        answer: ""
+        answer: |-
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          * **Lệch chuẩn chữ hoa–thường (Case-sensitivity skew):**
+            * Khi cấu hình `core.ignorecase=true` trên Windows, nếu kỹ sư đổi tên tệp trực tiếp trên Windows Explorer (`DeployConfig.yml` thành `deployconfig.yml`), Git có thể không ghi nhận đổi tên hoặc ngược lại một kỹ sư Linux thêm `deployconfig.yml` trong khi `DeployConfig.yml` vẫn tồn tại trong Git index.
+            * Kết quả: trên runner Linux tồn tại cả 2 tệp (hoặc script gọi đúng tên nhưng thiếu tệp mới/cũ), còn máy Windows báo xung đột hoặc ghi đè tệp khi `git checkout`.
+          * **Nhiễu ký tự kết thúc dòng (`CRLF` vs `LF`) và lỗi thực thi Linux:**
+            * Thiếu tệp `.gitattributes` chia sẻ trong kho mã khiến mỗi máy phụ thuộc vào cấu hình cục bộ `core.autocrlf` (`true` trên Windows, `input`/`false` trên Linux).
+            * Một lần lưu tệp trên IDE chuyển toàn bộ dòng từ `LF` sang `CRLF` tạo PR đổi hàng trăm dòng vô nghĩa; script Bash có `\r` ở cuối dòng `#!/bin/bash\r` chạy trên Linux báo lỗi `/usr/bin/env: 'bash\r': No such file or directory`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### 2.1. Chuẩn hóa xuống dòng đa nền tảng (`.gitattributes`)
+
+          ```gitattributes
+          # Tự động phát hiện tệp văn bản và luôn chuẩn hóa sang LF khi checkout/commit
+          * text=auto eol=lf
+
+          # Ép buộc LF cho script, cấu hình triển khai và mã nguồn dùng trên runner Linux
+          *.sh text eol=lf
+          *.yml text eol=lf
+          *.yaml text eol=lf
+          *.java text eol=lf
+          *.xml text eol=lf
+          *.properties text eol=lf
+          Dockerfile text eol=lf
+
+          # Chỉ giữ CRLF cho batch script đặc thù của Windows
+          *.bat text eol=crlf
+          *.cmd text eol=crlf
+
+          # Đánh dấu tệp nhị phân không được phép chuyển đổi dòng
+          *.jar binary
+          *.png binary
+          *.zip binary
+          ```
+
+          #### 2.2. Khắc phục song song tệp trùng tên khác hoa–thường & chuẩn hóa dòng hiện có
+
+          ```bash
+          # 1. Phát hiện các đường dẫn trong Git index bị trùng nếu bỏ qua hoa-thường
+          git ls-files | sort -f | uniq -Di
+
+          # 2. Đổi tên an toàn trên cả Windows lẫn Linux bằng 2 bước qua tên trung gian
+          # Ví dụ chuẩn hóa DeployConfig.yml -> deploy-config.yml (khớp script triển khai)
+          git mv deploy/DeployConfig.yml deploy/DeployConfig.yml.tmp
+          git mv deploy/DeployConfig.yml.tmp deploy/deploy-config.yml
+
+          # Nếu cả 2 tệp DeployConfig.yml và deployconfig.yml cùng tồn tại trong index, gỡ bản thừa:
+          git rm --cached deploy/DeployConfig.yml
+
+          # 3. Chuẩn hóa toàn bộ xuống dòng theo .gitattributes mới mà không giữ diff giả
+          git add --renormalize .
+          git status
+          git commit -m "chore(repo): enforce LF line endings and fix case-sensitive config path"
+          ```
+
+          #### 2.3. Script kiểm tra tự động trong CI (`scripts/check-repo-hygiene.sh`)
+
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          echo "[1/2] Checking case-insensitive path collisions in Git index..."
+          COLLISIONS=$(git ls-files | tr '[:upper:]' '[:lower:]' | sort | uniq -d)
+          if [ -n "$COLLISIONS" ]; then
+            echo "ERROR: Case-insensitive duplicate paths detected:"
+            echo "$COLLISIONS"
+            exit 1
+          fi
+
+          echo "[2/2] Checking unexpected CRLF in LF-enforced files..."
+          # Kiểm tra các tệp .sh/.yml/.yaml/.java còn chứa byte CR (\r) trong index
+          CRLF_FILES=$(git ls-files -z '*.sh' '*.yml' '*.yaml' '*.java' \
+            | xargs -0 grep -l $'\r' || true)
+          if [ -n "$CRLF_FILES" ]; then
+            echo "ERROR: Unexpected CRLF detected in:"
+            echo "$CRLF_FILES"
+            exit 1
+          fi
+
+          echo "OK: Repository path casing and line endings are consistent."
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          * **Kiểm chứng trước và sau khi renormalize:**
+            1. Chạy `git ls-files --eol` để đối chiếu cột `i/` (kiểu lưu trong index) và `w/` (kiểu trên working tree), xác nhận các tệp cấu hình và script đều có `i/lf w/lf attr/text eol=lf`.
+            2. Chạy `bash scripts/check-repo-hygiene.sh` trên runner Linux trong workflow PR; xác nhận script trả về mã thoát `0` khi không còn xung đột tên và không còn `CRLF`.
+            3. Kiểm tra bằng `git diff --ignore-all-space` khi review các PR dọn dẹp lịch sử để tách biệt rõ thay đổi logic với thay đổi định dạng.
+          * **Mở rộng quy ước đặt tên:** Thiết lập quy ước đặt tên tệp *kebab-case* chữ thường (`deploy-config.yml`) cho toàn bộ cấu hình và script triển khai để loại trừ tận gốc lỗi khác hoa–thường giữa macOS/Windows và Linux.
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -57,14 +516,129 @@ caseStudy:
         situation: "Một commit sửa tính giá đã được merge vào nhánh chính và phát hành cho khách hàng, nhưng sau hai giờ phát hiện lỗi làm sai số tiền ở một số giao dịch. Trong lúc điều tra, nhóm phát triển đề xuất đưa nhánh chính quay về commit trước và cập nhật cưỡng bức remote, dù các nhóm khác đã xây dựng tính năng mới dựa trên lịch sử hiện tại; bản phát hành lỗi cũng kèm thay đổi schema database. Hội đồng xử lý sự cố cần đánh giá tác động của việc hoàn tác lịch sử đã chia sẻ, phạm vi thay đổi cần xử lý và khả năng truy vết bản đã triển khai."
         resolve: "Bác bỏ đề xuất dùng `git reset` kết hợp cập nhật cưỡng bức nhánh chính trên remote vì thao tác đó viết lại lịch sử đã chia sẻ, làm gãy nhánh tính năng của các nhóm khác và không tự hoàn tác được thay đổi schema database. Xử lý khẩn cấp bằng `git revert <commit_lỗi>` (tạo commit đảo ngược mới qua PR nhanh vào nhánh chính) để giữ nguyên lịch sử minh bạch và không phá vỡ bản sao cục bộ của đồng nghiệp, đồng thời đánh giá song song trạng thái schema và dữ liệu giao dịch đã phát sinh để thực hiện bước xử lý dữ liệu tương thích (vá tiến hoặc chạy script hoàn tác có kiểm soát). Lưu giữ đầy đủ mã commit lỗi, commit revert, tag phát hành và ảnh hưởng dữ liệu phục vụ truy vết sự cố."
         knowledge: "Trên nhánh chia sẻ đã được nhiều thành viên kéo về phát triển tiếp, hoàn tác thay đổi bằng `git revert` tạo ra một commit mới bù trừ logic mà không xóa lịch sử cũ, bảo toàn tính nhất quán cho toàn bộ kho lưu trữ phân tán. Ngược lại, `git reset` và `force-push` thay đổi lịch sử công khai sẽ gây phân kỳ hàng loạt và làm mất dấu vết truy nguyên phiên bản từng triển khai. Ngoài ra, quản lý thay đổi Git chỉ tác động lên mã nguồn phi trạng thái, không thể tự hoàn nguyên trạng thái có trạng thái như lược đồ cơ sở dữ liệu hay giao dịch đã ghi."
-        answer: ""
+        answer: |-
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          * **Vì sao `git reset --hard` + `git push --force` lên nhánh `main` là phản mẫu nghiêm trọng:**
+            * Viết lại lịch sử chia sẻ làm mọi nhánh tính năng đang tách từ commit lỗi (`B`) bị phân kỳ lịch sử; các nhóm khác khi `git pull` hoặc mở PR sẽ vô tình đẩy ngược lại commit lỗi hoặc gặp hàng loạt xung đột lịch sử.
+            * Xóa mất dấu vết commit `B` từng tạo ra bản dựng đã chạy 2 giờ trên môi trường thực tế, làm mất chứng cứ điều tra sự cố.
+          * **Giới hạn của hoàn tác mã nguồn đối với dữ liệu có trạng thái (Stateful DB):**
+            * Git chỉ hoàn nguyên tệp mã nguồn và script migration; nếu đã có bảng mới, cột mới hoặc giao dịch tài chính phát sinh trong 2 giờ, việc chỉ quay lùi tệp migration sẽ làm ứng dụng lệch schema hoặc không sửa được số tiền giao dịch đã ghi sai.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### 2.1. Quy trình hoàn tác an toàn bằng `git revert` trên nhánh bảo vệ
+
+          ```bash
+          # 1. Xác định chính xác commit SHA hoặc merge commit gây lỗi từ tag đang chạy production
+          git fetch origin --tags
+          git log --oneline -n 10 origin/main
+
+          # Giả sử commit lỗi tính giá là commit đơn 8f3a2c1 (nếu là merge commit thì thêm -m 1)
+          git switch -c hotfix/revert-pricing-8f3a2c1 origin/main
+          git revert --no-edit 8f3a2c1
+          # Lưu ý: tạo commit mới (ví dụ d41e90b) mang thông điệp chuẩn kèm mã sự cố
+
+          # 2. Nếu phát hiện tệp migration schema đã chạy trên DB, KHÔNG xóa tệp migration cũ
+          # Giữ nguyên lịch sử migration cũ và bổ sung migration vá tiến (forward-fix) hoặc giữ schema tương thích ngược
+          git push -u origin hotfix/revert-pricing-8f3a2c1
+
+          # 3. Mở PR khẩn cấp vào main để chạy đầy đủ CI và gắn tag bản vá mới
+          gh pr create --base main \
+            --title "revert(pricing): rollback faulty discount calculation (INC-2026-041)" \
+            --body "Reverts commit 8f3a2c1. Schema V42 kept backward-compatible; data reconciliation script attached in runbook."
+          ```
+
+          #### 2.2. Hồ sơ truy vết sự cố & đối soát dữ liệu (`incident-trace-INC-2026-041.yaml`)
+
+          ```yaml
+          incident_id: "INC-2026-041"
+          service: "pricing-service"
+          faulty_release:
+            git_tag: "v2.14.0"
+            commit_sha: "8f3a2c1"
+            deployed_window: "2026-03-10T08:00:00Z -> 2026-03-10T10:15:00Z"
+          rollback_release:
+            strategy: "git-revert"
+            revert_commit_sha: "d41e90b"
+            git_tag: "v2.14.1"
+          database_state_handling:
+            schema_migration: "V42__add_tier_discount_column.sql (kept backward-compatible; nullable)"
+            affected_transactions_window: "2026-03-10T08:00:00Z -> 2026-03-10T10:15:00Z"
+            remediation: "Run idempotent compensation batch job for miscalculated invoices after v2.14.1 rollout"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          * **Kiểm chứng trên lịch sử Git và CI:**
+            1. Chạy `git log --oneline -n 5 origin/main` xác nhận cả commit `8f3a2c1` lẫn commit đảo ngược `d41e90b` đều tồn tại nối tiếp trên nhánh `main` (không có force-push).
+            2. Chạy `git diff 8f3a2c1~1 d41e90b -- src/main/java/com/example/pricing/` xác nhận phần mã logic tính giá đã trở về đúng trạng thái trước lỗi, trong khi mã kiểm thử tương thích schema vẫn đạt CI xanh.
+            3. Kiểm tra bằng nhánh tính năng giả lập đang bám trên `8f3a2c1`: chạy `git rebase origin/main` hoặc `git merge origin/main` xác nhận đồng bộ sạch sẽ, không mất commit của nhóm khác.
+          * **Nguyên tắc mở rộng (*Expand and Contract*):** Luôn thiết kế thay đổi schema cơ sở dữ liệu theo pha tương thích ngược trước khi bật logic ứng dụng mới qua feature flag để khi xảy ra lỗi có thể tắt flag hoặc `git revert` ứng dụng mà không làm gãy database.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một lỗi kiểm tra chữ ký API được sửa trên nhánh chính bằng một commit nhỏ và cần đưa gấp vào nhánh bảo trì của phiên bản đang phục vụ khách hàng. Nhóm dự kiến lấy riêng commit sửa lỗi sang nhánh bảo trì, nhưng commit đó sử dụng hàm tiện ích chỉ mới xuất hiện ở vài commit khác trên nhánh chính; thao tác tích hợp không báo xung đột văn bản, song kiểm thử của phiên bản cũ thất bại. Nhóm cần đánh giá phụ thuộc giữa các commit, tính tương thích của bản vá và chứng cứ xác nhận nội dung thực sự được chuyển sang nhánh phát hành."
         resolve: "Tạm dừng chuyển bản phát hành bảo trì vì kết quả kiểm thử thất bại cho thấy tồn tại phụ thuộc mã nguồn ẩn dù `git cherry-pick` không báo xung đột văn bản. Truy vết lịch sử của hàm tiện ích trên nhánh chính (`git log -S` hoặc lịch sử tệp) để xác định tập commit tối thiểu mà bản sửa lỗi phụ thuộc vào: nếu phạm vi phụ thuộc nhỏ và an toàn cho phiên bản cũ thì `cherry-pick` đủ chuỗi commit liên quan theo đúng thứ tự; ngược lại nếu kéo theo thay đổi lớn, cần viết lại bản vá tự chứa (self-contained) tương thích với API của nhánh bảo trì. Mọi phương án đều phải mở PR vào nhánh bảo trì, chạy vượt qua toàn bộ bộ kiểm thử của phiên bản cũ và đối chiếu `git diff` để xác nhận chính xác nội dung thực sự được chuyển sang nhánh phát hành."
         knowledge: "Thao tác `git cherry-pick` chỉ áp dụng phần chênh lệch văn bản (diff) của một commit đơn lẻ lên nhánh đích và chỉ báo lỗi khi xảy ra xung đột dòng mã, không có cơ chế phân tích phụ thuộc ngữ nghĩa hay sự tồn tại của hàm tiện ích được tạo ở các commit trước đó trên nhánh nguồn. Do đó, đưa bản vá từ nhánh mới về nhánh bảo trì cũ (backporting) rất dễ gặp lỗi biên dịch hoặc sai lệch hành vi khi chạy dù không có xung đột merge. Xác minh bằng kiểm thử tự động ngay trên nhánh bảo trì là bằng chứng bắt buộc để chứng nhận bản vá tương thích."
-        answer: ""
+        answer: |-
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          * **Ngộ nhận "clean cherry-pick = bản vá an toàn":**
+            * Khi thực hiện `git cherry-pick <fix_sha>` từ `main` sang `release/1.8`, Git chỉ áp dụng bản vá văn bản (3-way merge theo từng dòng ngữ cảnh của commit đó). Nếu tệp đích trên `release/1.8` không sửa ở cùng vị trí dòng, thao tác hoàn tất không báo xung đột dù bản vá gọi hàm `SignatureHelper.verifyConstantTime(...)` vốn chỉ được thêm ở một commit trước đó trên `main`.
+          * **Hậu quả khi cố hợp nhất:**
+            * Phiên bản cũ gặp lỗi biên dịch (`cannot find symbol`) hoặc sai khác chữ ký/hành vi runtime khi kiểm thử tích hợp, và nếu cố `cherry-pick` mù quáng cả lịch sử trung gian sẽ kéo theo tính năng chưa kiểm chứng vào nhánh bảo trì ổn định.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### 2.1. Truy vết phụ thuộc ngữ nghĩa của bản vá trên nhánh `main`
+
+          ```bash
+          # 1. Xem đầy đủ diff và ngữ cảnh của commit sửa chữ ký trên nhánh chính
+          git show --stat 4c9d112
+          git show 4c9d112
+
+          # 2. Tìm những commit đã tạo hoặc thay đổi hàm tiện ích phụ thuộc (ví dụ verifyConstantTime)
+          git log --reverse --oneline -S "verifyConstantTime" origin/release/1.8..origin/main
+
+          # 3. Nếu phụ thuộc kéo theo thay đổi quá lớn (>10 commit refactor), chọn phương án viết bản vá tự chứa
+          git switch -c backport/1.8-api-sig-fix origin/release/1.8
+
+          # Áp dụng thử commit sửa lỗi với cờ -x để tự động ghi dấu nguồn gốc cherry-pick
+          # (nếu cần điều chỉnh tương thích nhánh cũ, dùng --no-commit để sửa sạch rồi mới commit)
+          git cherry-pick -x --no-commit 4c9d112
+          ```
+
+          #### 2.2. Đối chiếu hai phương án Backport & Commit thông điệp truy vết
+
+          ```text
+          Tiêu chí lựa chọn phương án trên nhánh bảo trì (release/1.8):
+          - Phương án A (Cherry-pick chuỗi tối thiểu): Chỉ áp dụng khi hàm tiện ích nằm gọn
+            trong 1-2 commit độc lập, không đụng public API hay cấu trúc thư viện của 1.8.
+            Lệnh: git cherry-pick -x <helper_sha> <fix_sha>
+          - Phương án B (Bản vá tự chứa - Self-contained): Khi helper phụ thuộc vào refactor lớn
+            của 2.x, triển khai logic so sánh constant-time trực tiếp bằng API sẵn có của 1.8
+            (ví dụ java.security.MessageDigest.isEqual) và giữ nguyên commit trailer truy vết.
+          ```
+
+          Ví dụ commit chuẩn khi ghi nhận bản vá trên `release/1.8`:
+
+          ```bash
+          # Sau khi hoàn thiện bản vá tự chứa tương thích API 1.8 và bổ sung unit test hồi quy
+          git add src/main/java/com/example/security/ApiSignatureFilter.java \
+                  src/test/java/com/example/security/ApiSignatureFilterTest.java
+
+          git commit -m "fix(security): enforce constant-time API signature verification" \
+                     -m "Backport self-contained fix compatible with release/1.8 runtime APIs." \
+                     -m "(cherry picked from commit 4c9d112; adapted to avoid 2.x refactor dependencies)"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          * **Bằng chứng xác nhận trước khi merge vào `release/1.8`:**
+            1. Chạy `git diff origin/release/1.8..HEAD` để rà soát từng dòng thay đổi, bảo đảm không mang theo mã thử nghiệm hoặc refactor của phiên bản mới.
+            2. Chạy toàn bộ bộ kiểm thử biên dịch + đơn vị + tích hợp ngay trên nhánh `release/1.8` (ví dụ `mvn clean verify` trên CI của PR nhắm tới `release/1.8`) kèm test case tái hiện lỗi chữ ký giả mạo.
+            3. Dùng `git log --grep="cherry picked from commit 4c9d112"` hoặc `git cherry -v origin/release/1.8 origin/main` để đối chiếu danh sách bản vá bảo mật đã được backport đầy đủ giữa các nhánh phát hành.
         readmeRelated:
           anchorList: []
   - groupID: 5
@@ -74,13 +648,214 @@ caseStudy:
         situation: "Dự án lưu các gói ZIP phát hành, bộ dữ liệu thử nghiệm lớn và thư mục build trực tiếp trong Git; sau một năm repository đạt vài gigabyte, mỗi lần clone của runner CI kéo dài nhiều phút. Một kỹ sư thêm quy tắc bỏ qua các tệp này nhưng thấy chúng vẫn xuất hiện trong thay đổi được theo dõi, còn những commit cũ vẫn chứa dữ liệu nhạy cảm đã bị xóa ở phiên bản hiện tại. Nhóm cần phân tích khác biệt giữa dữ liệu đã được Git theo dõi và dữ liệu chưa theo dõi, ảnh hưởng của lịch sử lưu trữ và rủi ro khi thay đổi lịch sử của repository chung."
         resolve: "Tách xử lý theo hai giai đoạn cho dữ liệu hiện tại và lịch sử kho mã chung: (1) để ngừng theo dõi các tệp build và gói ZIP đã nằm trong index, thực hiện `git rm -r --cached` song song với việc cập nhật `.gitignore` (vì `.gitignore` chỉ chặn tệp chưa từng được theo dõi) và chuyển tạo tác nhị phân/dữ liệu lớn sang artifact registry hoặc Git LFS; (2) đối với dữ liệu nhạy cảm nằm trong lịch sử commit cũ, trước hết phải xoay vòng thu hồi ngay các thông tin xác thực bị lộ, sau đó mới lên lịch viết lại lịch sử bằng `git filter-repo` trong cửa sổ bảo trì và yêu cầu toàn bộ nhóm xóa bản cũ, clone lại từ đầu để tránh các nhánh cục bộ đẩy ngược lịch sử phình to trở lại remote."
         knowledge: "Tệp `.gitignore` chỉ áp dụng đối với các tệp chưa được theo dõi (untracked files); một khi tệp nhị phân hoặc thư mục build đã được đưa vào Git index ở commit trước đó, Git tiếp tục theo dõi mọi thay đổi cho tới khi bị gỡ khỏi index bằng `git rm --cached`. Dù xóa tệp ở commit mới nhất, toàn bộ bản sao lịch sử của các gói ZIP nặng và dữ liệu nhạy cảm vẫn tồn tại trong cơ sở dữ liệu đối tượng của Git, làm chậm quá trình clone. Viết lại lịch sử (`git filter-repo`) giúp thanh lọc kho mã nhưng làm thay đổi toàn bộ commit SHA, tiềm ẩn rủi ro xung đột nếu không đồng bộ re-clone trên toàn đội."
-        answer: ""
+        answer: |-
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          * **Hiểu sai cơ chế của `.gitignore`:**
+            * Thêm `target/` hoặc `*.zip` vào `.gitignore` không tự động ngắt theo dõi các tệp đã từng được `git add` và commit vào Git index trước đó; mỗi lần build mới, Git vẫn ghi nhận thay đổi của tệp nhị phân vào lịch sử commit.
+          * **Xóa tệp ở `HEAD` nhưng lịch sử đối tượng Git vẫn giữ nguyên:**
+            * Dù dùng `git rm` ở commit mới nhất để xóa gói ZIP phát hành hoặc tệp `.env` chứa thông tin nhạy cảm, các blob cũ vẫn nằm nguyên trong `.git/objects/pack/`, khiến runner CI khi `git clone` phải tải toàn bộ vài gigabyte lịch sử và bất kỳ ai clone kho mã đều có thể khôi phục bí mật từ các commit cũ.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### 2.1. Giai đoạn 1 — Ngắt theo dõi tạo tác build & chuyển dữ liệu lớn sang Git LFS / Registry
+
+          Tạo/cập nhật `.gitignore` và `.gitattributes`:
+
+          ```gitignore
+          # Thư mục build và gói đóng gói tạo ra bởi pipeline (lưu ở artifact registry, không lưu trong Git)
+          target/
+          build/
+          dist/
+          *.zip
+          *.tar.gz
+          *.jar
+          *.war
+          .env
+          .env.*
+          !.env.example
+          ```
+
+          ```gitattributes
+          # Nếu bắt buộc quản lý mẫu dữ liệu thử nghiệm vừa phải theo phiên bản, đưa qua Git LFS
+          tests/fixtures/*.parquet filter=lfs diff=lfs merge=lfs -text
+          tests/fixtures/*.bin filter=lfs diff=lfs merge=lfs -text
+          ```
+
+          Lệnh gỡ khỏi index mà giữ nguyên tệp cục bộ nếu cần:
+
+          ```bash
+          git rm -r --cached target/ dist/ releases/
+          git add .gitignore .gitattributes
+          git commit -m "chore(repo): untrack build artifacts and configure .gitignore / LFS"
+          ```
+
+          #### 2.2. Giai đoạn 2 — Xoay vòng bí mật & thanh lọc lịch sử bằng `git filter-repo`
+
+          **Nguyên tắc bắt buộc:** Phải xoay vòng/thu hồi (`rotate & revoke`) toàn bộ mật khẩu hoặc token từng lộ trong lịch sử Git **trước khi** viết lại lịch sử, vì dữ liệu từng đẩy lên remote được xem như đã bị lộ.
+
+          ```bash
+          # 1. Tạo bản sao mirror sạch để thao tác an toàn
+          git clone --mirror https://git.example.com/org/legacy-repo.git legacy-repo-clean.git
+          cd legacy-repo-clean.git
+
+          # 2. Tạo danh sách chuỗi nhạy cảm cần thay thế (ví dụ với placeholder an toàn)
+          cat <<'EOF' > /tmp/secret-replacements.txt
+          <EXAMPLE_OLD_DB_PASSWORD>==><EXAMPLE_REDACTED_SECRET>
+          <EXAMPLE_API_TOKEN>==><EXAMPLE_REDACTED_TOKEN>
+          EOF
+
+          # 3. Thanh lọc gói ZIP, thư mục build và thay thế bí mật khỏi toàn bộ lịch sử commit
+          git filter-repo \
+            --invert-paths \
+            --path target/ \
+            --path releases/ \
+            --path-glob '*.zip' \
+            --replace-text /tmp/secret-replacements.txt
+
+          # 4. Trong cửa sổ bảo trì đã thông báo, đẩy đè toàn bộ nhánh và tag lên remote
+          git remote add origin https://git.example.com/org/legacy-repo.git
+          git push --force --all origin
+          git push --force --tags origin
+          ```
+
+          #### 2.3. Quy trình đồng bộ toàn nhóm sau khi viết lại lịch sử (Team Re-clone Runbook)
+
+          ```bash
+          # Mỗi lập trình viên thực hiện thay thế bản clone cũ (KHÔNG dùng git pull / merge từ repo cũ)
+          mv legacy-repo legacy-repo.backup-$(date +%Y%m%d)
+          git clone https://git.example.com/org/legacy-repo.git
+
+          # Nếu có nhánh đang làm dở chưa merge, export dạng patch sạch rồi apply sang clone mới
+          # (chỉ lấy các commit công việc của mình, tuyệt đối không merge nhánh cũ chứa gói ZIP)
+          git -C legacy-repo.backup-$(date +%Y%m%d) format-patch origin/main..feature/wip -o /tmp/wip-patches
+          git -C legacy-repo switch -c feature/wip
+          git -C legacy-repo am /tmp/wip-patches/*.patch
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          * **Kiểm chứng dung lượng và dấu vết nhạy cảm sau thanh lọc:**
+            1. Chạy `git count-objects -vH` trên bản clone mới để xác nhận `size-pack` đã giảm từ hàng gigabyte xuống mức mã nguồn thuần túy (thường vài megabyte).
+            2. Chạy `git rev-list --objects --all | git cat-file --batch-check='%(objecttype) %(objectname) %(objectsize) %(rest)' | sort -k3 -n | tail -n 10` xác nhận không còn blob gói ZIP hoặc dataset lớn trong lịch sử.
+            3. Chạy `git log --all -S "<EXAMPLE_OLD_DB_PASSWORD>"` trả về rỗng, đồng thời kiểm tra bộ đệm runner CI đã xóa cache cũ và clone lại sạch sẽ.
+          * **Phòng ngừa tái diễn:** Bật **Push Protection / secret scanning** trên máy chủ Git và thêm giới hạn kích thước tệp (`pre-commit` hook `check-added-large-files`) để chặn ngay từ máy trạm trước khi commit lọt lên nhánh chung.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Pipeline phát hành dịch vụ Java tạo artifact từ nhánh chính rồi gắn nhãn phiên bản để đội vận hành triển khai. Sau một lần sửa nóng, tag phiên bản cũ bị di chuyển sang commit mới, trong khi môi trường staging và production đều ghi cùng tên phiên bản nhưng checksum JAR khác nhau; hệ thống quản lý phát hành chỉ lưu tên nhánh và thời điểm chạy job. Nhóm cần xác định cách đối chiếu commit, tag, nội dung artifact và lịch sử merge để truy vết chính xác nguồn mã của từng bản phát hành cũng như chứng minh bản production đã được review."
         resolve: "Khôi phục khả năng truy vết chính xác và bất biến giữa mã nguồn với bản phát hành Java: (1) cấm di chuyển hoặc ghi đè tag phiên bản cũ (bật quy tắc protected/immutable tags trên máy chủ Git) và bắt buộc mọi bản sửa nóng phải tạo tag phiên bản mới tăng tiến (ví dụ nâng patch version); (2) thay vì chỉ ghi tên nhánh `main` và thời điểm job, cấu hình pipeline phát hành ghi nhận đầy đủ mã commit SHA, tên tag, checksum SHA256 của tệp JAR và nhúng thông tin build metadata (`git.properties`) trực tiếp vào artifact; (3) đối chiếu checksum JAR đang chạy trên staging và production với bản ghi trong artifact registry để tìm đúng commit SHA tương ứng và truy ngược về lịch sử merge PR cùng danh sách người review đã phê duyệt trên kho mã."
         knowledge: "Tên nhánh (`main`) và thời điểm chạy job không phải là định danh bất biến vì nhánh liên tục nhận commit mới; tương tự, việc di chuyển lại một Git tag làm phá vỡ mối liên kết duy nhất giữa nhãn phiên bản và mã nguồn, tạo ra hai bản dựng khác checksum dưới cùng một tên phiên bản. Trong quản trị phát hành, chuỗi truy vết đáng tin cậy phải nối liền bốn định danh bất biến: commit SHA trong Git → annotated tag không ghi đè → lịch sử merge Pull Request có phê duyệt → checksum mật mã (`SHA256`) của artifact triển khai."
-        answer: ""
+        answer: |-
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          * **Đứt gãy bất biến do di chuyển Tag và lưu metadata yếu:**
+            * Khi dùng `git tag -f v2.4.0 <hotfix_sha>` và `git push --force origin v2.4.0`, cùng một nhãn `v2.4.0` trỏ tới hai trạng thái mã nguồn khác nhau tại hai thời điểm khác nhau.
+            * Vì hệ thống phát hành chỉ ghi `branch: main` và `job_timestamp`, hai tệp JAR trên `staging` và `production` tuy cùng tên `payment-service-2.4.0.jar` nhưng cho mã băm `SHA256` khác nhau, khiến đội vận hành không biết bản nào chứa bản vá nóng và commit nào đã được review.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### 2.1. Khóa bất biến Tag phát hành bằng GitHub Ruleset (`tag-protection-ruleset.json`)
+
+          ```json
+          {
+            "name": "immutable-release-tags",
+            "target": "tag",
+            "enforcement": "active",
+            "conditions": {
+              "ref_name": {
+                "include": ["refs/tags/v*"],
+                "exclude": []
+              }
+            },
+            "rules": [
+              { "type": "deletion" },
+              { "type": "update" },
+              { "type": "non_fast_forward" }
+            ]
+          }
+          ```
+
+          Mỗi bản sửa nóng bắt buộc tạo **annotated tag** mới tăng patch version (ví dụ `v2.4.1`, tuyệt đối không ghi đè `v2.4.0`):
+
+          ```bash
+          git tag -a v2.4.1 -m "Hotfix release v2.4.1: fix timeout handling"
+          git push origin v2.4.1
+          ```
+
+          #### 2.2. Nhúng `git.properties` vào JAR Java (`pom.xml`) & xuất Release Manifest
+
+          ```xml
+          <plugin>
+            <groupId>io.github.git-commit-id</groupId>
+            <artifactId>git-commit-id-maven-plugin</artifactId>
+            <version>8.0.2</version>
+            <executions>
+              <execution>
+                <id>get-the-git-infos</id>
+                <goals>
+                  <goal>revision</goal>
+                </goals>
+                <phase>initialize</phase>
+              </execution>
+            </executions>
+            <configuration>
+              <generateGitPropertiesFile>true</generateGitPropertiesFile>
+              <generateGitPropertiesFilename>${project.build.outputDirectory}/git.properties</generateGitPropertiesFilename>
+              <includeOnlyProperties>
+                <includeOnlyProperty>^git.build.version$</includeOnlyProperty>
+                <includeOnlyProperty>^git.commit.id.full$</includeOnlyProperty>
+                <includeOnlyProperty>^git.commit.time$</includeOnlyProperty>
+                <includeOnlyProperty>^git.tags$</includeOnlyProperty>
+                <includeOnlyProperty>^git.dirty$</includeOnlyProperty>
+              </includeOnlyProperties>
+              <failOnNoGitDirectory>true</failOnNoGitDirectory>
+            </configuration>
+          </plugin>
+          ```
+
+          Bước CI tạo chứng từ phát hành (`release-manifest.json`):
+
+          ```bash
+          ARTIFACT="target/payment-service-2.4.1.jar"
+          JAR_SHA256=$(sha256sum "$ARTIFACT" | awk '{print $1}')
+          COMMIT_SHA=$(git rev-parse HEAD)
+          TAG_NAME=$(git describe --tags --exact-match HEAD)
+
+          cat <<EOF > release-manifest.json
+          {
+            "artifact": "$(basename "$ARTIFACT")",
+            "jar_sha256": "$JAR_SHA256",
+            "git_tag": "$TAG_NAME",
+            "git_commit_sha": "$COMMIT_SHA"
+          }
+          EOF
+          ```
+
+          #### 2.3. Lệnh điều tra sự cố: truy vết JAR từ Production về lịch sử Review
+
+          ```bash
+          # 1. Lấy checksum và git.properties trực tiếp từ JAR đang chạy trên production và staging
+          sha256sum /opt/app/prod/payment-service.jar /opt/app/staging/payment-service.jar
+          unzip -p /opt/app/prod/payment-service.jar BOOT-INF/classes/git.properties
+
+          # 2. Xác nhận commit SHA tương ứng trên Git và đối chiếu tag bất biến
+          PROD_SHA="a91c4e7f2b8d0c3a5e6f11223344556677889900"
+          git tag --contains "$PROD_SHA"
+          git show --stat "$PROD_SHA"
+
+          # 3. Truy ngược tới Pull Request đã merge commit đó và toàn bộ reviewer đã phê duyệt
+          PR_NUM=$(gh pr list --state merged --search "$PROD_SHA" --json number --jq '.[0].number')
+          gh pr view "$PR_NUM" --json number,title,mergeCommit,reviews \
+            --jq '{pr: .number, title: .title, mergeCommit: .mergeCommit.oid, approvals: [.reviews[] | {author: .author.login, state: .state}]}'
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          * **Kiểm chứng chuỗi truy vết khép kín:**
+            1. Thử chạy `git tag -f v2.4.1 HEAD~1 && git push --force origin v2.4.1`; máy chủ Git phải từ chối lệnh đẩy do ruleset `immutable-release-tags` đang kích hoạt.
+            2. Chạy `mvn clean package` và kiểm tra bằng `unzip -p target/*.jar BOOT-INF/classes/git.properties`: trường `git.dirty` phải bằng `false` và `git.commit.id.full` khớp 100% với commit SHA của tag `v2.4.1`.
+            3. Đối chiếu `jar_sha256` trong `release-manifest.json` trên artifact registry trùng khớp hoàn toàn với tệp JAR đang chạy trên production, chứng minh bản chạy thật xuất phát từ commit đã qua PR review.
+          * **Mở rộng chuỗi cung ứng phần mềm (*SLSA Provenance*):** Kết hợp `release-manifest.json` với chữ ký mật mã hóa artifact (ví dụ Sigstore Cosign hoặc GitHub Artifact Attestations) để bảo đảm không ai có thể tráo đổi tệp JAR giữa bước CI và môi trường triển khai.
         readmeRelated:
           anchorList: []

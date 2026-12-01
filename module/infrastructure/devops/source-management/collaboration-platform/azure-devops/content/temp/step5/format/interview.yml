@@ -5,13 +5,61 @@ interviewQuestion:
       - index: 0
         question: "Khi nhiều nhóm sản phẩm cùng sử dụng Azure DevOps, bạn sẽ tổ chức organization, project, team và Azure Repos repository cũng như phân quyền truy cập như thế nào để cộng tác thuận tiện mà vẫn giới hạn quyền sửa mã nguồn quan trọng?"
         knowledge: "Phân cấp thực thể trong Azure DevOps (Organization, Project, Team, Repository) và cơ chế kế thừa hoặc ghi đè quyền qua Security Groups (Readers, Contributors, Project Administrators). Nguyên tắc bảo vệ nhánh quan trọng trong Azure Repos (chặn Force Push, chặn xóa nhánh, bắt buộc đi qua Pull Request bằng Branch Policies thay vì sửa trực tiếp) và cô lập ranh giới truy cập giữa các nhóm sản phẩm."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Để cân bằng giữa cộng tác thuận tiện và kiểm soát chặt mã nguồn quan trọng, cần tổ chức phân cấp rõ **Organization → Project → Team → Repository** (giữ ít Project để chia sẻ quy trình/Artifacts, phân ranh giới bằng **Team và Security Group**), đồng thời khóa nhánh chính bằng **Branch Policies + Git Branch Permissions** thay vì sửa tay quyền từng người dùng.
+
+          **Cấu trúc tổ chức và phân quyền theo phân cấp Azure DevOps:**
+
+          | Cấp độ | Vai trò tổ chức | Thiết kế phân quyền khuyến nghị |
+          | :--- | :--- | :--- |
+          | **Organization** | Ranh giới doanh nghiệp, Billing, Entra ID SSO, Organization-scoped Feeds | Hạn chế `Project Collection Administrators` ở mức tối thiểu; cấu hình chính sách bảo mật chung |
+          | **Project** | Ranh giới quản lý sản phẩm lớn hoặc khối nghiệp vụ liên kết chéo | Dùng mô hình **một/vài Project cho sản phẩm liên kết** (hoặc tách Project khi cần cô lập pháp lý/tuân thủ nghiêm ngặt) |
+          | **Team & Security Groups** | Phân tách trách nhiệm từng nhóm phát triển (`Readers`, `Contributors`, `Admins`) | Gán quyền vào **Security Group** (như `[Project]\Payment-Devs`), tránh gán rời rạc trực tiếp cho user cá nhân |
+          | **Repository & Branch** | Kho mã nguồn dịch vụ; nhánh `main`, `release/*` | Ở cấp repo cho phép `Contributors` tạo nhánh `feature/*`; ở cấp nhánh `main` áp dụng **Branch Policy** (chặn direct push, chặn `Force push`, chặn xóa nhánh) |
+
+          **Ví dụ minh họa ma trận phân quyền trên một Azure Repos repository:**
+          ```text
+          Repo: checkout-service
+          ├─ Nhánh feature/*, bugfix/* : Payment-Devs = Contribute (Create branch, Push, Delete own branch)
+          ├─ Nhánh main, release/*     : Direct Push & Force Push = Deny (qua Branch Policy + Git Permissions)
+          └─ Nhóm Platform-Sec         : Có quyền quản lý policy nhưng không tự merge PR không qua review
+          ```
+
+          **Lưu ý & Bẫy phỏng vấn:**
+          - **Hiểu đúng nguyên lý kế thừa và `Deny` trong Azure DevOps:** Trong Azure DevOps, quyền kế thừa từ cấp Organization → Project → Repo → Branch, và **`Deny` luôn thắng `Allow`** (trừ trường hợp thành viên thuộc `Project Collection Administrators` có thể tự gỡ deny). Do đó nếu lỡ đặt `Deny` lên group cha (`Contributors`), cả những người cần quyền hợp lệ trong nhóm con cũng bị chặn.
+          - **Bẫy chia quá nhiều Project nhỏ lẻ:** Tách mỗi microservice thành một Project riêng sẽ khiến việc liên kết Boards cross-team, di chuyển work item và tái sử dụng shared dashboards/pipelines trở nên cồng kềnh; chỉ tách Project khi khác ranh giới bảo mật/khách hàng/bảo mật mã nguồn hoàn toàn.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Một nhóm phát hành ứng dụng hằng tuần nhưng vẫn phải hỗ trợ bản production cũ và sửa lỗi khẩn cấp; bạn sẽ lựa chọn chiến lược nhánh dựa trên trunk hay nhánh phát hành, quy định thời điểm hợp nhất và kiểm soát xung đột trong Azure Repos ra sao?"
         knowledge: "So sánh Trunk-based Development (kết hợp feature flags và nhánh release ngắn hạn) với mô hình Release Branch dài hạn: ưu nhược điểm về chi phí hợp nhất, khả năng phát hành liên tục và hỗ trợ hotfix cho phiên bản cũ. Nguyên tắc sửa lỗi ưu tiên trên nhánh chính rồi cherry-pick sang nhánh phát hành (hoặc hợp nhất ngược lại ngay) để tránh bỏ sót bản vá và giảm merge conflict."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Với nhịp phát hành hằng tuần kèm yêu cầu hỗ trợ bản production cũ, mô hình tối ưu nhất trên Azure Repos là **Trunk-based Development kết hợp Release Branch ngắn hạn (`release/vX.Y`) và Feature Flags**: mọi tính năng mới hợp nhất liên tục vào `main`, tạo nhánh `release/*` khi đóng gói phát hành tuần, và **mọi hotfix ưu tiên sửa trên `main` trước rồi `cherry-pick` sang `release/*`** để không bao giờ bị mất bản vá ở lần phát hành kế tiếp.
+
+          **So sánh Trunk-based + Release ngắn hạn vs. Long-lived Release/GitFlow:**
+
+          | Tiêu chí | Trunk-based + Release Branch ngắn hạn | GitFlow / Release Branch dài hạn (`develop`, `master`, nhiều nhánh sống lâu) |
+          | :--- | :--- | :--- |
+          | **Tích hợp hằng ngày** | PR nhỏ sống 1–2 ngày merge thẳng vào `main` | Nhánh tính năng sống lâu → **merge conflict lớn** khi tích hợp cuối tuần |
+          | **Hỗ trợ phiên bản cũ & Hotfix** | Chỉ tạo `release/vX.Y` lúc cắt bản phát hành; hotfix vào `main` trước rồi `cherry-pick` xuống nhánh release cần vá | Phải sửa ở nhánh hotfix rồi merge đồng thời vào `master`, `develop` và các nhánh release khác (dễ sót) |
+          | **Xử lý tính năng chưa xong** | Bọc bằng **Feature Flag** để vẫn merge an toàn vào `main` | Phải giữ nhánh riêng chờ xong mới merge |
+
+          **Quy định thời điểm hợp nhất và kiểm soát xung đột:**
+          - **Thứ 1 — Nguyên tắc "Fix Forward / Upstream First":** Khi có bug production ở `release/v2.4`, dev tạo nhánh `fix/bug-123` từ `main` → PR qua build validation vào `main` → dùng nút **Cherry-pick** có sẵn trên giao diện PR của Azure Repos để đẩy bản vá sang `release/v2.4` (hoặc ngược lại nếu thật sự khẩn cấp không kịp build `main`, phải tạo PR đồng bộ ngược về `main` ngay lập tức và đặt policy nhắc kiểm tra).
+          - **Thứ 2 — Khóa vòng đời nhánh release:** Không phát triển tính năng mới trên nhánh `release/*`; áp dụng Branch Policy chặt chẽ tương tự `main` cho `release/*`.
+
+          **Ví dụ minh họa luồng Hotfix "Upstream First" trong Azure Repos:**
+          ```text
+          main          : ---A---B---C---[Fix-H1]---D---> (Mọi bản release sau đều có Fix-H1)
+                                  \         \ (cherry-pick PR)
+          release/v2.4  :          R1-------[Fix-H1']---> Tag v2.4.1 (Hotfix cho bản cũ)
+          ```
+
+          **Lưu ý & Bẫy phỏng vấn:**
+          - **Bẫy "Hotfix trực tiếp lên `release/v2.4` rồi quên merge về `main`":** Đây là nguyên nhân kinh điển làm **lỗi cũ tái xuất hiện (regression)** ở bản phát hành tuần sau đó; nguyên tắc sửa trên `main` trước rồi cherry-pick xuống `release/*` triệt tiêu hoàn toàn rủi ro này.
+          - **Khi nào bắt buộc giữ `release/*` sống lâu?** Nếu khách hàng cài on-premise nhiều phiên bản (`v1.x`, `v2.x` LTS) với kiến trúc mã đã phân kỳ mạnh không `cherry-pick` sạch được, lúc đó cần nhánh bảo trì theo từng bản major nhưng vẫn phải khóa chỉ nhận bugfix/security fix.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -20,25 +68,140 @@ interviewQuestion:
       - index: 0
         question: "Để ngăn thay đổi chưa được kiểm chứng vào nhánh main, bạn sẽ cấu hình branch policies về số người phê duyệt, reviewer bắt buộc, liên kết work item, xử lý comment và build validation như thế nào, đồng thời kiểm soát quyền bypass chính sách ra sao?"
         knowledge: "Cơ chế kiểm soát chất lượng đầu vào của Azure Repos Branch Policies: Minimum number of reviewers (có hoặc không cho phép tác giả tự duyệt), Check for linked work items, Check for comment resolution và Build Validation pipeline. Nguyên tắc quản trị quyền Bypass policies (giới hạn chặt chẽ cho tình huống khẩn cấp hoặc release automation, tắt bypass thường xuyên và giám sát audit log khi có ngoại lệ)."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Để ngăn mã chưa kiểm chứng lọt vào `main`, Azure Repos cần kích hoạt đồng bộ **5 nhánh chính sách cốt lõi trong Branch Policies** (tối thiểu số người duyệt + cấm tự duyệt, kiểm tra liên kết Work Item, bắt buộc đóng hết comment, Build Validation tự động, và reviewer bắt buộc theo phạm vi), đồng thời **thu hồi hoàn toàn quyền Bypass policies khỏi lập trình viên thông thường**.
+
+          **Cấu hình chuẩn 5 nhóm Branch Policies trên `main`:**
+
+          | Chính sách (Branch Policy) | Cấu hình khuyến nghị | Mục đích kiểm soát |
+          | :--- | :--- | :--- |
+          | **Require a minimum number of reviewers** | Tối thiểu **2 reviewers** (hoặc 1 với team nhỏ); **TẮT** *"Allow requestors to approve their own changes"*; bật **Reset votes on new pushes** | Bảo đảm có ít nhất một cặp mắt độc lập review bản mã cuối cùng |
+          | **Automatically included reviewers** | Gán nhóm Security/Platform làm **Required** cho `.azuredevops/`, `azure-pipelines.yml`, `infra/*` | Không để thay đổi pipeline/hạ tầng lọt qua review thông thường |
+          | **Check for linked work items** | **Required** | Mọi PR hợp nhất đều truy vết được về User Story/Bug trên Azure Boards |
+          | **Check for comment resolution** | **Required** | Ngăn hoàn tất PR khi vẫn còn góp ý kỹ thuật hoặc lỗ hổng ở trạng thái `Active` |
+          | **Build Validation** | Tự động chạy CI Pipeline + Test trên merge commit | Bắt buộc build sạch & test pass trước khi nút *Complete* bật sáng |
+
+          **Kiểm soát chặt quyền Bypass Policies:**
+          - Đặt mặc định **`Bypass policies when completing pull requests`** và **`Bypass policies when pushing`** là **`Deny`** (hoặc `Not set`) cho tất cả `Contributors` và cả `Project Administrators` hằng ngày.
+          - Chỉ cấp ngoại lệ có kiểm soát cho **tài khoản dịch vụ tự động hợp nhất tag/version** (nếu cần) hoặc **tài khoản Break-Glass** kích hoạt qua Privileged Identity Management (PIM) có thời hạn khi khẩn cấp; bật **Azure DevOps Auditing** đẩy log sự kiện `Git.PolicyBypass` sang SIEM/Teams để hậu kiểm bắt buộc.
+
+          **Ví dụ minh họa trạng thái kiểm tra PR trước khi được Complete:**
+          ```text
+          PR #418 -> main:
+            [x] Minimum 2 reviewers (App-Team +1, Sec-Team +1)
+            [x] Linked Work Item: AB#1042
+            [x] All comments resolved (4/4)
+            [x] Build Validation (PR-CI): Succeeded (04m12s)
+            => Đủ điều kiện Complete (Auto-complete kích hoạt Squash Merge)
+          ```
+
+          **Lưu ý & Bẫy phỏng vấn:**
+          - **Bẫy bật "Allow requestors to approve their own changes":** Nếu để `Minimum = 1` mà lại bật tùy chọn này, tác giả PR có thể tự bấm Approve rồi tự Complete PR ngay lập tức — chính sách review trở thành vô nghĩa.
+          - **Bẫy cấp quyền `Bypass policies` cho `Build Service` quá rộng:** Nếu pipeline CI có quyền bypass policy và đẩy thẳng commit lên `main`, kẻ tấn công sửa được script CI trên một nhánh khác có thể lợi dụng build identity để đẩy mã trái phép vào nhánh bảo vệ.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Trong một repository chứa cả frontend, backend và cấu hình hạ tầng, bạn sẽ thiết lập người đánh giá bắt buộc theo đường dẫn tệp, phân phối trách nhiệm review và xử lý trường hợp một pull request thay đổi nhiều phạm vi sở hữu như thế nào?"
         knowledge: "Tính năng Automatically included reviewers trong Azure Repos Branch Policies dựa trên Path Filters (như /frontend/*, /infra/*) kết hợp phân biệt Required với Optional reviewers. Nguyên tắc tránh điểm nghẽn review trong monorepo bằng cách gán nhóm (Team/Security Group) thay vì cá nhân đơn lẻ, giữ kích thước PR gọn theo phạm vi và quy định điều kiện đồng thuận đa nhóm khi chạm nhiều vùng sở hữu."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Trong monorepo chứa frontend, backend và hạ tầng, cần cấu hình **Automatically Included Reviewers theo Path Filters** trong Azure Repos Branch Policies, gắn theo **Security Group / Team** (không gắn cá nhân đơn lẻ để tránh tắc nghẽn) và phân rõ **Required** cho vùng rủi ro cao (hạ tầng, bảo mật, schema chung) vs. **Optional** cho thông báo phối hợp.
+
+          **Thiết kế phân phối reviewer theo Path Filters:**
+
+          | Đường dẫn (`Path Filter`) | Nhóm được gán | Chế độ | Lý do |
+          | :--- | :--- | :--- | :--- |
+          | `/frontend/*` | `Frontend-Reviewers` | **Required** | Bảo đảm chuẩn UI, bundle, XSS/CORS frontend |
+          | `/backend/*` | `Backend-Reviewers` | **Required** | Kiểm soát logic nghiệp vụ, hiệu năng DB, API |
+          | `/infra/*;/azure-pipelines*.yml` | `Platform-SecOps` | **Required** | Kiểm soát IAM, firewall, pipeline secrets & state |
+          | `/docs/*;*.md` | `Tech-Writers` | **Optional** | Nhận thông báo góp ý mà không chặn luồng code |
+
+          **Xử lý khi một PR chạm nhiều phạm vi sở hữu (Cross-domain PR):**
+          - **Phân định điều kiện đồng thuận:** Azure Repos yêu cầu **mỗi nhóm Required khớp Path Filter phải có ít nhất 1 thành viên duyệt** (nếu cùng một PR sửa cả `/frontend/` và `/infra/`, PR chỉ được Complete khi cả `Frontend-Reviewers` lẫn `Platform-SecOps` cùng Approve).
+          - **Quy tắc chia nhỏ PR:** Khuyến khích tách PR theo tầng (VD: PR 1 mở rộng API contract/backend backward-compatible hoặc cập nhật hạ tầng → PR 2 cập nhật frontend tiêu thụ) để giảm số lượng gate song song và tránh đợi chéo giữa 3 nhóm.
+          - **Phòng chống tắc nghẽn (Bottleneck Mitigation):** Trong chính sách path reviewer, tuyệt đối chọn **Group** (ít nhất 3–5 thành viên xoay vòng on-review) thay vì đích danh một Tech Lead; đồng thời bật cảnh báo PR chờ review > 24h trên Teams/Slack.
+
+          **Ví dụ minh họa cấu hình Path Filter nhiều mẫu trong Azure Repos:**
+          ```text
+          Policy: Automatically included reviewers -> Group: [Project]\Platform-SecOps
+          Requirement : Required
+          Path filters: /infra/*;/pipelines/*;!/infra/examples/*
+          Message     : "Review required by Platform/SecOps for infra & pipeline changes"
+          ```
+
+          **Lưu ý & Bẫy phỏng vấn:**
+          - **Bẫy đặt trùng nhóm `Contributors` vào mọi Path Filter:** Một người trong team đa năng có thể bấm Approve một phát và vô tình thỏa mãn luôn nhiều rule nếu họ nằm ở cả hai nhóm; phải tách rạch ròi thành viên của `Platform-SecOps` với nhóm viết code ứng dụng thông thường.
+          - **Cú pháp loại trừ (`!`) trong Path Filter:** Azure Repos hỗ trợ tiền tố `!` (như `!/infra/docs/*`) để miễn review bắt buộc từ Platform khi dev chỉ sửa file README hướng dẫn trong thư mục hạ tầng, giúp giảm tải review không cần thiết.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Một pull request đã được phê duyệt nhưng tác giả tiếp tục đẩy commit thay đổi logic bảo mật; bạn sẽ thiết kế chính sách đánh giá lại khi có commit mới, lựa chọn cách hoàn tất merge và kiểm tra lịch sử thay đổi ra sao để tránh đưa mã chưa được xem xét vào main?"
         knowledge: "Thiết lập chính sách Reset code reviewer votes when there are new changes để vô hiệu hóa phê duyệt cũ khi phát sinh commit mới. So sánh các chiến lược hoàn tất PR trong Azure Repos (Merge no fast-forward, Squash commit, Rebase and fast-forward, Semi-linear merge) theo mức độ bảo toàn lịch sử review, khả năng revert thay đổi và tính rõ ràng của commit graph."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Để ngăn kịch bản "approve xong mới đẩy mã độc hoặc sửa logic bảo mật", bắt buộc bật **`Reset code reviewer votes when there are new changes`** trong Branch Policies để mọi push mới tự động xóa toàn bộ phiếu duyệt cũ; đồng thời chọn **chiến lược Merge type** phù hợp (thường là **Squash commit** hoặc **Semi-linear merge**) giúp lịch sử `main` tuyến tính, sạch sẽ và dễ `revert` trọn vẹn một PR khi có sự cố.
+
+          **Cơ chế đánh giá lại và So sánh 4 Merge Types trong Azure Repos:**
+          - **Chính sách Reset Votes:** Khi chọn *Reset all approval votes* mỗi lần có push mới vào nhánh nguồn (kể cả force-push sau rebase), trạng thái Approved chuyển về Waiting/Reset; reviewer có thể vào tab **Updates** trên PR để diff riêng phần thay đổi mới phát sinh kể từ lần duyệt trước mà không phải đọc lại từ đầu.
+
+          | Merge Strategy trong Azure Repos | Lịch sử trên nhánh `main` | Ưu điểm | Nhược điểm |
+          | :--- | :--- | :--- | :--- |
+          | **Merge (no fast-forward)** | Giữ toàn bộ commit gốc + 1 merge commit 2 cha | Bảo toàn chi tiết từng commit của tác giả | Đồ thị nhánh rối chằng chịt, khó đọc và khó `git bisect` |
+          | **Squash commit** | Gộp toàn bộ PR thành **1 commit duy nhất** trên `main` | Đồ thị thẳng hàng, dễ `git revert` cả tính năng chỉ với 1 commit | Mất lịch sử commit nhỏ bên trong PR (nhưng vẫn xem lại được qua link PR trong commit message) |
+          | **Rebase and fast-forward** | Đưa từng commit đã rebase lên thẳng `main` | Không có merge commit dư thừa | Khó `revert` một PR gồm nhiều commit rời rạc |
+          | **Semi-linear merge** | Yêu cầu rebase lên `main` mới nhất rồi tạo merge commit | Đồ thị sạch theo từng nhóm PR + giữ commit chi tiết bên trong | Đòi hỏi dev xử lý rebase trước khi Complete |
+
+          **Kiểm tra lịch sử thay đổi:**
+          - Trong phần giới hạn merge types của Branch Policy, chỉ bật **Squash commit** (cho `feature/*` → `main`) và **Merge (no fast-forward)** (khi đồng bộ `release/*` ↔ `main` để giữ nguyên commit hash tham chiếu), tắt các kiểu còn lại để thống nhất toàn team.
+
+          **Ví dụ minh họa luồng kiểm soát khi có commit phát sinh sau Approve:**
+          ```text
+          10:00 Reviewer A & B Approve PR #512
+          10:15 Tác giả push commit sửa file `AuthFilter.cs`
+             └─> Policy "Reset code reviewer votes" tự động xóa phiếu của A & B
+             └─> Nút Complete bị khóa lại; A & B xem tab Updates diff riêng commit 10:15 rồi mới duyệt lại
+          ```
+
+          **Lưu ý & Bẫy phỏng vấn:**
+          - **Bẫy chọn nhầm *"Reset all votes except..."* hoặc tắt reset khi rebase:** Trong Azure Repos có tùy chọn *Require at least one approval on the last iteration* vs *Reset all approval votes*; với nhánh `main` nhạy cảm bảo mật, nên dùng **Reset all code reviewer votes when there are new changes** để không bỏ sót thay đổi giữa các iteration.
+          - **Trade-off của Squash Merge với PR hợp nhất giữa `main` và `release`:** Tuyệt đối **không dùng Squash Merge** giữa `main` và nhánh phát hành sống song song (hoặc khi đồng bộ `main` ↔ `release`), vì squash tạo commit hash mới hoàn toàn làm Git không nhận ra lịch sử chung và gây lặp lại xung đột ở những lần merge sau.
         readmeRelated:
           anchorList: []
       - index: 3
         question: "Một pull request trên Azure Repos vượt qua kiểm thử cục bộ nhưng thường xuyên gây lỗi khi hợp nhất vào nhánh đích; bạn sẽ thiết kế Azure Pipelines build validation thông qua branch policy, kiểm tra merge result và xác định tiêu chí bắt buộc đạt trước khi hoàn tất pull request như thế nào?"
         knowledge: "Cơ chế Pull Request Build Validation của Azure Repos: pipeline chạy trên nhánh tích hợp tạm (refs/pull/<id>/merge) kết hợp thay đổi của PR với trạng thái mới nhất của nhánh đích thay vì chỉ kiểm thử nhánh nguồn. Cách cấu hình Trigger (Automatic hoặc Manual), Build expiration (yêu cầu chạy lại khi nhánh đích cập nhật hoặc quá hạn) và bắt buộc Status Checks đạt trước khi hoàn tất PR."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Nguyên nhân "pass ở máy dev nhưng gãy khi merge" là do nhánh PR thiếu các thay đổi mới nhất vừa được người khác đẩy lên `main` (*semantic merge conflict*). Để chặn lỗi này, cần bật **Build Validation** trong Branch Policies của Azure Repos để Azure Pipelines tự động biên dịch và chạy test trên **nhánh hợp nhất tạm `refs/pull/<id>/merge`**, kết hợp **Build Expiration** buộc build lại khi `main` thay đổi.
+
+          **Thiết kế Build Validation & Tiêu chí bắt buộc đạt:**
+          1. **Cơ chế kiểm tra trên Merge Result (`refs/pull/<id>/merge`):**
+             - Khác với CI trigger thông thường chỉ test trên commit đầu nhánh nguồn (`refs/heads/feature/...`), Build Validation của Azure Repos tự động tạo một **merge commit giả lập** kết hợp nhánh nguồn với HEAD hiện tại của `main`, rồi chạy pipeline trên đó. Nếu có conflict mã hoặc conflict logic (VD: chữ ký hàm trên `main` vừa đổi), pipeline báo lỗi ngay trên PR.
+          2. **Cấu hình các tham số Build Validation chuẩn:**
+             - **Trigger:** Chọn **Automatic** (tự động chạy khi tạo PR hoặc có push mới lên PR).
+             - **Policy requirement:** Đặt **Required** (không phải Optional) để khóa nút Complete cho tới khi build xanh.
+             - **Build expiration:** Đặt **"Immediately when `main` is updated"** (hoặc tối đa **12 giờ** với repo có tần suất merge cực cao kèm batching/merge queue) để tránh merge kết quả test cũ kỹ từ hôm qua lên nền `main` mới hôm nay.
+          3. **Tiêu chí bắt buộc & Status Checks phụ trợ:**
+             - Pipeline PR chạy các kiểm tra nhanh nhưng đủ tin cậy: Build, Unit Tests, Static Analysis/Linting, Secret/SCA scan, và Integration Test với container giả lập (Testcontainers).
+             - Nếu dùng công cụ quét ngoài (như SonarQube Quality Gate), cấu hình **Status Check Policy** bắt buộc đạt trạng thái `succeeded` trước khi hoàn tất PR.
+
+          **Ví dụ minh họa khai báo trigger & điều kiện nhánh merge trong `azure-pipelines.yml`:**
+          ```yaml
+          pr: none # Với Azure Repos Git, PR validation được điều khiển trực tiếp qua Branch Policy của nhánh đích
+          trigger:
+            branches:
+              include: [main]
+          steps:
+            - task: DotNetCoreCLI@2
+              displayName: "Build & Run Unit + Contract Tests on refs/pull/<id>/merge"
+              inputs:
+                command: test
+          ```
+
+          **Lưu ý & Bẫy phỏng vấn:**
+          - **Bẫy cấu hình `pr:` trigger trong YAML khi dùng Azure Repos:** Trong Azure DevOps, đối với **Azure Repos Git**, khối `pr:` trong file YAML bị bỏ qua; **Branch Policy → Build Validation** trên nhánh đích (`main`) mới là nơi kích hoạt và bắt buộc PR build chạy trên `refs/pull/<id>/merge`. (Chỉ GitHub/Bitbucket repos mới dùng khối `pr:` trong YAML).
+          - **Trade-off của *"Expire immediately when `main` is updated"* ở repo đông người:** Nếu mỗi ngày có 50 PR merge vào `main`, đặt expire ngay lập tức sẽ làm các PR khác phải chạy lại build liên tục; có thể khắc phục bằng chia tầng check nhanh (< 5–8 phút) hoặc bật expiration theo chu kỳ 4–8 giờ cho thay đổi nhỏ và tự động rebase trước khi hoàn tất.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -47,13 +210,64 @@ interviewQuestion:
       - index: 0
         question: "Khi một yêu cầu nghiệp vụ trong Azure Boards được triển khai qua nhiều commit, pull request và pipeline, bạn sẽ liên kết work item với thay đổi mã nguồn, kiểm thử và bản phát hành như thế nào để truy vết tiến độ cũng như xác định chức năng nào nằm trong một lần phát hành?"
         knowledge: "Khả năng truy vết đầu-cuối (End-to-End Traceability) trong Azure DevOps thông qua liên kết tự động bằng cú pháp #ID trong commit message hoặc liên kết trực tiếp trên Pull Request. Cơ chế tự động chuyển trạng thái Work Item khi hoàn tất PR, tổng hợp danh sách Work Items và Commits vào Azure Pipelines Build Summary cùng Deployment history để kiểm toán phạm vi từng bản phát hành."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Để truy vết trọn vẹn từ yêu cầu nghiệp vụ đến bản phát hành trong Azure DevOps, cần dùng cơ chế **liên kết Work Item bằng `#ID` (hoặc tạo nhánh trực tiếp từ Work Item trên Azure Boards)**, bật policy **Check for linked work items** trên PR, tận dụng **tự động chuyển trạng thái Work Item khi hoàn tất PR**, và dùng tích hợp **Boards ↔ Pipelines Build/Deployment History** để xem chính xác các chức năng có trong từng môi trường.
+
+          **Chuỗi truy vết đầu-cuối (End-to-End Traceability) trong Azure DevOps:**
+          1. **Boards → Repos (Gắn mã nguồn với yêu cầu):**
+             - Khởi tạo feature branch ngay từ thẻ Work Item (tự động gắn link) hoặc ghi cú pháp **`#<WorkItemID>`** (VD: `Fixes #1042`) trong commit message / tiêu đề PR.
+             - Trên Branch Policy của `main`, bật bắt buộc **Check for linked work items** để mọi PR đều phải có ít nhất một Work Item hợp lệ.
+          2. **Tự động cập nhật tiến độ khi Complete PR:**
+             - Khi hoàn tất PR, bật tùy chọn **"Complete associated work items after merging"** (hoặc dùng cú pháp `Fixes #1042`, `Resolves #1042` ở mô tả PR) để Work Item tự chuyển sang *Resolved/Done* mà không phải kéo tay trên Kanban board.
+          3. **Repos → Pipelines → Environments (Truy vết bản build & triển khai):**
+             - Trên Pipeline Settings (*Integration*), bật **"Automatically link work items included in this run"**: Azure Pipelines tự tính diff các commit từ lần build xanh trước đó và liệt kê danh sách **Associated Commits + Associated Work Items** trong tab *Build Summary*.
+             - Khi deploy lên **Environments** (`staging`, `production`), phần *Deployment History* cho biết ngay lập tức: *Release `v2.4.0` trên Production đang chứa những Work Item và Test Run nào so với bản `v2.3.9`*.
+
+          **Ví dụ minh họa quy trình truy vết 1 Work Item `#1042` qua các dịch vụ:**
+          ```text
+          Azure Boards (#1042: Add refund API)
+             └─> Azure Repos PR #518 (linked AB#1042, commit "feat: add refund endpoint #1042")
+             └─> Azure Pipelines Run #20261130.4 (Build Summary ghi nhận Commit + Work Item #1042 + Test Pass)
+             └─> Environment "Production" (Hiển thị Deployment #88 chứa #1042 đã rollout thành công)
+          ```
+
+          **Lưu ý & Bẫy phỏng vấn:**
+          - **Bẫy "Tạo nhánh từ `#ID` nhưng nhiều người dùng Squash Merge làm mất link nếu không liên kết ở cấp PR":** Nếu PR không gắn link Work Item ở phần *Work Items* bên phải mà chỉ ghi `#ID` ở một commit trung gian bị squash, link dễ thiếu nhất quán; luôn bật **Check for linked work items** trên Branch Policy để gắn trực tiếp ở thực thể PR.
+          - **Phân biệt link ở `main` vs. link ở Build Summary giữa các nhánh khác nhau:** Tính năng *Automatically link work items included in this run* so sánh theo **lần build gần nhất trên cùng nhánh đó**; nếu pipeline hay chạy từ các nhánh PR riêng lẻ hoặc hủy giữa chừng, danh sách diff có thể bị lệch nếu không neo trên nhánh phát hành chính (`main` hoặc `release/*`).
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Hai kỹ sư cùng sửa một mô-đun khiến pull request liên tục xung đột và phải làm lại phần code review; bạn sẽ tổ chức chia nhỏ công việc, cập nhật nhánh, giải quyết merge conflict và phối hợp review trong Azure Repos như thế nào để giảm rủi ro mất thay đổi?"
         knowledge: "Thực hành giảm thiểu xung đột tích hợp: chia nhỏ PR ngắn ngày, tách bước tái cấu trúc khỏi thay đổi nghiệp vụ, đồng bộ nhánh đích thường xuyên (rebase hoặc merge từ main) trước khi mở review. Quy trình giải quyết merge conflict an toàn kèm bắt buộc chạy lại toàn bộ kiểm thử tự động và tái xác nhận review ở phần mã bị xung đột."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Để chấm dứt vòng lặp xung đột và phải review lại liên tục khi hai kỹ sư sửa cùng mô-đun, cần giải quyết từ gốc bằng **chia nhỏ phạm vi theo ranh giới interface (PR ngắn 1–2 ngày), tách PR refactor khỏi PR tính năng**, đồng bộ `main` thường xuyên trước khi mở review, và tuân thủ **quy trình giải quyết conflict bắt buộc chạy lại Build Validation + tái duyệt phần mã đã hợp nhất**.
+
+          **Chiến lược giảm xung đột và phối hợp review trên Azure Repos:**
+          - **1. Chia nhỏ công việc & Tách Refactor:**
+            - Không ôm nhiều thay đổi vào một PR lớn sống cả tuần; nếu cần đổi cấu trúc file/hàm dùng chung (rename, extract interface), làm một **PR Refactor nhỏ merge trước**, sau đó hai kỹ sư tách nhánh mới từ `main` để làm song song hai hàm/file con.
+            - Có thể dùng **Draft Pull Request** từ sớm để đội ngũ nhìn thấy phạm vi tệp sắp sửa và phát hiện sớm vùng giao thoa.
+          - **2. Đồng bộ nhánh đích thông minh:**
+            - Chú trọng kéo thay đổi mới từ `main` (`git fetch && git rebase origin/main` hoặc `git merge origin/main`) **trước khi chuyển Draft sang Ready for Review**, tránh kéo liên tục giữa lúc reviewer đang để lại comment làm reset phiếu duyệt vô ích (hoặc dùng `merge` nếu đã có nhiều commit đang được review theo từng iteration).
+          - **3. Quy trình giải quyết Merge Conflict an toàn (không làm mất thay đổi của người kia):**
+
+            | Bước | Hành động bắt buộc | Lý do |
+            | :--- | :--- | :--- |
+            | **1. Đọc ngữ cảnh 2 phía** | So sánh commit trên `main` với thay đổi của mình (hỏi tác giả bên kia nếu logic giao nhau) | Tránh bấm đại *Accept Current / Accept Incoming* gây xóa mất bugfix của người khác |
+            | **2. Kiểm tra tại Local + Chạy Test** | Resolve conflict tại local (không resolve phức tạp bằng web editor thiếu IDE type-check) | Web editor dễ bỏ sót lỗi biên dịch hoặc thiếu import |
+            | **3. Tái xác nhận sau khi push** | Chính sách `Reset votes` buộc reviewer kiểm tra lại **phần diff conflict** + chạy lại Build Validation | Đảm bảo bản sau giải quyết xung đột không phá vỡ hành vi cũ |
+
+          **Ví dụ minh họa quy tắc phối hợp khi cùng sửa module `OrderPricing`:**
+          ```text
+          Bước 1 (Sáng T2): Tạo PR #101 (nhỏ) tách `IPricingRule` interface -> Review & Merge vào main trong 2h
+          Bước 2 (Chiều T2): Dev A làm `DiscountRule.cs`, Dev B làm `TaxRule.cs` trên 2 file độc lập
+          => Xung đột gần như = 0; nếu đụng file đăng ký DI chung, Dev hợp nhất sau rebase ở local và chạy full test.
+          ```
+
+          **Lưu ý & Bẫy phỏng vấn:**
+          - **Bẫy dùng Azure Repos Pull Request Merge Conflict Extension trên trình duyệt cho xung đột logic phức tạp:** Giao diện web chỉ phù hợp xung đột 1–2 dòng đơn giản (như `package.json`/imports); với xung đột thay đổi luồng điều kiện hay chữ ký hàm, sửa trên web mà không biên dịch thử tại local rất dễ đẩy mã lỗi lên nhánh nguồn.
+          - **Bẫy `git push --force` sau rebase thay vì `git push --force-with-lease`:** Nếu có hai người cùng đẩy lên một feature branch, `push --force` sẽ xóa sạch commit của đồng nghiệp; luôn dùng `--force-with-lease` để Git từ chối ghi đè nếu remote có commit mới chưa tải về.
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -62,24 +276,143 @@ interviewQuestion:
       - index: 0
         question: "Một dự án xuất bản thư viện nội bộ cho nhiều ứng dụng qua Azure Artifacts; bạn sẽ tổ chức feed, quyền publish và consume, quản lý phiên bản gói, upstream sources và chính sách lưu giữ như thế nào để dependency có thể truy xuất và dùng lại đáng tin cậy?"
         knowledge: "Mô hình tổ chức Azure Artifacts Feed (Organization-scoped vs Project-scoped), phân quyền theo vai trò (Reader, Collaborator, Contributor, Owner) và thiết lập Upstream Sources để cache gói công khai một cách an toàn. Nguyên tắc Versioning bất biến (Semantic Versioning, Feed Views như @Local, @Prerelease, @Release), chống ghi đè phiên bản đã phát hành và Retention Policies bảo vệ các bản đang dùng."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Để phân phối thư viện nội bộ ổn định cho nhiều ứng dụng, cần tạo **Organization-scoped Feed** (nếu dùng chung giữa nhiều Project) hoặc Project-scoped Feed với **phân quyền tối thiểu** (`Reader` cho app tiêu thụ, `Contributor` chỉ cho CI Build Service của repo thư viện), bật **Upstream Sources** để cache gói công khai chống đứt nguồn ngoài, quản lý độ chín bản phát hành qua **Feed Views (`@Local`, `@Prerelease`, `@Release`)** với **SemVer bất biến** và cài **Retention Policy** bảo vệ các phiên bản đang chạy ở production.
+
+          **Thiết kế chuẩn cho Azure Artifacts Feed:**
+
+          | Trụ cột cấu hình | Khuyến nghị triển khai | Giá trị mang lại |
+          | :--- | :--- | :--- |
+          | **Phạm vi & Quyền (Scope & RBAC)** | Cấp **Reader** cho pipeline/dev các app tiêu thụ; chỉ cấp **Contributor** cho `Build Service` của pipeline phát hành thư viện (không để dev tự publish từ laptop); hạn chế **Owner** | Ngăn ghi lậu gói từ máy cá nhân, bảo vệ tính truy xuất nguồn gốc |
+          | **Upstream Sources** | Bật upstream tới npmjs / NuGet.org / PyPI / Maven Central và **tắt gọi trực tiếp registry ngoài** trong cấu hình build của app | Tự động lưu bản cache vào feed nội bộ; nếu registry công khai lỗi hay tác giả gỡ gói, bản build cũ vẫn tải được; chống *dependency confusion* nhờ tách feed rõ nguồn |
+          | **Versioning & Feed Views** | Bắt buộc **SemVer bất biến** (một khi đã publish `1.2.0` không thể ghi đè); dùng View `@Prerelease` cho nhánh thử nghiệm và chỉ thăng hạng sang `@Release` khi đạt QA | App production chỉ cấu hình trỏ `@Release` feed view nên không bao giờ kéo nhầm bản thử nghiệm |
+          | **Retention Policies** | Giới hạn số phiên bản lưu giữ cho gói snapshot/prerelease (VD: giữ 10 bản mới nhất trong 30 ngày), nhưng **Pin / Promote sang `@Release`** để miễn xóa tự động | Dọn rác lưu trữ tự động mà không bao giờ xóa nhầm phiên bản production đang dùng |
+
+          **Ví dụ minh họa thăng hạng gói sang `@Release` View bằng Feed URL:**
+          ```text
+          Feed nội bộ  : https://pkgs.dev.azure.com/acme/_packaging/core-libs/nuget/v3/index.json
+          App Prod dùng: https://pkgs.dev.azure.com/acme/_packaging/core-libs@Release/nuget/v3/index.json
+          Quy trình    : CI publish v1.4.0-beta.1 (@Local) -> QA test -> Promote sang @Release view
+          ```
+
+          **Lưu ý & Bẫy phỏng vấn:**
+          - **Bẫy "Dependency Confusion" khi kết hợp gói nội bộ với Upstream Source:** Nếu thư viện nội bộ `acme-auth` có tên trùng một gói công khai giả mạo ở phiên bản cao hơn (`99.0.0`), cấu hình mặc định cần khóa ưu tiên nguồn `@Local` hoặc đặt phạm vi namespace (`@acme/auth`) và cấu hình chỉ dùng **duy nhất một private feed duy nhất có upstream** thay vì khai báo song song cả private feed lẫn public registry trong `.npmrc`/`NuGet.config`.
+          - **Hiểu nhầm quyền `Collaborator` vs `Contributor`:** Trong Azure Artifacts, `Collaborator` có thể **lưu gói từ Upstream Source** về feed (phù hợp cho app tiêu thụ khi cần cache package ngoài mới), nhưng không thể publish gói nội bộ trực tiếp vào feed như `Contributor`.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Khi cùng một phiên bản ứng dụng phải đi qua môi trường test, staging và production, bạn sẽ kết hợp Azure Pipelines với artifact bất biến, kiểm thử tự động, môi trường triển khai và approval checks như thế nào để bảo đảm mỗi bước dùng đúng kết quả build đã được phê duyệt?"
         knowledge: "Kiến trúc Multi-stage YAML Pipeline trong Azure Pipelines theo nguyên tắc Build Once, Deploy Many: giai đoạn Build tạo Pipeline Artifact bất biến kèm kiểm thử, các giai đoạn Deploy tiếp theo tải lại đúng artifact đó. Cơ chế Azure Pipelines Environments kết hợp Approvals and Checks (Manual Approval, Branch Control, Business Hours, Exclusive Lock) để kiểm soát thăng cấp an toàn và truy vết lịch sử triển khai."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Cần áp dụng kiến trúc **Multi-stage YAML Pipeline** tuân thủ nguyên tắc **"Build Once, Deploy Many"**: stage `Build` biên dịch, chạy unit test, quét bảo mật và xuất **Pipeline Artifact bất biến (hoặc Container Image theo `sha256` digest)** một lần duy nhất; các stage `Deploy_Test`, `Deploy_Staging`, `Deploy_Prod` sau đó **chỉ tải đúng artifact của lần chạy đó** thông qua `deployment` job gắn với **Azure Pipelines Environments** có cài **Approvals and Checks** chặn đầu vào.
+
+          **Cấu trúc phối hợp Stage, Artifact và Environment Checks:**
+          1. **Stage `Build` (Tạo artifact bất biến):**
+             - Build mã nguồn một lần, xuất `PublishPipelineArtifact@1` (hoặc push image kèm digest bất biến, không ghi đè tag `latest`).
+          2. **Các Stage triển khai tuần tự (`deployment` job + `Environments`):**
+             - Sử dụng **`deployment` job** trỏ tới `environment: 'staging'` và `environment: 'production'` (mặc định tự động tải lại pipeline artifact ở bước `download: current` mà không build lại).
+             - `Deploy_Test` chạy tự động → chạy Smoke/Integration tests → đạt mới mở điều kiện sang `Deploy_Staging`.
+          3. **Cài đặt Approvals and Checks trực tiếp trên Resource Environment (`production`):**
+
+             | Loại Check trên Environment | Vai trò bảo vệ |
+             | :--- | :--- |
+             | **Approvals** | Yêu cầu Release Manager / SRE duyệt thủ công; bật *"Allow approvers to approve their own runs"* = **OFF** |
+             | **Branch Control** | Chỉ cho phép triển khai artifact sinh ra từ nhánh được phép (`refs/heads/main` hoặc `refs/tags/v*`) |
+             | **Exclusive Lock** | Chỉ cho phép **1 lần chạy triển khai tại một thời điểm** vào `production`, tránh 2 bản release đè nhau |
+             | **Invoke REST API / Business Hours** | Kiểm tra thêm trạng thái hệ thống/change ticket hoặc chỉ cho phép deploy trong khung giờ hành chính |
+
+          **Ví dụ minh họa Multi-stage YAML với `deployment` job & `environment`:**
+          ```yaml
+          stages:
+            - stage: Build
+              jobs:
+                - job: BuildApp
+                  steps:
+                    - publish: $(Build.ArtifactStagingDirectory)
+                      artifact: app-package
+            - stage: DeployProd
+              dependsOn: DeployStaging
+              jobs:
+                - deployment: ProdRollout
+                  environment: production # Gắn Approval, Branch Control & Exclusive Lock tại UI Environment
+                  strategy:
+                    runOnce:
+                      deploy:
+                        steps:
+                          - run: ./scripts/deploy.sh "$(Pipeline.Workspace)/app-package"
+          ```
+
+          **Lưu ý & Bẫy phỏng vấn:**
+          - **Bẫy đặt Approval/Branch Control trong biến YAML thay vì cấu hình trên Environment Resource:** Nếu đặt kiểm tra bằng điều kiện `if:` trong file YAML trên cùng repository với mã nguồn ứng dụng, dev có quyền sửa YAML có thể tự sửa bỏ điều kiện đó; đặt **Approvals and Checks trực tiếp trên Environment / Service Connection resource** nằm ngoài tầm sửa của người viết pipeline YAML.
+          - **Bẫy "Stage Staging build lại bằng Docker build thêm lần nữa ở Prod":** Phải chuyển nguyên gói build hoặc truyền đúng `image@sha256:...` từ stage Build qua các môi trường để đảm bảo thứ chạy ở Production **giống hệt từng bit** với bản đã kiểm thử ở Staging.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Một pipeline pull request chạy mã từ nhánh của người đóng góp bên ngoài nhưng cần kiểm thử tích hợp với tài nguyên nội bộ; bạn sẽ bảo vệ service connection, secret, quyền của build identity và phạm vi cấp quyền cho pipeline như thế nào để giảm nguy cơ lộ thông tin hoặc sửa tài nguyên trái phép?"
         knowledge: "Mô hình bảo mật thực thi pipeline cho mã nguồn chưa tin cậy (Untrusted PR hoặc Fork builds) trong Azure Pipelines: giới hạn Job Authorization Scope (Current Project thay vì Project Collection) và kiểm soát quyền của Build Service identity trên repo/artifacts. Thiết lập Pipeline Permissions và Approvals trên Service Connections, Secret Variable Groups và Agent Pools để không tự động mở khóa secret cho PR từ nguồn ngoài."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Khi pipeline PR có nguy cơ chạy mã chưa được tin cậy (từ fork hoặc người đóng góp ngoài), nguyên tắc sống còn là **không cấp quyền truy cập Service Connection, Secret Variable Group hay Self-hosted Agent nội bộ cho luồng build PR tự động**. Cần khóa **Job Authorization Scope ở mức `Current Project`**, tách riêng **PR Validation Pipeline (không secrets, chạy trên Microsoft-hosted hoặc ephemeral sandbox agent)** khỏi **Integration Pipeline có đặc quyền**, và bật **Approvals / Pipeline Permissions** trên mọi tài nguyên nhạy cảm.
+
+          **Các lớp phòng thủ trong Azure Pipelines cho mã PR chưa tin cậy:**
+
+          | Bề mặt tấn công | Biện pháp khóa chặt trong Azure Pipelines |
+          | :--- | :--- |
+          | **1. Build Identity Scope** | Bật **Limit job authorization scope to current project** cho cả non-release và release pipelines; gỡ quyền ghi dư thừa của `Project Build Service` trên các repo và feed khác |
+          | **2. Service Connections & Secrets** | Tắt tùy chọn *"Grant access permission to all pipelines"*; chỉ cấp quyền rõ cho đúng pipeline phát hành tin cậy, và đặt **Branch Control + Approval Check** trên Service Connection/Variable Group để pipeline PR không bao giờ đọc được secret |
+          | **3. Fork PR Triggers (nếu repo mở/GitHub)** | Bật *"Make secrets available to builds of forks"* = **OFF** và chọn *"Comment/Manual approval required before building PRs from external forks"* |
+          | **4. Agent Pool & Mạng nội bộ** | Không dùng Self-hosted Agent có VPN vào mạng nội bộ để chạy PR chưa duyệt; dùng ephemeral sandbox/hosted agent hoặc dựng dependency giả lập (Testcontainers/LocalStack) ngay trong job PR |
+
+          **Cách đáp ứng nhu cầu kiểm thử tích hợp với tài nguyên nội bộ:**
+          - **Tầng 1 (Tự động ở PR):** Chỉ chạy Unit Test + Contract Test + Integration Test bằng container cô lập trên ephemeral runner, **0 secrets, 0 kết nối hạ tầng thật**.
+          - **Tầng 2 (Sau khi maintainer review code PR an toàn):** Nếu bắt buộc phải test trên môi trường staging sandbox nội bộ, sử dụng cơ chế kích hoạt thủ công sau review hoặc gắn **Manual Approval trên Environment/Service Connection** kết hợp kiểm tra mã nguồn sạch trước khi pipeline lấy token sandbox (tài khoản sandbox tách biệt hoàn toàn với production).
+
+          **Ví dụ minh họa phân tách pipeline PR không secret vs. Stage có Service Connection:**
+          ```yaml
+          # PR pipeline chỉ chạy kiểm thử cô lập, không tham chiếu Variable Group hay Service Connection nội bộ
+          steps:
+            - script: docker compose -f docker-compose.test.yml up --abort-on-container-exit
+              displayName: "Run isolated integration tests without internal secrets"
+          ```
+
+          **Lưu ý & Bẫy phỏng vấn:**
+          - **Bẫy dùng `Variable Group` có secret hoặc bật *"Allow all pipelines to use this Service Connection"*:** Dù bạn không gọi biến secret trong YAML, một người sửa file `azure-pipelines.yml` trong nhánh PR có thể thêm 1 bước `env` hoặc gọi Service Connection đó để trích xuất thông tin nếu Service Connection không có Branch Control và Pipeline Permissions hạn chế.
+          - **Bẫy đặt *"Make secrets available to builds of forks"* = ON:** Nếu bật tùy chọn này kèm tự động build fork PR, bất kỳ tài khoản ngoài nào mở PR sửa `azure-pipelines.yml` đều có thể đọc và gửi secrets ra ngoài internet chỉ trong vài giây.
         readmeRelated:
           anchorList: []
       - index: 3
         question: "Sau khi nhóm siết branch policies và yêu cầu review, thời gian hoàn tất pull request tăng mạnh dù số lỗi sau phát hành giảm; bạn sẽ sử dụng dữ liệu từ Azure Repos, Boards và Pipelines để phân tích điểm nghẽn, chất lượng thay đổi và điều chỉnh quy trình cộng tác như thế nào?"
         knowledge: "Phương pháp đo lường cân bằng giữa tốc độ và chất lượng (DORA và Flow metrics): kết hợp phân tích PR Cycle Time (thời gian chờ review đầu tiên, thời gian chạy build validation, số vòng phản hồi) từ Azure Repos với Lead Time/Work Item Age trên Azure Boards và Change Failure Rate/Pipeline Duration trên Azure Pipelines. Cách tinh chỉnh kích thước PR, song song hóa kiểm thử và phân cấp chính sách theo độ rủi ro."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Không nên nới lỏng mù quáng các branch policy đã giúp giảm lỗi production; thay vào đó cần **đối chiếu dữ liệu từ Azure Repos, Boards và Pipelines theo khung Flow & DORA Metrics** để tách bạch xem thời gian PR kéo dài là do **chờ người review (Pickup Time)**, **kích thước PR quá lớn (Review Time)** hay **Build Validation chạy chậm**, rồi tối ưu đúng điểm nghẽn mà vẫn giữ nguyên lớp bảo vệ chất lượng.
+
+          **Hệ thống chỉ số phân tích từ 3 nguồn Azure DevOps:**
+
+          | Nguồn dữ liệu | Chỉ số cần trích xuất | Ý nghĩa phát hiện điểm nghẽn |
+          | :--- | :--- | :--- |
+          | **Azure Repos (PR Analytics / API)** | *Time to First Review*, *Review Rounds*, *PR Size (LOC/files)*, *Merge Conflict Rate* | Nếu *Time to First Review* > 8h → thiếu người review / notification kém; nếu *Review Rounds* cao & PR > 600 dòng → PR quá to |
+          | **Azure Pipelines (Analytics)** | *Build Validation Duration*, *Queue Wait Time*, *Flaky Test Rate* | Pipeline PR chạy > 20–30 phút hoặc hay fail ngẫu nhiên buộc dev đợi/re-run nhiều lần |
+          | **Azure Boards + Pipelines (DORA)** | *Work Item Cycle Time / Flow Efficiency*, *Deployment Frequency*, *Change Failure Rate (CFR)* | Xác minh thời gian chờ review chiếm bao nhiêu % trong tổng Lead Time, và mức giảm CFR có xứng đáng hay không |
+
+          **Các biện pháp tinh chỉnh cân bằng tốc độ và chất lượng:**
+          - **Nếu nghẽn ở *Pickup Time* / Thiếu reviewer:** Giảm số lượng reviewer bắt buộc từ 2 xuống 1 cho thay đổi thông thường (chỉ giữ 2 reviewer hoặc Security group cho vùng rủi ro cao qua Path Filter), thiết lập *PR SLA* nội bộ (VD: review trong 4 giờ làm việc) và bot nhắc PR tồn đọng.
+          - **Nếu nghẽn ở *PR quá lớn*:** Chia nhỏ Work Item trên Boards ngay từ bước Refinement; khuyến khích Feature Flag để merge các PR nhỏ < 250–300 dòng thay vì giữ nhánh cả tuần.
+          - **Nếu nghẽn ở *Build Validation chậm*:** Song song hóa job test (`strategy: parallel`), tận dụng pipeline caching (`Cache@2`), tách kiểm thử nặng dài 40 phút sang chạy sau merge trên `main`/nightly còn PR chỉ chạy fast suite (< 8 phút).
+
+          **Ví dụ minh họa bóc tách PR Cycle Time để tìm đúng nút thắt:**
+          ```text
+          PR Cycle Time trung bình tăng từ 6h -> 34h sau khi siết policy:
+            ├─ Chờ Build Validation      : 28 phút (không phải nút thắt chính)
+            ├─ Chờ Review đầu tiên       : 19 giờ  (NGHẼN CHÍNH: Path Filter trỏ vào 1 cá nhân Tech Lead)
+            └─ Thời gian sửa & re-approve: 14,5 giờ (do `Reset votes` + PR trung bình > 900 dòng)
+          => Hành động: Đổi Path Filter sang Team Group 4 người + giới hạn PR <= 300 dòng + giữ nguyên gate.
+          ```
+
+          **Lưu ý & Bẫy phỏng vấn:**
+          - **Bẫy dùng metric để đánh giá năng suất cá nhân ("ai merge nhiều PR nhất"):** Điều này khiến lập trình viên tách vụn 10 PR vô nghĩa hoặc approve qua loa cho nhau (*LGTM syndrome*), làm **Change Failure Rate** tăng vọt trở lại; metrics chỉ dùng để cải thiện **quy trình cấp team/hệ thống**.
+          - **Luôn đọc song song tốc độ và chất lượng (DORA pair):** Đừng bao giờ chỉ tối ưu *Lead Time for Changes* mà quên theo dõi *Change Failure Rate* và *MTTR* — một quy trình cộng tác tốt là quy trình hạ PR Cycle Time bằng cách **nhanh hơn nhờ PR nhỏ và CI nhanh**, chứ không phải **tắt kiểm tra an toàn**.
         readmeRelated:
           anchorList: []

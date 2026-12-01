@@ -6,21 +6,314 @@ caseStudy:
         situation: "Một công ty tách thư viện JVM dùng chung thành hai module sau khi nhiều ứng dụng đã phụ thuộc phiên bản cũ; trong bản phát hành thử, cả hai pipeline đều tạo artifact với cùng bộ groupId, artifactId và version, còn ứng dụng khách hàng báo tải nhầm API dù kho nội bộ vẫn build thành công. Nhóm phát hành cần xác định cách tổ chức định danh GAV và quan hệ phiên bản để người dùng Maven Central phân biệt đúng từng thư viện mà không phá vỡ đường nâng cấp hiện có."
         resolve: "Cấp định danh GAV tách biệt cho hai module mới bằng cách giữ nguyên groupId của tổ chức nhưng đặt artifactId khác nhau rõ ràng (ví dụ gắn hậu tố -core và -integration), đồng thời đặt phiên bản mới nhất quán cho cả hai module và khóa ghi đè bản release trên kho nội bộ để hai pipeline không thể xuất bản trùng GAV. Để không làm gãy đường nâng cấp của các ứng dụng đang dùng GAV cũ, phát hành thêm một phiên bản chuyển tiếp cho GAV cũ sử dụng cấu hình POM relocation (chuyển hướng sang module lõi mới) hoặc biến GAV cũ thành gói gom phụ thuộc trỏ tới hai artifactId mới kèm hướng dẫn nâng cấp trong ghi chú phát hành."
         knowledge: "Trong hệ sinh thái Maven, bộ tọa độ groupId:artifactId:version (GAV) là định danh duy nhất cho một artifact; hai pipeline phát hành cùng GAV sẽ dẫn tới ghi đè nhầm lẫn hoặc xung đột classpath khi phân giải phụ thuộc. Khi tách một thư viện đang lưu hành thành nhiều module, mỗi module vật lý bắt buộc mang artifactId riêng và cầu nối tương thích nâng cấp được xử lý qua POM relocation hoặc BOM quản lý phiên bản."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi tách một thư viện đơn khối `com.acme:acme-toolkit` thành 2 module nhưng cả hai pipeline đều giữ nguyên tọa độ GAV cũ trong `pom.xml`:
+
+          ```xml
+          <!-- PHẢN VÍ DỤ: cả 2 module đều khai báo trùng GAV -> ghi đè artifact trên repo nội bộ -->
+          <groupId>com.acme</groupId>
+          <artifactId>acme-toolkit</artifactId>
+          <version>2.0.0</version>
+          ```
+
+          Kho nội bộ (nếu đang bật `allow-redeploy` cho release) cho phép pipeline thứ hai ghi đè lên file `.jar` của pipeline thứ nhất; các build cục bộ vẫn thành công ngẫu nhiên tùy thời điểm cache, nhưng ứng dụng khách hàng nhận nhầm lớp API. Lên Maven Central (nơi bản release là bất biến), pipeline thứ hai sẽ bị từ chối hoặc phân tán sai lệch hoàn toàn.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Tách `artifactId` rõ ràng cho từng module mới (`acme-toolkit-core`, `acme-toolkit-integration`), đồng thời phát hành **POM Relocation** cho tọa độ cũ `acme-toolkit` ở phiên bản chuyển tiếp `2.0.0` và một **BOM** (`acme-toolkit-bom`) để đồng bộ phiên bản:
+
+          ```xml
+          <!-- 1) Module lõi: acme-toolkit-core/pom.xml -->
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+              <modelVersion>4.0.0</modelVersion>
+              <groupId>com.acme</groupId>
+              <artifactId>acme-toolkit-core</artifactId>
+              <version>2.0.0</version>
+              <packaging>jar</packaging>
+          </project>
+          ```
+
+          ```xml
+          <!-- 2) Module tích hợp: acme-toolkit-integration/pom.xml -->
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+              <modelVersion>4.0.0</modelVersion>
+              <groupId>com.acme</groupId>
+              <artifactId>acme-toolkit-integration</artifactId>
+              <version>2.0.0</version>
+              <packaging>jar</packaging>
+              <dependencies>
+                  <dependency>
+                      <groupId>com.acme</groupId>
+                      <artifactId>acme-toolkit-core</artifactId>
+                      <version>2.0.0</version>
+                  </dependency>
+              </dependencies>
+          </project>
+          ```
+
+          ```xml
+          <!-- 3) Bản chuyển tiếp cho GAV cũ: acme-toolkit-relocation/pom.xml -->
+          <!-- Chuyển hướng người dùng nâng cấp lên 2.0.0 sang acme-toolkit-core (kèm cảnh báo Maven) -->
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+              <modelVersion>4.0.0</modelVersion>
+              <groupId>com.acme</groupId>
+              <artifactId>acme-toolkit</artifactId>
+              <version>2.0.0</version>
+              <packaging>pom</packaging>
+              <name>Acme Toolkit (Relocated)</name>
+              <description>Relocated to com.acme:acme-toolkit-core. Add acme-toolkit-integration if integration APIs are needed.</description>
+              <url>https://github.com/example-org/acme-toolkit</url>
+              <distributionManagement>
+                  <relocation>
+                      <groupId>com.acme</groupId>
+                      <artifactId>acme-toolkit-core</artifactId>
+                      <version>2.0.0</version>
+                      <message>acme-toolkit was split into acme-toolkit-core and acme-toolkit-integration in 2.0.0.</message>
+                  </relocation>
+              </distributionManagement>
+          </project>
+          ```
+
+          ```xml
+          <!-- 4) BOM đồng bộ phiên bản: acme-toolkit-bom/pom.xml -->
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+              <modelVersion>4.0.0</modelVersion>
+              <groupId>com.acme</groupId>
+              <artifactId>acme-toolkit-bom</artifactId>
+              <version>2.0.0</version>
+              <packaging>pom</packaging>
+              <dependencyManagement>
+                  <dependencies>
+                      <dependency>
+                          <groupId>com.acme</groupId>
+                          <artifactId>acme-toolkit-core</artifactId>
+                          <version>2.0.0</version>
+                      </dependency>
+                      <dependency>
+                          <groupId>com.acme</groupId>
+                          <artifactId>acme-toolkit-integration</artifactId>
+                          <version>2.0.0</version>
+                      </dependency>
+                  </dependencies>
+              </dependencyManagement>
+          </project>
+          ```
+
+          *(Trên kho nội bộ Nexus/Artifactory, chuyển chính sách Release repo sang **Disable Redeploy / Write-Once** để chặn triệt để hai pipeline đẩy đè cùng GAV.)*
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          ```bash
+          # 1. Xác nhận danh sách tọa độ GAV sinh ra trong toàn bộ reactor không bị trùng lặp:
+          mvn -q exec:exec -Dexec.executable="echo" -Dexec.args='${project.groupId}:${project.artifactId}:${project.version}:${project.packaging}'
+
+          # 2. Kiểm tra hành vi relocation khi ứng dụng khách hàng thử khai báo com.acme:acme-toolkit:2.0.0:
+          # Maven sẽ in cảnh báo: [WARNING] The artifact com.acme:acme-toolkit:pom:2.0.0 has been relocated to com.acme:acme-toolkit-core:pom:2.0.0
+          mvn dependency:tree
+          ```
+
+          **Case biên tự thử:**
+          1. Lưu ý **POM Relocation** chỉ chuyển hướng được từ 1 GAV cũ sang **1 GAV mới** (`acme-toolkit-core`); nếu ứng dụng cũ cần cả lớp trong `integration`, hãy chọn phát hành bản `2.0.0` của `acme-toolkit` dạng `packaging=pom` chứa cả 2 `<dependency>` (`core` + `integration`) làm aggregator chuyển tiếp thay vì `relocation`, kèm ghi chú deprecated rõ ràng.
+          2. Không dùng cùng một `artifactId` với hai `classifier` khác nhau cho hai thư viện có danh sách phụ thuộc khác nhau, vì cả hai dùng chung một tệp `.pom` duy nhất!
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Nhóm mã nguồn mở muốn xuất bản thư viện dưới groupId gắn với tên miền của tổ chức, nhưng tài khoản người duy trì mới không chứng minh được quyền sở hữu namespace trong cổng xuất bản Maven Central; quyền quản lý tên miền đã chuyển sang bộ phận IT, trong khi các bản cũ từng phát hành qua tài khoản của người đã nghỉ việc. Nhóm cần phân tích bằng chứng kiểm soát namespace, quyền của các thành viên và cách chuyển giao quy trình phát hành mà vẫn giữ nguồn gốc gói thư viện rõ ràng."
         resolve: "Phối hợp với bộ phận IT để hoàn tất xác minh quyền sở hữu namespace trên cổng xuất bản Maven Central (Central Portal) bằng cách cấu hình bản ghi DNS TXT chứa mã xác thực do cổng phát hành cấp trên tên miền chính của tổ chức (hoặc xác minh qua tổ chức GitHub tương ứng nếu dùng namespace lưu trữ mã nguồn). Sau khi xác thực chủ quyền tên miền, gửi yêu cầu hỗ trợ chính thức tới Maven Central kèm bằng chứng sở hữu để thu hồi quyền xuất bản của tài khoản người đã nghỉ việc, bổ sung ít nhất hai người duy trì dự phòng thuộc tổ chức và chuyển quy trình phát hành sang dùng token phát hành của tổ chức trên CI/CD để duy trì chuỗi nguồn gốc liên tục."
         knowledge: "Maven Central áp dụng quy tắc đảo ngược tên miền cho groupId và yêu cầu bằng chứng kiểm soát tên miền thực tế (chủ yếu qua bản ghi DNS TXT) nhằm ngăn mạo danh và bảo vệ tính xác thực nguồn gốc thư viện. Việc gắn quyền xuất bản vào namespace đã xác minh của tổ chức cùng cơ chế quản lý nhiều người duy trì giúp chuyển giao quyền phát hành an toàn khi nhân sự thay đổi mà không làm đứt gãy định danh gói."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Quy trình phát hành cũ gắn hoàn toàn vào tài khoản cá nhân của một kỹ sư đã nghỉ việc; khi người này rời công ty:
+          - Nhóm mới không có quyền xuất bản vào namespace `com.exampleorg` (tài khoản cá nhân không tự chứng minh được quyền quản lý domain `exampleorg.com` trong Central Portal).
+          - Nếu nhóm tự đổi `groupId` sang `io.github.nhom-moi` để lách xác minh domain, người dùng hiện tại sẽ bị đứt gãy đường nâng cấp tự động và không phân biệt được nguồn gốc chính thống với gói giả mạo.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **1) Quy trình & Bản ghi DNS TXT xác minh Namespace `com.exampleorg` với Central Portal (phối hợp bộ phận IT quản lý DNS):**
+
+          ```dns
+          ; Zone file cho tên miền exampleorg.com (cấu hình tại nhà cung cấp DNS của tổ chức)
+          ; Giá trị TXT lấy từ màn hình "Verify Namespace" trên Central Portal
+          @   300   IN   TXT   "<EXAMPLE_CENTRAL_PORTAL_VERIFICATION_KEY>"
+          ```
+
+          **2) Mẫu yêu cầu hỗ trợ chuyển giao quyền sở hữu Namespace & Thu hồi tài khoản cũ (gửi qua kênh hỗ trợ Central Portal / Sonatype sau khi IT cập nhật DNS TXT):**
+
+          ```text
+          Subject: Namespace Ownership Verification & Maintainer Transfer for com.exampleorg
+
+          1. Namespace requested: com.exampleorg (or sub-namespace com.exampleorg.sdk)
+          2. Domain control proof: DNS TXT record published on exampleorg.com (verification key: <EXAMPLE_KEY>)
+          3. Governance change:
+             - Revoke publishing access for former maintainer account: <former_maintainer_handle>
+             - Grant namespace owner/admin role to organizational maintainers (>= 2 backup owners):
+               1) <maintainer_1_email_at_exampleorg> (Primary)
+               2) <maintainer_2_email_at_exampleorg> (Backup)
+          4. CI/CD migration: Publishing tokens will be bound to organization-controlled CI secrets under <org_repo_url>.
+          ```
+
+          **3) Cấu hình xuất bản CI/CD dùng Central Portal User Token của tài khoản dịch vụ/tổ chức (truyền qua CI Secrets, không lưu vào Git):**
+
+          ```xml
+          <!-- ~/.m2/settings.xml (sinh động trong runner CI từ Secrets) -->
+          <settings xmlns="http://maven.apache.org/SETTINGS/1.3.0"
+                    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                    xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.3.0 https://maven.apache.org/xsd/settings-1.3.0.xsd">
+              <servers>
+                  <server>
+                      <id>central</id>
+                      <username>${env.CENTRAL_TOKEN_USERNAME}</username>
+                      <password>${env.CENTRAL_TOKEN_PASSWORD}</password>
+                  </server>
+              </servers>
+          </settings>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          ```bash
+          # 1. Xác minh bản ghi DNS TXT đã lan truyền công khai trước khi bấm "Verify" trên Central Portal
+          dig +short TXT exampleorg.com
+          # Hoặc dùng nslookup trên Windows/Linux:
+          nslookup -type=TXT exampleorg.com 8.8.8.8
+
+          # 2. Kiểm tra ánh xạ ngược groupId <-> domain:
+          # Domain `exampleorg.com` -> groupId hợp lệ `com.exampleorg` hoặc mọi sub-namespace `com.exampleorg.*`
+          ```
+
+          **Case biên tự thử:**
+          1. Lưu ý với **subdomain** hoặc tên miền cấp hai (như `sub.exampleorg.com` hoặc `com.exampleorg.sdk`): khi xác minh được tên miền gốc `exampleorg.com` -> `com.exampleorg`, tổ chức tự động kiểm soát mọi namespace con dưới `com.exampleorg.*` mà không cần thêm DNS TXT cho từng thư viện mới.
+          2. Khi có từ 2 người duy trì trở lên nắm quyền admin namespace và dùng CI token quản lý bởi Vault/GitHub Org Secrets (kèm bước xoay vòng token định kỳ), rủi ro "bus factor = 1" khi nhân sự nghỉ việc được triệt tiêu hoàn toàn.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Một thư viện Java được triển khai ổn định trên kho artifact nội bộ, nhưng khi đưa lên Maven Central, bước kiểm tra bộ phát hành cảnh báo thông tin POM chưa đầy đủ và đường dẫn mã nguồn trỏ tới kho Git riêng tư. Nhóm pháp lý vừa thay đổi giấy phép phân phối, còn file mô tả dự án và thông tin nhà phát triển vẫn lấy từ dự án mẫu; người phụ trách cần rà soát siêu dữ liệu công khai nào phản ánh đúng thư viện và tác động của POM thiếu chính xác đến người dùng bên ngoài."
         resolve: "Cập nhật đầy đủ và chính xác các trường siêu dữ liệu bắt buộc trong tệp pom.xml trước khi đóng gói xuất bản lên Maven Central: chỉnh name, description và url phản ánh đúng thư viện thực tế; thay khối licenses bằng tên chuẩn và đường dẫn toàn văn giấy phép mới đã được bộ phận pháp lý phê duyệt; sửa khối scm trỏ tới kho mã nguồn công khai hợp lệ (hoặc URL trang phân phối/tài liệu công khai phù hợp nếu chỉ phát hành nhị phân); và điền đúng thông tin trong khối developers cho người bảo trì hiện tại. Tích hợp bước kiểm tra tính hợp lệ POM tự động vào pipeline CI để chặn xuất bản khi thông tin pháp lý hoặc liên kết công khai bị lỗi thời."
         knowledge: "Maven Central thực thi bộ quy tắc kiểm tra siêu dữ liệu POM bắt buộc (gồm tọa độ GAV, packaging, name, description, url, licenses, developers và scm) nhằm bảo đảm tính minh bạch pháp lý và khả năng truy vết người duy trì cho cộng đồng sử dụng. Nếu thông tin license hoặc scm trong POM sai lệch, bản phát hành không chỉ bị cổng kiểm duyệt từ chối mà còn khiến các công cụ quét tuân thủ giấy phép và SBOM của doanh nghiệp tiêu thụ đánh dấu rủi ro hoặc chặn nhập thư viện."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Kho nội bộ công ty không kiểm tra quy tắc siêu dữ liệu POM của Maven Central, nên `pom.xml` vẫn để nguyên dữ liệu copy từ template cũ hoặc URL nội bộ:
+
+          ```xml
+          <!-- PHẢN VÍ DỤ: bị Central Portal Validator từ chối và gây sai lệch pháp lý/SBOM cho người dùng -->
+          <name>Sample Starter Project</name>
+          <!-- Thiếu <description>, thiếu <url> -->
+          <licenses>
+              <license><name>MIT</name></license> <!-- Thiếu <url> toàn văn giấy phép mới -->
+          </licenses>
+          <scm>
+              <url>https://git.internal.corp/platform/old-sample</url> <!-- Kho Git nội bộ không truy cập công khai được! -->
+          </scm>
+          <!-- Thiếu <developers> -->
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **1) Bộ siêu dữ liệu `pom.xml` đầy đủ đáp ứng 100% tiêu chuẩn kiểm duyệt Maven Central & công cụ quét SBOM/License:**
+
+          ```xml
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+              <modelVersion>4.0.0</modelVersion>
+
+              <groupId>com.exampleorg</groupId>
+              <artifactId>secure-codec</artifactId>
+              <version>1.2.0</version>
+              <packaging>jar</packaging>
+
+              <name>ExampleOrg Secure Codec</name>
+              <description>Zero-allocation streaming codec library for JVM services.</description>
+              <url>https://github.com/exampleorg/secure-codec</url>
+
+              <licenses>
+                  <license>
+                      <!-- Dùng tên chuẩn SPDX/OSI khớp với phê duyệt mới nhất của bộ phận Pháp lý -->
+                      <name>Apache-2.0</name>
+                      <url>https://www.apache.org/licenses/LICENSE-2.0.txt</url>
+                      <distribution>repo</distribution>
+                  </license>
+              </licenses>
+
+              <developers>
+                  <developer>
+                      <id>platform-team</id>
+                      <name>Platform Engineering Maintainers</name>
+                      <email>oss-maintainers@exampleorg.com</email>
+                      <organization>ExampleOrg</organization>
+                      <organizationUrl>https://exampleorg.com</organizationUrl>
+                  </developer>
+              </developers>
+
+              <scm>
+                  <connection>scm:git:https://github.com/exampleorg/secure-codec.git</connection>
+                  <developerConnection>scm:git:ssh://git@github.com/exampleorg/secure-codec.git</developerConnection>
+                  <url>https://github.com/exampleorg/secure-codec</url>
+                  <tag>v1.2.0</tag>
+              </scm>
+          </project>
+          ```
+
+          **2) Script kiểm tra tiền kiểm POM tự động trong CI (`validate-central-pom.py`) chặn mọi xuất bản nếu thiếu trường bắt buộc hoặc còn URL nội bộ/placeholder:**
+
+          ```python
+          #!/usr/bin/env python3
+          # validate-central-pom.py <path_to_pom.xml>
+          import sys
+          import xml.etree.ElementTree as ET
+
+          pom_path = sys.argv[1] if len(sys.argv) > 1 else "pom.xml"
+          ns = {"m": "http://maven.apache.org/POM/4.0.0"}
+          root = ET.parse(pom_path).getroot()
+
+          def text_of(xpath: str) -> str:
+              el = root.find(xpath, ns)
+              return el.text.strip() if el is not None and el.text else ""
+
+          required = [
+              "m:groupId", "m:artifactId", "m:version",
+              "m:name", "m:description", "m:url",
+              "m:licenses/m:license/m:name", "m:licenses/m:license/m:url",
+              "m:developers/m:developer/m:name",
+              "m:scm/m:connection", "m:scm/m:url",
+          ]
+          missing = [r.replace("m:", "") for r in required if not text_of(r)]
+          if missing:
+              sys.exit(f"FAIL: Missing Maven Central required POM fields: {missing}")
+
+          scm_url = text_of("m:scm/m:url")
+          if any(bad in scm_url for bad in ("internal", "localhost", "192.168.", "10.")):
+              sys.exit(f"FAIL: SCM URL points to non-public host: {scm_url}")
+
+          print(f"PASS: POM metadata valid for {text_of('m:groupId')}:{text_of('m:artifactId')}:{text_of('m:version')}")
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          ```bash
+          # 1. Chạy script tiền kiểm trên POM thực tế (hoặc POM đã giải quyết kế thừa qua help:effective-pom)
+          mvn -q help:effective-pom -Doutput=target/effective-pom.xml
+          python3 validate-central-pom.py target/effective-pom.xml
+
+          # 2. Xác nhận POM hợp lệ XSD trước khi đóng gói phát hành:
+          mvn validate
+          ```
+
+          **Case biên tự thử:**
+          1. Trong dự án đa module, nếu các trường `<licenses>`, `<developers>`, `<scm>` đặt ở **parent POM**, Maven sẽ tự động kế thừa cho module con — nhưng hãy cẩn thận với `<url>` và `<scm><url>`: Maven tự động nối thêm `/${artifactId}` vào cuối URL con nếu không khai báo đè rõ ràng, dễ làm hỏng link nếu cấu trúc Git không trùng tên artifactId.
+          2. Không dùng tên giấy phép mơ hồ như `"Custom"` hay `"See LICENSE"` nếu thực chất dùng `Apache-2.0`/`MIT`, vì công cụ kiểm tra tuân thủ giấy phép (FOSSA, BlackDuck, Trivy SBOM) đọc trực tiếp thẻ `<licenses><license><name>` trong POM.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -30,21 +323,341 @@ caseStudy:
         situation: "Nhóm phát triển xuất bản dự án Maven nhiều module gồm thư viện lõi, bộ tích hợp và một BOM quản lý phiên bản; bản phát hành đầu tiên xuất hiện trên hệ thống với POM của module cha nhưng người dùng không tải được JAR thư viện, còn gói tài liệu và mã nguồn thiếu ở một số module. Quá trình build cục bộ vẫn thành công nhờ các module trong reactor; nhóm cần điều tra cách các artifact, classifier, packaging và cấu hình triển khai của từng module liên hệ với nhau khi phát hành ra Maven Central."
         resolve: "Rà soát cấu hình packaging và vòng đời xuất bản trên toàn bộ cây module: giữ packaging=pom cho module cha và module BOM (chứa dependencyManagement), bảo đảm module lõi và bộ tích hợp dùng packaging=jar và không đặt cờ bỏ qua deploy ở các module con. Cấu hình maven-source-plugin (tạo artifact classifier sources) và maven-javadoc-plugin (tạo artifact classifier javadoc) trong tệp pom.xml cha để các module con tạo JAR kế thừa tự động, đồng thời chạy lệnh xuất bản ở cấp gốc reactor trên toàn bộ các module để đóng gói đầy đủ tệp JAR chính, POM, -sources.jar, -javadoc.jar và chữ ký .asc của từng module vào cùng một lần phát hành."
         knowledge: "Trong dự án Maven đa module, module có packaging=pom (như parent POM và BOM) chỉ xuất bản tệp .pom kèm chữ ký, còn mỗi module thư viện packaging=jar khi lên Maven Central bắt buộc phải có đủ bộ bốn tệp gồm nhị phân chính, POM, classifier sources và classifier javadoc cùng chữ ký PGP tương ứng. Thành công của build reactor cục bộ không tự bảo đảm cấu hình đóng gói và xuất bản trên từng module con đã được kích hoạt đúng."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Trong dự án đa module Maven, hai lỗi cấu hình thường khiến build cục bộ vẫn xanh nhưng khi phát hành lên Maven Central lại thiếu JAR/sources/javadoc ở các module con:
+          1. Khai báo `<packaging>pom</packaging>` ở module cha rồi chạy `mvn deploy` bên trong từng thư mục hoặc đặt nhầm `<maven.deploy.skip>true</maven.deploy.skip>` / `<skip>true</skip>` ở module cha mà không tắt override ở module thư viện con.
+          2. Cấu hình `maven-source-plugin` và `maven-javadoc-plugin` nằm trong `<pluginManagement>` nhưng quên kích hoạt `<executions>` (hoặc chỉ gắn ở một module lẻ), khiến một số module không sinh `-sources.jar` và `-javadoc.jar`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Cấu hình đầy đủ Parent POM đa module (`pom.xml` gốc) gắn sẵn `maven-source-plugin`, `maven-javadoc-plugin`, `maven-gpg-plugin` và `central-publishing-maven-plugin` cho toàn reactor, cùng cấu hình chuẩn cho module `bom` (`packaging=pom`) và module `core` (`packaging=jar`):
+
+          ```xml
+          <!-- pom.xml (Root Parent Reactor) -->
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+              <modelVersion>4.0.0</modelVersion>
+
+              <groupId>com.exampleorg</groupId>
+              <artifactId>toolkit-parent</artifactId>
+              <version>1.0.0</version>
+              <packaging>pom</packaging>
+
+              <modules>
+                  <module>toolkit-bom</module>
+                  <module>toolkit-core</module>
+                  <module>toolkit-integration</module>
+              </modules>
+
+              <build>
+                  <plugins>
+                      <plugin>
+                          <groupId>org.apache.maven.plugins</groupId>
+                          <artifactId>maven-source-plugin</artifactId>
+                          <version>3.3.1</version>
+                          <executions>
+                              <execution>
+                                  <id>attach-sources</id>
+                                  <goals><goal>jar-no-fork</goal></goals>
+                              </execution>
+                          </executions>
+                      </plugin>
+                      <plugin>
+                          <groupId>org.apache.maven.plugins</groupId>
+                          <artifactId>maven-javadoc-plugin</artifactId>
+                          <version>3.10.1</version>
+                          <executions>
+                              <execution>
+                                  <id>attach-javadocs</id>
+                                  <goals><goal>jar</goal></goals>
+                              </execution>
+                          </executions>
+                      </plugin>
+                      <plugin>
+                          <groupId>org.apache.maven.plugins</groupId>
+                          <artifactId>maven-gpg-plugin</artifactId>
+                          <version>3.2.7</version>
+                          <executions>
+                              <execution>
+                                  <id>sign-artifacts</id>
+                                  <phase>verify</phase>
+                                  <goals><goal>sign</goal></goals>
+                              </execution>
+                          </executions>
+                      </plugin>
+                      <plugin>
+                          <groupId>org.sonatype.central</groupId>
+                          <artifactId>central-publishing-maven-plugin</artifactId>
+                          <version>0.6.0</version>
+                          <extensions>true</extensions>
+                          <configuration>
+                              <publishingServerId>central</publishingServerId>
+                              <autoPublish>false</autoPublish>
+                              <waitUntil>validated</waitUntil>
+                          </configuration>
+                      </plugin>
+                  </plugins>
+              </build>
+          </project>
+          ```
+
+          ```xml
+          <!-- toolkit-bom/pom.xml (BOM chỉ chứa dependencyManagement, packaging=pom) -->
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+              <modelVersion>4.0.0</modelVersion>
+              <parent>
+                  <groupId>com.exampleorg</groupId>
+                  <artifactId>toolkit-parent</artifactId>
+                  <version>1.0.0</version>
+              </parent>
+              <artifactId>toolkit-bom</artifactId>
+              <packaging>pom</packaging>
+              <dependencyManagement>
+                  <dependencies>
+                      <dependency>
+                          <groupId>com.exampleorg</groupId>
+                          <artifactId>toolkit-core</artifactId>
+                          <version>${project.version}</version>
+                      </dependency>
+                      <dependency>
+                          <groupId>com.exampleorg</groupId>
+                          <artifactId>toolkit-integration</artifactId>
+                          <version>${project.version}</version>
+                      </dependency>
+                  </dependencies>
+              </dependencyManagement>
+          </project>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          ```bash
+          # 1. Chạy từ thư mục gốc reactor ở chế độ verify/install để kiểm tra đủ 4 artifact + chữ ký .asc của từng module JAR:
+          mvn -B clean verify
+
+          # 2. Liệt kê tất cả artifact đã đóng gói theo từng module (phải thấy .jar, -sources.jar, -javadoc.jar, .pom và các file .asc):
+          find . -path '*/target/*' \( -name '*.jar' -o -name '*.pom' -o -name '*.asc' \) | sort
+
+          # 3. Xuất bản toàn bộ reactor lên Central Portal ở chế độ validated trước khi publish:
+          mvn -B clean deploy
+          ```
+
+          **Case biên tự thử:**
+          1. Với module `toolkit-bom` có `packaging=pom`, `maven-source-plugin` và `maven-javadoc-plugin` sẽ tự bỏ qua tạo JAR rỗng (đúng chuẩn Central); ngược lại nếu một module chứa mã Kotlin thuần không có file `.java`, `maven-javadoc-plugin` mặc định không sinh `-javadoc.jar` trừ khi cấu hình thêm Dokka hoặc tạo empty javadoc jar hợp chuẩn Maven Central!
+          2. Nếu đặt `<maven.deploy.skip>true</maven.deploy.skip>` ở một module test/example nội bộ (`toolkit-examples`), phải kiểm tra không để các module `toolkit-core`/`toolkit-integration` phụ thuộc ngược vào module bị skip deploy.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một dự án ký thành công JAR, POM và các artifact liên quan trên máy của người duy trì, nhưng pipeline CI chạy trên runner tạm thời lại tạo chữ ký không kiểm chứng được sau đợt thay khóa ký. Biến bí mật của CI do nhiều thành viên cùng quản lý, còn bản phát hành gần nhất đã được tải xuống trước khi sự cố được phát hiện; nhóm cần truy vết khóa và danh tính người ký, xác định phạm vi ảnh hưởng và thiết kế cách quản lý thông tin ký cho các lần xuất bản tiếp theo."
         resolve: "Kiểm tra dấu vân tay khóa (PGP key fingerprint) nhúng trong tệp chữ ký .asc của bản phát hành gần nhất để xác định nguyên nhân do khóa công khai mới chưa được đẩy đồng bộ lên các máy chủ khóa tin cậy (keyserver) hay do khóa bí mật trên CI bị nạp sai định dạng/passphrase. Nếu có nghi ngờ khóa bí mật bị lộ do nhiều thành viên cùng truy cập biến bí mật CI, lập tức phát hành chứng chỉ thu hồi khóa (revocation certificate), tạo cặp khóa ký mới thuộc quản lý tập trung của tổ chức và xuất bản bản vá mới kèm thông báo hướng dẫn người dùng đối chiếu lại chữ ký. Chuyển thông tin khóa ký trên CI sang kho bí mật bảo vệ có kiểm soát truy cập theo môi trường phát hành (kèm bước tự kiểm chứng chữ ký và kiểm tra keyserver ngay trong job CI trước khi xuất bản)."
         knowledge: "Maven Central yêu cầu toàn bộ artifact phát hành phải có chữ ký PGP hợp lệ (.asc) và khóa công khai tương ứng phải tra cứu được trên các keyserver chuẩn để công cụ phía người dùng kiểm chứng tính toàn vẹn lẫn danh tính nguồn phát hành. Khóa ký phát hành là bí mật trọng yếu của chuỗi cung ứng: phải được lưu trữ tách biệt với quyền chỉnh sửa rộng, gắn vòng đời thu hồi rõ ràng và luôn kiểm chứng chữ ký tự động trên runner tạm thời trước khi đẩy lên kho công cộng."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi đổi khóa ký mới trên máy cá nhân rồi chép lên CI runner tạm thời, các lỗi thường gặp gồm:
+          - Chưa đẩy khóa công khai mới lên đủ các keyserver được Maven Central truy vấn (`keyserver.ubuntu.com`, `keys.openpgp.org`, `pgp.mit.edu`), khiến phía người dùng hoặc Central báo `No public key`.
+          - Nạp khóa bí mật dạng base64/ASCII-armored bị cắt dòng hoặc thiếu `--batch --pinentry-mode loopback` nên CI không ký được hoặc ký bằng khóa tạm cũ.
+          - Nguy hiểm hơn: vì nhiều thành viên cùng có quyền xem/sửa biến bí mật CI ở mức repository chung không bảo vệ, khóa ký đã mất tính độc quyền (compromise risk) với bản phát hành đã tải xuống.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **1) Quy trình truy vết dấu vân tay khóa trên bản phát hành đã tải & Thu hồi nếu nghi lộ khóa:**
+
+          ```bash
+          # 1. Đọc Key ID / Fingerprint trực tiếp từ chữ ký .asc của bản phát hành bị lỗi
+          gpg --show-packets --verbose toolkit-core-1.5.0.jar.asc | grep -E 'keyid|fingerprint|issuer'
+
+          # 2. Thử tải khóa công khai tương ứng từ keyserver chuẩn để xem đã đồng bộ chưa
+          gpg --keyserver hkps://keyserver.ubuntu.com --recv-keys <KEY_FINGERPRINT>
+          gpg --verify toolkit-core-1.5.0.jar.asc toolkit-core-1.5.0.jar
+
+          # 3. Nếu nghi ngờ khóa bí mật bị lộ do quản lý lỏng lẻo:
+          # Tạo trước (hoặc sử dụng) revocation certificate và công bố lên keyserver để thu hồi khóa cũ:
+          gpg --output revoke-old-key.asc --gen-revoke <OLD_KEY_FINGERPRINT>
+          gpg --import revoke-old-key.asc
+          gpg --keyserver hkps://keyserver.ubuntu.com --send-keys <OLD_KEY_FINGERPRINT>
+          ```
+
+          **2) Workflow CI/CD sử dụng Protected Environment (`maven-central-release` có reviewer phê duyệt) + Tự kiểm chứng chữ ký & keyserver trước khi deploy:**
+
+          ```yaml
+          # .github/workflows/release-sign-verify.yml
+          name: Sign & Verify Release Artifacts
+          on:
+            push:
+              tags: ['v*.*.*']
+
+          jobs:
+            publish:
+              runs-on: ubuntu-latest
+              environment: maven-central-release   # Khóa quyền truy cập secret chỉ thuộc release environment có bảo vệ
+              steps:
+                - uses: actions/checkout@v4
+                - uses: actions/setup-java@v4
+                  with:
+                    distribution: temurin
+                    java-version: '21'
+
+                - name: Import & Verify Organization PGP Signing Key
+                  env:
+                    PGP_PRIVATE_KEY_B64: ${{ secrets.ORG_PGP_PRIVATE_KEY_B64 }}
+                    PGP_PASSPHRASE: ${{ secrets.ORG_PGP_PASSPHRASE }}
+                    PGP_FINGERPRINT: ${{ vars.ORG_PGP_FINGERPRINT }}
+                  run: |
+                    echo "$PGP_PRIVATE_KEY_B64" | base64 -d | gpg --batch --import
+                    gpg --list-secret-keys --with-colons "$PGP_FINGERPRINT" | grep -q "^fpr:::::::::${PGP_FINGERPRINT}:"
+                    # Kiểm tra khóa công khai hiện diện trên keyserver trước khi xuất bản
+                    gpg --batch --keyserver hkps://keyserver.ubuntu.com --recv-keys "$PGP_FINGERPRINT"
+
+                - name: Build, Sign & Self-Verify Signatures Locally
+                  env:
+                    MAVEN_GPG_PASSPHRASE: ${{ secrets.ORG_PGP_PASSPHRASE }}
+                  run: |
+                    mvn -B clean verify -Dgpg.passphrase="$MAVEN_GPG_PASSPHRASE"
+                    for asc in $(find . -path '*/target/*.asc'); do
+                      target_file="${asc%.asc}"
+                      gpg --batch --verify "$asc" "$target_file"
+                    done
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          ```bash
+          # Đẩy khóa công khai tổ chức mới lên các keyserver chuẩn sau khi xoay vòng khóa:
+          gpg --keyserver hkps://keyserver.ubuntu.com --send-keys <NEW_KEY_FINGERPRINT>
+          gpg --keyserver hkps://keys.openpgp.org --send-keys <NEW_KEY_FINGERPRINT>
+          ```
+
+          **Case biên tự thử:**
+          1. Lưu ý với `keys.openpgp.org`: máy chủ này mặc định xóa thông tin User ID (email) nếu chủ sở hữu chưa bấm link xác nhận email tự động gửi về; luôn đồng bộ lên `keyserver.ubuntu.com` và xác nhận bằng `gpg --recv-keys` từ máy sạch.
+          2. Khi chuyển khóa sang runner CI, nếu dùng subkey chỉ có quyền ký (`[S]`) thay cho master primary key (`[C]`), khóa chính được giữ offline an toàn và chỉ cần thu hồi riêng subkey ký nếu runner CI gặp sự cố.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Thư viện viết bằng Kotlin được build và publish bằng Gradle; dự án mẫu dùng Gradle tiêu thụ gói mới bình thường, nhưng một ứng dụng doanh nghiệp dùng Maven biên dịch thất bại vì thiếu dependency gián tiếp vốn luôn có sẵn trong môi trường phát triển của thư viện. Nhóm phát hành thấy thông tin dependency trong POM công khai khác với kỳ vọng từ cấu hình Gradle và cần phân tích cấu hình publication, phạm vi phụ thuộc và cách kiểm thử khả năng sử dụng từ các công cụ build khác nhau."
         resolve: "Rà soát các khai báo phụ thuộc trong cấu hình Gradle: mọi thư viện mà kiểu dữ liệu hoặc chữ ký API công khai của thư viện Kotlin phụ thuộc vào phải được khai báo bằng cấu hình api(...) thay vì implementation(...), vì implementation sẽ được Gradle ánh xạ thành scope runtime trong tệp POM khiến trình biên dịch Maven không nhận được phụ thuộc bắc cầu lúc biên dịch. Kiểm tra trực tiếp nội dung tệp .pom được tạo ra bởi plugin maven-publish (bao gồm phiên bản kotlin-stdlib và các BOM nhập vào), tránh phụ thuộc ngầm vào hành vi riêng của tệp Gradle Module Metadata (.module), và bổ sung bài kiểm thử tiêu thụ chéo dùng một dự án Maven độc lập tải gói từ kho staging/local để xác nhận biên dịch thành công trước khi phát hành lên Maven Central."
         knowledge: "Gradle và Maven phân giải phụ thuộc khác nhau: Gradle sinh thêm tệp .module phục vụ các máy khách Gradle với ngữ nghĩa phong phú hơn, trong khi Maven chỉ đọc tệp .pom và ánh xạ cấu hình api sang compile scope còn implementation sang runtime scope. Do đó, kiểm tra tệp POM thực tế sinh ra và chạy kiểm thử tích hợp từ phía công cụ Maven là bước cần thiết để bảo đảm thư viện hoạt động nhất quán trên mọi công cụ build JVM."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Trong `build.gradle.kts` của thư viện Kotlin, nhóm dùng `java-library` và khai báo các phụ thuộc xuất hiện trong public API bằng `implementation(...)`:
+
+          ```kotlin
+          // PHẢN VÍ DỤ:
+          dependencies {
+              // Public API của thư viện trả về kotlinx.coroutines.flow.Flow hoặc OkHttp Request,
+              // nhưng lại khai báo bằng `implementation` -> Gradle sinh <scope>runtime</scope> trong POM!
+              implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.1")
+              implementation("com.squareup.okhttp3:okhttp:4.12.0")
+          }
+          ```
+
+          Dự án mẫu dùng Gradle vẫn chạy được (hoặc nếu dùng `compileOnly`/`implementation` trong hệ sinh thái Gradle có `.module` file), nhưng ứng dụng **Maven** chỉ đọc tệp `.pom` thấy `<scope>runtime</scope>` nên **không đưa `kotlinx-coroutines-core` vào compile classpath** -> lỗi biên dịch *cannot access class / package does not exist*!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **1) Cấu hình `build.gradle.kts` chuẩn cho thư viện Kotlin xuất bản lên Maven Central (dùng `java-library`, tách `api(...)` vs `implementation(...)`, chuẩn hóa POM & Signing):**
+
+          ```kotlin
+          // build.gradle.kts
+          plugins {
+              kotlin("jvm") version "2.0.21"
+              `java-library`
+              `maven-publish`
+              signing
+          }
+
+          group = "com.exampleorg"
+          version = "1.3.0"
+
+          dependencies {
+              // BẮT BUỘC dùng api(...) cho mọi kiểu xuất hiện trong public function/class signatures
+              // -> ánh xạ thành <scope>compile</scope> trong tệp .pom
+              api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.1")
+              api("com.squareup.okhttp3:okhttp:4.12.0")
+
+              // Chỉ dùng nội bộ (ẩn khỏi chữ ký API công khai) -> <scope>runtime</scope> trong .pom
+              implementation("org.slf4j:slf4j-api:2.0.16")
+          }
+
+          java {
+              withSourcesJar()
+              withJavadocJar()
+          }
+
+          publishing {
+              publications {
+                  create<MavenPublication>("mavenJava") {
+                      from(components["java"])
+                      pom {
+                          name.set("ExampleOrg Kotlin Client")
+                          description.set("Kotlin async client library compatible with both Maven and Gradle.")
+                          url.set("https://github.com/exampleorg/kotlin-client")
+                          licenses {
+                              license {
+                                  name.set("Apache-2.0")
+                                  url.set("https://www.apache.org/licenses/LICENSE-2.0.txt")
+                              }
+                          }
+                          developers {
+                              developer {
+                                  id.set("platform")
+                                  name.set("ExampleOrg Platform Team")
+                                  email.set("oss@exampleorg.com")
+                              }
+                          }
+                          scm {
+                              connection.set("scm:git:https://github.com/exampleorg/kotlin-client.git")
+                              url.set("https://github.com/exampleorg/kotlin-client")
+                          }
+                      }
+                  }
+              }
+          }
+          ```
+
+          **2) Dự án kiểm thử tiêu thụ chéo bằng Maven (`maven-consumer-verify/pom.xml`) chạy ngay trong CI để kiểm chứng compile-scope trước khi publish:**
+
+          ```xml
+          <!-- maven-consumer-verify/pom.xml -->
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+              <modelVersion>4.0.0</modelVersion>
+              <groupId>com.exampleorg.verify</groupId>
+              <artifactId>maven-consumer-verify</artifactId>
+              <version>0.0.1</version>
+              <dependencies>
+                  <dependency>
+                      <groupId>com.exampleorg</groupId>
+                      <artifactId>kotlin-client</artifactId>
+                      <version>1.3.0</version>
+                  </dependency>
+              </dependencies>
+          </project>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          ```bash
+          # 1. Sinh tệp POM cục bộ và kiểm tra scope của từng dependency trong pom-default.xml
+          ./gradlew generatePomFileForMavenJavaPublication
+          cat build/publications/mavenJava/pom-default.xml
+
+          # 2. Publish ra ~/.m2/repository (mavenLocal) và dùng dự án Maven độc lập kiểm thử biên dịch thật:
+          ./gradlew publishToMavenLocal
+          mvn -f maven-consumer-verify/pom.xml test-compile
+          mvn -f maven-consumer-verify/pom.xml dependency:tree -Dscope=compile
+          ```
+
+          **Case biên tự thử:**
+          1. Lưu ý với **Gradle `platform(...)` / BOM**: khi thư viện dùng `implementation(platform(...))` trong Gradle, Maven không tự hiểu nếu không xuất ra `<dependencyManagement>` hoặc `versionMapping { usage("java-api") { fromResolutionOf("runtimeClasspath") } }` — luôn kiểm tra `pom-default.xml` xem mọi dependency có `<version>` rõ ràng hoặc `<dependencyManagement>` hợp lệ chưa!
+          2. Thử cố tình chuyển một thư viện đang dùng ở tham số hàm public về `implementation(...)`, rồi chạy `mvn -f maven-consumer-verify/pom.xml test-compile`: pipeline kiểm thử chéo sẽ bắt lỗi ngay lập tức trước khi đưa lên Maven Central.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -54,27 +667,387 @@ caseStudy:
         situation: "Pipeline CI/CD tự phát hành khi gắn Git tag, nhưng một lần chạy lại job sau lỗi mạng và một workflow thủ công cùng cố xuất bản version `2.3.0`; lần chạy đầu đã chuyển artifact lên kho, trong khi lần sau build lại từ nhánh chính với commit mới hơn và bị từ chối do phiên bản đã tồn tại. Nhóm cần xác minh quan hệ giữa tag nguồn, bản build, quyền xuất bản và tính bất biến của phiên bản để ngăn các bản phân phối cùng tên nhưng khác nội dung."
         resolve: "Thiết lập cơ chế phát hành đơn nhất và bất biến: chỉ cho phép duy nhất workflow kích hoạt từ Git tag được bảo vệ (ví dụ v2.3.0) sở hữu quyền xuất bản lên Maven Central, vô hiệu hóa quyền chạy xuất bản thủ công từ nhánh main đang trượt commit mới và bật khóa đồng thời (concurrency group theo tên phiên bản) để ngăn hai job chạy song song. Bổ sung bước kiểm tra tiền phát hành xác minh phiên bản chưa tồn tại trên kho và Git tag phải trùng đúng commit đã kiểm thử; nếu lần chạy trước đã đưa thành công bản 2.3.0 lên kho trước khi gặp lỗi mạng, tuyệt đối không cố ghi đè bằng commit mới hơn mà phải đối chiếu checksum bản trên kho với đúng tag gốc, hoặc tăng số phiên bản lên 2.3.1 nếu cần đưa thêm thay đổi."
         knowledge: "Maven Central áp dụng nguyên tắc bất biến tuyệt đối cho các bản phát hành chính thức: một bộ tọa độ GAV đã xuất bản không bao giờ được phép thay thế hoặc sửa đổi nội dung. Mối liên kết 1-1 giữa Git tag bất biến, một quy trình CI duy nhất được bảo vệ quyền xuất bản và kiểm soát chạy đồng thời là điều kiện bắt buộc để tránh tạo ra hai bản nhị phân khác nhau cho cùng một số phiên bản."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Pipeline CI/CD tồn tại hai đường xuất bản song song mà không khóa đồng bộ và không ràng buộc tag bất biến:
+
+          ```yaml
+          # PHẢN VÍ DỤ: cho phép vừa chạy trên tag vừa chạy workflow_dispatch trên nhánh main đang trôi commit!
+          on:
+            push:
+              tags: ['v*']
+            workflow_dispatch:
+              inputs:
+                version: { required: true }
+          # Khi job tag lỗi mạng ở bước cuối nhưng thực chất gói 2.3.0 đã lên Central,
+          # kỹ sư chạy workflow_dispatch trên main với commit mới -> cố xuất bản 2.3.0 lần 2 khác binary!
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Workflow GitHub Actions phát hành đơn nhất (`.github/workflows/release-maven-central.yml`):
+          - Chỉ kích hoạt bởi **protected Git tag** `v*.*.*` (cấm `workflow_dispatch` xuất bản trực tiếp từ nhánh đang trượt).
+          - Khóa đồng thời `concurrency` theo đúng `github.ref_name` để chặn 2 run chạy song song cho cùng tag.
+          - Tiền kiểm chặt: tag phải khớp phiên bản trong `pom.xml`, commit phải thuộc nhánh chính đã qua kiểm thử, và `repo1.maven.org` chưa tồn tại GAV đó trước khi publish.
+
+          ```yaml
+          # .github/workflows/release-maven-central.yml
+          name: Immutable Maven Central Release
+          on:
+            push:
+              tags:
+                - 'v[0-9]+.[0-9]+.[0-9]+*'
+
+          # Chặn hai job xuất bản cùng một version/tag chạy song song
+          concurrency:
+            group: release-${{ github.ref_name }}
+            cancel-in-progress: false
+
+          permissions:
+            contents: read
+            id-token: write
+
+          jobs:
+            release:
+              runs-on: ubuntu-latest
+              environment: maven-central-release   # Protected Environment có bảo vệ tag & reviewer
+              steps:
+                - uses: actions/checkout@v4
+                  with:
+                    fetch-depth: 0
+
+                - uses: actions/setup-java@v4
+                  with:
+                    distribution: temurin
+                    java-version: '21'
+
+                - name: Verify Tag-to-POM & Pre-flight Immutability Check
+                  env:
+                    TAG_NAME: ${{ github.ref_name }}
+                  run: |
+                    RELEASE_VER="${TAG_NAME#v}"
+                    POM_VER=$(mvn -q -DforceStdout help:evaluate -Dexpression=project.version)
+                    GROUP_ID=$(mvn -q -DforceStdout help:evaluate -Dexpression=project.groupId)
+                    ARTIFACT_ID=$(mvn -q -DforceStdout help:evaluate -Dexpression=project.artifactId)
+
+                    test "$POM_VER" = "$RELEASE_VER" || { echo "Tag $TAG_NAME != POM $POM_VER"; exit 1; }
+                    echo "$POM_VER" | grep -vq '\-SNAPSHOT$' || { echo "SNAPSHOT cannot be released to Central"; exit 1; }
+
+                    # Kiểm tra tag thực sự nằm trên lịch sử nhánh main hợp lệ
+                    git merge-base --is-ancestor HEAD origin/main
+
+                    # Kiểm tra trước trên repo1: nếu đã tồn tại thì DỪNG ngay, nâng lên 2.3.1 nếu cần sửa!
+                    GROUP_PATH="${GROUP_ID//./\/}"
+                    CHECK_URL="https://repo1.maven.org/maven2/${GROUP_PATH}/${ARTIFACT_ID}/${RELEASE_VER}/${ARTIFACT_ID}-${RELEASE_VER}.pom"
+                    HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" "$CHECK_URL")
+                    if [ "$HTTP_CODE" = "200" ]; then
+                      echo "ABORT: ${GROUP_ID}:${ARTIFACT_ID}:${RELEASE_VER} already exists on Maven Central!"
+                      exit 1
+                    fi
+
+                - name: Build, Sign and Publish to Central Portal
+                  env:
+                    CENTRAL_TOKEN_USERNAME: ${{ secrets.CENTRAL_TOKEN_USERNAME }}
+                    CENTRAL_TOKEN_PASSWORD: ${{ secrets.CENTRAL_TOKEN_PASSWORD }}
+                    MAVEN_GPG_PASSPHRASE: ${{ secrets.ORG_PGP_PASSPHRASE }}
+                  run: |
+                    mvn -B clean deploy -Dgpg.passphrase="$MAVEN_GPG_PASSPHRASE"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          ```bash
+          # Kiểm tra tag v2.3.0 trỏ tới đúng commit nào so với bản đang có trên repo1:
+          git rev-list -n 1 v2.3.0
+          curl -fsSL https://repo1.maven.org/maven2/com/exampleorg/secure-codec/2.3.0/secure-codec-2.3.0.jar.sha256
+
+          # Nếu bản 2.3.0 đã lên Central trước khi gặp lỗi mạng -> KHÔNG tái dùng 2.3.0 cho commit mới;
+          # chuẩn bị bản 2.3.1 kèm tag mới:
+          mvn versions:set -DnewVersion=2.3.1 -DgenerateBackupPoms=false
+          git commit -am "chore: release 2.3.1" && git tag -s v2.3.1 -m "Release 2.3.1"
+          ```
+
+          **Case biên tự thử:**
+          1. Bật **GitHub Repository Tag Protection / Ruleset** cho mẫu `v*.*.*` (cấm xóa tag, cấm force-push ghi đè tag, chỉ cho phép role maintainer hoặc release automation tạo tag) để bảo đảm tính bất biến 1-1 giữa Git tag và artifact trên Central.
+          2. Nếu dùng `autoPublish=false` trên Central Portal, việc re-run job trước khi nhấn Publish trên Portal sẽ tạo deployment mới ở trạng thái staging; nhưng một khi deployment đã chuyển `PUBLISHED`, tuyệt đối phải nâng patch version (`2.3.1`).
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một dự án cung cấp bản dựng hằng đêm cho nhóm dùng thử với version có hậu tố `-SNAPSHOT`; đội CI muốn đưa tất cả các bản dựng lên Maven Central để tránh duy trì kho riêng, trong khi khách hàng yêu cầu bản chính thức ổn định và có thể tái dựng phụ thuộc sau nhiều tháng. Nhóm cần phân tích vòng đời của snapshot, bản thử nghiệm và bản phát hành cố định, cùng cách phân phối từng loại mà không làm người dùng nhầm lẫn về mức độ ổn định."
         resolve: "Tách bạch kênh phân phối theo vòng đời phiên bản: không đưa các bản dựng hằng đêm -SNAPSHOT lên kho chính thức của Maven Central (vốn chỉ tiếp nhận bản phát hành cố định bất biến), mà lưu bản -SNAPSHOT trên kho snapshot riêng biệt (như kho snapshot đi kèm cổng phát hành hoặc kho artifact nội bộ) kèm chính sách tự dọn dẹp theo thời gian. Khi cần cung cấp bản thử nghiệm công khai qua Maven Central có thể tái dựng phụ thuộc sau nhiều tháng, phát hành các bản tiền phát hành cố định mang hậu tố rõ ràng như -M1 hoặc -RC1, và chỉ xuất bản phiên bản chính thức không hậu tố sau khi hoàn tất kiểm thử ổn định."
         knowledge: "Trong hệ sinh thái Maven, phiên bản -SNAPSHOT là bản đang phát triển có thể thay đổi nội dung qua từng bản dựng bằng dấu thời gian trong maven-metadata.xml, trái ngược hoàn toàn với bản phát hành cố định trên Maven Central vốn cam kết bất biến vĩnh viễn để bảo đảm tái lập phụ thuộc qua nhiều năm. Phân tách kho lưu trữ cho -SNAPSHOT và dùng hậu tố tiền phát hành bất biến (-RC/-M) cho bản thử nghiệm công khai giúp người dùng không bị phá vỡ bản build sản xuất."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Đội CI cố đẩy toàn bộ nightly build `-SNAPSHOT` (ví dụ `2.0.0-SNAPSHOT`) vào cấu hình phát hành lên kho chính thức Maven Central, hoặc gỡ bỏ hậu tố `-SNAPSHOT` thành số version thay đổi hàng ngày như `2.0.0.20261130` rồi phát hành hàng loạt:
+          - Kho Release của Maven Central lập tức từ chối `-SNAPSHOT`.
+          - Nếu phát hành hàng trăm bản release hằng đêm không có quy ước phân cấp rõ ràng lên Central, kho công cộng bị phình vĩnh viễn không thể xóa, còn khách hàng dùng dải phiên bản (version range) có thể tự kéo nhầm bản thử nghiệm chưa ổn định vào production.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **1) Cấu hình tách kênh phân phối rõ ràng trong `pom.xml` (Maven Central Releases vs Central Portal Snapshots / Internal Snapshot Repo):**
+
+          ```xml
+          <!-- pom.xml (trích đoạn distributionManagement & profile phân tách kênh) -->
+          <distributionManagement>
+              <!-- Kênh SNAPSHOT tách riêng (có chính sách retention tự dọn bản cũ, không lẫn với Maven Central Releases) -->
+              <snapshotRepository>
+                  <id>central-snapshots</id>
+                  <name>Central Portal Snapshots Repository</name>
+                  <url>https://central.sonatype.com/repository/maven-snapshots/</url>
+              </snapshotRepository>
+          </distributionManagement>
+          ```
+
+          *(Và trong CI/CD, phân luồng 3 loại phiên bản theo ma trận sau):*
+
+          | Loại bản dựng | Định dạng Version | Kho đích | Tính chất & Mục đích |
+          |---|---|---|---|
+          | **Nightly / Dev Build** | `2.0.0-SNAPSHOT` | Kho Snapshot riêng (`central-snapshots` hoặc Nexus nội bộ) | Có thể thay đổi theo timestamp; dùng cho CI nội bộ/dùng thử tức thời; tự xóa bản cũ sau 30 ngày |
+          | **Public Preview / Release Candidate** | `2.0.0-M1`, `2.0.0-RC1` | **Maven Central (Releases)** | **Bất biến vĩnh viễn**; tái dựng build sau nhiều tháng vẫn khớp 100% checksum |
+          | **Production GA** | `2.0.0` | **Maven Central (Releases)** | **Bất biến vĩnh viễn**; bản chính thức cho người dùng sản xuất |
+
+          **2) Script Cổng kiểm soát phiên bản trong CI (`check-release-channel.sh`) ngăn đẩy nhầm `-SNAPSHOT` lên nhánh/kênh release hoặc đẩy `GA` từ nightly job:**
+
+          ```bash
+          #!/usr/bin/env bash
+          # check-release-channel.sh <nightly|rc|ga> <version>
+          set -euo pipefail
+          CHANNEL="${1:?}"
+          VER="${2:?}"
+
+          case "$CHANNEL" in
+            nightly)
+              [[ "$VER" =~ -SNAPSHOT$ ]] || { echo "FAIL: nightly channel requires -SNAPSHOT version (got $VER)"; exit 1; }
+              ;;
+            rc)
+              [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+-(M|RC|alpha|beta)[0-9]+$ ]] || { echo "FAIL: rc channel requires -M/-RC suffix (got $VER)"; exit 1; }
+              ;;
+            ga)
+              [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "FAIL: ga channel must not have pre-release/SNAPSHOT suffix (got $VER)"; exit 1; }
+              ;;
+            *)
+              echo "Unknown channel: $CHANNEL"; exit 1 ;;
+          esac
+          echo "PASS: Version $VER matches channel $CHANNEL"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          ```bash
+          # 1. Kiểm thử bộ lọc kênh phiên bản
+          ./check-release-channel.sh nightly 2.0.0-SNAPSHOT
+          ./check-release-channel.sh rc 2.0.0-RC1
+          ./check-release-channel.sh ga 2.0.0
+
+          # 2. Phía người dùng thử nghiệm bản -SNAPSHOT (bắt buộc khai báo snapshots=true, mặc định tắt cho Central Releases):
+          # Trong settings.xml hoặc pom.xml thử nghiệm chỉ trỏ tới snapshot repository riêng, KHÔNG bật snapshots trên repo `central`.
+          ```
+
+          **Case biên tự thử:**
+          1. Lưu ý với **so sánh thứ tự phiên bản trong Maven (`ComparableVersion`)**: `2.0.0-M1 < 2.0.0-RC1 < 2.0.0-SNAPSHOT < 2.0.0`! Tuy nhiên tránh dùng hậu tố lạ tự chế như `2.0.0-final` vì trong thuật toán sắp xếp chuẩn của Maven hoặc Gradle, một số hậu tố tùy ý có thể xếp lớn hơn hoặc nhỏ hơn ngoài dự kiến.
+          2. Không bao giờ phát hành một thư viện GA (`2.0.0`) lên Maven Central mà bên trong `<dependencies>` vẫn còn tham chiếu tới một dependency `-SNAPSHOT`: Central Portal Validator sẽ từ chối ngay vì bản GA không thể tái lập nếu phụ thuộc vào `-SNAPSHOT` thay đổi theo thời gian.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Sau khi nhóm xác nhận đã xuất bản `1.6.4`, một khách hàng tải được thư viện trực tiếp nhưng các dự án dùng Maven qua repository mirror của doanh nghiệp vẫn báo không tìm thấy phiên bản hoặc tiếp tục dùng POM cũ. Các máy khách có chính sách cache khác nhau, còn bảng kết quả CI chỉ ghi thông báo publish thành công; nhóm cần xác định cách kiểm tra artifact trên Maven Central, đối chiếu metadata và thời điểm khả dụng trước khi công bố bản phát hành rộng rãi."
         resolve: "Bổ sung bước kiểm chứng hậu xuất bản trước khi gửi thông báo phát hành: sau khi cổng xuất bản báo hoàn tất, kiểm tra trực tiếp trên kho gốc Maven Central (repo1.maven.org) để xác nhận toàn bộ tệp của phiên bản 1.6.4 (JAR, POM, -sources, -javadoc, chữ ký .asc và mã băm SHA-256/SHA-512) đã hiển thị đầy đủ và tệp maven-metadata.xml đã cập nhật đúng thẻ release và latest. Đối với các dự án dùng repository mirror doanh nghiệp, giải thích cơ chế độ trễ đồng bộ và bộ nhớ đệm lỗi không tìm thấy (negative caching) của máy chủ proxy (Nexus/Artifactory), hướng dẫn làm mới metadata trên mirror hoặc chạy Maven với cờ ép cập nhật (-U) sau thời gian đồng bộ."
         knowledge: "Trạng thái thành công từ lệnh đẩy gói lên cổng xuất bản chưa đồng nghĩa với khả dụng tức thì trên mọi điểm tải: gói phát hành còn phải đồng bộ ra mạng phân phối CDN của Maven Central và vượt qua lớp cache (kể cả negative cache lưu trạng thái 404 tạm thời) tại các repository mirror doanh nghiệp cũng như kho cục bộ của máy khách. Kiểm chứng trực tiếp artifact và maven-metadata.xml trên kho gốc trước khi công bố giúp tránh sự cố người dùng tải hụt hoặc giữ siêu dữ liệu cũ."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Ngay khi plugin CI báo `Deployment uploaded & published`, nhóm phát hành lập tức gửi thông báo tới khách hàng nâng cấp lên `1.6.4`. Một khách hàng chạy build ngay trước khi CDN của Maven Central đồng bộ xong -> repository mirror doanh nghiệp (Nexus/Artifactory) nhận HTTP `404` từ upstream và lưu trạng thái **"Không tồn tại" vào Negative Cache** (thường mặc định giữ 24 giờ!), đồng thời `~/.m2/repository/.../_remote.repositories` / `.lastUpdated` trên máy dev cũng đánh dấu lỗi cache khiến các lần build sau vẫn báo không tìm thấy `1.6.4`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Script kiểm chứng hậu xuất bản (`verify-central-availability.sh`) chạy trong CI **trước bước gửi thông báo phát hành / release notes**: tự động chờ cho tới khi toàn bộ bộ artifact, checksum, chữ ký `.asc` và thẻ `<release>` trong `maven-metadata.xml` xuất hiện thật sự trên `repo1.maven.org`:
+
+          ```bash
+          #!/usr/bin/env bash
+          # verify-central-availability.sh <groupId> <artifactId> <version>
+          set -euo pipefail
+          GROUP_ID="${1:?}"
+          ARTIFACT_ID="${2:?}"
+          VERSION="${3:?}"
+
+          GROUP_PATH="${GROUP_ID//./\/}"
+          BASE_URL="https://repo1.maven.org/maven2/${GROUP_PATH}/${ARTIFACT_ID}"
+          VER_URL="${BASE_URL}/${VERSION}"
+
+          REQUIRED_FILES=(
+              "${ARTIFACT_ID}-${VERSION}.pom"
+              "${ARTIFACT_ID}-${VERSION}.pom.asc"
+              "${ARTIFACT_ID}-${VERSION}.jar"
+              "${ARTIFACT_ID}-${VERSION}.jar.asc"
+              "${ARTIFACT_ID}-${VERSION}-sources.jar"
+              "${ARTIFACT_ID}-${VERSION}-javadoc.jar"
+              "${ARTIFACT_ID}-${VERSION}.jar.sha256"
+          )
+
+          echo "Waiting for ${GROUP_ID}:${ARTIFACT_ID}:${VERSION} to propagate on repo1.maven.org..."
+          for attempt in $(seq 1 30); do
+              all_ok=true
+              for f in "${REQUIRED_FILES[@]}"; do
+                  code=$(curl -s -o /dev/null -w "%{http_code}" "${VER_URL}/${f}")
+                  if [ "$code" != "200" ]; then
+                      all_ok=false
+                      break
+                  fi
+              done
+
+              if $all_ok; then
+                  # Kiểm tra thêm maven-metadata.xml đã chứa version mới
+                  if curl -fsSL "${BASE_URL}/maven-metadata.xml" | grep -q "<version>${VERSION}</version>"; then
+                      echo "VERIFIED: All artifacts and maven-metadata.xml for ${VERSION} are live on repo1.maven.org!"
+                      exit 0
+                  fi
+              fi
+              echo "Attempt ${attempt}/30: not fully propagated yet, sleeping 30s..."
+              sleep 30
+          done
+
+          echo "TIMEOUT: Version ${VERSION} did not propagate within 15 minutes." >&2
+          exit 1
+          ```
+
+          Và hướng dẫn thao tác cho phía khách hàng dùng mirror doanh nghiệp / máy client bị kẹt negative cache:
+
+          ```bash
+          # 1. Trên Nexus / Artifactory proxy mirror: chạy "Invalidate Cache" / "Expire Metadata" trên đường dẫn /com/exampleorg/artifact/
+          # 2. Trên máy khách Maven, ép bỏ qua cache kiểm tra lại từ remote repo bằng cờ -U:
+          mvn -U clean compile
+
+          # 3. Trên máy khách Gradle, ép làm mới module cache bị đánh dấu vắng mặt:
+          ./gradlew build --refresh-dependencies
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          ```bash
+          chmod +x verify-central-availability.sh
+          ./verify-central-availability.sh com.exampleorg secure-codec 1.6.4
+
+          # Kiểm tra nội dung maven-metadata.xml thực tế trên Maven Central:
+          curl -fsSL https://repo1.maven.org/maven2/com/exampleorg/secure-codec/maven-metadata.xml
+          ```
+
+          **Case biên tự thử:**
+          1. Lưu ý trên hệ thống tìm kiếm web (`search.maven.org` / `central.sonatype.com/search`): chỉ mục tìm kiếm UI thường cập nhật **chậm hơn nhiều** (có thể vài giờ) so với kho tải trực tiếp `repo1.maven.org/maven2/...`! Do đó luôn kiểm chứng khả dụng trên **`repo1.maven.org`**, không dùng giao diện web search làm thước đo.
+          2. Nếu một khách hàng ở máy client bị lưu tệp `*.lastUpdated` do chạy build quá sớm, ngoài `mvn -U`, có thể xóa sạch các file `.lastUpdated` trong `~/.m2/repository/com/exampleorg/` rồi chạy lại.
         readmeRelated:
           anchorList: []
       - index: 3
         situation: "Một bản thư viện bảo mật được công bố kèm Git tag, thông báo thay đổi và chữ ký, nhưng sau khi phát hành, nhóm khách hàng phát hiện checksum JAR tải về không khớp bản build tái tạo từ tag đã công bố; pipeline trước đó có tải dependency với version thay đổi theo thời gian và không lưu báo cáo môi trường build. Người duy trì cần đánh giá khả năng truy xuất nguồn gốc của artifact, cách đối chiếu bằng chứng phát hành và mức độ tin cậy có thể khẳng định với người sử dụng Maven Central."
         resolve: "Thực hiện kiểm chứng sai khác nhị phân giữa JAR trên Maven Central và bản build từ Git tag bằng công cụ so sánh nội dung gói (kiểm tra xem sai lệch chỉ nằm ở dấu thời gian tệp nén, thứ tự mục trong JAR hoặc phiên bản JDK hay có mã nguồn khác biệt) để công bố minh bạch kết quả cho người dùng bảo mật và đánh giá xem có cần phát hành bản thay thế khẩn cấp hay không. Cho các bản phát hành tiếp theo, thiết lập Reproducible Builds bằng cách cố định dấu thời gian đóng gói (project.build.outputTimestamp trong Maven hoặc cài đặt tương đương trong Gradle), khóa cứng mọi phiên bản dependency/plugin qua lockfile và wrapper, đồng thời lưu và công bố kèm bản phát hành tệp thông số môi trường build, SBOM và chứng thực nguồn gốc (Build Provenance / SLSA) liên kết trực tiếp mã nguồn Git tag với mã băm SHA-256 của artifact."
         knowledge: "Chữ ký PGP chỉ bảo chứng rằng artifact được ký bởi chủ sở hữu khóa hợp lệ tại thời điểm phát hành, chứ không tự động chứng minh tệp JAR đó được biên dịch nguyên vẹn từ đúng mã nguồn tại Git tag nếu quá trình build phụ thuộc vào thời gian chạy hoặc phiên bản công cụ biến thiên. Áp dụng Reproducible Builds cùng chứng thực nguồn gốc (Build Provenance) và khóa cứng phụ thuộc là nền tảng để người dùng thư viện bảo mật tự kiểm chứng độc lập từ mã nguồn tới nhị phân trên Maven Central."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi khách hàng bảo mật tự checkout Git tag `v1.4.0` và chạy build rồi so sánh `sha256sum` với file JAR trên Maven Central, hai giá trị không khớp nhau. Nguyên nhân điển hình trong pipeline cũ:
+          - **Build không tất định (Non-reproducible):** Tệp nén `.jar` lưu dấu thời gian build hiện tại (`mtime`), thứ tự entry trong ZIP phụ thuộc filesystem, hoặc `MANIFEST.MF` ghi phiên bản JDK/OS build khác nhau.
+          - **Dependency trôi nổi:** Dùng phiên bản động (version range `[1.0,2.0)` hoặc `LATEST`) hoặc không có wrapper/lockfile khiến phiên bản plugin/dependency thay đổi theo thời gian.
+          - **Thiếu Build Provenance:** Chữ ký PGP chỉ chứng minh *ai đã ký file*, hoàn toàn không chứng minh được file đó sinh ra từ đúng `git commit` nào trong môi trường CI sạch nào.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **1) Quy trình đối chiếu sai khác nhị phân khẩn cấp giữa Central JAR và Git tag (`verify-jar-diff.sh`):**
+
+          ```bash
+          #!/usr/bin/env bash
+          # verify-jar-diff.sh <central_jar> <rebuilt_jar>
+          set -euo pipefail
+          CENTRAL_JAR="${1:?}"
+          REBUILT_JAR="${2:?}"
+
+          sha256sum "$CENTRAL_JAR" "$REBUILT_JAR"
+          # Kiểm tra chi tiết từng class/resource bên trong xem sai lệch là metadata/timestamp hay bytecode thực sự!
+          if command -v diffoscope >/dev/null 2>&1; then
+              diffoscope "$CENTRAL_JAR" "$REBUILT_JAR"
+          else
+              diff -u <(unzip -v "$CENTRAL_JAR" | awk '{print $1, $7, $8}' | sort -k3) \
+                      <(unzip -v "$REBUILT_JAR" | awk '{print $1, $7, $8}' | sort -k3)
+          fi
+          ```
+
+          **2) Thiết lập Reproducible Builds + SBOM (CycloneDX) trong `pom.xml` (và Gradle tương đương):**
+
+          ```xml
+          <!-- pom.xml: Cấu hình Reproducible Builds + CycloneDX SBOM + Enforcer khóa phiên bản -->
+          <properties>
+              <!-- Cố định dấu thời gian mọi entry bên trong JAR/ZIP/POM để build lại ra đúng từng bit -->
+              <project.build.outputTimestamp>2026-11-30T00:00:00Z</project.build.outputTimestamp>
+          </properties>
+
+          <build>
+              <plugins>
+                  <plugin>
+                      <groupId>org.apache.maven.plugins</groupId>
+                      <artifactId>maven-enforcer-plugin</artifactId>
+                      <version>3.5.0</version>
+                      <executions>
+                          <execution>
+                              <id>enforce-reproducible-inputs</id>
+                              <goals><goal>enforce</goal></goals>
+                              <configuration>
+                                  <rules>
+                                      <requireReleaseDeps />
+                                      <requireNoRepositories />
+                                      <banDuplicatePomDependencyVersions />
+                                  </rules>
+                              </configuration>
+                          </execution>
+                      </executions>
+                  </plugin>
+                  <plugin>
+                      <groupId>org.cyclonedx</groupId>
+                      <artifactId>cyclonedx-maven-plugin</artifactId>
+                      <version>2.9.1</version>
+                      <executions>
+                          <execution>
+                              <phase>package</phase>
+                              <goals><goal>makeAggregateBom</goal></goals>
+                          </execution>
+                      </executions>
+                  </plugin>
+              </plugins>
+          </build>
+          ```
+
+          ```kotlin
+          // Tương đương trong Gradle (build.gradle.kts) để bảo đảm Reproducible JAR & Dependency Locking:
+          tasks.withType<AbstractArchiveTask>().configureEach {
+              isPreserveFileTimestamps = false
+              isReproducibleFileOrder = true
+          }
+          dependencyLocking {
+              lockAllConfigurations()
+          }
+          ```
+
+          **3) Sinh Build Provenance (SLSA Attestation) trong GitHub Actions liên kết Git Tag ↔ SHA-256 Artifact:**
+
+          ```yaml
+          # Thêm vào cuối job release (với quyền id-token: write và attestations: write)
+          - name: Generate SLSA Build Provenance Attestation
+            uses: actions/attest-build-provenance@v2
+            with:
+              subject-path: '**/target/*.jar'
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          ```bash
+          # 1. Kiểm chứng Reproducible Build ngay trên Maven bằng artifact:compare (so sánh 2 lần build độc lập):
+          ./mvnw -B clean package artifact:compare
+
+          # 2. Phía người dùng kiểm chứng Build Provenance (SLSA) & chữ ký cho artifact tải về:
+          gh attestation verify secure-codec-1.4.0.jar --owner exampleorg
+          gpg --verify secure-codec-1.4.0.jar.asc secure-codec-1.4.0.jar
+          ```
+
+          **Case biên tự thử:**
+          1. Lưu ý với **phiên bản JDK khi tái tạo build**: ngay cả khi đã bật `project.build.outputTimestamp`, biên dịch cùng mã nguồn bằng JDK 21.0.2 so với JDK 21.0.5 (hoặc Temurin vs Corretto) đôi khi vẫn sinh bytecode hoặc `Build-Jdk-Spec` trong `MANIFEST.MF` khác nhau — do đó phải ghi rõ chính xác phiên bản JDK/Toolchain và Maven Wrapper (`./mvnw`) trong `.buildinfo` / SLSA provenance để người kiểm chứng tái dựng đúng 100%.
+          2. Không sử dụng version range (`[1.0, 2.0)`) hay `SNAPSHOT` trong thư viện bảo mật: luôn khóa phiên bản tường minh + kiểm tra qua `maven-enforcer-plugin`.
         readmeRelated:
           anchorList: []

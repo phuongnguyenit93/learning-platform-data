@@ -5,19 +5,120 @@ interviewQuestion:
       - index: 0
         question: "Khi một doanh nghiệp có nhiều nhóm sản phẩm và môi trường dev, staging, production trên Google Cloud, bạn sẽ tổ chức organization, folder, project, billing account và chính sách quản trị ra sao để phân quyền và kiểm soát chi phí rõ ràng?"
         knowledge: "Phân cấp tài nguyên Google Cloud (Organization -> Folder -> Project -> Resource) và cơ chế kế thừa chính sách IAM cùng Organization Policy theo phân cấp; nguyên tắc tách project theo môi trường và nhóm sản phẩm để cô lập quyền, hạn mức (quota) và phạm vi mạng; cách liên kết Cloud Billing account, phân quyền quản trị tài chính tách biệt quản trị kỹ thuật và áp dụng nhãn (labels) phân bổ chi phí."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi sẽ tổ chức phân cấp tài nguyên theo cây **Organization → Folder (theo nhóm sản phẩm hoặc môi trường) → Project (tách riêng `dev`, `staging`, `prod` cho từng workload)**, kết hợp **Organization Policy** để đặt rào chắn an toàn từ trên xuống và liên kết **Cloud Billing Account** với bộ **labels** thống nhất để tách bạch quyền quản trị kỹ thuật với kiểm soát tài chính.
+
+          #### 2. Cơ chế phân cấp, phân quyền và quản trị chi phí
+          - **Phân cấp tài nguyên và kế thừa (Resource Hierarchy):**
+            - **Organization:** Node gốc gắn với miền doanh nghiệp (Cloud Identity/Workspace), nơi đặt Organization Policy toàn công ty (ví dụ cấm tạo khóa JSON Service Account, giới hạn region được phép triển khai).
+            - **Folder:** Nhóm các project theo đơn vị kinh doanh/sản phẩm (hoặc theo tầng `prod`/`non-prod`) để gán quyền IAM quản lý tập trung theo phạm vi đội nhóm.
+            - **Project:** Ranh giới cô lập **cứng** ở mức API, IAM, quota, mạng VPC và hóa đơn — tuyệt đối không đặt chung `dev` và `prod` trong cùng một project.
+          - **So sánh hai kiểu bố trí Folder phổ biến:**
+
+          | Kiểu bố trí | Cấu trúc ví dụ | Ưu điểm | Phù hợp khi |
+          | --- | --- | --- | --- |
+          | **Theo Team/Sản phẩm trước** | `Org → Team A → {dev, stg, prod}` | Đội tự chủ hoàn toàn theo sản phẩm, dễ bàn giao ownership | Tổ chức theo mô hình Squad/Product team độc lập |
+          | **Theo Môi trường trước** | `Org → Production → {Team A, Team B}` | Áp đặt Org Policy chặt chẽ (ví dụ chỉ `prod` bị khóa thay đổi thủ công) dễ dàng trên một nhánh | Đội Platform/Security kiểm soát tập trung cao, tuân thủ nghiêm ngặt |
+
+          - **Billing & Labels:** Liên kết các project vào một hoặc nhiều **Cloud Billing Account** (ví dụ tách Billing Account riêng cho `prod` và `sandbox` nếu cần hạn mức thanh toán độc lập). Tách vai trò `Billing Account Administrator`/`User` (tài chính/Platform) khỏi `Project Owner/Editor` (kỹ thuật), đồng thời bắt buộc gắn labels (`env`, `team`, `service`, `cost-center`) trên tài nguyên để bóc tách chi phí.
+
+          #### 3. Ví dụ minh họa (Cấu trúc phân cấp + Org Policy chặn tài nguyên ngoài region quy định)
+          ```text
+          Organization: example.com
+          ├── Folder: shared-infra      -> Project: shared-vpc-host, cicd-runner
+          ├── Folder: payments
+          │   ├── Project: pay-dev      (labels: team=payments, env=dev)
+          │   ├── Project: pay-staging  (labels: team=payments, env=staging)
+          │   └── Project: pay-prod     (labels: team=payments, env=prod)
+          ```
+          ```bash
+          # Áp dụng Organization Policy giới hạn vị trí tài nguyên ở cấp Folder production
+          gcloud resource-manager org-policies set-policy location-policy.yaml \
+            --folder=FOLDER_PROD_ID
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Tính kế thừa IAM chỉ có chiều cộng thêm (Allow-only inheritance):** Quyền `roles/viewer` hay `roles/editor` gán ở cấp Organization hoặc Folder sẽ tự động chảy xuống mọi Project bên dưới và **không thể dùng IAM Allow Policy ở Project để "gỡ" ra** (chỉ có thể giới hạn thêm bằng *IAM Deny Policy* hoặc gán quyền đúng cấp thấp nhất cần thiết).
+          - **Bẫy phỏng vấn:** Đừng nhầm **Resource Labels** với **Network Tags** — Labels (dạng `key=value`) dùng để phân bổ chi phí Billing và lọc quản trị, còn Network Tags không xuất hiện trong báo cáo hóa đơn BigQuery Billing Export.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Bạn sẽ thiết kế IAM role và service account cho ứng dụng cùng quy trình CI/CD như thế nào để tuân thủ quyền tối thiểu, hạn chế khóa bí mật dài hạn và kiểm tra quyền truy cập thực tế?"
         knowledge: "Phân biệt basic, predefined và custom IAM role cùng điều kiện IAM (IAM Conditions) để áp dụng quyền tối thiểu (least privilege); nguyên tắc dùng Service Account riêng cho từng workload kết hợp Workload Identity Federation hoặc Service Account Impersonation thay vì tải về khóa JSON dài hạn; cách kiểm toán và tinh gọn quyền thực tế bằng Policy Analyzer, IAM Recommender và Cloud Audit Logs."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi sẽ cấp **Service Account (SA) riêng biệt cho từng workload và từng pipeline CI/CD**, chỉ gán **Predefined Role** (hoặc **Custom Role** gắn **IAM Conditions**) đúng phạm vi tài nguyên, tuyệt đối tránh tải file khóa JSON dài hạn bằng cách dùng **Workload Identity Federation / Service Account Impersonation**, và rà soát định kỳ bằng **IAM Recommender**, **Policy Analyzer** cùng **Cloud Audit Logs**.
+
+          #### 2. Cơ chế thiết kế IAM, xác thực không khóa và kiểm toán quyền
+          - **Lựa chọn IAM Role theo mức độ chi tiết:**
+
+          | Loại Role | Đặc điểm | Khi nào dùng |
+          | --- | --- | --- |
+          | **Basic** (`Owner`, `Editor`, `Viewer`) | Quá rộng, bao trùm hầu hết dịch vụ trong Project | Tránh dùng cho ứng dụng/CI/CD trên production |
+          | **Predefined** (`roles/storage.objectViewer`, `roles/pubsub.publisher`) | Do Google quản lý và cập nhật theo tác vụ cụ thể | Lựa chọn mặc định ưu tiên (80–90% trường hợp) |
+          | **Custom Role** | Tự chọn danh sách permission chi tiết | Khi Predefined Role vẫn thừa quyền nhạy cảm hoặc cần tách tác vụ đặc thù |
+
+          - **Thu hẹp phạm vi bằng Resource-level binding & IAM Conditions:** Thay vì gán `roles/storage.objectAdmin` ở cấp Project, hãy gán trực tiếp trên Bucket mục tiêu hoặc gắn **IAM Condition** (ví dụ giới hạn `resource.name.startsWith(...)` hoặc điều kiện thời gian).
+          - **Loại bỏ khóa JSON dài hạn (Keyless Authentication):**
+            - Với workload chạy trên GCP (GCE, Cloud Run, GKE): gắn thẳng **Attached Service Account** (hoặc **Workload Identity Federation for GKE** ánh xạ Kubernetes SA sang Google SA) để lấy short-lived token từ Metadata Server.
+            - Với CI/CD bên ngoài (GitHub Actions, GitLab CI): dùng **Workload Identity Federation (OIDC)** để đổi OIDC token ngắn hạn lấy quyền mạo danh (**Service Account Impersonation** via `roles/iam.workloadIdentityUser`) thay vì lưu JSON key trong CI secrets.
+          - **Kiểm toán quyền thực tế:** Bật **Data Access Audit Logs** (khi cần theo dõi đọc/ghi nhạy cảm bên cạnh Admin Activity Logs luôn bật), dùng **Policy Analyzer** để trả lời *"Ai đang có quyền gì lên tài nguyên X?"* và chạy **IAM Recommender** để phát hiện, thu hồi quyền dư thừa không được sử dụng trong 90 ngày.
+
+          #### 3. Ví dụ minh họa (CI/CD không dùng JSON key + gán quyền tối thiểu theo bucket)
+          ```bash
+          # 1. Cấp quyền cho bucket cụ thể thay vì toàn project
+          gcloud storage buckets add-iam-policy-binding gs://app-artifacts-prod \
+            --member="serviceAccount:ci-deployer@my-proj.iam.gserviceaccount.com" \
+            --role="roles/storage.objectCreator"
+
+          # 2. Cho phép GitHub Actions repo cụ thể dùng Workload Identity Federation mạo danh SA
+          gcloud iam service-accounts add-iam-policy-binding ci-deployer@my-proj.iam.gserviceaccount.com \
+            --role="roles/iam.workloadIdentityUser" \
+            --member="principalSet://iam.googleapis.com/projects/123456/locations/global/workloadIdentityPools/gh-pool/attribute.repository/org/api-service"
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Tạo Custom Role phải tự bảo trì:** Nếu dùng Custom Role, Google không tự động thêm permission mới khi dịch vụ ra tính năng mới; hãy ưu tiên Predefined Role + IAM Conditions trước.
+          - **Bẫy phỏng vấn (Golden Rule của SA):** Khi deployer triển khai Cloud Run/GCE gắn Runtime Service Account, deployer không chỉ cần quyền trên dịch vụ đích (`roles/run.developer`) mà bắt buộc phải có `roles/iam.serviceAccountUser` **trên chính Runtime SA đó** (không nên cấp quyền này ở cấp Project nếu có nhiều SA nhạy cảm khác).
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Với ứng dụng ba tầng có cơ sở dữ liệu không được lộ ra Internet, bạn sẽ thiết kế VPC, subnet theo region, firewall rule, định tuyến, Cloud NAT và kết nối riêng tới dịch vụ cần thiết như thế nào?"
         knowledge: "Đặc trưng mạng VPC toàn cục (global VPC) với subnet gắn theo region trên Google Cloud; cơ chế VPC Firewall Rules (hỗ trợ gắn theo Service Account hoặc network tag thay vì chỉ dải IP), định tuyến nội bộ và Cloud NAT cho kết nối ra ngoài không cần IP công cộng; các cơ chế truy cập nội bộ tới dịch vụ Google/quản lý như Private Google Access và Private Service Connect/Private Services Access."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi sẽ thiết kế một **Custom-mode VPC** toàn cục với các **subnet tách theo region và từng tầng** (`web`, `app`, `db` có CIDR không chồng lấn), bỏ Public IP ở tầng `app`/`db`, dùng **VPC Firewall Rules gắn theo Service Account**, cấp **Cloud NAT** cho luồng đi ra Internet có kiểm soát, và dùng **Private Google Access** cùng **Private Service Connect / Private Services Access** để kết nối riêng tới dịch vụ quản lý như Cloud SQL hay Cloud Storage.
+
+          #### 2. Kiến trúc mạng ba tầng cô lập hoàn toàn Database
+          - **VPC Global & Regional Subnets:** Trên GCP, **VPC mang phạm vi toàn cục**, còn **Subnet gắn với một Region** cụ thể (bao phủ mọi zone trong region đó). Tách Custom-mode VPC để chủ động quy hoạch dải IP (ví dụ `10.10.1.0/24` cho web/proxy, `10.10.2.0/24` cho app, `10.10.3.0/24` cho tầng dữ liệu), tránh đụng dải IP khi nối Hybrid VPN/Interconnect hoặc Shared VPC.
+          - **Firewall Rules & Routing:** VPC Firewall mang tính **stateful** (tự cho phép luồng phản hồi), mặc định cho phép mọi egress và chặn toàn bộ ingress. Tôi thiết lập quy tắc theo hướng **Service Account** (an toàn hơn Network Tag vì gắn chặt với IAM): chỉ `proxy-sa` (hoặc dải health-check `35.191.0.0/16`, `130.211.0.0/22` của Cloud Load Balancing) được vào `app-sa` qua cổng ứng dụng; chỉ `app-sa` được kết nối cổng DB tới `db-sa` hoặc dải Private Services Access.
+          - **Phân biệt cơ chế truy cập nội bộ & ra ngoài không cần Public IP:**
+
+          | Cơ chế | Chiều & Mục đích | Dịch vụ áp dụng tiêu biểu |
+          | --- | --- | --- |
+          | **Cloud NAT** | **Egress** từ private VM ra Internet (không nhận inbound từ ngoài) | Tải gói OS/package, gọi webhook đối tác bên ngoài |
+          | **Private Google Access (PGA)** | Từ subnet (bật cờ PGA) gọi API Google qua IP nội bộ | Cloud Storage, BigQuery, Secret Manager, Artifact Registry |
+          | **Private Services Access (PSA)** | Peering qua dải IP nội bộ được cấp phát riêng | Cloud SQL (Private IP), Memorystore |
+          | **Private Service Connect (PSC)** | Endpoint IP nội bộ trực tiếp trong subnet, không cần VPC peering bắc cầu | Cloud SQL PSC, Google APIs hoặc dịch vụ nội bộ giữa các VPC trùng IP |
+
+          #### 3. Ví dụ minh họa (Tạo subnet bật PGA, Cloud NAT và rule chỉ cho tầng App vào DB)
+          ```bash
+          # 1. Subnet app bật Private Google Access
+          gcloud compute networks subnets create app-subnet-sg \
+            --network=prod-vpc --region=asia-southeast1 \
+            --range=10.10.2.0/24 --enable-private-ip-google-access
+
+          # 2. Firewall Rule cho phép app-sa vào tầng DB (cổng 5432) thay vì mở theo dải IP rộng
+          gcloud compute firewall-rules create allow-app-to-db \
+            --network=prod-vpc --direction=INGRESS --action=ALLOW \
+            --rules=tcp:5432 --source-service-accounts=app-sa@proj.iam.gserviceaccount.com \
+            --target-service-accounts=db-sa@proj.iam.gserviceaccount.com
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Service Account vs Network Tag trong Firewall:** Network Tag có thể bị bất kỳ ai có quyền sửa VM thay đổi; trong khi gắn Firewall theo **Service Account** ràng buộc người sửa phải có quyền `iam.serviceAccountUser` trên SA đó, phù hợp môi trường production hơn.
+          - **Hạn chế của VPC Network Peering (PSA):** VPC Peering **không có tính bắc cầu (non-transitive)** — nếu kết nối qua VPN từ On-premises tới VPC chính rồi cần chạm vào Cloud SQL qua PSA, cần cấu hình **Custom Route Advertisement** trên Cloud Router hoặc cân nhắc chuyển sang **Private Service Connect (PSC)** để loại bỏ giới hạn peering.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -26,19 +127,127 @@ interviewQuestion:
       - index: 0
         question: "Khi chuyển một API có lưu lượng biến động và một tác vụ nền cần kiểm soát hệ điều hành lên Google Cloud, bạn sẽ lựa chọn giữa Compute Engine, GKE và Cloud Run dựa trên những yêu cầu kỹ thuật và chi phí nào?"
         knowledge: "Phổ trừu tượng hóa hạ tầng trên GCP từ IaaS (Compute Engine VM kiểm soát toàn bộ OS/kernel, Managed Instance Groups) đến CaaS (GKE điều phối container đa dịch vụ, trạng thái phức tạp) và serverless container (Cloud Run tự động scale về 0 hoặc theo concurrency); tiêu chí lựa chọn theo đặc thù tải biến động, thời gian chạy tối đa, nhu cầu tùy biến hệ điều hành, công sức vận hành và mô hình tính phí."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Với kiến trúc lai này, tôi sẽ chọn **Cloud Run cho API có lưu lượng biến động** (tận dụng scale-to-zero và tính phí theo request/concurrency) và chọn **Compute Engine** (hoặc **GKE Standard** nếu toàn bộ workload đều đã đóng gói container cần cấu hình node/kernel riêng) cho **tác vụ nền cần kiểm soát sâu hệ điều hành**.
+
+          #### 2. Bảng đối chiếu tiêu chí kỹ thuật và mô hình chi phí
+
+          | Tiêu chí | Compute Engine (IaaS / MIG) | GKE (Standard / Autopilot) | Cloud Run (Serverless Container) |
+          | --- | --- | --- | --- |
+          | **Quyền kiểm soát OS/Kernel** | Toàn quyền (custom kernel, driver đặc thù, phần mềm legacy không container hóa) | Cao ở GKE Standard (cấu hình node pool, DaemonSet, sysctl); hạn chế ở Autopilot | Không có (chạy container trong sandbox gVisor) |
+          | **Độ đàn hồi tải biến động** | Chậm hơn (phút; dựa trên MIG autoscaler) | Trung bình–Nhanh (giây–phút; HPA + Cluster Autoscaler/Node Auto-Provisioning) | Rất nhanh (mili-giây–giây; scale từ 0 đến hàng nghìn instance theo concurrency) |
+          | **Thời lượng & mô hình chạy** | Không giới hạn thời gian; phù hợp daemon/stateful lâu dài | Không giới hạn thời gian; mạnh với đa microservice, sidecar, StatefulSet | Cloud Run Service giới hạn timeout tối đa 60 phút/request (Cloud Run Jobs tối đa 24 giờ/task, tối đa tới 168 giờ ở chế độ preview tùy thời điểm) |
+          | **Công sức vận hành** | Cao (vá OS, cấu hình image, quản lý MIG) | Trung bình–Cao (nâng cấp cluster, mạng CNI, theo dõi Pod/Node) | Rất thấp (chỉ quản lý Dockerfile/image và cấu hình scaling) |
+          | **Mô hình chi phí** | Trả theo uptime VM (giảm sâu với Spot VM hoặc CUD) | Phí control plane (sau cluster miễn phí đầu tiên) + phí Node (Standard) hoặc Pod requests (Autopilot) | Trả theo vCPU/RAM giây lúc xử lý request (hoặc bật *always-on CPU* nếu cần nền nhẹ) |
+
+          #### 3. Ví dụ minh họa (Phân tách hai workload đúng dịch vụ)
+          ```yaml
+          # API biến động -> Cloud Run: xử lý đồng thời 80 req/container, giữ 1 min-instance nếu tránh cold start
+          apiVersion: serving.knative.dev/v1
+          kind: Service
+          metadata:
+            name: public-orders-api
+          spec:
+            template:
+              metadata:
+                annotations:
+                  autoscaling.knative.dev/minScale: "0"
+                  autoscaling.knative.dev/maxScale: "50"
+              spec:
+                containerConcurrency: 80
+          ```
+          Trong khi đó, tác vụ nền cần nạp module kernel riêng hoặc giữ kết nối TCP dài qua driver OS chuyên biệt được đặt trên **Compute Engine Managed Instance Group (MIG)** dùng **Spot VM** (nếu chịu ngắt quãng) để giảm 60–91% chi phí compute.
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Cân nhắc độ trễ khởi động (Cold Start) và Chi phí ở tải ổn định:** Cloud Run rẻ vượt trội khi tải thưa hoặc tăng đột biến theo giờ; nhưng nếu API chạy ở lưu lượng cao và **ổn định 24/7**, Compute Engine (kết hợp CUD) hoặc GKE thường có đơn giá trên mỗi CPU-giờ rẻ hơn Cloud Run.
+          - **Bẫy phỏng vấn:** Đừng mặc định đề xuất GKE cho chỉ 1–2 API đơn giản vì chi phí ẩn về vận hành Kubernetes (Ingress, RBAC, upgrade) rất lớn so với Cloud Run; chỉ chọn GKE khi đã có hệ sinh thái microservice phức tạp, cần service mesh hoặc tùy biến tầng Kubernetes/node.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Đối với ứng dụng chạy trên GKE, bạn sẽ cân nhắc Autopilot hay Standard và thiết kế yêu cầu tài nguyên, tự động mở rộng, cập nhật phiên bản, khả năng chịu lỗi như thế nào?"
         knowledge: "So sánh GKE Autopilot (Google quản lý node, tối ưu bảo mật và tính phí theo Pod requests) với GKE Standard (toàn quyền cấu hình node pool, kernel, GPU/DaemonSet); cơ chế cấu hình CPU/memory requests và limits kết hợp HPA/VPA/Cluster Autoscaler; chiến lược nâng cấp qua Release Channels và Maintenance Windows cùng thiết kế đa zone (regional cluster) và PodDisruptionBudget."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi sẽ chọn **GKE Autopilot** làm mặc định cho các workload stateless/microservice thông thường để Google lo node, bảo mật và tính phí đúng theo tài nguyên Pod yêu cầu, và chỉ chọn **GKE Standard** khi cần quyền kiểm soát node pool (Spot/GPU đặc thù, chỉnh kernel `sysctl`, chạy privileged DaemonSet). Song song đó, tôi thiết lập chặt **requests/limits**, **HPA + Cluster Autoscaler**, **Regional Cluster** cùng **PodDisruptionBudget (PDB)** và **Release Channels**.
+
+          #### 2. Bảng so sánh Autopilot vs Standard và Thiết kế 4 trụ cột vận hành
+
+          | Khía cạnh | GKE Autopilot | GKE Standard |
+          | --- | --- | --- |
+          | **Quản lý Node & Bảo mật** | Google quản lý toàn bộ node, tự áp chuẩn bảo mật GKE | Đội vận hành tự tạo/nâng cấp/tối ưu node pool |
+          | **Mô hình tính phí** | Theo `CPU`, `Memory`, `Ephemeral storage` trong **Pod requests** | Theo kích thước và số lượng **Node VM** đang chạy (kể cả phần rỗng) |
+          | **Khả năng tùy biến** | Giới hạn privileged container, không chỉnh kernel trực tiếp | Toàn quyền machine type, local SSD, kernel parameters, custom CNI/DaemonSet |
+
+          - **Yêu cầu tài nguyên & Tự động mở rộng:**
+            - Mọi container phải khai báo `requests` sát thực tế; đặt `limits.memory == requests.memory` (hoặc biên hợp lý) để tránh OOMKill bất ngờ, đồng thời cân nhắc bỏ `limits.cpu` khi muốn tránh CPU throttling giả tạo trong Standard (lưu ý Autopilot tự chuẩn hóa requests/limits theo tỷ lệ hỗ trợ).
+            - Kết hợp **HPA** (scale số Pod theo CPU/custom metrics từ Cloud Monitoring) với **Cluster Autoscaler / Node Auto-Provisioning** (Standard) hoặc **tự động cấp phát của Autopilot**; tránh bật VPA chế độ `Auto` trên cùng metric CPU/Memory mà HPA đang theo dõi.
+          - **Cập nhật phiên bản & Khả năng chịu lỗi:**
+            - Tạo **Regional Cluster** (control plane và worker node rải qua ít nhất 3 zones trong cùng region) thay vì Zonal Cluster để chịu được sự cố mất trọn 1 zone.
+            - Đăng ký **Release Channel** (`Regular` cho đa số ứng dụng sản xuất, `Stable` cho hệ thống cực kỳ nhạy cảm thay đổi) kết hợp **Maintenance Windows & Exclusions** ngoài giờ cao điểm.
+            - Khai báo **PodDisruptionBudget (`minAvailable` hoặc `maxUnavailable`)** và **Topology Spread Constraints** để node upgrade hoặc node drain không làm sập đồng loạt toàn bộ replica.
+
+          #### 3. Ví dụ minh họa (PDB + Topology Spread chống mất dịch vụ khi nâng cấp node/mất zone)
+          ```yaml
+          apiVersion: policy/v1
+          kind: PodDisruptionBudget
+          metadata:
+            name: checkout-pdb
+          spec:
+            minAvailable: 2
+            selector:
+              matchLabels:
+                app: checkout
+          ---
+          # Trong PodSpec: rải Pod đều qua các zone để mất 1 zone vẫn đủ replica
+          topologySpreadConstraints:
+            - maxSkew: 1
+              topologyKey: topology.kubernetes.io/zone
+              whenUnsatisfiable: DoNotSchedule
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Rủi ro đặt PDB chặn hoàn toàn nâng cấp (Deadlock Upgrade):** Nếu đặt `minAvailable: 100%` hoặc số `replicas` bằng đúng `minAvailable` (ví dụ `replicas: 2`, `minAvailable: 2`), GKE không thể drain node để vá bảo mật tự động; luôn đảm bảo còn ít nhất 1 Pod có thể bị evict (`maxUnavailable: 1` với `replicas >= 2`).
+          - **Bẫy chi phí Autopilot:** Nếu lập trình viên khai báo `requests` quá thừa (ví dụ xin 4 vCPU nhưng dùng 0.2 vCPU), Autopilot vẫn thu tiền đủ 4 vCPU; cần theo dõi **GKE Cost Optimization / Workload Rightsizing** để chỉnh lại requests.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Khi phát hành phiên bản mới của dịch vụ Cloud Run, bạn sẽ kết hợp Cloud Build, Artifact Registry, quản lý quyền triển khai và phân chia lưu lượng giữa các revision ra sao để kiểm chứng thay đổi và quay lui an toàn?"
         knowledge: "Chuỗi phát hành bất biến trên GCP: build và quét lỗ hổng image qua Cloud Build, lưu trữ có phiên bản tại Artifact Registry và triển khai bằng Service Account có quyền giới hạn (như roles/run.developer và iam.serviceAccountUser); mô hình revision bất biến của Cloud Run cho phép gắn tag kiểm thử, chia phần trăm lưu lượng (traffic splitting) kiểu canary và chuyển hướng lưu lượng quay lui tức thì."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi xây dựng pipeline bất biến gồm **Cloud Build** (build + kiểm tra image) đẩy lên **Artifact Registry** theo **Git SHA/digest**, triển khai bằng **CI Service Account** chỉ có quyền tối thiểu (`roles/run.developer` và `roles/iam.serviceAccountUser` trên runtime SA), rồi phát hành **Cloud Run revision mới ở chế độ không nhận traffic (`--no-traffic` + `--tag`)** để smoke test qua URL riêng trước khi **chia lưu lượng canary** và có thể **quay lui tức thì về revision cũ**.
+
+          #### 2. Luồng phát hành bất biến và kiểm soát rủi ro từng bước
+          1. **Build & Quét lỗ hổng (Cloud Build → Artifact Registry):** Cloud Build build container image, gắn tag theo commit SHA bất biến (`REGION-docker.pkg.dev/PROJ/REPO/api:$COMMIT_SHA`) và đẩy vào **Artifact Registry** (bật Artifact Analysis để quét CVE trước khi deploy). Khi triển khai, ưu tiên tham chiếu theo **image digest (`@sha256:...`)** để đảm bảo bản chạy staging và production giống nhau từng byte.
+          2. **Phân quyền triển khai tối thiểu (Least Privilege Deployer):**
+             - Pipeline chạy dưới danh nghĩa `deployer-sa` chỉ có `roles/artifactregistry.writer`, `roles/run.developer` và `roles/iam.serviceAccountUser` gắn **riêng lên `api-runtime-sa`**.
+             - `api-runtime-sa` lại chỉ giữ quyền nghiệp vụ lúc chạy (như đọc Secret Manager, kết nối Cloud SQL), hoàn toàn không có quyền tự deploy.
+          3. **Phát hành từng bước bằng Revision bất biến & Traffic Splitting:**
+             - Mỗi lần deploy tạo một **Revision bất biến** mới (gồm image + biến môi trường + secret version tại thời điểm đó).
+             - Deploy trước với `--no-traffic --tag=canary` để kiểm thử tích hợp trên URL riêng (`https://canary---service-xxx.a.run.app`) mà không ảnh hưởng người dùng thật.
+             - Chuyển 5–10% lưu lượng sang revision mới, theo dõi tỷ lệ lỗi 5xx và độ trễ p95/p99; nếu ổn định mới nâng lên 100%, ngược lại điều hướng ngay 100% về revision cũ trong vài giây mà không cần rebuild.
+
+          #### 3. Ví dụ minh họa (Triển khai không nhận traffic -> Canary 10% -> Rollback tức thì)
+          ```bash
+          # 1. Deploy revision mới kèm tag kiểm thử nội bộ, chưa nhận traffic người dùng
+          gcloud run deploy orders-api --region=asia-southeast1 \
+            --image=asia-southeast1-docker.pkg.dev/my-proj/apps/orders@sha256:abc123... \
+            --service-account=orders-runtime-sa@my-proj.iam.gserviceaccount.com \
+            --no-traffic --tag=candidate
+
+          # 2. Mở canary 10% sau khi smoke test trên URL candidate--- đạt
+          gcloud run services update-traffic orders-api --region=asia-southeast1 \
+            --to-revisions=orders-api-00042-xyz=10,orders-api-00041-abc=90
+
+          # 3. Rollback ngay về revision ổn định nếu lỗi tăng
+          gcloud run services update-traffic orders-api --region=asia-southeast1 \
+            --to-revisions=orders-api-00041-abc=100
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Lưu ý phiên bản Secret & Biến môi trường khi Rollback:** Nếu cấu hình Secret Manager dùng `latest` ở lúc mount runtime mà không ghim số phiên bản cụ thể (hoặc thay đổi schema DB phá vỡ tương thích ngược), việc trỏ traffic về revision cũ vẫn có thể gặp lỗi do dữ liệu/secret mới; luôn giữ tương thích ngược schema DB (Expand-and-Contract) và ghim version secret khi phát hành quan trọng.
+          - **Bẫy phỏng vấn:** Đừng dùng tag `:latest` để deploy lên Cloud Run — hai revision cùng dùng `:latest` có thể chạy hai bản build khác nhau nhưng rất khó truy vết khi kiểm toán sự cố; luôn dùng **image digest** hoặc **immutable Git SHA tag** trên Artifact Registry (bật *Immutable image tags* ở mức repository).
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -47,19 +256,113 @@ interviewQuestion:
       - index: 0
         question: "Một hệ thống lưu tệp người dùng trên Cloud Storage với tần suất truy cập giảm theo thời gian; bạn sẽ thiết kế kiểm soát truy cập, mã hóa, versioning, lifecycle và storage class như thế nào để cân bằng an toàn với chi phí?"
         knowledge: "Mô hình phân quyền Uniform bucket-level access kết hợp IAM và Signed URLs cho truy cập tạm thời; tùy chọn mã hóa mặc định (Google-managed) so với CMEK qua Cloud KMS; bảo vệ dữ liệu trước xóa/ghi đè nhầm bằng Object Versioning và Bucket Lock; đánh đổi giữa các storage class (Standard, Nearline, Coldline, Archive) về phí lưu trữ, phí truy xuất và thời gian lưu tối thiểu khi thiết lập Object Lifecycle Management."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi sẽ bật **Uniform bucket-level access** (khóa ACL cũ) kết hợp **IAM tối thiểu** và **V4 Signed URLs** có thời hạn ngắn để người dùng tải tệp trực tiếp, bảo vệ dữ liệu bằng **Object Versioning + Soft Delete / Bucket Lock**, mã hóa theo mức độ nhạy cảm (**Google-managed** hoặc **CMEK** qua Cloud KMS), và thiết lập **Object Lifecycle Management** hạ dần storage class từ `Standard` → `Nearline` → `Coldline` → `Archive` khớp với tuổi tệp.
+
+          #### 2. Thiết kế an toàn dữ liệu và tối ưu chi phí theo vòng đời
+          - **Kiểm soát truy cập & Mã hóa:**
+            - Bật **Uniform bucket-level access** + **Public Access Prevention (`enforced`)** để không ai vô tình mở `allUsers` trên bucket chứa dữ liệu người dùng. Ứng dụng backend xác thực xong sẽ ký **V4 Signed URL** (sống 5–15 phút, giới hạn phương thức `GET`/`PUT`) thông qua Service Account có quyền `roles/iam.serviceAccountTokenCreator` (không nhúng key JSON trong app).
+            - Cloud Storage mặc định luôn mã hóa at-rest bằng Google-managed keys; chỉ dùng **CMEK (Customer-Managed Encryption Keys)** trên Cloud KMS khi có yêu cầu tuân thủ tự xoay vòng hoặc thu hồi quyền giải mã tức thì.
+          - **Chống mất dữ liệu:** Bật **Object Versioning** (giữ bản cũ khi bị ghi đè/xóa) kèm rule tự xóa các *noncurrent versions* sau 30–90 ngày để tránh phình hóa đơn; dùng **Retention Policy + Bucket Lock** (WORM) cho chứng từ/log tuân thủ không được phép xóa trước hạn.
+          - **So sánh Storage Classes để đặt Lifecycle hợp lý:**
+
+          | Storage Class | Phí lưu trữ GB/tháng | Thời gian lưu tối thiểu | Phí truy xuất (Retrieval) | Phù hợp cho |
+          | --- | --- | --- | --- | --- |
+          | **Standard** | Cao nhất | Không có | Không tính | Tệp nóng, mới upload (0–30 ngày) |
+          | **Nearline** | Thấp hơn | 30 ngày | Thấp / GB | Truy cập dưới 1 lần/tháng |
+          | **Coldline** | Rất thấp | 90 ngày | Cao hơn Nearline / GB | Truy cập dưới 1 lần/quý |
+          | **Archive** | Thấp nhất | 365 ngày | Cao nhất / GB | Lưu trữ tuân thủ dài hạn (< 1 lần/năm) |
+
+          #### 3. Ví dụ minh họa (Lifecycle JSON hạ tầng lưu trữ và dọn bản versioning cũ)
+          ```json
+          {
+            "lifecycle": {
+              "rule": [
+                {
+                  "action": { "type": "SetStorageClass", "storageClass": "Nearline" },
+                  "condition": { "age": 30, "matchesStorageClass": ["STANDARD"] }
+                },
+                {
+                  "action": { "type": "SetStorageClass", "storageClass": "Coldline" },
+                  "condition": { "age": 90, "matchesStorageClass": ["NEARLINE"] }
+                },
+                {
+                  "action": { "type": "Delete" },
+                  "condition": { "numNewerVersions": 3, "daysSinceNoncurrentTime": 30 }
+                }
+              ]
+            }
+          }
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy phí xóa sớm & phí truy xuất:** Nếu bạn chuyển hàng triệu tệp nhỏ xuống **Archive** (minimum storage 365 ngày) rồi xóa hoặc ghi đè sau 60 ngày, bạn vẫn bị tính **early deletion fee** cho 305 ngày còn lại; tương tự, chuyển tệp vẫn còn đọc nhiều xuống Coldline/Archive sẽ làm phí retrieval và operation (`Class A/B`) vượt tiền tiết kiệm được.
+          - **Bucket Lock là không thể đảo ngược:** Khi đã khóa Retention Policy trên bucket, ngay cả Organization Admin cũng không thể rút ngắn thời hạn lưu hoặc xóa bucket trước khi hết hạn retention — chỉ khóa sau khi đã kiểm tra kỹ cấu hình.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Khi chọn giữa Cloud SQL, Firestore và Spanner cho các tính năng có mô hình truy vấn và yêu cầu giao dịch khác nhau, bạn sẽ đánh giá khả năng nhất quán, mở rộng, độ sẵn sàng và công sức vận hành ra sao?"
         knowledge: "Đặc trưng mô hình dữ liệu và giao dịch của từng dịch vụ: Cloud SQL (CSDL quan hệ SQL có giới hạn scale dọc/read replica), Firestore (NoSQL tài liệu, truy vấn theo chỉ mục, đồng bộ thời gian thực, tự động mở rộng) và Cloud Spanner (quan hệ phân tán toàn cầu, giao dịch ACID nhất quán mạnh/external consistency, mở rộng ngang không giới hạn); đánh đổi chi phí cố định, độ trễ ghi và công sức quản trị."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi sẽ chọn theo tính chất truy vấn, nhu cầu nhất quán và quy mô tăng trưởng: dùng **Cloud SQL** cho dữ liệu quan hệ chuẩn ở quy mô một region, chọn **Firestore** cho dữ liệu tài liệu linh hoạt cần tự động scale và đồng bộ thời gian thực tới client, và chỉ dùng **Cloud Spanner** khi cần vừa giữ mô hình quan hệ SQL + **ACID toàn cầu (external consistency)** vừa phải **mở rộng ngang (horizontal write scaling)** không giới hạn.
+
+          #### 2. Bảng đánh giá chuyên sâu: Cloud SQL vs Firestore vs Cloud Spanner
+
+          | Tiêu chí đánh giá | Cloud SQL (PostgreSQL / MySQL / SQL Server) | Cloud Firestore (Native Mode) | Cloud Spanner |
+          | --- | --- | --- | --- |
+          | **Mô hình dữ liệu & Truy vấn** | Quan hệ SQL đầy đủ (`JOIN`, `GROUP BY`, transaction phức tạp) | NoSQL Document/Collection, mọi truy vấn đều phải dựa trên index (hạn chế `JOIN`/aggregation tự do) | Quan hệ SQL phân tán (hỗ trợ cả PostgreSQL dialect), bảng lồng nhau (interleaved tables) |
+          | **Tính nhất quán & Giao dịch** | ACID mạnh trên một instance ghi chính | Strong consistency cho đọc/ghi trong giao dịch ACID (giới hạn kích thước/số doc trong transaction) | **External consistency** toàn cầu (nhờ đồng hồ TrueTime), giao dịch phân tán ACID |
+          | **Khả năng mở rộng (Scaling)** | Ghi: **scale dọc** (nâng vCPU/RAM); Đọc: scale bằng **Read Replicas** | **Tự động mở rộng ngang hoàn toàn** theo tải (serverless) | **Mở rộng ngang cả đọc và ghi** qua nhiều node/region |
+          | **Độ sẵn sàng (HA)** | Regional HA (Primary + Standby đồng bộ, SLA ~99.95%) | Regional hoặc Multi-region tự động (lên tới 99.999%) | Regional (~99.99%) hoặc Multi-region (**99.999% SLA**) |
+          | **Chi phí & Vận hành** | Phí theo instance; cần lập kế hoạch bảo trì, vacuum, nâng cấp dung lượng/sharding nếu quá lớn | Trả theo lượt đọc/ghi/lưu trữ (rất rẻ khi ít tải, nhưng đắt nếu query quét rộng) | Chi phí nền cao (tính theo processing units/node chạy liên tục), ít tốn công sharding thủ công |
+
+          #### 3. Ví dụ minh họa (Phân bổ đúng dịch vụ trong cùng một sản phẩm thương mại điện tử)
+          ```text
+          - Hồ sơ người dùng, giỏ hàng, trạng thái đơn realtime cho mobile app  -> Firestore (realtime listener, scale tự do)
+          - Quản lý đơn hàng/tồn kho nội bộ tại 1 khu vực (< vài TB, tải vừa) -> Cloud SQL (SQL chuẩn, chi phí hợp lý)
+          - Sổ cái ví điện tử đa quốc gia, hàng trăm nghìn TPS ghi đồng thời -> Cloud Spanner (ACID + horizontal write)
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Tránh over-engineering với Spanner:** Nhiều ứng viên đề xuất Cloud Spanner ngay cho bài toán nhỏ; thực tế Spanner đắt hơn đáng kể so với Cloud SQL và có độ trễ ghi cao hơn (do đồng thuận Paxos + TrueTime) nếu triển khai multi-region mà ứng dụng chưa thực sự chạm ngưỡng sharding của Cloud SQL.
+          - **Bẫy chi phí & thiết kế chỉ mục trên Firestore:** Firestore tính tiền theo **số document đọc/ghi/xóa** và bắt buộc phải tạo composite index cho truy vấn nhiều trường — nếu thiết kế mô hình sai hoặc để client lắng nghe collection quá lớn gây đọc lặp liên tục, hóa đơn có thể tăng đột biến.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Trong kiến trúc xử lý sự kiện bất đồng bộ có nhiều dịch vụ tiêu thụ thông điệp qua Pub/Sub, bạn sẽ thiết kế subscription, retry, xử lý thông điệp trùng lặp và dead-letter topic như thế nào để tránh mất hoặc xử lý sai dữ liệu?"
         knowledge: "Ngữ nghĩa phân phối at-least-once của Cloud Pub/Sub và cách dùng nhiều subscription độc lập trên cùng một topic (fan-out) với pull/push; cơ chế ack deadline, chính sách retry với exponential backoff và chuyển thông điệp lỗi lặp lại sang Dead-Letter Topic (DLT); yêu cầu thiết kế consumer lũy đẳng (idempotent) kết hợp ordering key hoặc exactly-once delivery để chống trùng lặp."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi sẽ cấp cho **mỗi dịch vụ tiêu thụ một Subscription riêng biệt** trên cùng Topic để cô lập fan-out, cấu hình **ack deadline + retry policy (exponential backoff)** kèm **Dead-Letter Topic (DLT)** cho các thông điệp lỗi vượt ngưỡng, và bắt buộc thiết kế **consumer lũy đẳng (idempotent)** (có thể kết hợp `exactly-once delivery` hoặc `ordering key`) vì bản chất mặc định của Pub/Sub là **at-least-once**.
+
+          #### 2. Thiết kế độ tin cậy qua từng cơ chế của Cloud Pub/Sub
+          - **Tách Subscription cho Fan-out (Pull vs Push):**
+            - Tuyệt đối không để hai dịch vụ nghiệp vụ khác nhau (ví dụ `billing-svc` và `email-svc`) đọc chung một subscription (trừ khi muốn load-balance giữa các replica của cùng một dịch vụ); mỗi dịch vụ giữ một subscription riêng để nhận đủ bản sao thông điệp.
+            - Dùng **Push subscription** (gửi HTTP POST kèm OIDC token) cho Cloud Run/serverless cần tự scale theo request; dùng **StreamingPull** cho worker chạy dài trên GKE/GCE cần thông lượng cao và kiểm soát concurrency/flow-control.
+          - **Ack Deadline, Retry & Dead-Letter Topic:**
+            - Đặt `ackDeadlineSeconds` phù hợp thời gian xử lý thực tế (hoặc dùng client library tự gia hạn *lease* tự động) để tránh thông điệp chưa xử lý xong đã bị giao lại.
+            - Bật **Retry Policy** với `minimumBackoff` / `maximumBackoff` (Exponential Backoff) để tránh dồn dập gọi lại dịch vụ downstream đang quá tải.
+            - Gắn **Dead-Letter Topic** với `maxDeliveryAttempts` (ví dụ 5–10 lần) để cô lập "poison pill message" (lỗi dữ liệu/schema), đồng thời gắn cảnh báo và có subscription đọc DLT để kiểm tra/replay sau khi sửa lỗi.
+          - **Chống xử lý sai do trùng lặp hoặc sai thứ tự:**
+            - **Idempotency (bắt buộc):** Lưu `message_id` hoặc `event_id` (kèm `UNIQUE constraint` trong DB / Redis TTL) trước khi áp dụng thay đổi trạng thái nghiệp vụ.
+            - **Exactly-once delivery (trong region):** Giúp giảm trùng lặp do retry giữa broker và subscriber, nhưng **vẫn không thay thế được idempotency ở tầng ứng dụng** (vì phía publisher có thể publish trùng hoặc xử lý xong trước khi ack kịp gửi).
+            - **Ordering Key:** Bật nếu bắt buộc giữ thứ tự theo thực thể (ví dụ `order_id`), nhưng lưu ý một thông điệp kẹt chưa ack sẽ làm chậm các thông điệp sau cùng key đó.
+
+          #### 3. Ví dụ minh họa (Tạo subscription kèm retry backoff và Dead-Letter Topic)
+          ```bash
+          gcloud pubsub subscriptions create orders-billing-sub \
+            --topic=orders-events \
+            --ack-deadline=60 \
+            --min-retry-delay=10s --max-retry-delay=600s \
+            --dead-letter-topic=orders-events-dlt \
+            --max-delivery-attempts=5
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Quên cấp quyền IAM cho Pub/Sub Service Agent khi dùng DLT:** Tính năng Dead-Letter Topic **sẽ không chuyển message sang DLT** nếu tài khoản dịch vụ nội bộ `service-PROJECT_NUMBER@gcp-sa-pubsub.iam.gserviceaccount.com` chưa được cấp `roles/pubsub.publisher` trên DLT và `roles/pubsub.subscriber` trên subscription gốc.
+          - **Bẫy phỏng vấn:** Đừng coi `enable_exactly_once_delivery` là lá chắn tuyệt đối bỏ qua thiết kế idempotent — trong hệ thống phân tán, timeout lúc commit DB hoặc lỗi mạng sau khi xử lý xong vẫn đòi hỏi consumer phải kiểm tra trùng lặp ở mức nghiệp vụ.
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -68,18 +371,104 @@ interviewQuestion:
       - index: 0
         question: "Khi tỷ lệ lỗi và độ trễ của API tăng sau một đợt phát hành, bạn sẽ kết hợp Cloud Monitoring, Cloud Logging, Cloud Trace và các SLI/SLO như thế nào để khoanh vùng sự cố và thiết lập cảnh báo có ý nghĩa?"
         knowledge: "Liên kết tín hiệu quan sát trong Cloud Observability: Cloud Monitoring theo dõi SLI/SLO và tỷ lệ tiêu hao error budget, Cloud Logging lọc log có cấu trúc theo mức độ và trường ngữ cảnh phát hành/revision, Cloud Trace phân tích độ trễ từng span qua các dịch vụ; nguyên tắc thiết kế alerting policy dựa trên burn-rate của SLO để phát hiện sớm tác động người dùng và giảm nhiễu."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi sẽ liên kết ba tín hiệu quan sát theo luồng: dùng **Cloud Monitoring (SLI/SLO)** để xác định mức độ ảnh hưởng lên người dùng và đối chiếu mốc deploy, dùng **Cloud Logging** (structured JSON logs gắn `revision` và `trace_id`) để tìm nguyên nhân lỗi 5xx, rồi dùng **Cloud Trace** bóc tách từng **span** để chỉ ra chính xác đoạn gọi DB hay dịch vụ hạ nguồn nào gây tăng độ trễ — đồng thời thay cảnh báo ngưỡng tĩnh gây nhiễu bằng **SLO Burn-Rate Alert**.
+
+          #### 2. Quy trình khoanh vùng sự cố & Thiết kế cảnh báo gắn với SLO
+
+          | Công cụ Cloud Observability | Vai trò khi sự cố sau phát hành | Trường liên kết / Chỉ số then chốt |
+          | --- | --- | --- |
+          | **Cloud Monitoring (SLO)** | Đo lường mức độ vi phạm cam kết Availability / Latency p95 và lượng **Error Budget** còn lại | `revision_name`, `response_code_class`, tỷ lệ tiêu hao Error Budget |
+          | **Cloud Logging** | Lọc nhanh lỗi stack trace, timeout, lỗi quyền IAM/DB xuất hiện ngay sau giờ phát hành | Structured JSON log chứa `severity`, `service_version`, `logging.googleapis.com/trace` |
+          | **Cloud Trace** | Phân rã độ trễ đầu-cuối (waterfall span) giữa Gateway → Service A → Cloud SQL / External API | `trace_id`, thời gian từng span, phát hiện N+1 query hoặc lock DB |
+
+          - **Triết lý Alerting theo Burn-Rate (giảm alert fatigue):**
+            - Không báo động chỉ vì CPU đạt 80% nếu người dùng vẫn nhận phản hồi nhanh và đúng.
+            - Thiết lập **Multi-window, Multi-burn-rate Alerting Policy** trên SLO (ví dụ SLO 99.9% cho 28 ngày → Error Budget là 0.1%):
+              - **Fast burn (nhanh):** Tốc độ đốt ngân sách lỗi `>= 14.4x` (tiêu hết 2% budget trong 1 giờ) → gửi **Page (PagerDuty/Slack khẩn)** vì sắp cạn budget nếu không rollback.
+              - **Slow burn (chậm):** Tốc độ đốt `>= 2x–3x` trong cửa sổ dài hơn → tạo **Ticket/Cảnh báo mức Warning** để xử lý trong giờ làm việc.
+
+          #### 3. Ví dụ minh họa (Log có cấu trúc gắn trace_id + truy vấn Cloud Logging theo revision lỗi)
+          ```json
+          {
+            "severity": "ERROR",
+            "message": "Checkout DB query timeout after 2000ms",
+            "serviceContext": { "service": "orders-api", "version": "orders-api-00042-xyz" },
+            "logging.googleapis.com/trace": "projects/my-proj/traces/4a8f9b1c2d3e4f5a6b7c8d9e0f1a2b3c"
+          }
+          ```
+          ```text
+          # Truy vấn nhanh trong Logs Explorer để cô lập lỗi của revision vừa phát hành
+          resource.type="cloud_run_revision"
+          resource.labels.revision_name="orders-api-00042-xyz"
+          severity>=ERROR
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Không nối được Log và Trace:** Nếu ứng dụng không truyền header `traceparent` / `X-Cloud-Trace-Context` qua các lời gọi dịch vụ con và không ghi trường `logging.googleapis.com/trace` vào structured log, bạn sẽ thấy trace chậm nhưng không bấm nhảy thẳng sang dòng log lỗi tương ứng được.
+          - **Bẫy phỏng vấn:** Chọn **Log-based Metrics** cho quá nhiều trường có độ phân giải cao (high-cardinality như `user_id`, `request_id`) sẽ làm phình chi phí Custom Metrics rất nhanh; chỉ trích xuất label độ phân giải thấp (`status_code`, `endpoint_group`, `revision`).
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Nếu một zone hoặc region gặp sự cố, bạn sẽ xác định RPO/RTO và thiết kế sao lưu, phục hồi dữ liệu, phân bố dịch vụ cùng chuyển hướng lưu lượng trên Google Cloud như thế nào để kiểm chứng khả năng phục hồi?"
         knowledge: "Phạm vi tài nguyên theo zone, region và multi-region trên GCP gắn với mục tiêu RPO/RTO; kiến trúc chống lỗi cấp zone (regional MIG, regional GKE, Cloud SQL HA) và cấp region (sao lưu/replica liên vùng, Cloud Storage dual/multi-region); cơ chế chuyển hướng lưu lượng qua Cloud Load Balancing toàn cầu và quy trình diễn tập phục hồi định kỳ (disaster recovery testing)."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Trước hết tôi chốt rõ **RPO** (mức mất dữ liệu chấp nhận được) và **RTO** (thời gian khôi phục dịch vụ) theo giá trị kinh doanh để chọn kiến trúc đúng tầm: dùng **tài nguyên cấp Regional/HA** để tự động vượt qua sự cố **mất 1 Zone (RPO ~0, RTO vài giây–phút)**, và dùng **sao lưu/replica liên vùng + Global Cloud Load Balancing + IaC** để phục hồi khi **mất trọn 1 Region**, kèm **diễn tập DR định kỳ** để chứng minh con số RPO/RTO là thật.
+
+          #### 2. Bảng đối chiếu thiết kế theo cấp độ sự cố Zone vs Region
+
+          | Phạm vi sự cố | RPO / RTO điển hình | Thành phần Compute & Mạng | Dữ liệu & Lưu trữ | Cơ chế chuyển hướng |
+          | --- | --- | --- | --- | --- |
+          | **Mất 1 Zone (Zonal failure)** | **RPO = 0**, **RTO = giây–vài phút** | **Regional MIG** hoặc **Regional GKE** rải qua >= 3 zones | **Cloud SQL Regional HA** (đồng bộ sang standby ở zone khác), Regional Persistent Disk | **Global External Application Load Balancer** tự ngừng gửi traffic tới backend zone lỗi qua health check |
+          | **Mất 1 Region (tùy chiến lược DR)** | **Warm Standby / Multi-region Active:** RPO giây–phút, RTO phút; **Pilot Light / Cold:** RPO phút–giờ, RTO hàng chục phút–giờ | Triển khai dự phòng ở **Region thứ 2** bằng **Terraform/IaC** (giữ sẵn bản tối thiểu hoặc active-active) | **Cloud SQL Cross-Region Read Replica** (thủ công promote thành primary), **Cloud Storage Dual/Multi-region**, **Artifact Registry multi-region** | **Global Load Balancer** với Multi-region NEG/MIG tự failover sang region khỏe, hoặc **Cloud DNS routing policy (failover)** |
+
+          #### 3. Ví dụ minh họa (Các bước diễn tập DR định kỳ trên môi trường mô phỏng/chuyển vùng)
+          ```text
+          1. Chụp baseline RPO/RTO thực tế & chuẩn bị runbook promote Cross-Region Read Replica.
+          2. Gây lỗi giả lập bằng cách chặn health check tại Region chính (hoặc chạy Terraform dựng stack ở Region phụ từ backup).
+          3. Kiểm tra Global Load Balancer tự định tuyến sang Region dự phòng, chạy `gcloud sql instances promote-replica ...` và đo tổng thời gian dịch vụ xanh trở lại (RTO thực tế) cùng timestamp bản ghi cuối cùng (RPO thực tế).
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Đừng quên hạ tầng phụ thuộc ngoài Compute/DB:** Nhiều đội dựng được Compute ở Region 2 nhưng không kéo được container image vì **Artifact Registry** chỉ đặt 1 region bị sập, hoặc thiếu secret/quota vCPU ở Region 2; hãy đặt registry/bucket quan trọng ở **multi-region / dual-region** và xin **quota dự phòng** từ trước.
+          - **Bẫy phỏng vấn (Cross-Region Replication của Cloud SQL là bất đồng bộ):** Khác với HA cùng region (đồng bộ), **Cross-Region Read Replica** nhân bản bất đồng bộ nên luôn tồn tại **replication lag (RPO > 0)** và thao tác promote là **thủ công/có kịch bản kiểm soát** để tránh kịch bản *split-brain* ghi hai đầu.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Khi hóa đơn Google Cloud tăng nhanh dù số người dùng không thay đổi nhiều, bạn sẽ dùng Cloud Billing, budget alert, nhãn phân bổ chi phí và dữ liệu xuất sang BigQuery ra sao để tìm nguyên nhân và đánh giá rightsizing hoặc cam kết sử dụng?"
         knowledge: "Cơ chế kiểm soát và phân tích chi phí trên GCP: Budget Alerts kết hợp thông báo Pub/Sub, gắn labels nhất quán trên tài nguyên và xuất chi tiết hóa đơn (Cloud Billing export) sang BigQuery để truy vấn theo SKU, project, label và xu hướng egress/storage/compute; phương pháp đánh giá đề xuất rightsizing từ Recommender trước khi khóa cam kết sử dụng (Committed Use Discounts)."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi sẽ kiểm tra nhanh trong **Cloud Billing Reports** và truy vấn dữ liệu **Cloud Billing Export (Detailed Usage Cost) trên BigQuery** theo nhóm `project`, `service`, `sku` và `labels` để khoanh vùng đúng thành phần đang phình (Compute, Storage/Egress, hay BigQuery/Logging), cài **Budget Alerts gắn Pub/Sub** để chặn sớm bất thường tiếp theo, và luôn thực hiện **rightsizing qua Cloud Recommender trước khi mua Committed Use Discounts (CUD)**.
+
+          #### 2. Quy trình điều tra nguyên nhân & Tối ưu theo FinOps trên GCP
+          1. **Khoanh vùng nhanh bằng Cloud Billing & BigQuery Export:**
+             - Bật xuất dữ liệu **Standard & Detailed Usage Cost** từ Cloud Billing sang BigQuery để có độ chi tiết tới từng tài nguyên/giờ (kèm các cặp `labels` như `team`, `env`, `service`).
+             - So sánh chi phí tuần/tháng này với nền trước đó theo **SKU**: nếu số người dùng không đổi mà hóa đơn vọt lên, thủ phạm thường gặp là **Network Egress** (lỗi gọi API vòng ra Internet thay vì dùng Private Google Access/cùng region), **Cloud Logging/Monitoring** tăng do debug log ồ ạt sau deploy, **Autoscaler kẹt max-instances**, hoặc **tài nguyên nhàn rỗi/snapshot cũ**.
+          2. **Cảnh báo chủ động với Budget Alerts:**
+             - Thiết lập Budget theo Billing Account hoặc từng Folder/Project ở các mốc `50%`, `80%`, `100%` (theo *actual* hoặc *forecasted spend*) và nối tới **Pub/Sub** để tự động báo Slack hoặc kích hoạt Cloud Functions đóng bớt môi trường `dev/sandbox` khi vượt ngưỡng (lưu ý Budget Alert không tự động ngắt billing ngay lập tức nếu không viết automation).
+          3. **Trình tự tối ưu: Rightsizing trước — Cam kết (CUD) sau:**
+             - Dùng **Cloud Recommender** (VM Rightsizing, Idle VM/IP/Disk, GKE Cost Optimization) thu nhỏ instance thừa cấu hình, xóa đĩa mồ côi, hoặc chuyển job chịu lỗi sang **Spot VM**.
+             - Chỉ sau khi hạ tầng ổn định và đã rightsizing xong mới mua **Committed Use Discounts (CUD)** (Resource-based cho GCE hoặc Spend-based cho Cloud Run/GKE/Cloud SQL — cam kết 1 năm hoặc 3 năm để giảm tới 37–57%).
+
+          #### 3. Ví dụ minh họa (Truy vấn BigQuery tìm top SKU & Project tăng chi phí đột biến)
+          ```sql
+          SELECT
+            project.id AS project_id,
+            service.description AS service_name,
+            sku.description AS sku_name,
+            ROUND(SUM(cost) + SUM(IFNULL((SELECT SUM(c.amount) FROM UNNEST(credits) c), 0)), 2) AS net_cost
+          FROM `billing_export.gcp_billing_export_resource_v1_XXXXXX`
+          WHERE usage_start_time >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 14 DAY)
+          GROUP BY 1, 2, 3
+          ORDER BY net_cost DESC
+          LIMIT 15;
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Sai lầm hay gặp: Mua CUD trước khi Rightsizing:** Nếu đội kỹ thuật đang cấp VM `16 vCPU` nhưng chỉ dùng `2 vCPU` mà đã vội ký hợp đồng CUD 3 năm cho mức `16 vCPU`, doanh nghiệp sẽ bị khóa tiền cam kết cho phần tài nguyên lãng phí suốt 3 năm.
+          - **Bẫy phỏng vấn (Dữ liệu Billing Export không hồi tố & quên trừ `credits`):** Cloud Billing Export chỉ bắt đầu ghi dữ liệu **từ lúc bạn bật kết nối sang BigQuery trở đi** (không backfill lịch sử cũ); ngoài ra khi viết SQL tính chi phí thực trả (**net cost**), luôn phải cộng cả mảng `credits` (giá trị âm từ CUD/SUD/Free tier) chứ không chỉ `SUM(cost)`.
         readmeRelated:
           anchorList: []

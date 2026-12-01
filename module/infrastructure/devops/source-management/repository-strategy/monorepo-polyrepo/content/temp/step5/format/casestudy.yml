@@ -6,13 +6,257 @@ caseStudy:
         situation: "Một công ty phát triển nền tảng đặt vé có frontend, API và thư viện kiểu dữ liệu dùng chung nằm trong ba repository; mỗi khi đổi hợp đồng trả về, ba nhóm phải tạo pull request riêng và chờ phiên bản thư viện được phát hành mới chạy được kiểm thử tích hợp. Nhóm kiến trúc đề xuất chuyển tất cả vào monorepo để sửa đồng thời trong một commit, nhưng API production còn phục vụ ứng dụng di động không thể cập nhật ngay và từng dịch vụ được triển khai theo lịch khác nhau. Nhóm cần phân tích lợi ích của thay đổi mã có tính nhất quán, giới hạn của việc triển khai đồng thời và tiêu chí chọn ranh giới repository."
         resolve: "Phân tách rạch ròi giữa tính nguyên tử khi sửa mã nguồn (atomic commit trong monorepo) và khả năng triển khai độc lập ở môi trường chạy: dù gom frontend, API và thư viện kiểu dữ liệu vào monorepo để chỉnh sửa và kiểm thử tích hợp trong một pull request duy nhất, API sản xuất vẫn bắt buộc duy trì tương thích ngược (phiên bản hóa API hoặc mở rộng trường không phá vỡ cấu trúc cũ) cho ứng dụng di động chưa thể nâng cấp ngay. Nếu chọn monorepo cho cụm mã gắn kết chặt này, cần thiết kế pipeline build và phát hành tách biệt theo từng thư mục để mỗi dịch vụ vẫn giữ lịch triển khai độc lập; nếu giữ polyrepo theo ranh giới sở hữu đội ngũ, hãy rút ngắn vòng phản hồi bằng kiểm thử hợp đồng (consumer-driven contract testing) và gói bản dựng thử nghiệm từ PR thay vì chờ phát hành bản chính thức mới kiểm thử tích hợp."
         knowledge: "Monorepo giải quyết hiệu quả bài toán thay đổi nguyên tử giữa mã gọi và thư viện dùng chung tại thời điểm biên dịch, nhưng không loại bỏ yêu cầu tương thích ngược tại thời điểm chạy (runtime compatibility) khi các client như ứng dụng di động không thể cập nhật đồng thời. Vì vậy, tiêu chí chọn ranh giới repository cần dựa vào tần suất thay đổi liên kết chặt chẽ, ranh giới sở hữu nhóm và khả năng tách độc lập quy trình phát hành."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Nhóm kiến trúc đang nhầm lẫn giữa **tính nguyên tử lúc biên dịch/sửa mã (compile-time atomicity)** và **tính đồng thời khi triển khai thực tế (runtime deployment atomicity)**.
+
+          - **Phản ví dụ khi gộp monorepo nhưng bỏ qua tương thích ngược:** Giả sử trong 1 commit duy nhất trên monorepo, lập trình viên đổi DTO `totalPrice` (kiểu `int`) thành `pricing.amountCents` (nested object) và cập nhật đồng thời cho Web Frontend lẫn Booking API.
+            - Nếu API và Web deploy xong trước, **Mobile App v2.4** đang cài trên máy người dùng (chưa thể ép cập nhật tức thì qua App Store/Play Store) vẫn gửi/đọc trường `totalPrice`. Kết quả là API trả `400 Bad Request` hoặc Mobile App crash khi parse JSON.
+            - Nếu tách deploy bằng cùng 1 pipeline monorepo (deploy cả Web và API mỗi khi có commit), một lỗi ở Web có thể chặn bản vá khẩn cấp của API dù API có lịch phát hành riêng.
+          - **Phản ví dụ ở mô hình polyrepo hiện tại:** Chờ thư viện DTO phát hành phiên bản `1.5.0` chính thức lên Nexus/npm mới chạy được kiểm thử tích hợp làm kéo dài vòng phản hồi nhiều ngày và dễ tạo xung đột nếu API đổi lại lần nữa.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Tiêu chí chọn ranh giới repository và chiến lược phối hợp
+
+          | Tiêu chí | Khi nào chọn Monorepo (cùng cụm Web + API + Shared DTO) | Khi nào giữ Polyrepo (tách theo team sở hữu độc lập) |
+          | :--- | :--- | :--- |
+          | **Tần suất đổi hợp đồng** | Đổi liên tục mỗi tuần giữa Web và API do 1 nhóm/feature team cùng sửa | Ít đổi hoặc giao tiếp qua phiên bản API ổn định, có hợp đồng rõ ràng |
+          | **Rủi ro runtime với Mobile** | Vẫn **bắt buộc** giữ tương thích ngược ở API (monorepo không tự giải quyết) | Vẫn **bắt buộc** giữ tương thích ngược ở API |
+          | **Lịch triển khai** | Phải cấu hình CI/CD build & deploy theo thư mục (`apps/web`, `apps/api`) | Tự nhiên độc lập sẵn theo từng repo |
+          | **Phối hợp kiểm thử** | Chạy integration test ngay trên cùng 1 PR trước khi merge | Dùng PR pre-release package + Consumer-Driven Contract Test (Pact) |
+
+          #### B. Pipeline monorepo cho phép sửa nguyên tử nhưng deploy độc lập (`.github/workflows/deploy-api.yml`)
+
+          ```yaml
+          name: Deploy Booking API Independently
+          on:
+            push:
+              branches: [main]
+              paths:
+                - "apps/booking-api/**"
+                - "libs/ticketing-contracts/**"
+                - ".github/workflows/deploy-api.yml"
+
+          jobs:
+            verify-and-deploy-api:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - name: Run API unit & backward-compatibility tests
+                  run: ./mvnw -pl libs/ticketing-contracts,apps/booking-api -am test
+                - name: Build and push only booking-api artifact
+                  run: echo "docker build -t registry.example.internal/booking-api:${{ github.sha }} apps/booking-api"
+          ```
+
+          #### C. Mã Java kiểm chứng tương thích ngược DTO cho Mobile cũ (`TicketBookingContractDemo.java`)
+
+          Dù sửa trong 1 commit của monorepo hay tách polyrepo, thư viện hợp đồng và API phải mở rộng theo hướng không phá vỡ (additive change) trước khi gỡ bỏ trường cũ:
+
+          ```java
+          import java.util.LinkedHashMap;
+          import java.util.Map;
+
+          public class TicketBookingContractDemo {
+              record PriceBreakdown(long amountCents, String currency) {}
+
+              static Map<String, Object> serializeBookingResponseV2Compatible(String bookingId, long amountCents) {
+                  Map<String, Object> payload = new LinkedHashMap<>();
+                  payload.put("bookingId", bookingId);
+                  // Trường cũ giữ lại cho Mobile App v2.x chưa kịp cập nhật
+                  payload.put("totalPrice", amountCents);
+                  // Cấu trúc mới cho Web và Mobile App v3.x
+                  payload.put("pricing", Map.of("amountCents", amountCents, "currency", "VND"));
+                  return payload;
+              }
+
+              static long parseByLegacyMobileV2(Map<String, Object> json) {
+                  Object legacy = json.get("totalPrice");
+                  if (!(legacy instanceof Number n)) {
+                      throw new AssertionError("Legacy mobile client crashed: missing numeric totalPrice");
+                  }
+                  return n.longValue();
+              }
+
+              @SuppressWarnings("unchecked")
+              static PriceBreakdown parseByModernWebV3(Map<String, Object> json) {
+                  Map<String, Object> pricing = (Map<String, Object>) json.get("pricing");
+                  if (pricing == null) {
+                      throw new AssertionError("Modern web client failed: missing pricing object");
+                  }
+                  return new PriceBreakdown(((Number) pricing.get("amountCents")).longValue(), (String) pricing.get("currency"));
+              }
+
+              public static void main(String[] args) {
+                  Map<String, Object> response = serializeBookingResponseV2Compatible("BK-1001", 450000L);
+                  assert parseByLegacyMobileV2(response) == 450000L;
+                  PriceBreakdown modern = parseByModernWebV3(response);
+                  assert modern.amountCents() == 450000L && "VND".equals(modern.currency());
+                  System.out.println("PASS: Atomic contract evolution preserves legacy mobile & modern web compatibility.");
+              }
+          }
+          ```
+
+          #### D. Phương án thay thế nếu giữ Polyrepo: kiểm thử sớm bằng gói preview theo PR (không chờ release chính thức)
+
+          ```bash
+          # Trong repo ticketing-contracts khi mở PR #42: phát hành bản thử nghiệm gắn tag PR
+          ./mvnw versions:set -DnewVersion="1.5.0-pr.42.${GITHUB_SHA::7}"
+          ./mvnw deploy -DaltDeploymentRepository="preview::https://artifacts.example.internal/repository/maven-preview"
+          # Repo booking-api và web chạy kiểm thử tích hợp với -Dcontracts.version=1.5.0-pr.42.<sha>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          1. Biên dịch và chạy kiểm thử tương thích hợp đồng bằng JDK chuẩn (bật `-ea` để kích hoạt `assert`):
+             ```bash
+             javac TicketBookingContractDemo.java && java -ea TicketBookingContractDemo
+             ```
+          2. Với pipeline GitHub Actions, kiểm tra đường dẫn kích hoạt bằng công cụ local hoặc `git diff --name-only origin/main...HEAD` để bảo đảm sửa `apps/web/**` không kích hoạt build/deploy `booking-api`.
+          3. **Case biên tự thực hành:**
+             - Thử bỏ dòng `payload.put("totalPrice", amountCents)` trong `serializeBookingResponseV2Compatible` để thấy ngay `parseByLegacyMobileV2` ném `AssertionError`, mô phỏng lỗi crash trên mobile app thực tế.
+             - Mở rộng ví dụ với cơ chế versioned endpoint (`/api/v1/bookings` vs `/api/v2/bookings`) kết hợp header `Sunset` để đo tỷ lệ traffic mobile v2 trước khi xóa hẳn trường cũ.
         readmeRelated: {anchorList: []}
       - index: 1
         situation: "Một tổ chức duy trì SDK Java trong repository riêng và có hơn 25 microservice phụ thuộc vào các phiên bản khác nhau; khi phát hiện lỗ hổng trong dependency gián tiếp của SDK, nhóm bảo trì phát hành bản sửa nhưng chỉ một số dịch vụ nâng cấp, còn các dịch vụ khác dùng BOM hoặc quy tắc phân giải phiên bản khác nhau. Một trưởng nhóm đề xuất đưa toàn bộ mã dịch vụ và SDK vào monorepo để bảo đảm tất cả luôn an toàn, trong khi những ứng dụng cũ có lịch kiểm thử và phát hành độc lập. Người phụ trách cần đánh giá đường phụ thuộc, khả năng xác định phạm vi ảnh hưởng và trách nhiệm cập nhật bản vá giữa các mô hình kho mã."
         resolve: "Không ép toàn bộ hơn 25 microservice và ứng dụng cũ đang có lịch kiểm thử, phát hành riêng phải gộp vào monorepo chỉ để đồng bộ bản vá bảo mật; thay vào đó xây dựng danh mục phụ thuộc tập trung (thu thập SBOM từ từng repository) để truy vết chính xác những dịch vụ nào đang kéo dependency gián tiếp chứa lỗ hổng qua SDK hay qua cấu hình BOM riêng. Chuẩn hóa một BOM dùng chung cho các dịch vụ Java do nhóm nền tảng quản lý và cấu hình công cụ tự động mở pull request cập nhật bản vá đồng loạt (như Renovate hoặc Dependabot), phân loại SLA nâng cấp theo mức độ tiếp xúc rủi ro và gắn trách nhiệm rõ ràng cho chủ sở hữu từng dịch vụ. Chỉ gom vào cùng kho mã những cụm dịch vụ thực sự phát triển song hành và sẵn sàng chia sẻ chu kỳ kiểm thử chung."
         knowledge: "Trong monorepo áp dụng chính sách một phiên bản duy nhất (single-version policy), bản vá ở SDK và dependency gián tiếp có hiệu lực đồng loạt trên toàn kho mã nhưng buộc mọi dịch vụ phải vượt qua kiểm thử và theo cùng nhịp cập nhật ngay lập tức. Ngược lại, mô hình polyrepo chấp nhận độ lệch phiên bản (version skew) để bảo toàn quyền tự chủ phát hành của các ứng dụng cũ, đòi hỏi bù đắp bằng quản lý SBOM tập trung, chuẩn hóa BOM và tự động hóa nâng cấp phụ thuộc."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Đề xuất gom toàn bộ SDK và >25 microservice (gồm cả ứng dụng cũ) vào monorepo chỉ vì sự cố vá lỗ hổng gián tiếp dễ tạo tắc nghẽn tổ chức nghiêm trọng hơn chính bài toán ban đầu:
+
+          - **Phản ví dụ monorepo ép buộc (Single-Version Policy cứng nhắc):** Nếu nhóm SDK nâng `commons-codec` hoặc `netty` trong monorepo, toàn bộ >25 dịch vụ lập tức phải biên dịch và vượt qua bộ kiểm thử hồi quy với phiên bản mới trong cùng thời điểm. Chỉ cần 2 ứng dụng legacy chưa kịp sửa test hoặc đang đóng băng tính năng (release freeze), bản vá khẩn cấp cho các dịch vụ public internet cũng có nguy cơ bị kẹt trên nhánh chính.
+          - **Phản ví dụ polyrepo thiếu quản trị (trạng thái hiện tại):** Mỗi service tự khai báo `<dependencyManagement>` hoặc Gradle `force` phiên bản thư viện gián tiếp khác nhau và không xuất SBOM về trung tâm. Khi SDK phát hành `platform-sdk:3.4.2` vá CVE, có service tự nâng SDK nhưng **BOM cục bộ vẫn ghim phiên bản gián tiếp lỗi**, khiến đội bảo mật không xác định được danh sách dịch vụ thực sự bị ảnh hưởng.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Platform BOM chuẩn hóa để khóa phiên bản dependency gián tiếp (`platform-bom/pom.xml`)
+
+          ```xml
+          <project xmlns="http://maven.apache.org/POM/4.0.0">
+            <modelVersion>4.0.0</modelVersion>
+            <groupId>com.example.platform</groupId>
+            <artifactId>platform-bom</artifactId>
+            <version>2026.11.2</version>
+            <packaging>pom</packaging>
+
+            <dependencyManagement>
+              <dependencies>
+                <dependency>
+                  <groupId>com.example.sdk</groupId>
+                  <artifactId>company-java-sdk</artifactId>
+                  <version>3.4.2</version>
+                </dependency>
+                <!-- Khóa tường minh dependency gián tiếp bị CVE để mọi service import BOM đều đồng bộ -->
+                <dependency>
+                  <groupId>io.netty</groupId>
+                  <artifactId>netty-codec-http</artifactId>
+                  <version>4.1.115.Final</version>
+                </dependency>
+              </dependencies>
+            </dependencyManagement>
+          </project>
+          ```
+
+          #### B. Cấu hình tự động tạo PR cập nhật bản vá đồng loạt theo SLA (`renovate.json`)
+
+          ```json
+          {
+            "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+            "extends": ["config:recommended"],
+            "vulnerabilityAlerts": {
+              "enabled": true,
+              "labels": ["security-patch", "sla-priority"],
+              "prCreation": "immediate"
+            },
+            "packageRules": [
+              {
+                "matchPackagePrefixes": ["com.example.platform:platform-bom", "com.example.sdk:"],
+                "groupName": "platform-sdk-and-bom",
+                "schedule": ["at any time"],
+                "minimumReleaseAge": "0 days",
+                "addLabels": ["platform-managed"]
+              }
+            ]
+          }
+          ```
+
+          #### C. Bộ phân tích phạm vi ảnh hưởng từ SBOM toàn đội hình dịch vụ (`SbomFleetImpactAnalyzer.java`)
+
+          Chương trình mô phỏng truy vết lỗ hổng gián tiếp qua danh mục SBOM tập trung ngay trong polyrepo, phát hiện cả trường hợp đã nâng SDK nhưng vẫn bị BOM riêng ghim bản dễ bị tổn thương:
+
+          ```java
+          import java.util.List;
+
+          public class SbomFleetImpactAnalyzer {
+              record ServiceSbom(
+                      String serviceName,
+                      String ownerTeam,
+                      boolean internetFacing,
+                      String sdkVersion,
+                      String resolvedNettyVersion,
+                      boolean hasLocalBomOverride) {}
+
+              record PatchAction(String serviceName, String ownerTeam, String sla, String reason) {}
+
+              static int compareSemver(String a, String b) {
+                  String[] pa = a.replace(".Final", "").split("\\.");
+                  String[] pb = b.replace(".Final", "").split("\\.");
+                  for (int i = 0; i < Math.max(pa.length, pb.length); i++) {
+                      int va = i < pa.length ? Integer.parseInt(pa[i]) : 0;
+                      int vb = i < pb.length ? Integer.parseInt(pb[i]) : 0;
+                      if (va != vb) return Integer.compare(va, vb);
+                  }
+                  return 0;
+              }
+
+              static List<PatchAction> evaluateFleet(List<ServiceSbom> fleet, String safeNettyVersion) {
+                  return fleet.stream()
+                          .filter(s -> compareSemver(s.resolvedNettyVersion(), safeNettyVersion) < 0)
+                          .map(s -> {
+                              String sla = s.internetFacing() ? "P1-24h" : "P2-7d";
+                              String reason = s.hasLocalBomOverride()
+                                      ? "Local BOM override pinned old netty " + s.resolvedNettyVersion() + " despite SDK " + s.sdkVersion()
+                                      : "Outdated SDK " + s.sdkVersion() + " pulled vulnerable netty " + s.resolvedNettyVersion();
+                              return new PatchAction(s.serviceName(), s.ownerTeam(), sla, reason);
+                          })
+                          .toList();
+              }
+
+              public static void main(String[] args) {
+                  List<ServiceSbom> fleet = List.of(
+                          new ServiceSbom("api-gateway", "team-edge", true, "3.4.2", "4.1.115.Final", false),
+                          new ServiceSbom("checkout-service", "team-checkout", true, "3.4.2", "4.1.108.Final", true),
+                          new ServiceSbom("legacy-invoice-batch", "team-finance", false, "2.9.0", "4.1.94.Final", false)
+                  );
+
+                  List<PatchAction> actions = evaluateFleet(fleet, "4.1.115.Final");
+                  assert actions.size() == 2 : "Expected 2 impacted services";
+                  assert actions.get(0).serviceName().equals("checkout-service") && actions.get(0).sla().equals("P1-24h");
+                  assert actions.get(0).reason().contains("Local BOM override");
+                  assert actions.get(1).serviceName().equals("legacy-invoice-batch") && actions.get(1).sla().equals("P2-7d");
+
+                  actions.forEach(a -> System.out.println(a.sla() + " | " + a.serviceName() + " (" + a.ownerTeam() + ") -> " + a.reason()));
+                  System.out.println("PASS: SBOM fleet analyzer pinpointed vulnerable services & local BOM overrides without forcing monorepo merge.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          1. Chạy bộ kiểm chứng phân tích SBOM Java:
+             ```bash
+             javac SbomFleetImpactAnalyzer.java && java -ea SbomFleetImpactAnalyzer
+             ```
+          2. Trên mỗi repository dịch vụ Java thực tế, xuất SBOM trong CI và kiểm tra cây phụ thuộc thực tế đang resolve (không tin vào phiên bản SDK trên giấy):
+             ```bash
+             mvn cyclonedx:makeAggregateBom dependency:tree -Dincludes=io.netty:netty-codec-http
+             ```
+          3. **Case biên tự thực hành:**
+             - Thử thêm một dịch vụ `shaded-worker` đóng gói fat-JAR có `relocate` package `io.netty`: nếu chỉ quét `pom.xml` trực tiếp sẽ bỏ sót, cần sinh SBOM từ giai đoạn build gốc trước khi `maven-shade-plugin` xóa dấu vết tọa độ Maven.
+             - Đặt quy tắc Maven Enforcer (`requireUpperBoundDeps`) trong từng repo để fail build ngay nếu `local BOM override` ép hạ phiên bản thấp hơn `platform-bom`.
         readmeRelated: {anchorList: []}
   - groupID: 2
     groupName: "Build có chọn lọc, kiểm thử và kiểm soát tương thích"
@@ -21,13 +265,276 @@ caseStudy:
         situation: "Một monorepo chứa web, mobile backend, thư viện xác thực và các hợp đồng API; để tiết kiệm tài nguyên CI, pipeline chỉ chạy job của thư mục bị thay đổi dựa trên danh sách đường dẫn từ Git. Một pull request sửa file schema dùng chung khiến mã client được sinh lại khi build, nhưng bộ kiểm thử mobile backend không chạy vì thư mục của nó không thay đổi và lỗi tương thích chỉ xuất hiện sau deploy. Nhóm DevOps cần phân tích cách xác định tập dự án chịu ảnh hưởng qua đồ thị phụ thuộc, vai trò của generated code và rủi ro bỏ sót kiểm thử khi tối ưu build có chọn lọc."
         resolve: "Thay thế cơ chế lọc thô theo danh sách thư mục thay đổi từ Git bằng công cụ build nhận thức được đồ thị phụ thuộc (affected graph như Bazel, Nx, Turborepo hoặc hệ thống build đa module của Gradle/Maven) để tính toán đầy đủ tập hợp các dự án phụ thuộc bắc cầu (transitive dependents) khi file schema dùng chung thay đổi. Khai báo tường minh file schema và bước sinh mã (code generation) là nút nguồn trong đồ thị phụ thuộc để mọi sửa đổi schema tự động kích hoạt tái sinh mã và chạy kiểm thử cho cả web, client lẫn mobile backend. Trong giai đoạn chuyển tiếp chưa hoàn thiện đồ thị phụ thuộc, cấu hình quy tắc dự phòng bắt buộc kích hoạt toàn bộ bộ kiểm thử liên quan mỗi khi có thay đổi tại thư mục hợp đồng API hoặc thư viện nền tảng dùng chung."
         knowledge: "Việc lọc path từ `git diff` chỉ phát hiện các thay đổi trực tiếp trên tệp được sửa đổi mà không nhìn thấy quan hệ phụ thuộc bắc cầu và tác động dây chuyền thông qua mã tự sinh (generated code) trong quá trình build. Tối ưu build có chọn lọc (selective build/test) trong monorepo chỉ bảo đảm an toàn chất lượng khi dựa trên đồ thị phụ thuộc đầy đủ (dependency graph) kết hợp remote build cache băm theo đầu vào."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Lọc job CI bằng `git diff --name-only` theo thư mục chỉ nhận biết được **tệp thay đổi trực tiếp** trên hệ thống tệp, hoàn toàn mù trước **đồ thị phụ thuộc bắc cầu (transitive dependency graph)** và **mã tự sinh trong lúc build (generated code)**.
+
+          - **Phản ví dụ cấu hình CI gây lọt lỗi trên `apps/mobile-backend`:**
+            ```yaml
+            # SAI: chỉ nhìn đường dẫn thư mục trực tiếp trong git diff
+            on:
+              pull_request:
+                paths: ["apps/mobile-backend/**"]
+            ```
+            Khi PR sửa `packages/api-contracts/booking.openapi.yaml`:
+            1. `git diff` chỉ báo thay đổi ở `packages/api-contracts`.
+            2. `packages/generated-client` sinh lại mã trong thư mục `dist/generated` (bị `.gitignore` bỏ qua, không có mặt trong `git diff`).
+            3. `apps/mobile-backend` phụ thuộc vào `packages/generated-client` không có thay đổi file nào trong thư mục của nó nên bị CI bỏ qua test -> lỗi sai chữ ký hàm chỉ nổ trên production sau deploy.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Khai báo đồ thị phụ thuộc tường minh cho bước sinh mã (`packages/generated-client/project.json`)
+
+          ```json
+          {
+            "name": "generated-client",
+            "implicitDependencies": ["api-contracts"],
+            "targets": {
+              "codegen": {
+                "executor": "nx:run-commands",
+                "inputs": [
+                  "{workspaceRoot}/packages/api-contracts/**/*.yaml",
+                  "{projectRoot}/openapi-generator-config.json"
+                ],
+                "outputs": ["{projectRoot}/src/generated"],
+                "options": {
+                  "command": "npx openapi-generator-cli generate -i packages/api-contracts/booking.openapi.yaml -o packages/generated-client/src/generated"
+                }
+              },
+              "build": {
+                "dependsOn": ["codegen"]
+              }
+            }
+          }
+          ```
+
+          #### B. CI Workflow dùng đồ thị phụ thuộc `affected` + rule dự phòng an toàn (`.github/workflows/monorepo-ci.yml`)
+
+          ```yaml
+          name: Monorepo Affected CI
+          on:
+            pull_request:
+              branches: [main]
+
+          jobs:
+            affected-checks:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                  with:
+                    fetch-depth: 0
+                - name: Run codegen & tests across full transitive affected graph
+                  run: |
+                    BASE_SHA="${{ github.event.pull_request.base.sha }}"
+                    HEAD_SHA="${{ github.event.pull_request.head.sha }}"
+                    # Tự động chạy codegen trước (^codegen), sau đó test mọi target bị ảnh hưởng bắc cầu
+                    npx nx affected -t codegen,test,build --base="$BASE_SHA" --head="$HEAD_SHA" --parallel=4
+                - name: Fallback safety net while graph edges are being audited
+                  if: always()
+                  run: |
+                    if git diff --name-only "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}" | grep -Eq '^(packages/api-contracts/|libs/auth-core/)'; then
+                      echo "Shared contract/auth touched -> verifying mobile-backend & web integration suite explicitly"
+                      npx nx run-many -t integration-test -p web,mobile-backend
+                    fi
+          ```
+
+          #### C. Mô phỏng thuật toán truy vết ảnh hưởng bắc cầu so sánh Path-Filter vs Dependency Graph (`AffectedGraphResolver.java`)
+
+          ```java
+          import java.util.*;
+
+          public class AffectedGraphResolver {
+              static Set<String> naivePathFilter(List<String> changedFiles) {
+                  Set<String> impacted = new LinkedHashSet<>();
+                  for (String file : changedFiles) {
+                      String[] parts = file.split("/");
+                      if (parts.length >= 2) impacted.add(parts[0] + "/" + parts[1]);
+                  }
+                  return impacted;
+              }
+
+              static Set<String> resolveTransitiveAffected(
+                      Map<String, List<String>> reverseDeps, List<String> directlyChangedProjects) {
+                  Set<String> visited = new LinkedHashSet<>();
+                  Deque<String> queue = new ArrayDeque<>(directlyChangedProjects);
+                  while (!queue.isEmpty()) {
+                      String current = queue.poll();
+                      if (visited.add(current)) {
+                          for (String dependent : reverseDeps.getOrDefault(current, List.of())) {
+                              if (!visited.contains(dependent)) queue.add(dependent);
+                          }
+                      }
+                  }
+                  return visited;
+              }
+
+              public static void main(String[] args) {
+                  // Cạnh phụ thuộc ngược: A -> [B, C] nghĩa là B và C phụ thuộc vào A
+                  Map<String, List<String>> reverseDeps = Map.of(
+                          "packages/api-contracts", List.of("packages/generated-client"),
+                          "packages/generated-client", List.of("apps/web", "apps/mobile-backend"),
+                          "libs/auth-core", List.of("apps/mobile-backend")
+                  );
+
+                  List<String> gitDiff = List.of("packages/api-contracts/booking.openapi.yaml");
+                  Set<String> naive = naivePathFilter(gitDiff);
+                  Set<String> graph = resolveTransitiveAffected(reverseDeps, new ArrayList<>(naive));
+
+                  assert !naive.contains("apps/mobile-backend") : "Naive path filter misses mobile-backend";
+                  assert graph.containsAll(List.of(
+                          "packages/api-contracts",
+                          "packages/generated-client",
+                          "apps/web",
+                          "apps/mobile-backend"
+                  ));
+
+                  System.out.println("Naive git diff projects : " + naive);
+                  System.out.println("Graph affected projects : " + graph);
+                  System.out.println("PASS: Dependency graph catches transitive impact via generated code.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          1. Chạy bài kiểm tra đối chiếu thuật toán đồ thị phụ thuộc:
+             ```bash
+             javac AffectedGraphResolver.java && java -ea AffectedGraphResolver
+             ```
+          2. Trong monorepo thực tế (Nx/Gradle/Bazel), dùng lệnh in đồ thị ảnh hưởng trước khi merge PR sửa schema:
+             ```bash
+             npx nx show projects --affected --base=origin/main --head=HEAD
+             # Hoặc với Bazel: bazel query 'rdeps(//..., //packages/api-contracts:all)'
+             ```
+          3. **Case biên tự thực hành:**
+             - Sửa một tệp tài liệu `packages/api-contracts/README.md` nhưng cấu hình `inputs` trong `project.json` chỉ trỏ vào `**/*.yaml`: xác nhận đồ thị bỏ qua codegen/test một cách an toàn mà không tốn CI vô ích.
+             - Thử bỏ khai báo `dependsOn: ["codegen"]` trên `build` và mô phỏng trường hợp code sinh được cache sai nếu `inputs` thiếu file cấu hình phiên bản `openapi-generator-config.json`.
         readmeRelated: {anchorList: []}
       - index: 1
         situation: "Một nền tảng thương mại điện tử có các dịch vụ giỏ hàng, khuyến mãi và thanh toán trong các repository độc lập; tính năng mới yêu cầu đổi hợp đồng sự kiện và cấu trúc dữ liệu mà ba đội không thể phát hành cùng thời điểm. Một đội đã triển khai consumer chỉ đọc schema mới trong khi producer vẫn phát schema cũ, khiến hàng đợi bị dồn; các pipeline riêng đều vượt qua unit test và kiểm thử tích hợp cục bộ. Nhóm kiến trúc cần đánh giá khả năng tương thích giữa các phiên bản, phương thức kiểm chứng thay đổi xuyên repository và việc lựa chọn monorepo hay polyrepo có thực sự giải quyết được rủi ro triển khai phân tán hay không."
         resolve: "Áp dụng quy tắc tương thích lược đồ (schema evolution) và trình tự phát hành đa bước: consumer triển khai trước bắt buộc phải đọc tương thích được cả schema cũ lẫn schema mới (tolerant/backward-compatible reader), tuyệt đối không triển khai consumer chỉ chấp nhận cấu trúc mới khi producer và các thông điệp tồn trong hàng đợi vẫn mang định dạng cũ. Thiết lập kiểm thử hợp đồng xuyên repository (Contract Testing kết hợp Schema Registry với quy tắc kiểm tra tương thích trước khi merge) để xác minh khả năng làm việc giữa phiên bản mới và phiên bản đang chạy ngoài production. Xác nhận rõ rằng chuyển sang monorepo không tự động loại bỏ rủi ro triển khai phân tán nếu ba dịch vụ vẫn phát hành vào các thời điểm khác nhau và hàng đợi vẫn còn thông điệp cũ."
         knowledge: "Lỗi lệch pha giữa producer và consumer (deployment skew) là bài toán cố hữu của hệ thống phân tán triển khai độc lập chứ không phải hệ quả riêng của polyrepo; ngay cả trong monorepo, nếu các dịch vụ không được thay thế đồng thời trong một giao dịch nguyên tử thì vẫn xảy ra xung đột định dạng dữ liệu trên hàng đợi. Giải pháp nền tảng là thiết kế tiến hóa schema tương thích ngược/xuôi và kiểm thử contract xuyên phiên bản."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Sự cố xảy ra vì **lệch pha triển khai phân tán (deployment skew)** kết hợp với việc **consumer phá vỡ tương thích ngược** và bài kiểm thử cục bộ chỉ dùng mock đồng nhất 1 phiên bản:
+
+          - **Phản ví dụ trên queue:**
+            1. Đội Thanh toán (consumer) triển khai v2 yêu cầu bắt buộc trường `discountBreakdown` và từ chối payload v1 cũ chỉ có `discountAmount`.
+            2. Trong lúc đó, Đội Giỏ hàng (producer) vẫn chạy v1 và hàng đợi còn 50.000 message v1 chưa xử lý xong.
+            3. Consumer v2 ném lỗi parse -> NACK/retry liên tục -> nghẽn queue/tràn DLQ.
+          - **Tại sao monorepo KHÔNG tự động giải quyết lỗi này?** Nếu Giỏ hàng, Khuyến mãi và Thanh toán nằm chung 1 monorepo nhưng vẫn triển khai độc lập theo từng pod/rolling update hoặc còn message cũ nằm sẵn trên Kafka/RabbitMQ, lệch pha v1/v2 vẫn xảy ra y hệt.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Trình tự phát hành đa bước tương thích chéo (Expand & Contract Event Schema)
+
+          | Bước phát hành | Producer (Giỏ hàng) | Consumer (Thanh toán) | Trạng thái thông điệp trên Queue |
+          | :--- | :--- | :--- | :--- |
+          | **T0 (Hiện tại)** | Phát `v1` (`discountAmount`) | Đọc `v1` | 100% `v1` |
+          | **T1 (Deploy Consumer trước)** | Vẫn phát `v1` | **Tolerant Reader**: đọc được cả `v1` (fallback `discountAmount`) và `v2` (`discountBreakdown`), bỏ qua field lạ | 100% `v1` (an toàn) |
+          | **T2 (Deploy Producer sau)** | Phát `v2` (có `discountBreakdown` + giữ tạm `discountAmount` nếu cần cho consumer khác) | Đang sẵn sàng đọc cả `v1` tồn đọng lẫn `v2` mới | Hỗn hợp `v1` + `v2` (an toàn) |
+          | **T3 (Dọn dẹp sau khi hết TTL/backlog `v1`)** | Có thể ngừng phát trường deprecated | Xác nhận queue hết `v1` mới dọn nhánh fallback | 100% `v2` |
+
+          #### B. Kiểm tra tương thích lược đồ tự động trên CI trước khi merge (`check-schema-compat.sh`)
+
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          REGISTRY_URL="${SCHEMA_REGISTRY_URL:-https://schema-registry.example.internal}"
+          SUBJECT="checkout.order-priced-value"
+
+          # Đặt chế độ BACKWARD_TRANSITIVE: schema mới của consumer/producer không được làm gãy mọi phiên bản cũ
+          curl -fsS -X PUT \
+            -H "Content-Type: application/vnd.schemaregistry.v1+json" \
+            -d '{"compatibility":"BACKWARD_TRANSITIVE"}' \
+            "${REGISTRY_URL}/config/${SUBJECT}"
+
+          # Kiểm tra schema ứng viên trong PR trước khi merge
+          PAYLOAD=$(python3 -c 'import json, pathlib; print(json.dumps({"schema": pathlib.Path("schemas/order-priced-v2.avsc").read_text()}))')
+          RESULT=$(curl -fsS -X POST \
+            -H "Content-Type: application/vnd.schemaregistry.v1+json" \
+            -d "${PAYLOAD}" \
+            "${REGISTRY_URL}/compatibility/subjects/${SUBJECT}/versions/latest")
+
+          echo "Compatibility check result: ${RESULT}"
+          echo "${RESULT}" | grep -q '"is_compatible":true'
+          ```
+
+          #### C. Kiểm thử hợp đồng đa phiên bản & mô phỏng replay hàng đợi (`EventSchemaCompatibilityTest.java`)
+
+          ```java
+          import java.util.List;
+          import java.util.Map;
+
+          public class EventSchemaCompatibilityTest {
+              record DiscountView(long totalDiscountCents, String sourceRule) {}
+
+              // Phản ví dụ: Consumer viết chặt chỉ chấp nhận schema v2
+              static DiscountView strictV2Consumer(Map<String, Object> event) {
+                  if (!event.containsKey("discountBreakdown")) {
+                      throw new IllegalArgumentException("Missing required v2 field: discountBreakdown -> message sent to retry/DLQ");
+                  }
+                  @SuppressWarnings("unchecked")
+                  Map<String, Object> breakdown = (Map<String, Object>) event.get("discountBreakdown");
+                  return new DiscountView(((Number) breakdown.get("totalCents")).longValue(), (String) breakdown.get("ruleCode"));
+              }
+
+              // Khắc phục: Tolerant Reader đọc được cả v1 backlog lẫn v2 có thêm field tương lai
+              @SuppressWarnings("unchecked")
+              static DiscountView tolerantConsumer(Map<String, Object> event) {
+                  if (event.containsKey("discountBreakdown")) {
+                      Map<String, Object> breakdown = (Map<String, Object>) event.get("discountBreakdown");
+                      long total = ((Number) breakdown.get("totalCents")).longValue();
+                      String rule = (String) breakdown.getOrDefault("ruleCode", "UNKNOWN");
+                      return new DiscountView(total, rule);
+                  }
+                  if (event.containsKey("discountAmount")) {
+                      long legacyTotal = ((Number) event.get("discountAmount")).longValue();
+                      return new DiscountView(legacyTotal, "LEGACY_V1");
+                  }
+                  throw new IllegalArgumentException("Unreadable event schema: missing both v1 and v2 fields");
+              }
+
+              public static void main(String[] args) {
+                  Map<String, Object> backlogV1 = Map.of("orderId", "ORD-1", "discountAmount", 25000L);
+                  Map<String, Object> liveV2 = Map.of(
+                          "orderId", "ORD-2",
+                          "discountBreakdown", Map.of("totalCents", 30000L, "ruleCode", "FLASH_SALE"),
+                          "futureMetadata", Map.of("traceVersion", 3) // trường mới chưa dùng -> bỏ qua an toàn
+                  );
+
+                  boolean strictFailed = false;
+                  try {
+                      strictV2Consumer(backlogV1);
+                  } catch (IllegalArgumentException expected) {
+                      strictFailed = true;
+                  }
+                  assert strictFailed : "Strict consumer must fail on v1 queue backlog";
+
+                  List<DiscountView> processed = List.of(backlogV1, liveV2).stream()
+                          .map(EventSchemaCompatibilityTest::tolerantConsumer)
+                          .toList();
+                  assert processed.get(0).totalDiscountCents() == 25000L && "LEGACY_V1".equals(processed.get(0).sourceRule());
+                  assert processed.get(1).totalDiscountCents() == 30000L && "FLASH_SALE".equals(processed.get(1).sourceRule());
+
+                  System.out.println("PASS: Tolerant consumer drains v1 backlog and consumes v2 events without queue stall.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          1. Chạy chương trình kiểm chứng replay song song schema `v1` và `v2`:
+             ```bash
+             javac EventSchemaCompatibilityTest.java && java -ea EventSchemaCompatibilityTest
+             ```
+          2. Tích hợp kiểm tra Pact/Schema Registry vào CI của từng repository để PR của consumer chạy đối chiếu với **hợp đồng producer đang chạy trên production**, không chỉ với mock cục bộ.
+          3. **Case biên tự thực hành:**
+             - Thử giữ nguyên tên trường `discountAmount` nhưng đổi đơn vị ngầm định từ `VND` sang `USD cents` -> nhận ra đây là **semantic breaking change** mà Schema Registry không tự bắt được nếu không tạo trường tên mới (`discountCentsV2`) hoặc tăng version topic/eventType.
+             - Mô phỏng trường hợp rollback Producer từ v2 về v1 khi Consumer v2 vẫn giữ logic đọc tương thích ngược -> xác nhận queue không bị dồn.
         readmeRelated: {anchorList: []}
   - groupID: 3
     groupName: "Phân quyền, tối ưu hiệu năng CI và phát hành trong monorepo"
@@ -36,19 +543,381 @@ caseStudy:
         situation: "Một doanh nghiệp tài chính cân nhắc gom dịch vụ khách hàng, hệ thống tính phí và mã nghiệp vụ thuộc phạm vi kiểm toán chặt chẽ vào một monorepo; nhóm nghiệp vụ muốn tái sử dụng công cụ build và template CI, nhưng nhân viên từ nhiều bộ phận hiện chỉ được đọc một phần mã nguồn. Đề xuất sử dụng CODEOWNERS để kiểm soát toàn bộ quyền truy cập không xét đến việc quyền đọc Git, quyền review và token của runner CI là các ranh giới khác nhau; một pipeline còn có thể nhận secrets triển khai production của các nhóm. Đội bảo mật cần đánh giá rủi ro phân quyền và các điều kiện tổ chức trước khi thay đổi chiến lược repository."
         resolve: "Không gộp các vùng mã nguồn có yêu cầu cô lập quyền đọc nghiêm ngặt (như mã tính phí và nghiệp vụ kiểm toán chặt chẽ) vào chung một Git repository với nhóm nhân viên không được phép xem, vì mô hình Git chuẩn không giới hạn quyền đọc theo từng thư mục; giữ mô hình polyrepo hoặc chia nhiều monorepo theo ranh giới bảo mật, đồng thời chia sẻ template CI và công cụ build qua cơ chế reusable workflows hoặc gói công cụ nội bộ. Phân định rõ ba ranh giới kiểm soát: quyền đọc/clone repository ở cấp Git host, quyền phê duyệt thay đổi qua `CODEOWNERS` kết hợp branch protection, và phân tách runner cùng secrets CI theo từng dịch vụ/môi trường triển khai (dùng OIDC hoặc environment bảo vệ riêng) để pipeline dịch vụ khách hàng không bao giờ tiếp cận được credential production của hệ thống tính phí."
         knowledge: "`CODEOWNERS` chỉ quy định ai bắt buộc phải review và phê duyệt pull request cho từng đường dẫn tệp, hoàn toàn không ngăn người dùng có quyền đọc repository xem hay sao chép toàn bộ mã nguồn và lịch sử commit. Trong Git, ranh giới quyền đọc áp dụng trên toàn bộ repository; vì vậy yêu cầu tuân thủ kiểm toán tách biệt quyền truy cập mã nguồn và cô lập token triển khai production là tiêu chí tiên quyết để giữ tách repository."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Đề xuất dùng `CODEOWNERS` để thay thế phân quyền truy cập trong một monorepo chứa cả dịch vụ khách hàng, hệ thống tính phí (billing) và nghiệp vụ kiểm toán chặt chẽ mắc sai lầm nghiêm trọng vì đánh đồng **3 ranh giới bảo mật hoàn toàn khác nhau**:
+
+          - **Phản ví dụ 1 — Lộ mã nguồn qua quyền đọc Git:** Một lập trình viên nhóm trải nghiệm khách hàng được cấp quyền `Read` trên monorepo để làm việc với `apps/customer-portal/`. Vì Git áp dụng quyền đọc ở cấp **toàn bộ repository**, người này chạy `git clone` hoặc `git log -p apps/billing-core/` là đọc toàn bộ công thức tính phí và dữ liệu nghiệp vụ kiểm toán ngay lập tức. File `CODEOWNERS` chỉ kiểm soát *ai bắt buộc review PR*, không có tác dụng chặn đọc/sao chép.
+          - **Phản ví dụ 2 — Leo thang đặc quyền qua CI Runner & Secrets dùng chung:** Nếu monorepo dùng chung một runner pool và cấp biến môi trường `PROD_BILLING_TOKEN` ở cấp repository, một PR sửa test trong `apps/customer-portal/` có thể đọc biến môi trường hoặc giả mạo ngữ cảnh để đánh cắp token triển khai production của hệ thống tính phí.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Bảng phân tách ranh giới bảo mật và mô hình kho mã phù hợp
+
+          | Lớp kiểm soát | Phạm vi áp dụng của Git / CI | `CODEOWNERS` có kiểm soát được không? | Thiết kế bắt buộc cho hệ thống kiểm toán chặt chẽ |
+          | :--- | :--- | :--- | :--- |
+          | **Quyền đọc / clone mã** | Toàn bộ repository & toàn bộ lịch sử commit | **Không** | Tách repository theo ranh giới bảo mật (`customer-portal` riêng, `billing-audited` riêng) |
+          | **Quyền review & merge** | Nhánh bảo vệ (`main`) và đường dẫn tệp | **Có** (kết hợp Branch Protection) | Dùng `CODEOWNERS` yêu cầu Security/Billing Owner phê duyệt |
+          | **Quyền runner & secrets deploy** | Environment, OIDC subject claim, runner group | **Không** | Cô lập runner group + OIDC IAM role theo đúng repo & environment đích |
+
+          #### B. Chia sẻ CI chuẩn giữa các repo tách biệt qua Reusable Workflow (`platform-ci-templates/.github/workflows/java-service-ci.yml`)
+
+          Tách repository theo ranh giới bảo mật **không** bắt buộc phải sao chép thủ công công cụ build/CI ở từng nơi:
+
+          ```yaml
+          # Repo trung tâm: org/platform-ci-templates
+          name: Reusable Audited Java CI
+          on:
+            workflow_call:
+              inputs:
+                service-name:
+                  required: true
+                  type: string
+                audit-scan:
+                  required: false
+                  type: boolean
+                  default: true
+
+          jobs:
+            build-and-scan:
+              runs-on: self-hosted-standard
+              steps:
+                - uses: actions/checkout@v4
+                - name: Build with locked platform toolchain
+                  run: ./mvnw -B verify
+                - name: Run compliance audit check
+                  if: ${{ inputs.audit-scan }}
+                  run: echo "Running SAST & SBOM verification for ${{ inputs.service-name }}"
+          ```
+
+          #### C. Chính sách OIDC cô lập tuyệt đối quyền deploy Production của Billing (`billing-prod-oidc-trust.json`)
+
+          Ngay cả khi chỉ dùng workflow deploy tách biệt, IAM/OIDC trust policy phải khóa chặt cả **tên repository**, **environment**, và **nhánh `main`**:
+
+          ```json
+          {
+            "Version": "2012-10-17",
+            "Statement": [
+              {
+                "Effect": "Allow",
+                "Principal": {
+                  "Federated": "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com"
+                },
+                "Action": "sts:AssumeRoleWithWebIdentity",
+                "Condition": {
+                  "StringEquals": {
+                    "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+                    "token.actions.githubusercontent.com:sub": "repo:fin-org/billing-audited:environment:prod-billing"
+                  }
+                }
+              }
+            ]
+          }
+          ```
+
+          #### D. Bộ kiểm toán ranh giới repository & CI bằng Java (`RepoBoundaryAuditor.java`)
+
+          ```java
+          import java.util.List;
+          import java.util.Set;
+
+          public class RepoBoundaryAuditor {
+              record RepoConfig(
+                      String repoName,
+                      Set<String> sensitivityDomains,
+                      boolean reliesOnlyOnCodeownersForReadIsolation,
+                      String oidcSubjectPattern,
+                      boolean sharedProductionSecretsAcrossTeams) {}
+
+              static List<String> audit(RepoConfig cfg) {
+                  List<String> findings = new java.util.ArrayList<>();
+                  if (cfg.sensitivityDomains().size() > 1 && cfg.reliesOnlyOnCodeownersForReadIsolation()) {
+                      findings.add("CRITICAL: Mixing multiple audit domains (" + cfg.sensitivityDomains()
+                              + ") in one Git repo violates read isolation; CODEOWNERS does not restrict git clone.");
+                  }
+                  if (cfg.oidcSubjectPattern().contains("*") || !cfg.oidcSubjectPattern().contains(":environment:")) {
+                      findings.add("HIGH: OIDC subject claim '" + cfg.oidcSubjectPattern()
+                              + "' is too broad; must pin exact repo and protected environment.");
+                  }
+                  if (cfg.sharedProductionSecretsAcrossTeams()) {
+                      findings.add("CRITICAL: Production secrets shared at org/repo level across non-billing pipelines.");
+                  }
+                  return findings;
+              }
+
+              public static void main(String[] args) {
+                  RepoConfig riskyMonorepo = new RepoConfig(
+                          "fin-monorepo",
+                          Set.of("customer-portal", "billing-audited"),
+                          true,
+                          "repo:fin-org/*:ref:refs/heads/*",
+                          true);
+                  List<String> riskyFindings = audit(riskyMonorepo);
+                  assert riskyFindings.size() == 3 : "Expected 3 security boundary violations";
+
+                  RepoConfig isolatedBillingRepo = new RepoConfig(
+                          "billing-audited",
+                          Set.of("billing-audited"),
+                          false,
+                          "repo:fin-org/billing-audited:environment:prod-billing",
+                          false);
+                  assert audit(isolatedBillingRepo).isEmpty() : "Isolated repo should pass audit";
+
+                  System.out.println("PASS: Security boundary auditor flags CODEOWNERS read-isolation fallacy & wildcard CI tokens.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          1. Biên dịch và chạy kiểm tra chính sách ranh giới repository:
+             ```bash
+             javac RepoBoundaryAuditor.java && java -ea RepoBoundaryAuditor
+             ```
+          2. Kiểm tra trên hệ thống Git thực tế: tạo một tài khoản chỉ có quyền `Read` trên repository có chứa `CODEOWNERS`, sau đó thử chạy `git clone <REPO_URL>` để tự kiểm chứng người dùng vẫn đọc được toàn bộ mọi thư mục trong kho.
+          3. **Case biên tự thực hành:**
+             - Thử kiểm tra sự kiện GitHub Actions `pull_request_target` trong repository công khai hoặc có contributor ngoài: `pull_request_target` chạy trong ngữ cảnh nhánh đích có quyền truy cập secret nếu checkout mã từ fork.
+             - Thiết kế trường hợp nhân viên chuyển từ nhóm Billing sang Customer: với polyrepo tách biệt, chỉ cần gỡ quyền khỏi repo `billing-audited` và xoay token CI thay vì phải tái cấu trúc toàn bộ monorepo.
         readmeRelated: {anchorList: []}
       - index: 1
         situation: "Một monorepo với hàng trăm package JavaScript và Java mất hơn một giờ để kiểm thử mỗi pull request, dù đa số thay đổi chỉ thuộc một service; hệ thống build cache có tỷ lệ hit thấp vì khóa cache phụ thuộc vào timestamp và các job thường cài lại toàn bộ dependency. Ban lãnh đạo muốn chia ngay repository thành nhiều kho để giảm thời gian phản hồi, trong khi một số package nền tảng được dùng bởi gần như mọi service và máy CI đã thiếu tài nguyên giờ cao điểm. Nhóm platform cần xác định các phép đo cần thu thập, nguyên nhân tăng thời gian build và đánh đổi giữa cải tiến pipeline dựa trên đồ thị phụ thuộc với tách repository."
         resolve: "Hoãn quyết định tách vội toàn bộ monorepo cho đến khi thu thập đủ số liệu chẩn đoán pipeline: phân tích thời gian theo từng giai đoạn (checkout, cài đặt dependency, compile, test), tỷ lệ cache hit, phân bố kích thước tập dự án chịu ảnh hưởng trên mỗi PR và tần suất sửa các package nền tảng dùng chung. Khắc phục ngay nguyên nhân kỹ thuật đang làm chậm CI: loại bỏ timestamp khỏi khóa cache và chuyển sang băm nội dung lockfile, thiết lập Remote Build Cache dùng chung giữa các runner, và áp dụng công cụ build/test theo đồ thị phụ thuộc (`affected` targets) để PR chỉ sửa một service không phải chạy toàn bộ hàng trăm package. Đối với những lần sửa package nền tảng chạm tới diện rộng, kết hợp kiểm thử nhanh trên PR với hàng đợi hợp nhất (merge queue) và mở rộng runner theo tải giờ cao điểm thay vì chia tách kho mã làm phức tạp hóa việc phối hợp package dùng chung."
         knowledge: "Hiệu năng CI kém trong monorepo thường do thiết kế pipeline sai lầm (khóa cache biến đổi theo timestamp gây trượt cache toàn bộ, không dùng incremental build hoặc thiếu lọc theo đồ thị phụ thuộc) hơn là bản chất của monorepo. Việc tách kho mã khi có nhiều package lõi thay đổi liên tục có thể làm giảm thời gian chạy đơn lẻ của một repo nhỏ, nhưng đẩy chi phí đồng bộ phiên bản và kiểm thử tích hợp xuyên repo tăng lên đáng kể."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Thời gian PR > 60 phút không chứng minh monorepo là nguyên nhân gốc; nguyên nhân trực tiếp nằm ở **cấu hình pipeline phi tất định (non-deterministic)** và **thiếu chọn lọc mục tiêu**:
+
+          - **Phản ví dụ 1 — Khóa cache chứa timestamp gây cache miss 100%:**
+            ```yaml
+            # SAI: Mỗi lần chạy CI sinh timestamp khác nhau -> luôn tải lại từ đầu
+            key: deps-${{ runner.os }}-${{ github.run_id }}
+            ```
+          - **Phản ví dụ 2 — Tách vội monorepo khi core package đổi thường xuyên:** Nếu 5 package nền tảng JS/Java dùng chung cho 80 service thường xuyên thay đổi mỗi tuần, tách thành 100 repo riêng chỉ chuyển thời gian chờ CI từ *trong 1 PR* thành hàng trăm PR bump version qua lại, làm mất kiểm thử tích hợp tức thì và vẫn tốn tổng CPU trên runner giờ cao điểm.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Bộ phép đo chẩn đoán cần thu thập trước khi bàn chuyện tách kho mã
+
+          | Nhóm phép đo | Chỉ số cụ thể cần đo | Ngưỡng cảnh báo kỹ thuật | Ý nghĩa quyết định |
+          | :--- | :--- | :--- | :--- |
+          | **Phân rã thời gian từng pha** | `queue_wait`, `checkout`, `dep_install`, `compile_test` | `dep_install + queue_wait > 40%` tổng thời gian | Lỗi do cache & thiếu runner chứ không phải kích thước code |
+          | **Hiệu suất Build/Dep Cache** | Cache hit ratio (`%`) cho npm/Maven & Gradle/Nx task cache | `< 70%` trên PR thông thường | Khóa cache bị biến đổi (timestamp, path tuyệt đối, run_id) |
+          | **Phân bố Blast Radius của PR** | P50 và P95 số package bị ảnh hưởng mỗi PR | P50 = 1–3 service nhưng CI vẫn chạy >100 package | Thiếu bộ lọc `affected` theo đồ thị phụ thuộc |
+          | **Tần suất sửa Core Packages** | Số PR/tuần chạm vào package nền tảng dùng chung | Cao (>10 PR/tuần) | Tách repo sẽ gây địa ngục đồng bộ phiên bản |
+
+          #### B. Pipeline tối ưu bằng Lockfile Cache + Remote Build Cache + Merge Queue (`.github/workflows/monorepo-fast-pr.yml`)
+
+          ```yaml
+          name: Monorepo Fast Affected Pipeline
+          on:
+            pull_request:
+              branches: [main]
+            merge_group:
+              branches: [main]
+
+          jobs:
+            build-and-test:
+              runs-on: ubuntu-latest-8core
+              steps:
+                - uses: actions/checkout@v4
+                  with:
+                    fetch-depth: 0
+                    filter: blob:none # Giảm tải mạng lúc checkout lịch sử lớn
+
+                - name: Cache Java & Node dependencies by lockfile hash (NO timestamp)
+                  uses: actions/cache@v4
+                  with:
+                    path: |
+                      ~/.m2/repository
+                      ~/.gradle/caches
+                      ~/.npm
+                    key: deps-${{ runner.os }}-${{ hashFiles('**/package-lock.json', '**/pom.xml', '**/gradle.lockfile') }}
+                    restore-keys: |
+                      deps-${{ runner.os }}-
+
+                - name: Run only affected targets backed by Remote Build Cache
+                  env:
+                    GRADLE_RO_CACHE: "true" # PR chỉ đọc remote cache; merge_group/main được quyền ghi
+                    NX_CLOUD_DISTRIBUTED_EXECUTION: "false"
+                  run: |
+                    npx nx affected -t lint,test,build --base=origin/main --head=HEAD --parallel=4
+                    ./gradlew test --build-cache --parallel
+          ```
+
+          #### C. Trình mô phỏng định lượng cải tiến CI so với phương án tách kho (`CiPipelineDiagnostic.java`)
+
+          ```java
+          import java.util.List;
+
+          public class CiPipelineDiagnostic {
+              record PrRunSample(String prType, int affectedPackages, double queueWaitMin,
+                                 double depInstallMin, double buildTestMin, boolean cacheHit) {}
+
+              record MetricsSummary(double p50Minutes, double p95Minutes, double cacheHitRatePct, double peakCpuHoursSaved) {}
+
+              static MetricsSummary summarize(List<PrRunSample> samples) {
+                  List<Double> totals = samples.stream()
+                          .map(s -> s.queueWaitMin() + s.depInstallMin() + s.buildTestMin())
+                          .sorted()
+                          .toList();
+                  double p50 = totals.get(totals.size() / 2);
+                  double p95 = totals.get((int) Math.ceil(totals.size() * 0.95) - 1);
+                  long hits = samples.stream().filter(PrRunSample::cacheHit).count();
+                  double totalCpuMin = totals.stream().mapToDouble(Double::doubleValue).sum();
+                  return new MetricsSummary(p50, p95, (hits * 100.0) / samples.size(), totalCpuMin / 60.0);
+              }
+
+              public static void main(String[] args) {
+                  List<PrRunSample> beforeTimestampKey = List.of(
+                          new PrRunSample("single-service", 1, 8.0, 14.0, 44.0, false),
+                          new PrRunSample("single-service", 2, 10.0, 15.0, 43.0, false),
+                          new PrRunSample("core-lib", 120, 12.0, 15.0, 48.0, false)
+                  );
+                  List<PrRunSample> afterAffectedAndCache = List.of(
+                          new PrRunSample("single-service", 1, 1.5, 0.5, 4.5, true),
+                          new PrRunSample("single-service", 2, 1.5, 0.5, 5.5, true),
+                          new PrRunSample("core-lib", 120, 2.0, 0.5, 19.0, true) // chỉ chạy phần không cache được + test affected
+                  );
+
+                  MetricsSummary before = summarize(beforeTimestampKey);
+                  MetricsSummary after = summarize(afterAffectedAndCache);
+
+                  assert before.p50Minutes() > 60.0 && before.cacheHitRatePct() == 0.0;
+                  assert after.p50Minutes() < 10.0 && after.cacheHitRatePct() == 100.0;
+
+                  System.out.printf("BEFORE -> P50: %.1fm, P95: %.1fm, CacheHit: %.0f%%%n",
+                          before.p50Minutes(), before.p95Minutes(), before.cacheHitRatePct());
+                  System.out.printf("AFTER  -> P50: %.1fm, P95: %.1fm, CacheHit: %.0f%%%n",
+                          after.p50Minutes(), after.p95Minutes(), after.cacheHitRatePct());
+                  System.out.println("PASS: Fixing cache key & affected graph drops single-service PR from >60m to <10m without splitting repo.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          1. Chạy chương trình mô phỏng chẩn đoán số liệu pipeline:
+             ```bash
+             javac CiPipelineDiagnostic.java && java -ea CiPipelineDiagnostic
+             ```
+          2. Kiểm tra lý do cache miss thực tế trên Java/JS trước khi đổ lỗi cho kích thước kho mã:
+             ```bash
+             ./gradlew test --build-cache --scan   # Hoặc bật -Dorg.gradle.caching.debug=true để soi input hash lệch
+             ```
+          3. **Case biên tự thực hành:**
+             - Thử nhúng `Build-Time: $(date)` vào tệp `META-INF/MANIFEST.MF` trong Gradle JAR task: quan sát Remote Build Cache dù khóa CI đúng vẫn trượt cache ở các module downstream -> khắc phục bằng `isPreserveFileTimestamps = false`, `isReproducibleFileOrder = true`.
+             - Đánh giá ngưỡng thực tế khi nên tách repo riêng: nếu sau khi tối ưu đồ thị + cache mà 1 nhóm dịch vụ gần như **0% phụ thuộc** vào phần còn lại và bị nghẽn do giới hạn git index/review, lúc đó mới tách cụm dịch vụ đó ra khỏi monorepo.
         readmeRelated: {anchorList: []}
       - index: 2
         situation: "Một monorepo chứa API thanh toán, website và công cụ nội bộ nhưng sử dụng một Git tag phiên bản duy nhất cho mọi thành phần; mỗi lần sửa giao diện website, pipeline lại phát hành image API không thay đổi, làm khó xác định bản nào thực sự được kiểm thử và triển khai. Đội API muốn đánh số phiên bản và phát hành độc lập, còn đội vận hành muốn giữ khả năng truy vết tất cả artifact về cùng một commit để dễ rollback. Khi một migration database chỉ áp dụng cho API, việc quay lại tag cũ của toàn repository cũng không khôi phục được dữ liệu. Nhóm cần phân tích ranh giới phát hành, định danh artifact và giới hạn của rollback dựa trên Git tag."
         resolve: "Chuyển từ một Git tag chung toàn repo sang sơ đồ phiên bản và phát hành độc lập cho từng thành phần có vòng đời riêng (gắn tiền tố dịch vụ như `payment-api/v1.8.0` và `website/v3.2.1`) kết hợp kiểm tra thay đổi thực tế theo đồ thị phụ thuộc để chỉ build và đẩy image mới cho dịch vụ có biến động mã hoặc phụ thuộc. Nhúng đồng thời cả phiên bản riêng của dịch vụ lẫn commit SHA của monorepo và digest artifact vào metadata bản phát hành để đội vận hành vẫn truy vết được bức tranh toàn hệ thống tại một commit khi cần đối chiếu. Đối với thay đổi lược đồ cơ sở dữ liệu của API, áp dụng quy tắc migration tương thích ngược (expand-and-contract) tách rời khỏi việc hoàn tác mã ứng dụng, vì quay lại Git tag cũ chỉ khôi phục mã nguồn chứ không tự đảo ngược trạng thái dữ liệu đã thay đổi."
         knowledge: "Monorepo là chiến lược lưu trữ mã chung nhưng không bắt buộc phát hành đơn khối (coupled releases): mỗi dịch vụ triển khai độc lập cần có tag, changelog và pipeline phát hành riêng trong khi vẫn dùng chung commit SHA làm điểm neo nguồn gốc. Bên cạnh đó, Git tag chỉ đánh dấu trạng thái bất biến của mã nguồn tại một thời điểm, không quản lý trạng thái bền vững của cơ sở dữ liệu hay dữ liệu đã được migration ghi xuống."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Sử dụng **một Git tag duy nhất** (`v2.4.0`) để phát hành đồng loạt cho `payment-api`, `website` và `internal-tools` biến monorepo thành mô hình **phát hành đơn khối (coupled release)** gây hai lỗi vận hành rõ rệt:
+
+          - **Phản ví dụ 1 — Artifact không thay đổi bị gán nhãn mới giả:** Sửa 1 dòng CSS trong `apps/website` -> tag toàn repo lên `v2.4.1` -> pipeline build và đẩy `payment-api:v2.4.1` có digest/timestamp khác với `payment-api:v2.4.0` dù mã Java không đổi. Đội kiểm toán PCI/vận hành không rõ bản `v2.4.1` đã qua regression test thanh toán chưa hay chỉ là rebuild lại từ sửa lỗi giao diện.
+          - **Phản ví dụ 2 — Ảo tưởng rollback dữ liệu bằng Git tag:** Bản `v2.4.0` của `payment-api` chạy migration xóa cột `legacy_provider_id` khỏi bảng `payment_transactions`. Khi phát hiện bug và đội vận hành thực hiện rollback toàn monorepo về tag `v2.3.0`, mã `payment-api:v2.3.0` bật lên sẽ crash với lỗi `Unknown column 'legacy_provider_id'` vì Git chỉ khôi phục mã nguồn, **không tự hoàn tác trạng thái bền vững trong database**.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Sơ đồ phiên bản độc lập theo thành phần & neo nguồn gốc Commit SHA (`release-please-config.json`)
+
+          ```json
+          {
+            "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+            "separate-pull-requests": true,
+            "include-component-in-tag": true,
+            "packages": {
+              "apps/payment-api": {
+                "release-type": "java",
+                "package-name": "payment-api",
+                "component": "payment-api"
+              },
+              "apps/website": {
+                "release-type": "node",
+                "package-name": "website",
+                "component": "website"
+              },
+              "tools/internal-cli": {
+                "release-type": "go",
+                "package-name": "internal-cli",
+                "component": "internal-cli"
+              }
+            }
+          }
+          ```
+
+          Kết quả tạo ra các Git tag độc lập như `payment-api/v1.8.0` và `website/v3.2.1`, đồng thời gắn nhãn OCI vào image để vận hành truy vết tức thì về cùng commit SHA của monorepo:
+
+          #### B. Workflow chỉ build component có tag phát hành & nhúng truy vết đa chiều (`.github/workflows/release-by-tag.yml`)
+
+          ```yaml
+          name: Scoped Component Release
+          on:
+            push:
+              tags:
+                - "payment-api/v*"
+                - "website/v*"
+
+          jobs:
+            build-tagged-component:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - name: Resolve component and immutable metadata
+                  id: meta
+                  run: |
+                    TAG="${GITHUB_REF_NAME}"
+                    COMPONENT="${TAG%%/*}"
+                    VERSION="${TAG#*/}"
+                    echo "component=${COMPONENT}" >> "$GITHUB_OUTPUT"
+                    echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+                    echo "commit=${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+                - name: Build OCI image with both component version & monorepo commit SHA
+                  run: |
+                    echo "docker buildx build \
+                      --label org.opencontainers.image.version=${{ steps.meta.outputs.version }} \
+                      --label org.opencontainers.image.revision=${{ steps.meta.outputs.commit }} \
+                      --label com.example.component=${{ steps.meta.outputs.component }} \
+                      -t registry.example.internal/${{ steps.meta.outputs.component }}:${{ steps.meta.outputs.version }} \
+                      apps/${{ steps.meta.outputs.component }}"
+          ```
+
+          #### C. Migration Database theo mẫu Expand-and-Contract tách rời khỏi Code Rollback (`V20261130_01__expand_provider_ref.sql`)
+
+          ```sql
+          -- BƯỚC EXPAND (triển khai TRƯỚC khi bật code payment-api v1.8.0):
+          -- Giữ nguyên cột cũ legacy_provider_id để code cũ v1.7.x vẫn đọc/ghi bình thường khi rollback
+          ALTER TABLE payment_transactions
+              ADD COLUMN provider_reference VARCHAR(128) NULL;
+
+          -- Trigger hoặc ứng dụng ghi kép (dual-write) trong cửa sổ chuyển tiếp để dữ liệu không lệch nếu rollback về v1.7.x
+          UPDATE payment_transactions
+          SET provider_reference = legacy_provider_id
+          WHERE provider_reference IS NULL AND legacy_provider_id IS NOT NULL;
+
+          -- Lưu ý: CHỈ chạy bước CONTRACT (DROP COLUMN legacy_provider_id) ở bản release sau
+          -- khi v1.8.0 đã ổn định hoàn toàn qua hết chu kỳ cửa sổ rollback (ví dụ 7 ngày).
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          1. Kiểm tra tính độc lập của lịch sử thay đổi và truy vết từ tag thành phần về commit gốc trong monorepo:
+             ```bash
+             git log payment-api/v1.7.0..payment-api/v1.8.0 -- apps/payment-api/ libs/payment-shared/
+             git rev-list -n 1 payment-api/v1.8.0   # Trả về chính xác commit SHA của monorepo
+             ```
+          2. Kiểm tra nhãn truy vết trên OCI image đang chạy ở production mà không cần tin vào tag trôi nổi:
+             ```bash
+             docker inspect --format '{{.Config.Labels}}' registry.example.internal/payment-api:v1.8.0
+             ```
+          3. **Case biên tự thực hành:**
+             - Khi thư viện dùng chung `libs/payment-shared` thay đổi: cấu hình rule để `payment-api` tự động bump patch và chạy release mới, trong khi `website` không phụ thuộc vào `libs/payment-shared` vẫn giữ nguyên tag và image digest cũ đang chạy trên production.
+             - Diễn tập rollback sự cố giả định trên staging: triển khai `payment-api:v1.8.0` chạy script Expand SQL phía trên, ghi vài giao dịch mới rồi rollback image về `payment-api:v1.7.0` để xác nhận dịch vụ cũ vẫn đọc/ghi thành công không vỡ schema.
         readmeRelated: {anchorList: []}
   - groupID: 4
     groupName: "Chuyển đổi kho mã, coupling thành phần và mở rộng tổ chức"
@@ -57,17 +926,433 @@ caseStudy:
         situation: "Một công ty chuẩn bị chuyển tám repository sang monorepo để chia sẻ thư viện và chuẩn hóa CI; các repository nguồn có nhiều tag trùng tên, nhánh release còn mở, commit được dùng trong báo cáo kiểm toán và webhook triển khai đang trỏ tới đường dẫn repository cũ. Bản thử nghiệm nhập toàn bộ tệp bằng cách sao chép vào thư mục con khiến lịch sử tác giả và liên kết đến commit gốc không còn được thể hiện trong kho mới, trong khi các pipeline vẫn giả định thư mục gốc chứa mã ứng dụng. Nhóm chuyển đổi cần đánh giá yêu cầu bảo toàn lịch sử, định danh phiên bản, thay đổi công cụ và cách giảm gián đoạn đối với các nhóm đang phát hành."
         resolve: "Từ bỏ cách sao chép tệp thô làm mất lịch sử; sử dụng công cụ viết lại lịch sử chuyên dụng (như `git filter-repo --to-subdirectory-filter` hoặc gộp giữ lịch sử qua `git subtree`) để đưa từng repository vào thư mục con của monorepo mà vẫn bảo toàn nguyên vẹn chuỗi commit, thời gian và tác giả gốc. Trước khi gộp, chuẩn hóa tên tag theo tiền tố dịch vụ để tránh đụng độ tag trùng tên, lập bảng ánh xạ đối chiếu giữa commit SHA cũ và commit SHA mới phục vụ kiểm toán, và giữ trạng thái kho nguồn ở chế độ chỉ đọc sau mốc cắt chuyển (hoặc cho các nhánh release đang mở hoàn tất phát hành trên kho cũ trước khi khóa). Chuyển đổi theo lộ trình cuốn chiếu từng nhóm dịch vụ sau khi đã cập nhật toàn bộ đường dẫn tương đối trong CI pipeline, script build và webhook triển khai sang cấu trúc thư mục mới."
         knowledge: "Sao chép tệp vào thư mục con của kho mới cắt đứt toàn bộ dấu vết `git blame`, thông tin tác giả và khả năng truy xuất commit kiểm toán cũ; ngược lại, kỹ thuật tái định vị lịch sử (`git filter-repo` hoặc `git subtree`) cho phép giữ nguyên đồ thị commit khi hợp nhất nhiều repo. Thành công của quá trình chuyển đổi sang monorepo phụ thuộc vào xử lý xung đột tên tag/nhánh, giữ bảng ánh xạ kiểm toán và chuẩn bị trước hạ tầng CI/webhook theo đường dẫn con."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Việc sao chép thô toàn bộ tệp của 8 repository vào thư mục con của kho mới (`cp -r` + 1 commit khởi tạo) phá hủy giá trị lịch sử và làm gãy quy trình phát hành đang chạy:
+
+          - **Phản ví dụ 1 — Đứt dấu vết kiểm toán & `git blame`:** Toàn bộ hàng chục nghìn dòng mã của 8 đội bị ghi nhận dưới tên người chạy script migrate tại 1 thời điểm duy nhất. Khi điều tra sự cố bảo mật hoặc kiểm toán tuân thủ cần truy ngược commit gốc trong báo cáo cũ, `git log` của monorepo hoàn toàn rỗng thông tin trước ngày cắt chuyển.
+          - **Phản ví dụ 2 — Đụng độ Tag và đứt Pipeline/Webhook:** Kho `orders` và kho `billing` đều có tag `v1.2.0` và nhánh `release/2026.11`. Gộp thẳng không đặt tiền tố sẽ ghi đè hoặc mất tham chiếu tag; đồng thời pipeline cũ chạy `docker build .` tại gốc repo hay webhook trỏ vào URL `org/orders-service` đều hỏng khi mã chuyển sang `apps/orders-service/`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Script gộp từng repository bảo toàn nguyên vẹn lịch sử, tiền tố tag và bảng đối chiếu SHA (`migrate-repo-into-monorepo.sh`)
+
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          # Yêu cầu: đã cài git-filter-repo
+          SERVICE_NAME="${1:?Usage: $0 <service-name> <source-repo-url> <target-monorepo-dir>}"
+          SOURCE_URL="${2:?Missing source repo URL}"
+          MONOREPO_DIR="${3:?Missing target monorepo dir}"
+
+          WORKDIR="$(mktemp -d)"
+          trap 'rm -rf "$WORKDIR"' EXIT
+
+          # 1. Clone đầy đủ lịch sử nguồn và xuất bảng tham chiếu commit cũ cho kiểm toán
+          git clone --no-local "$SOURCE_URL" "$WORKDIR/src"
+          git -C "$WORKDIR/src" log --all --format="%H,%an,%ae,%aI,%s" > "${MONOREPO_DIR}/audit-map-${SERVICE_NAME}.csv"
+
+          # 2. Viết lại lịch sử để toàn bộ file nằm dưới apps/<service-name>/ và prefix toàn bộ tag
+          git -C "$WORKDIR/src" filter-repo \
+            --to-subdirectory-filter "apps/${SERVICE_NAME}" \
+            --tag-rename "":"${SERVICE_NAME}/" \
+            --force
+
+          # 3. Hợp nhất vào monorepo giữ nguyên đồ thị commit và toàn bộ tag đã prefix
+          git -C "$MONOREPO_DIR" remote add "import-${SERVICE_NAME}" "$WORKDIR/src"
+          git -C "$MONOREPO_DIR" fetch "import-${SERVICE_NAME}" --tags
+          git -C "$MONOREPO_DIR" merge --allow-unrelated-histories --no-edit "import-${SERVICE_NAME}/main" \
+            -m "chore(migration): import ${SERVICE_NAME} preserving full Git history"
+          git -C "$MONOREPO_DIR" remote remove "import-${SERVICE_NAME}"
+          ```
+
+          #### B. Lộ trình cắt chuyển cuốn chiếu giảm gián đoạn cho nhánh Release đang mở
+
+          | Giai đoạn | Kho nguồn (Polyrepo cũ) | Monorepo mới | CI/CD & Webhook |
+          | :--- | :--- | :--- | :--- |
+          | **1. Chuẩn bị** | Rà soát danh sách tag, nhánh `release/*` đang mở, URL webhook | Tạo thư mục `apps/<service>` và workflow có `working-directory` mới | Dựng pipeline thử nghiệm trên monorepo song song (chưa bật deploy prod) |
+          | **2. Đóng băng nhánh cũ** | Khóa tạo tính năng mới; cho phép nhánh `release/*` đang mở phát hành nốt hotfix | Chạy `migrate-repo-into-monorepo.sh` theo từng nhóm 1–2 repo/đợt | Lưu bảng `audit-map-<service>.csv` làm hồ sơ ánh xạ SHA cũ–mới |
+          | **3. Cắt chuyển & Khóa đọc** | Chuyển repo nguồn sang **Read-Only / Archived** (giữ nguyên để đối chiếu) | Bật merge & CI/CD chính thức trên monorepo | Chuyển webhook deploy & branch protection sang monorepo |
+
+          #### C. Trình kiểm tra tiền điều kiện Migration & đối chiếu kiểm toán (`MigrationAuditVerifier.java`)
+
+          ```java
+          import java.util.*;
+
+          public class MigrationAuditVerifier {
+              record SourceRepo(String name, List<String> tags, List<String> openReleaseBranches, boolean ciUsesSubdirPath) {}
+              record CommitMapping(String oldSha, String newSha, String serviceName) {}
+
+              static List<String> verifyPreconditions(List<SourceRepo> repos) {
+                  List<String> errors = new ArrayList<>();
+                  Map<String, List<String>> seenUnprefixedTags = new HashMap<>();
+                  for (SourceRepo r : repos) {
+                      for (String tag : r.tags()) {
+                          if (!tag.startsWith(r.name() + "/")) {
+                              seenUnprefixedTags.computeIfAbsent(tag, k -> new ArrayList<>()).add(r.name());
+                          }
+                      }
+                      if (!r.openReleaseBranches().isEmpty()) {
+                          errors.add("PENDING_RELEASE_BRANCHES[" + r.name() + "]: " + r.openReleaseBranches());
+                      }
+                      if (!r.ciUsesSubdirPath()) {
+                          errors.add("CI_ROOT_ASSUMPTION[" + r.name() + "]: Pipeline still assumes repository root.");
+                      }
+                  }
+                  seenUnprefixedTags.forEach((tag, owners) -> {
+                      if (owners.size() > 1) {
+                          errors.add("TAG_COLLISION[" + tag + "]: shared by " + owners + " -> must prefix with <service>/");
+                      }
+                  });
+                  return errors;
+              }
+
+              static boolean verifyAuditTraceability(List<String> auditReportShas, List<CommitMapping> mappings) {
+                  Set<String> mappedOldShas = new HashSet<>();
+                  for (CommitMapping m : mappings) {
+                      if (m.oldSha() != null && !m.oldSha().isBlank() && m.newSha() != null && !m.newSha().isBlank()) {
+                          mappedOldShas.add(m.oldSha());
+                      }
+                  }
+                  return mappedOldShas.containsAll(auditReportShas);
+              }
+
+              public static void main(String[] args) {
+                  List<SourceRepo> beforeFix = List.of(
+                          new SourceRepo("orders", List.of("v1.2.0"), List.of("release/2026.11"), false),
+                          new SourceRepo("billing", List.of("v1.2.0"), List.of(), false)
+                  );
+                  List<String> blockers = verifyPreconditions(beforeFix);
+                  assert blockers.stream().anyMatch(s -> s.startsWith("TAG_COLLISION[v1.2.0]"));
+                  assert blockers.stream().anyMatch(s -> s.startsWith("PENDING_RELEASE_BRANCHES[orders]"));
+                  assert blockers.stream().anyMatch(s -> s.startsWith("CI_ROOT_ASSUMPTION"));
+
+                  List<SourceRepo> ready = List.of(
+                          new SourceRepo("orders", List.of("orders/v1.2.0"), List.of(), true),
+                          new SourceRepo("billing", List.of("billing/v1.2.0"), List.of(), true)
+                  );
+                  assert verifyPreconditions(ready).isEmpty();
+                  assert verifyAuditTraceability(
+                          List.of("a1b2c3d", "d4e5f6a"),
+                          List.of(new CommitMapping("a1b2c3d", "998877a", "orders"),
+                                  new CommitMapping("d4e5f6a", "776655b", "billing")));
+
+                  System.out.println("PASS: Migration audit verifier detects tag collisions, open release branches, root CI assumptions & validates SHA mapping.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          1. Chạy công cụ kiểm tra tiền điều kiện di chuyển:
+             ```bash
+             javac MigrationAuditVerifier.java && java -ea MigrationAuditVerifier
+             ```
+          2. Sau khi chạy thử nghiệm `git filter-repo` trên bản sao test của monorepo, xác minh lịch sử và tag còn nguyên vẹn:
+             ```bash
+             git log --oneline --follow -n 10 -- apps/orders/src/
+             git tag -l 'orders/*'
+             ```
+          3. **Case biên tự thực hành:**
+             - Thử kịch bản trong khi cắt chuyển kho `orders`, có 1 commit hotfix được đẩy gấp lên nhánh `release/2026.11` ở repo nguồn: kiểm tra quy trình đóng băng theo đợt và forward-port bằng `git cherry-pick` hoặc `git format-patch` kèm chuyển đường dẫn sang `apps/orders/`.
+             - Nếu repo nguồn có Git LFS hoặc submodules, kiểm tra trước `git lfs migrate info` để bảo đảm object lớn không bị lỗi tham chiếu sau khi viết lại lịch sử.
         readmeRelated: {anchorList: []}
       - index: 1
         situation: "Một tổ chức dùng monorepo để các nhóm cùng sửa thư viện tiện ích; dịch vụ đơn hàng phụ thuộc vào thư viện này, nhưng một thay đổi mới lại khiến thư viện import trực tiếp model từ dịch vụ đơn hàng, tạo vòng phụ thuộc làm công cụ build không còn xác định được thứ tự giữa hai package. Dịch vụ thanh toán cũng sử dụng thư viện đó, CODEOWNERS yêu cầu hai nhóm review chung mọi thay đổi nên hàng đợi pull request tăng mạnh, còn việc tách thư viện ra repository riêng được quảng bá như cách tự động loại bỏ coupling. Người phụ trách kiến trúc cần phân tích khác biệt giữa ranh giới kho mã và ranh giới thành phần, quyền sở hữu cùng ảnh hưởng của vòng phụ thuộc đến khả năng phát triển độc lập."
         resolve: "Khắc phục tận gốc lỗi kiến trúc bằng cách cắt bỏ vòng phụ thuộc: đưa các kiểu dữ liệu hoặc giao diện dùng chung sang một package hợp đồng trung gian độc lập (hoặc đảo ngược phụ thuộc) để thư viện tiện ích chỉ chứa logic dùng chung thuần túy, đồng thời chuyển các phần đặc thù nghiệp vụ đơn hàng quay lại về dịch vụ đơn hàng. Thiết lập ranh giới sở hữu rõ ràng và quy tắc kiểm tra kiến trúc tự động trên CI (chặn import chéo trái chiều và phát hiện vòng phụ thuộc sớm trên PR) để giảm bớt tình trạng review chéo tắc nghẽn qua `CODEOWNERS`. Bác bỏ quan niệm rằng chỉ tách thư viện ra repository riêng sẽ tự động hết coupling: nếu không thiết kế lại ranh giới thành phần và giao diện ổn định trước, tách kho mã chỉ biến lỗi biên dịch trong monorepo thành bế tắc phát hành vòng tròn giữa hai repository."
         knowledge: "Ranh giới kho mã (monorepo hay polyrepo) chỉ quyết định nơi lưu trữ tệp mã, không đồng nghĩa với ranh giới mô-đun kiến trúc (component decoupling). Một thiết kế thành phần có phụ thuộc vòng (circular dependency) hoặc sở hữu lẫn lộn sẽ làm nghẽn quy trình phát triển ở bất kỳ mô hình kho mã nào; monorepo phơi bày sự phụ thuộc sai ngay ở tầng công cụ build, còn polyrepo sẽ phóng đại nó thành gánh nặng phát hành và đồng bộ phiên bản chéo."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Tổ chức đang gặp đồng thời hai vấn đề kiến trúc và sở hữu mà **việc tách repository không thể tự giải quyết**:
+
+          - **Phản ví dụ 1 — Vòng phụ thuộc trực tiếp (`orders-service <-> shared-utils`):**
+            `apps/orders-service` phụ thuộc vào `libs/shared-utils` để gọi hàm format tiền tệ; lập trình viên lại thêm `import { OrderEntity } from '../../apps/orders-service'` vào trong `libs/shared-utils`. Công cụ build lập tức lỗi vì không thể sắp xếp tô-pô (`Cannot determine build order: cycle detected`).
+          - **Phản ví dụ 2 — Tách sang polyrepo khi chưa cắt vòng phụ thuộc:** Nếu vội tách `shared-utils` thành repo riêng nhưng giữ nguyên phụ thuộc ngược vào model của `orders-service`, để build bản `shared-utils:2.1` phải chờ `orders-model:4.0` phát hành lên registry, còn muốn build `orders-service` dùng `orders-model:4.0` lại cần `shared-utils:2.1` -> tạo **bế tắc phát hành vòng tròn xuyên repo (distributed release deadlock)**.
+          - **Phản ví dụ 3 — `CODEOWNERS` tập trung làm nghẽn PR:** Gom cả tiện ích thuần kỹ thuật (cả `orders` và `payments` cùng dùng) lẫn logic đặc thù `orders` vào chung 1 thư mục khiến mọi PR nhỏ cũng bắt cả hai nhóm phải review.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Tái cấu trúc thành phần thành đồ thị có hướng không chu trình (DAG) & tách sở hữu
+
+          | Package trước đây | Vấn đề | Tái cấu trúc sau khi cắt coupling | Chủ sở hữu (`CODEOWNERS`) |
+          | :--- | :--- | :--- | :--- |
+          | `libs/shared-utils` | Trộn hàm thuần kỹ thuật + logic đơn hàng + import ngược `orders-service` | Tách thành `libs/platform-utils` (thuần tiện ích, **0 phụ thuộc tới app**) | `@platform-team` |
+          | *(mới)* | Thiếu ranh giới hợp đồng ổn định | `libs/orders-contracts` (chỉ chứa interface/DTO ổn định, không chứa entity nội bộ) | `@orders-team` |
+          | `apps/orders-service` | Bị `shared-utils` import chéo | Chuyển logic đặc thù đơn hàng về đây; phụ thuộc `platform-utils` & `orders-contracts` | `@orders-team` |
+
+          #### B. Quy tắc CI chặn vòng phụ thuộc & import trái chiều (`eslint-module-boundaries.json` & `.github/CODEOWNERS`)
+
+          ```json
+          {
+            "rules": {
+              "@nx/enforce-module-boundaries": [
+                "error",
+                {
+                  "enforceBuildableLibDependency": true,
+                  "allowCircularSelfDependency": false,
+                  "depConstraints": [
+                    {
+                      "sourceTag": "type:shared-lib",
+                      "onlyDependOnLibsWithTags": ["type:shared-lib", "type:contract"]
+                    },
+                    {
+                      "sourceTag": "type:app",
+                      "onlyDependOnLibsWithTags": ["type:shared-lib", "type:contract"]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+          ```
+
+          ```ini
+          # .github/CODEOWNERS sau khi tách ranh giới rõ ràng:
+          # Thay đổi tiện ích nền tảng không cần đội Payments lẫn Orders đồng loạt review trừ khi đụng contract
+          /libs/platform-utils/    @org/platform-team
+          /libs/orders-contracts/  @org/orders-team
+          /apps/orders-service/    @org/orders-team
+          /apps/payments-service/  @org/payments-team
+          ```
+
+          #### C. Trình phát hiện chu trình và vi phạm hướng phụ thuộc tầng bằng Java (`ArchitectureCycleDetector.java`)
+
+          ```java
+          import java.util.*;
+
+          public class ArchitectureCycleDetector {
+              enum NodeType { APP, SHARED_LIB, CONTRACT }
+              record PackageNode(String name, NodeType type, List<String> dependencies) {}
+
+              static List<String> validateGraph(Map<String, PackageNode> graph) {
+                  List<String> violations = new ArrayList<>();
+                  // 1. Kiểm tra luật hướng tầng: SHARED_LIB không bao giờ được phụ thuộc vào APP
+                  for (PackageNode node : graph.values()) {
+                      if (node.type() == NodeType.SHARED_LIB) {
+                          for (String dep : node.dependencies()) {
+                              PackageNode target = graph.get(dep);
+                              if (target != null && target.type() == NodeType.APP) {
+                                  violations.add("BOUNDARY_VIOLATION: " + node.name() + " (SHARED_LIB) imports " + dep + " (APP)");
+                              }
+                          }
+                      }
+                  }
+                  // 2. Phát hiện vòng phụ thuộc bằng DFS 3 trạng thái (0=chưa thăm, 1=đang trên stack, 2=xong)
+                  Map<String, Integer> state = new HashMap<>();
+                  for (String name : graph.keySet()) {
+                      if (state.getOrDefault(name, 0) == 0 && hasCycle(name, graph, state)) {
+                          violations.add("CYCLE_DETECTED involving package: " + name);
+                      }
+                  }
+                  return violations;
+              }
+
+              private static boolean hasCycle(String u, Map<String, PackageNode> graph, Map<String, Integer> state) {
+                  state.put(u, 1);
+                  for (String v : graph.get(u).dependencies()) {
+                      int st = state.getOrDefault(v, 0);
+                      if (st == 1) return true;
+                      if (st == 0 && graph.containsKey(v) && hasCycle(v, graph, state)) return true;
+                  }
+                  state.put(u, 2);
+                  return false;
+              }
+
+              public static void main(String[] args) {
+                  Map<String, PackageNode> brokenDesign = Map.of(
+                          "apps/orders-service", new PackageNode("apps/orders-service", NodeType.APP, List.of("libs/shared-utils")),
+                          "apps/payments-service", new PackageNode("apps/payments-service", NodeType.APP, List.of("libs/shared-utils")),
+                          "libs/shared-utils", new PackageNode("libs/shared-utils", NodeType.SHARED_LIB, List.of("apps/orders-service"))
+                  );
+                  List<String> brokenErrors = validateGraph(brokenDesign);
+                  assert brokenErrors.stream().anyMatch(e -> e.startsWith("BOUNDARY_VIOLATION"));
+                  assert brokenErrors.stream().anyMatch(e -> e.startsWith("CYCLE_DETECTED"));
+
+                  Map<String, PackageNode> cleanDag = Map.of(
+                          "apps/orders-service", new PackageNode("apps/orders-service", NodeType.APP, List.of("libs/platform-utils", "libs/orders-contracts")),
+                          "apps/payments-service", new PackageNode("apps/payments-service", NodeType.APP, List.of("libs/platform-utils", "libs/orders-contracts")),
+                          "libs/orders-contracts", new PackageNode("libs/orders-contracts", NodeType.CONTRACT, List.of()),
+                          "libs/platform-utils", new PackageNode("libs/platform-utils", NodeType.SHARED_LIB, List.of())
+                  );
+                  assert validateGraph(cleanDag).isEmpty() : "Clean DAG must have zero cycles and zero boundary violations";
+
+                  System.out.println("PASS: Architecture detector blocks lib->app imports & cycles before merge; decoupled DAG passes cleanly.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          1. Chạy công cụ kiểm chứng phát hiện vòng phụ thuộc và ranh giới tầng:
+             ```bash
+             javac ArchitectureCycleDetector.java && java -ea ArchitectureCycleDetector
+             ```
+          2. Trong dự án thực tế, cấu hình bước kiểm tra kiến trúc ngay trên PR trước bước build nặng (hoặc dùng ArchUnit cho Java):
+             ```bash
+             # Ví dụ chạy lint ranh giới module trong Nx hoặc chạy bộ test ArchUnit
+             npx nx lint --all
+             ```
+          3. **Case biên tự thực hành:**
+             - Thử tạo vòng phụ thuộc gián tiếp 3 bước (`libs/platform-utils -> libs/tax-helper -> apps/orders-service -> libs/platform-utils`): kiểm chứng thuật toán DFS vẫn bắt được `CYCLE_DETECTED`.
+             - Xác minh bằng thực tế quy trình: sau khi đưa nghiệp vụ riêng ra khỏi `platform-utils`, đo lại thời gian chờ review PR của `payments-service` khi không còn phải xin chữ ký của nhóm khác cho thay đổi nội bộ.
         readmeRelated: {anchorList: []}
       - index: 2
         situation: "Một doanh nghiệp có hơn 60 repository dịch vụ với các stack công nghệ khác nhau; nhóm mới mất nhiều ngày để thiết lập CI, quét bảo mật và quyền phát hành vì mỗi repository có workflow riêng, trong khi nhóm platform muốn cung cấp template và chính sách chuẩn. Một đề xuất gom tất cả vào monorepo vấp phải các yêu cầu phát hành riêng, quyền truy cập khác nhau và chi phí di chuyển lịch sử; đề xuất giữ polyrepo lại phải giải quyết sự phân mảnh của công cụ và metadata dịch vụ. Ban kỹ thuật cần đánh giá chiến lược repository dựa trên chỉ số thời gian onboarding, tốc độ thay đổi, phụ thuộc giữa nhóm và khả năng thực thi tiêu chuẩn chung thay vì chỉ dựa vào số lượng kho mã."
         resolve: "Áp dụng chiến lược kho mã thực dụng theo hướng chuẩn hóa nền tảng (governed polyrepo hoặc mô hình lai kết hợp monorepo cục bộ cho các dịch vụ gắn kết chặt) thay vì cưỡng ép gom toàn bộ hơn 60 repository đa stack vào một monorepo duy nhất khi rào cản phân quyền, lịch phát hành và chi phí di chuyển quá cao. Để giải quyết triệt để điểm nghẽn onboarding nhiều ngày và phân mảnh công cụ trong polyrepo, nhóm platform cần xây dựng cổng tự phục vụ và bộ template chuẩn (Software Templates tạo sẵn cấu trúc dịch vụ và metadata `catalog-info.yaml`), chuyển toàn bộ bước build, kiểm thử và quét bảo mật sang các workflow dùng chung tập trung (reusable CI/CD workflows) và quản lý đồng bộ branch protection/quyền truy cập bằng Infrastructure as Code. Đánh giá hiệu quả chiến lược theo chu kỳ bằng các chỉ số thực tế như thời gian onboarding dịch vụ mới, tần suất thay đổi liên repo và thời gian phản hồi CI."
         knowledge: "Không có mô hình monorepo hay polyrepo nào là giải pháp vạn năng cho mọi tổ chức; sự lựa chọn hợp lý phải cân bằng giữa chi phí phối hợp thay đổi xuyên dịch vụ, nhu cầu độc lập phát hành, đa dạng công nghệ và ranh giới phân quyền bảo mật. Các nhược điểm phổ biến của polyrepo về phân mảnh CI/CD, thiếu chuẩn bảo mật và chậm onboarding hoàn toàn có thể giải quyết hiệu quả thông qua Platform Engineering (reusable workflows, repository templates và Service Catalog) với chi phí chuyển đổi thấp hơn nhiều so với gộp monorepo toàn công ty."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Cả hai cực đoan đều bỏ qua nguyên nhân thực sự của điểm nghẽn:
+
+          - **Phản ví dụ 1 — "Polyrepo hoang dã" (hiện trạng):** 60 repository sao chép 60 tệp CI riêng lẻ; khi nhóm bảo mật cần bật bắt buộc quét lỗ hổng container hoặc SBOM, phải tạo 60 PR bằng tay. Nhóm mới tạo dịch vụ tốn 3–5 ngày cấu hình boilerplate, thiếu metadata chủ sở hữu (`owner`, `tier`, `lifecycle`).
+          - **Phản ví dụ 2 — Cưỡng ép "Monorepo duy nhất" cho >60 dịch vụ đa stack:** Ép Java, Go, Python, Node có yêu cầu quyền truy cập và lịch phát hành khác nhau vào 1 kho không làm bộ công cụ đa ngôn ngữ gọn đi, ngược lại còn đội chi phí chuyển đổi lịch sử, quản lý máy build khổng lồ và đụng xung đột phân quyền. Giải pháp đúng là **Governed Polyrepo + Mô hình lai (Domain Monorepo cho cụm gắn kết chặt)**.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Chuẩn hóa Metadata dịch vụ cho Service Catalog (`catalog-info.yaml`)
+
+          Mỗi repository được tạo từ Software Template đều có sẵn tệp metadata khai báo chủ sở hữu, mức độ quan trọng và đường dẫn CI/on-call:
+
+          ```yaml
+          apiVersion: backstage.io/v1alpha1
+          kind: Component
+          metadata:
+            name: fraud-scoring-service
+            description: Service cham diem gian lan giao dich theo thoi gian thuc
+            annotations:
+              github.com/project-slug: enterprise-org/fraud-scoring-service
+              security.example.internal/compliance-tier: pci-level-1
+          spec:
+            type: service
+            lifecycle: production
+            owner: group:default/risk-engineering
+            system: payment-platform
+          ```
+
+          #### B. Service Repo chỉ gọi Reusable Platform Workflow chuẩn (`.github/workflows/ci.yml`)
+
+          Thay vì 200 dòng CI copy-paste mỗi repo, dịch vụ chỉ khai báo tham chiếu có phiên bản về workflow trung tâm do Platform Team bảo trì:
+
+          ```yaml
+          name: Standard Service CI
+          on:
+            push:
+              branches: [main]
+            pull_request:
+
+          jobs:
+            platform-ci:
+              uses: enterprise-org/platform-workflows/.github/workflows/standard-polyglot-ci.yml@v2
+              with:
+                runtime: go-1.23
+                enable-sbom-and-sast: true
+                deploy-environment: staging
+              secrets: inherit
+          ```
+
+          #### C. Quản trị đồng bộ quyền & Branch Protection cho >60 repo bằng Terraform (`terraform/governed_repo.tf`)
+
+          ```hcl
+          resource "github_repository" "service" {
+            for_each = var.services
+
+            name        = each.key
+            description = each.value.description
+            visibility  = "internal"
+
+            template {
+              owner      = "enterprise-org"
+              repository = "template-${each.value.stack}-service"
+            }
+          }
+
+          resource "github_branch_protection" "main" {
+            for_each = github_repository.service
+
+            repository_id = each.value.node_id
+            pattern       = "main"
+
+            required_status_checks {
+              strict   = true
+              contexts = ["platform-ci / verify-and-scan"]
+            }
+
+            required_pull_request_reviews {
+              require_code_owner_reviews      = true
+              required_approving_review_count = 1
+            }
+          }
+          ```
+
+          #### D. Bộ đánh giá định lượng chiến lược Repository theo dữ liệu vận hành (`RepoStrategyEvaluator.java`)
+
+          ```java
+          import java.util.List;
+
+          public class RepoStrategyEvaluator {
+              enum Strategy { GOVERNED_POLYREPO, HYBRID_DOMAIN_MONOREPO, UNIFIED_MONOREPO }
+
+              record DomainProfile(
+                      String domainName,
+                      int repoCount,
+                      double crossRepoChangePct,
+                      boolean requiresStrictReadIsolation,
+                      int distinctTechStacks,
+                      boolean independentReleaseSchedules) {}
+
+              record Assessment(String domainName, Strategy recommended, String rationale) {}
+
+              static Assessment recommend(DomainProfile p) {
+                  if (p.requiresStrictReadIsolation() || (p.distinctTechStacks() >= 3 && p.independentReleaseSchedules() && p.crossRepoChangePct() < 20.0)) {
+                      return new Assessment(
+                              p.domainName(),
+                              Strategy.GOVERNED_POLYREPO,
+                              "Keep separate repos governed by reusable CI, IaC branch protection & catalog-info.yaml.");
+                  }
+                  if (p.crossRepoChangePct() >= 45.0 && !p.requiresStrictReadIsolation() && p.distinctTechStacks() <= 2) {
+                      return new Assessment(
+                              p.domainName(),
+                              p.repoCount() > 10 ? Strategy.HYBRID_DOMAIN_MONOREPO : Strategy.UNIFIED_MONOREPO,
+                              "High cross-service coupling warrants atomic commits in a scoped domain monorepo with per-app release tags.");
+                  }
+                  return new Assessment(
+                          p.domainName(),
+                          Strategy.HYBRID_DOMAIN_MONOREPO,
+                          "Combine governed polyrepo across company with local monorepos for tightly coupled sub-domains.");
+              }
+
+              public static void main(String[] args) {
+                  DomainProfile enterpriseFleet = new DomainProfile("enterprise-60-services", 64, 12.0, true, 4, true);
+                  DomainProfile checkoutSquad = new DomainProfile("checkout-web-bff-contracts", 3, 55.0, false, 2, false);
+
+                  Assessment a1 = recommend(enterpriseFleet);
+                  Assessment a2 = recommend(checkoutSquad);
+
+                  assert a1.recommended() == Strategy.GOVERNED_POLYREPO;
+                  assert a2.recommended() == Strategy.UNIFIED_MONOREPO;
+
+                  List.of(a1, a2).forEach(a -> System.out.println(a.domainName() + " -> " + a.recommended() + " | " + a.rationale()));
+                  System.out.println("PASS: Quantitative repository strategy evaluation avoids one-size-fits-all bias.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          1. Biên dịch và chạy bộ đánh giá chiến lược theo chỉ số định lượng:
+             ```bash
+             javac RepoStrategyEvaluator.java && java -ea RepoStrategyEvaluator
+             ```
+          2. Kiểm tra tính hợp lệ cấu hình IaC quản trị đồng loạt repository và theo dõi 4 chỉ số đo hiệu quả hàng tháng:
+             ```bash
+             terraform -chdir=terraform fmt -check && terraform -chdir=terraform validate
+             # Theo dõi KPI: Service Onboarding Time (< 1 giờ), CI Policy Adoption Rate (100%), Cross-Repo PR Rate, Mean PR Feedback Time
+             ```
+          3. **Case biên tự thực hành:**
+             - Khi 3 dịch vụ trong số 64 repo (ví dụ `web`, `bff`, `ui-tokens`) có tỷ lệ thay đổi chung tăng lên >50% mỗi tuần và dùng chung team sở hữu: áp dụng mô hình **Hybrid** bằng cách gom riêng 3 thành phần đó vào 1 domain monorepo trong khi vẫn gọi cùng `platform-workflows` dùng chung của công ty.
+             - Diễn tập nâng cấp chính sách quét bảo mật toàn công ty: sửa duy nhất reusable workflow `@v2` ở `platform-workflows` và xác nhận tất cả service repo tự động áp dụng mà không cần mở >60 PR thủ công.
         readmeRelated: {anchorList: []}

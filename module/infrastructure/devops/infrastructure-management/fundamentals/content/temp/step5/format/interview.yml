@@ -5,19 +5,95 @@ interviewQuestion:
       - index: 0
         question: "Một doanh nghiệp có máy ảo, cơ sở dữ liệu và tài nguyên mạng được tạo thủ công trên nhiều môi trường; bạn sẽ xây dựng kiểm kê hạ tầng, xác định chủ sở hữu, quan hệ phụ thuộc và phát hiện tài nguyên không được quản lý như thế nào?"
         knowledge: "Cần nắm nguyên tắc lập danh mục tài nguyên hạ tầng kết hợp API discovery đa tài khoản/vùng, chuẩn hóa hệ thống gắn nhãn (tagging taxonomy gồm chủ sở hữu, môi trường, chi phí và vòng đời), lập bản đồ quan hệ phụ thuộc mạng và dữ liệu (VPC, security group, cơ sở dữ liệu, DNS), cùng cơ chế đối chiếu tài nguyên thực tế với nguồn sự thật IaC để nhận diện tài nguyên ngoài quản lý (unmanaged/shadow resources) trước khi chuẩn hóa hoặc thu hồi."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Để kiểm soát hạ tầng tạo thủ công (ClickOps), cần kết hợp **quét phát hiện qua Cloud API đa tài khoản (API Discovery)** với **chuẩn hóa bộ nhãn (Tagging Taxonomy)**, sau đó **dựng đồ thị phụ thuộc** và **đối chiếu tập tài nguyên thực tế với mã IaC** để phân loại nhóm cần nhập (import) hay thu hồi.
+
+          **Quy trình 4 bước kiểm kê và khoanh vùng tài nguyên ngoài quản lý:**
+          - **Bước 1 — Quét toàn cảnh qua API (Multi-account/Multi-region Discovery):** Không dựa vào bảng tính thủ công; dùng công cụ inventory tập trung (như AWS Config / Cloud Asset Inventory / Steampipe) thu thập toàn bộ VM, DB, VPC, Security Group, DNS và IAM trên mọi tài khoản/vùng.
+          - **Bước 2 — Chuẩn hóa gắn nhãn & gán chủ sở hữu (Ownership & Tagging):** Thiết lập các tag bắt buộc (`owner-team`, `service`, `environment`, `cost-center`, `managed-by`) thông qua CloudTrail/Audit Log để truy ngược người tạo với tài nguyên thiếu nhãn và chặn tạo mới nếu thiếu tag (Tag Policy / SCP).
+          - **Bước 3 — Dựng bản đồ phụ thuộc (Dependency Mapping):** Kiểm tra luồng mạng (VPC peering, route table, Security Group tham chiếu nhau), kết nối chuỗi cấu hình tới DB/cache và bản ghi DNS để biết tài nguyên nào đang gánh lưu lượng thực tế.
+          - **Bước 4 — Đối chiếu với IaC (`unmanaged` / shadow IT detection):** So sánh danh sách từ API với các tài nguyên có trong IaC state (`managed-by: terraform` hoặc `import` dry-run). Tài nguyên không nằm trong state sẽ phân thành 3 nhóm: giữ lại và `import` vào IaC, chuyển sang bảo trì tạm, hoặc cô lập rồi ngừng cấp phát.
+
+          **Ví dụ minh họa bộ nhãn chuẩn & truy vấn phát hiện tài nguyên vô chủ:**
+          ```text
+          Required tags : { owner: "checkout-team", env: "prod", cost-center: "cc-204", managed-by: "iac" }
+          Discovery diff: Cloud API (142 resources) - IaC State (118 resources) = 24 unmanaged resources
+            ├─ 16 resources thuộc luồng production DNS -> lập kế hoạch `terraform import`
+            └─  8 VM/snapshot không có owner, 0 traffic 30 ngày -> gắn tag quarantine trước khi xóa
+          ```
+
+          **Lưu ý & Bẫy phỏng vấn:**
+          - **Bẫy xóa nhầm tài nguyên "trông có vẻ nhàn rỗi":** Một VM hoặc IP không chạy app chính có thể đang làm bastion, NAT/egress được đối tác whitelist IP hoặc trỏ từ bản ghi DNS cũ; luôn phải kiểm tra log lưu lượng mạng (VPC Flow Logs) và DNS trước khi hủy.
+          - **Chỉ gắn tag `managed-by: terraform` không tạo ra quyền quản lý:** Tag có thể bị gán tay giả; nguồn sự thật duy nhất để biết tài nguyên có đang được IaC quản lý hay không là đối chiếu với **state hoặc resource ID thực tế** từ nền tảng IaC.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Khi cùng một ứng dụng cần các môi trường development, staging và production có quy mô khác nhau, bạn sẽ tổ chức mã Infrastructure as Code, biến cấu hình, quyền truy cập và trạng thái hạ tầng ra sao để triển khai nhất quán mà vẫn cô lập từng môi trường?"
         knowledge: "Cần hiểu nguyên tắc tái sử dụng cấu trúc hạ tầng qua module IaC dùng chung thay vì nhân bản mã, tham số hóa quy mô và cấu hình đặc thù theo từng môi trường qua biến đầu vào, cô lập hoàn toàn tệp state và backend lưu trữ theo môi trường để giới hạn phạm vi ảnh hưởng (blast radius), đồng thời tách biệt tài khoản/project và biên quyền truy cập IAM giữa development, staging và production."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Nguyên tắc cốt lõi là **dùng chung cấu trúc qua IaC module (DRY topology) nhưng cô lập tuyệt đối State, Backend, Tài khoản Cloud và Quyền truy cập** theo từng môi trường, chỉ thay đổi quy mô và thông số đặc thù qua biến đầu vào (`tfvars` / environment overlays).
+
+          **Kiến trúc phân tách 4 lớp giữa `dev`, `staging` và `prod`:**
+
+          | Lớp kiến trúc | Dùng chung / Nhất quán | Cô lập theo từng môi trường |
+          | :--- | :--- | :--- |
+          | **1. Mã nguồn IaC** | Dùng chung versioned **Module** (`modules/app-stack`) cho VPC, compute, DB | Root folder riêng (`envs/dev`, `envs/staging`, `envs/prod`) ghim version module cụ thể (thăng hạng dần `dev -> staging -> prod`) |
+          | **2. Cấu hình & Quy mô** | Giữ đồng nhất tên tham số, cấu trúc mạng và cơ chế bảo mật | File biến riêng (`instance_type`, `min_replicas`, `multi_az = true` chỉ bật ở prod, tắt ở dev để tiết kiệm) |
+          | **3. State & Backend** | Cùng chuẩn mã hóa và locking | Tệp state tách biệt hoàn toàn (thậm chí khác S3 bucket/storage account) nhằm giảm bán kính ảnh hưởng (blast radius) |
+          | **4. Tài khoản & IAM** | Chuẩn hóa chính sách RBAC theo role | Tách riêng AWS Account / GCP Project / Azure Subscription; dev có quyền thử nghiệm cao ở `dev` nhưng chỉ read-only ở `prod` |
+
+          **Ví dụ minh họa bố cục thư mục tách root theo môi trường:**
+          ```text
+          infra/
+          ├── modules/app-stack/        # Kiến trúc lõi tái sử dụng (VPC, ECS/K8s, RDS)
+          └── envs/
+              ├── dev/     (main.tf -> source = "../../modules/app-stack", dev.tfvars, state riêng)
+              ├── staging/ (main.tf -> source = "git::.../app-stack?ref=v1.4.0", staging.tfvars)
+              └── prod/    (main.tf -> source = "git::.../app-stack?ref=v1.3.2", prod.tfvars)
+          ```
+
+          **Lưu ý & Bẫy phỏng vấn:**
+          - **Bẫy lạm dụng Terraform Workspaces cho `dev`/`prod`:** CLI workspaces mặc định dùng chung một root config và chung backend storage cùng cấu trúc quyền IAM; nếu tách môi trường bằng `workspaces`, lỗi cấu hình quyền truy cập backend hoặc nhầm workspace rất dễ tác động nhầm lên production. Tách root directory + tách cloud account là chuẩn an toàn hơn cho môi trường cấp doanh nghiệp.
+          - **Trade-off nhất quán vs. chi phí:** Không nhất thiết `staging` phải giống hệt `prod` về kích thước VM (chỉ cần tỷ lệ thu gọn đồng đều các thành phần), nhưng phải giống về **kiến trúc mạng, cơ chế mã hóa, IAM role và luồng phụ thuộc** để bắt được lỗi cấu hình trước khi lên production.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Bạn sẽ giải thích sự khác nhau giữa khai báo trạng thái mong muốn và thực thi một chuỗi lệnh cấu hình, đồng thời đánh giá tính idempotent, khả năng hội tụ và giới hạn của từng cách tiếp cận như thế nào?"
         knowledge: "Cần phân biệt mô hình khai báo (declarative — mô tả trạng thái đích để công cụ tự tính đồ thị phụ thuộc và sai lệch) với mô hình mệnh lệnh (imperative — chỉ định trình tự thao tác thực thi). Trọng tâm là đánh giá tính lũy đẳng (idempotency khi chạy lặp lại không tạo sai lệch), khả năng hội tụ về trạng thái mong muốn từ nhiều trạng thái đầu khác nhau, cũng như giới hạn của mô hình khai báo khi xử lý các tác vụ chuyển đổi tuần tự phức tạp hoặc thao tác cần kiểm soát thứ tự chặt chẽ."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          **Mô hình khai báo (Declarative)** mô tả *"hạ tầng cuối cùng phải trông như thế nào"* để engine tự tính đồ thị phụ thuộc và bước chênh lệch, còn **mô hình mệnh lệnh (Imperative)** ra lệnh *"làm từng bước gì theo thứ tự nào"*; vì vậy Declarative vượt trội về **tính lũy đẳng (idempotency)** và **khả năng hội tụ (convergence)**, trong khi Imperative phù hợp cho các chuỗi thao tác chuyển đổi có thứ tự chặt chẽ.
+
+          **So sánh chi tiết hai mô hình:**
+
+          | Tiêu chí đánh giá | Khai báo (Declarative — Terraform, Kubernetes YAML) | Mệnh lệnh (Imperative — Bash/AWS CLI script) |
+          | :--- | :--- | :--- |
+          | **Bản chất** | Định nghĩa trạng thái đích (desired state); engine so `desired` vs `actual/state` | Liệt kê tuần tự các lệnh `create`, `update`, `attach` cần chạy |
+          | **Tính Idempotent** | Cao tự nhiên: chạy lại 10 lần khi không đổi config → 0 thay đổi | Thấp nếu không tự code kiểm tra tồn tại (`if not exists ... else update`) |
+          | **Khả năng hội tụ (Convergence)** | Cao: từ nhiều trạng thái đầu lệch nhau (VD thiếu VM, sai rule), công cụ tự đưa về cùng đích | Kém: lỗi giữa chừng ở bước 3 dễ làm script chạy lại bị đứt do tài nguyên bước 1–2 đã tồn tại |
+          | **Kiểm soát thứ tự phức tạp** | Phụ thuộc vào DAG; khó diễn đạt quy trình có điều kiện/nhánh động phức tạp | Rất linh hoạt cho migration dữ liệu, drain node, failover từng bước có kiểm tra trạng thái trung gian |
+
+          **Ví dụ minh họa cùng một yêu cầu mở cổng 443 với Security Group:**
+          ```hcl
+          # Declarative (Terraform): mô tả trạng thái cuối; chạy lặp lại vẫn chỉ giữ đúng rule 443
+          resource "aws_vpc_security_group_ingress_rule" "https" {
+            security_group_id = aws_security_group.web.id
+            cidr_ipv4         = "0.0.0.0/0"
+            from_port         = 443
+            to_port           = 443
+            ip_protocol       = "tcp"
+          }
+          ```
+          ```bash
+          # Imperative (CLI): chạy lần 2 sẽ lỗi InvalidPermission.Duplicate nếu không tự viết logic kiểm tra
+          aws ec2 authorize-security-group-ingress --group-id sg-123 --protocol tcp --port 443 --cidr 0.0.0.0/0
+          ```
+
+          **Lưu ý & Bẫy phỏng vấn:**
+          - **Giới hạn của Declarative:** Công cụ khai báo gặp khó khi xử lý chuỗi **stateful migration** nhiều pha (ví dụ: tạo DB mới → đồng bộ dữ liệu → xác minh lag = 0 → chuyển DNS → khóa DB cũ chỉ đọc rồi mới xóa), vì bản thân nó không đánh giá các bước kiểm chứng nghiệp vụ ở giữa nếu không phối hợp với workflow/imperative hook.
+          - **Bẫy hiểu nhầm "Ansible hoàn toàn Declarative":** Nhiều module Ansible có tính idempotent (như `apt`, `template`), nhưng toàn bộ playbook vẫn thực thi tuần tự theo thứ tự task (hybrid) và dễ bị trôi kết quả nếu dùng nhiều module `shell`/`command` mệnh lệnh không kèm `creates`/`changed_when`.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -26,25 +102,140 @@ interviewQuestion:
       - index: 0
         question: "Một nhóm dùng Terraform để quản lý hạ tầng và nhiều kỹ sư có thể chạy triển khai cùng lúc; bạn sẽ thiết kế lưu trữ state từ xa, khóa đồng thời, bảo vệ dữ liệu nhạy cảm trong state và quy trình phục hồi khi state bị hỏng ra sao?"
         knowledge: "Cần nắm kiến trúc remote state backend tập trung có hỗ trợ cơ chế khóa đồng thời (state locking) để ngăn xung đột khi nhiều kỹ sư hoặc pipeline cùng triển khai, bật phiên bản hóa (versioning) và sao lưu định kỳ tệp state. Đồng thời cần nhận thức rủi ro dữ liệu nhạy cảm (secret, mật khẩu, token) tồn tại dạng rõ trong state để áp dụng mã hóa at-rest/in-transit và kiểm soát quyền truy cập tối thiểu, cùng nguyên tắc khôi phục state hỏng từ phiên bản hợp lệ hoặc đối chiếu lại với hạ tầng thực tế."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Để nhiều kỹ sư và pipeline triển khai an toàn song song, cần dùng **Remote State Backend tập trung có State Locking**, bật **Versioning + Backup tự động**, bảo vệ chặt tệp state vì nó **chứa dữ liệu nhạy cảm ở dạng rõ (cleartext JSON)**, và quy chuẩn hóa cách chạy `apply` qua CI thay vì từ máy cá nhân.
+
+          **Thiết kế quản trị State toàn diện:**
+          - **Lưu trữ tập trung & Khóa đồng thời (Remote State + Locking):** Lưu state trên remote backend hỗ trợ lock phân tán (như S3 + lockfile/DynamoDB, GCS, Terraform Cloud, PostgreSQL) để tại một thời điểm chỉ một tiến trình `apply` được ghi state, ngăn hỏng state hoặc tạo trùng tài nguyên (*race condition*).
+          - **Bảo vệ dữ liệu nhạy cảm trong State:** Mặc dù đánh dấu `sensitive = true` trong biến/output chỉ ẩn hiển thị trên console, **Terraform vẫn lưu mật khẩu DB, private key hoặc token dưới dạng rõ trong JSON state**. Do đó bắt buộc:
+            1. Mã hóa **at-rest** (KMS) và **in-transit** (TLS) cho bucket/backend lưu state.
+            2. Áp dụng RBAC tối thiểu: chỉ CI service role và nhóm quản trị nền tảng được đọc trực tiếp state; lập trình viên thông thường chỉ xem kế hoạch `plan` qua PR.
+            3. Hạn chế tạo secret trực tiếp qua resource IaC (ưu tiên tạo/xoay vòng qua Secret Manager ngoài hoặc ephemeral resources).
+          - **Sao lưu & Phục hồi khi State bị hỏng hoặc lệch:**
+            - Bật **Object Versioning** (giữ ít nhất 30–90 ngày) trên bucket lưu state và chặn xóa cứng (`MFA Delete` / retention lock).
+            - Khi state bị hỏng/mất đồng bộ: khóa pipeline (freeze deploys) → khôi phục bản snapshot state hợp lệ gần nhất trước thời điểm lỗi → chạy `terraform plan` (hoặc `import`/`state mv`/`state rm`) đối chiếu với tài nguyên thực tế trên cloud rồi mới mở lại pipeline.
+
+          **Ví dụ minh họa cấu hình Remote Backend an toàn (mã hóa + lock + versioning):**
+          ```hcl
+          terraform {
+            backend "s3" {
+              bucket       = "acme-tfstate-prod"
+              key          = "payments/terraform.tfstate"
+              region       = "ap-southeast-1"
+              encrypt      = true
+              kms_key_id   = "arn:aws:kms:ap-southeast-1:111122223333:key/alias-tfstate"
+              use_lockfile = true
+            }
+          }
+          ```
+
+          **Lưu ý & Bẫy phỏng vấn:**
+          - **Bẫy `terraform force-unlock`:** Chỉ chạy `force-unlock` sau khi xác nhận chắc chắn tiến trình/pipeline giữ lock cũ đã chết hoàn toàn (VD runner bị crash); ép mở khóa khi pipeline khác vẫn đang chạy `apply` sẽ phá hỏng toàn bộ state.
+          - **Hiểu đúng về `sensitive = true`:** Đây chỉ là flag che output log trên terminal/CI; bất kỳ ai có quyền `s3:GetObject` vào state file đều đọc được toàn bộ secret bên trong.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Khi xây dựng module IaC dùng chung cho nhiều dịch vụ, bạn sẽ xác định ranh giới module, phiên bản provider, hợp đồng đầu vào/đầu ra và chiến lược kiểm thử như thế nào để thay đổi module không gây ảnh hưởng ngoài dự kiến?"
         knowledge: "Cần vận dụng nguyên tắc thiết kế module IaC có tính gắn kết cao và ghép nối lỏng: xác định ranh giới tài nguyên theo vòng đời và tần suất thay đổi chung, ghim dải phiên bản provider và phát hành module theo semantic versioning, định nghĩa hợp đồng biến đầu vào/đầu ra ổn định kèm kiểm tra ràng buộc (validation) để đảm bảo tương thích ngược, và áp dụng kiểm thử phân tầng (lint, validate, plan check và integration test trên môi trường tạm) trước khi nâng cấp."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Thiết kế module IaC dùng chung an toàn đòi hỏi **đóng gói theo đúng vòng đời thay đổi (high cohesion, loose coupling)**, **khóa dải phiên bản provider và phát hành module theo Semantic Versioning (SemVer)**, xây dựng **hợp đồng input/output có `validation` tương thích ngược**, và chạy **kiểm thử nhiều tầng** trước khi phát hành tag mới.
+
+          **4 trụ cột thiết kế và kiểm soát thay đổi cho Shared Module:**
+          1. **Xác định ranh giới module (Module Boundaries):** Nhóm các tài nguyên có **cùng vòng đời và tần suất thay đổi** (ví dụ: không gộp VPC lõi hiếm khi đổi vào cùng module với ECS Service/AutoScaling thay đổi hàng tuần); giữ cây gọi module phẳng (tối đa 1–2 tầng lồng nhau) để dễ bảo trì và refactor state.
+          2. **Quản lý phiên bản Provider & Module:**
+             - Trong module dùng chung, khai báo `required_providers` với ràng buộc tương thích (`>= 5.0, < 6.0`) chứ không khóa cứng một bản patch hoặc bỏ trống provider block ở root gây xung đột giữa nhiều module.
+             - Phát hành module qua Git tag / Private Registry theo **SemVer** (`v1.2.0` thêm tính năng không phá vỡ, `v2.0.0` cho breaking change); các môi trường `envs/prod` luôn ghim chính xác `ref=v1.2.0` thay vì trỏ `main`.
+          3. **Hợp đồng Input/Output ổn định:** Dùng `validation` block kiểm tra sớm dữ liệu đầu vào (CIDR, enum môi trường, độ dài tên), đặt giá trị mặc định an toàn (`enable_encryption = true`), và tránh đổi tên `resource` hoặc xóa `output` đang được downstream tiêu thụ (nếu cần đổi tên resource nội bộ phải kèm block `moved {}` để tránh phá hủy tài nguyên của người dùng module).
+          4. **Chiến lược kiểm thử phân tầng:**
+             - *Tầng 1 (Static):* `terraform fmt`, `validate`, `tflint`, security scan (`tfsec`/`checkov`).
+             - *Tầng 2 (Unit/Plan test):* `terraform test` với mock hoặc kiểm tra assertion trên `plan` (ví dụ đảm bảo biến mới không gây `replace` tài nguyên cũ).
+             - *Tầng 3 (Integration):* Deploy thử vào tài khoản sandbox tạm thời, kiểm tra hành vi thực tế rồi `destroy` sạch trước khi gắn tag release.
+
+          **Ví dụ minh họa `validation` và `moved` block bảo vệ tương thích ngược:**
+          ```hcl
+          variable "env" {
+            type = string
+            validation {
+              condition     = contains(["dev", "staging", "prod"], var.env)
+              error_message = "env must be dev, staging, or prod."
+            }
+          }
+          moved {
+            from = aws_s3_bucket.logs
+            to   = aws_s3_bucket.audit_logs
+          }
+          ```
+
+          **Lưu ý & Bẫy phỏng vấn:**
+          - **Bẫy đặt `provider "aws" { ... }` cấu hình cứng bên trong reusable module:** Điều này làm module không thể dùng alias `count`/`for_each` hoặc multi-region từ root module; luôn cấu hình provider ở root và truyền vào bằng `configuration_aliases` nếu cần nhiều vùng.
+          - **Bẫy đổi tên logical address trong module:** Chỉ đổi tên `aws_db_instance.db` thành `aws_db_instance.primary` mà thiếu block `moved {}` sẽ khiến mọi dịch vụ đang dùng module lên kế hoạch **xóa DB cũ và tạo DB mới** ở lần `plan` tiếp theo.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Một bản kế hoạch IaC cho production cho thấy việc thay thế tài nguyên cơ sở dữ liệu đang hoạt động; bạn sẽ đánh giá phạm vi ảnh hưởng, kiểm tra chính sách, tổ chức phê duyệt và chuẩn bị phương án khôi phục trước khi áp dụng thay đổi như thế nào?"
         knowledge: "Cần hiểu cách đọc và nhận diện thao tác phá hủy/thay thế (destroy/replace) trong bản kế hoạch thực thi đối với tài nguyên có trạng thái (stateful) như cơ sở dữ liệu, đánh giá phạm vi phụ thuộc dịch vụ và nguy cơ gián đoạn hoặc mất dữ liệu. Đồng thời cần nắm vai trò của các rào chắn bảo vệ như Policy as Code, thuộc tính bảo vệ vòng đời (lifecycle protection), quy trình phê duyệt đa bên trên production, và phương án giảm thiểu rủi ro gồm sao lưu snapshot trước thay đổi, chuyển đổi an toàn hoặc rollback."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Khi bản `plan` trên production xuất hiện **`-/+` (destroy and then create replacement)** hoặc **`# forces replacement`** ở cơ sở dữ liệu, phải **dừng ngay lập tức không `apply`**, đánh giá nguyên nhân gốc và phạm vi ảnh hưởng dữ liệu, dùng **Policy as Code + `prevent_destroy`** làm rào chắn chặn tự động, và chỉ tiến hành nếu có **phê duyệt đa bên kèm chiến lược chuyển đổi không mất dữ liệu (Blue/Green hoặc snapshot restore)**.
+
+          **Quy trình 4 bước xử lý thay đổi phá hủy với Stateful Resource:**
+          1. **Đánh giá phạm vi ảnh hưởng (Impact Analysis):**
+             - Đọc chi tiết dòng `# forces replacement` trong `plan`: nhiều khi chỉ là đổi tên `identifier`, đổi `availability_zone` hoặc bật mã hóa KMS sau khi đã tạo — dẫn đến **mất toàn bộ dữ liệu và downtime kéo dài**.
+             - Liệt kê các dịch vụ đọc/ghi DB, read replica, connection string và DNS trỏ tới endpoint DB hiện tại.
+          2. **Rào chắn kỹ thuật & Kiểm tra chính sách (Policy & Lifecycle Guardrails):**
+             - Tài nguyên DB production bắt buộc bật `lifecycle { prevent_destroy = true }` và `deletion_protection = true` ở tầng Cloud API để chặn cả lỗi từ con người lẫn công cụ.
+             - Cổng **Policy as Code (OPA / Conftest / Sentinel)** trong CI đọc `plan.json` và tự động **fail pipeline** nếu thấy action `delete` hoặc `replace` trên tài nguyên thuộc nhóm stateful (`aws_db_instance`, `google_sql_database_instance`, `azurerm_*_database`).
+          3. **Phê duyệt đa bên (Change Advisory & Dual Approval):** Nếu thực sự bắt buộc phải thay thế (VD: nâng cấp kiến trúc sang instance mới có mã hóa), phải lập Change Request nêu rõ lý do, cửa sổ bảo trì, và yêu cầu **ít nhất 2 người duyệt độc lập** (Tech Lead/DBA + SRE/SecOps).
+          4. **Chiến lược thay thế an toàn & Phương án khôi phục (Rollback Plan):**
+             - Tạo **manual snapshot cuối cùng ngay trước giờ bảo trì** và xác minh snapshot sẵn sàng khôi phục.
+             - Thay vì để IaC xóa thẳng DB cũ rồi mới tạo DB mới, thực hiện mô hình song song: tạo DB mới từ snapshot/CDC replication → xác minh dữ liệu → chuyển traffic/endpoint ứng dụng → giữ DB cũ ở trạng thái tắt/chỉ đọc trong thời gian theo dõi (dùng `state rm` hoặc gỡ bảo vệ có kiểm soát) để có thể quay lui ngay lập tức nếu lỗi.
+
+          **Ví dụ minh họa quy tắc OPA chặn thao tác `replace/destroy` trên DB production:**
+          ```rego
+          deny[msg] {
+            rc := input.resource_changes[_]
+            rc.type == "aws_db_instance"
+            "delete" in rc.change.actions
+            msg := sprintf("BLOCKED: Plan attempts destroy/replace on stateful DB %s", [rc.address])
+          }
+          ```
+
+          **Lưu ý & Bẫy phỏng vấn:**
+          - **Bẫy `create_before_destroy = true` trên DB có tên cố định:** Kể cả bật `create_before_destroy`, nếu thuộc tính định danh (`db_identifier`, tên cluster hoặc endpoint cố định) bị giữ nguyên, Cloud API sẽ báo lỗi trùng tên hoặc tạo ra một DB hoàn toàn rỗng chưa đồng bộ dữ liệu trước khi xóa DB chứa dữ liệu thật.
+          - **Cần phân biệt rollback code vs. rollback dữ liệu:** Khi DB đã bị xóa hoặc ghi dữ liệu mới sau chuyển đổi, chỉ chạy `git revert` rồi `terraform apply` **không khôi phục lại được dữ liệu đã mất** — bắt buộc phải có snapshot + phương án phục hồi dữ liệu đi kèm.
         readmeRelated:
           anchorList: []
       - index: 3
         question: "Trong một sự cố khẩn cấp, nhân viên vận hành sửa quy tắc firewall trực tiếp trên giao diện cloud khiến cấu hình thực tế khác mã IaC; bạn sẽ phát hiện drift, xác minh lý do thay đổi và hòa giải hai trạng thái như thế nào để tránh gây gián đoạn dịch vụ?"
         knowledge: "Cần nắm khái niệm sai lệch cấu hình (configuration drift) giữa hạ tầng thực tế, state và mã nguồn IaC, cơ chế phát hiện drift định kỳ thông qua kiểm tra kế hoạch không thay đổi thực tế (refresh/plan) kết hợp nhật ký kiểm toán cloud. Trọng tâm là quy trình đối chiếu ngữ cảnh sự cố để xác định tính hợp lệ của thay đổi khẩn cấp và nguyên tắc hòa giải an toàn (reconciliation): cập nhật mã IaC đồng bộ với cấu hình cần giữ hoặc đưa về trạng thái chuẩn có kiểm soát thay vì ghi đè mù quáng."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Khi phát sinh **Configuration Drift** do hotfix thủ công trên giao diện cloud, quy tắc vàng là **tuyệt đối không chạy `apply` đè mù quáng** vì có thể xóa mất bản vá đang cứu hệ thống; thay vào đó phải **phát hiện tự động qua scheduled drift check + Cloud Audit Logs**, **xác minh ngữ cảnh sự cố với người sửa**, rồi **hòa giải (reconcile)** bằng cách đưa thay đổi hợp lệ vào mã IaC hoặc gỡ bỏ có kiểm soát.
+
+          **Quy trình phát hiện, xác minh và hòa giải Drift an toàn:**
+          1. **Phát hiện Drift đa kênh (Detection):**
+             - *Định kỳ (Pull/Refresh):* Chạy job CI theo lịch (ví dụ mỗi 4–6 giờ) thực thi `terraform plan -refresh-only` hoặc `plan -detailed-exitcode` ở chế độ chỉ đọc; exit code `2` báo hiệu sai lệch và gửi cảnh báo cho owner.
+             - *Thời gian thực (Event-driven):* Bắt sự kiện ghi tài nguyên trên CloudTrail/Audit Logs không xuất phát từ OIDC role của CI pipeline (tức thao tác bởi user console) để gắn cờ ngay lập tức.
+          2. **Xác minh lý do & phân loại thay đổi (Triage):** Đối chiếu timestamp và IAM actor trên Audit Log với Incident Ticket (VD: on-call mở port 8443 tạm thời hoặc chặn IP tấn công DDoS).
+          3. **Hòa giải theo 2 hướng (Safe Reconciliation):**
+
+             | Kết quả xác minh | Hành động hòa giải an toàn |
+             | :--- | :--- |
+             | **Thay đổi hợp lệ & cần giữ lâu dài** (VD: mở rule cần thiết cho dịch vụ đối tác) | Mở PR cập nhật mã IaC (và review bảo mật chính thức); chạy `plan` xác nhận *0 changes* (hoặc chỉ đồng bộ metadata) trước khi merge |
+             | **Thay đổi tạm thời / sai chuẩn** (VD: mở `0.0.0.0/0` để debug sự cố) | Triển khai phương án thay thế an toàn (VPN/bastion) trước, xác nhận không còn traffic dùng rule tạm, rồi mới `apply` đưa về trạng thái IaC chuẩn trong giờ kiểm soát |
+
+          **Ví dụ minh họa phát hiện drift không làm thay đổi hạ tầng:**
+          ```bash
+          # Chạy trong scheduled job chỉ đọc để phát hiện sai lệch giữa state và thực tế cloud
+          terraform plan -refresh-only -detailed-exitcode
+          # Exit code: 0 = không drift, 1 = lỗi, 2 = có drift -> kích hoạt alert kèm diff cho team sở hữu
+          ```
+
+          **Lưu ý & Bẫy phỏng vấn:**
+          - **Bẫy dùng `terraform apply -refresh-only` một cách vô thức:** Lệnh này chỉ cập nhật file `state` khớp với cấu hình trên cloud, còn **mã nguồn Git vẫn cũ** — nên lần CI `apply` tiếp theo khi dev sửa code sẽ lập tức xóa rule vừa sửa tay trên cloud.
+          - **Bẫy "tự động auto-remediate mọi drift về Git":** Bật auto-apply tự động dọn mọi thay đổi ngoài Git nghe có vẻ hay nhưng cực kỳ nguy hiểm trong lúc đang xử lý sự cố khẩn cấp (hệ thống tự tắt đúng quy tắc firewall mà on-call vừa bật để khôi phục kết nối). Sau sự cố, phải giữ cơ chế Break-Glass có audit log + cảnh báo bắt buộc reconcile trong vòng 24 giờ.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -53,19 +244,103 @@ interviewQuestion:
       - index: 0
         question: "Pipeline tự động cấp phát máy chủ và cấu hình mạng ở nhiều tài khoản cloud cần có quyền quản trị nhất định; bạn sẽ áp dụng nguyên tắc quyền tối thiểu, danh tính ngắn hạn, quản lý secret và ghi nhật ký kiểm toán ra sao để giảm rủi ro lộ thông tin xác thực?"
         knowledge: "Cần vận dụng nguyên tắc phân quyền tối thiểu (least privilege) tách bạch vai trò chỉ đọc (plan/audit) với vai trò thay đổi hạ tầng (apply) theo từng phạm vi tài khoản. Thay vì lưu khóa truy cập tĩnh dài hạn, cần hiểu cơ chế liên kết danh tính ngắn hạn (short-lived credentials/OIDC assume role), quản lý và xoay vòng secret tập trung qua secret manager, cùng yêu cầu ghi nhật ký kiểm toán bất biến để truy vết mọi thao tác cấp phát theo ngữ cảnh danh tính thực thi."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Để cấp phát hạ tầng đa tài khoản an toàn mà không lưu static admin key, cần dùng **OIDC Workload Identity Federation cấp token ngắn hạn**, **tách vai trò `plan` (read-only) khỏi `apply` (scoped write)** theo từng tài khoản, quản lý secret tập trung ngoài IaC và bật **audit log bất biến** truy vết đến từng lần chạy pipeline.
+
+          **Kiến trúc phân quyền và bảo vệ danh tính cho Pipeline IaC:**
+          - **Danh tính ngắn hạn thay Static Credentials:** Dùng OIDC giữa nền tảng CI/CD và Cloud STS để pipeline `assume role` lấy credential sống 15–60 phút; Trust Policy khóa chặt `sub` (repository, nhánh `main`, environment `prod-infra`).
+          - **Tách quyền tối thiểu theo giai đoạn (`Plan` vs. `Apply`) và theo tài khoản:**
+            | Giai đoạn / Role | Phạm vi quyền tối thiểu | Ngữ cảnh kích hoạt |
+            | :--- | :--- | :--- |
+            | **Role `infra-plan` (Read-Only)** | `Describe/Get/List` tài nguyên + đọc state tương ứng | Chạy ở bước Pull Request (không được phép sửa hạ tầng) |
+            | **Role `infra-apply-net` / `infra-apply-app`** | Chỉ ghi trên đúng nhóm tài nguyên thuộc trách nhiệm (chặn sửa IAM Org/SCP/CloudTrail) | Chỉ chạy từ nhánh được bảo vệ sau phê duyệt |
+          - **Quản lý Secret tập trung:** Không nạp mật khẩu/API key dạng biến môi trường tĩnh lâu dài trong CI; dùng Secret Manager/Vault tự động xoay vòng để pipeline hoặc ứng dụng đọc động khi cần, đồng thời dùng Permissions Boundary để ngăn pipeline tạo tài khoản leo thang đặc quyền.
+          - **Nhật ký kiểm toán xuyên suốt:** Gắn `RoleSessionName` hoặc tags phiên bằng ID lần chạy CI + tên người duyệt PR để CloudTrail/Audit Log ghi lại đầy đủ: *ai duyệt → workflow nào → giả định role nào → sửa tài nguyên nào trên tài khoản đích*.
+
+          **Ví dụ minh họa điều kiện AssumeRole gắn danh tính phiên kiểm toán:**
+          ```json
+          {
+            "Effect": "Allow",
+            "Action": "sts:AssumeRoleWithWebIdentity",
+            "Condition": {
+              "StringEquals": {
+                "token.actions.githubusercontent.com:sub": "repo:acme/infra-live:environment:prod"
+              }
+            }
+          }
+          ```
+
+          **Lưu ý & Bẫy phỏng vấn:**
+          - **Bẫy cấp `AdministratorAccess` cho CI runner:** Nếu pipeline có toàn quyền IAM, một thay đổi IaC độc hại hoặc lỗi cấu hình có thể tắt luôn CloudTrail, xóa backup hoặc tạo IAM backdoor. Cần dùng **Permission Boundary / SCP** chặn pipeline tự sửa chính sách bảo mật lõi hoặc xóa nhật ký kiểm toán.
+          - **Bẫy chạy `plan` trên PR bằng role có quyền ghi:** Chỉ cần có quyền ghi trong bước PR (`pull_request` chạy code chưa merge), `external` data source hoặc provider block độc hại có thể thực thi thay đổi ngay trong pha `plan` (qua `local-exec` hoặc tài nguyên phụ trợ).
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Sau khi cấp phát máy ảo bằng IaC, ứng dụng vẫn phụ thuộc vào cài đặt gói, cấu hình hệ điều hành và lịch vá lỗi; bạn sẽ phân chia trách nhiệm giữa provisioning, quản lý cấu hình theo trạng thái mong muốn và image chuẩn như thế nào để máy mới có thể tái tạo đáng tin cậy?"
         knowledge: "Cần phân định ranh giới trách nhiệm giữa cấp phát hạ tầng (provisioning tài nguyên nền tảng như VM, mạng, đĩa), đóng gói golden image (immutable infrastructure chứa hệ điều hành và phụ thuộc đã chuẩn hóa, kiểm tra bảo mật sẵn), và quản lý cấu hình theo trạng thái mong muốn (configuration management để duy trì thiết lập động và lịch vá lỗi). Việc đánh giá đánh đổi giữa mô hình bất biến và khả biến giúp giảm drift và bảo đảm khả năng tái tạo đồng nhất."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Để máy chủ mới luôn tái tạo đồng nhất và giảm configuration drift, nên áp dụng mô hình lai thực dụng: **Provisioning (IaC)** chỉ quản lý tài nguyên nền tảng cloud, **Golden Image (Immutable)** đóng gói sẵn hệ điều hành cứng hóa + runtime cố định trước khi boot, còn **Configuration Management / Desired State** chỉ xử lý phần thiết lập động lúc khởi chạy hoặc chu kỳ kiểm tra tuân thủ.
+
+          **Phân định ranh giới trách nhiệm giữa 3 lớp:**
+
+          | Lớp trách nhiệm | Công cụ điển hình | Việc nên làm ở lớp này | Không nên nhồi vào lớp này |
+          | :--- | :--- | :--- | :--- |
+          | **1. Infrastructure Provisioning** | Terraform, OpenTofu, CloudFormation | Tạo VPC, subnet, SG, VM/ASG, LB, disk, IAM instance profile | Chạy `apt install`/`curl \| bash` dài dòng trong `user_data` làm boot chậm và dễ hỏng khi repo ngoài lỗi |
+          | **2. Golden Image (Immutable)** | Packer, EC2 Image Builder | Đóng gói OS hardening (CIS benchmark), kernel tuning, agent giám sát, runtime cố định; quét CVE trước khi xuất bản | Nhúng secret môi trường hoặc cấu hình IP tĩnh của từng môi trường `dev`/`prod` |
+          | **3. Desired State / Config Mgmt** | Ansible, Chef, Salt, Cloud-init nhẹ | Nạp cấu hình theo môi trường (endpoint, hostname), kéo secret lúc runtime, kiểm tra drift tuân thủ OS | Cài đặt hàng trăm gói từ đầu mỗi khi autoscaling bật thêm node mới |
+
+          **Xử lý lịch vá lỗi (Patching) theo mô hình tái tạo tin cậy:**
+          - Với cụm stateless / autoscaling: ưu tiên **rebuild Golden Image định kỳ (ví dụ hàng tuần hoặc khi có CVE Critical)** qua pipeline kiểm thử tự động rồi **rolling replace** VM mới thay cho VM cũ (immutable patching).
+          - Với hệ thống stateful khó thay thế nhanh: dùng công cụ quản lý cấu hình theo trạng thái mong muốn (như Ansible Pull / SSM Patch Manager) theo cửa sổ bảo trì có snapshot trước khi vá.
+
+          **Ví dụ minh họa luồng Golden Image → IaC Provisioning:**
+          ```text
+          Packer build (OS + CIS hardening + runtime + Trivy scan PASS) -> Golden AMI v2026.11
+             └─> Terraform ASG dùng ami_id = v2026.11 + user_data (< 15 dòng: đăng ký cụm, lấy cấu hình runtime)
+             └─> Scale-out: khởi động ổn định < 60s, mọi node giống hệt nhau 100%
+          ```
+
+          **Lưu ý & Bẫy phỏng vấn:**
+          - **Bẫy "Golden Image Sprawl" và "Shell script trong `user_data`":** Nếu phụ thuộc `user_data` kéo gói từ internet lúc VM khởi động, chỉ cần mirror `apt`/`npm` chập chờn là quá trình auto-scaling khi cao tải sẽ thất bại hoàn toàn; ngược lại nếu đóng gói quá nhiều logic app đặc thù môi trường vào image sẽ làm bùng nổ số lượng image cần bảo trì.
+          - **Trade-off Immutable vs. Mutable:** Mô hình bất biến loại bỏ hoàn toàn *snowflake server* và drift tích tụ theo thời gian, nhưng đòi hỏi ứng dụng phải tách được state ra ngoài VM (dùng DB/object storage/external session) để thay thế VM không làm mất dữ liệu.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Một cụm dịch vụ vừa mở rộng tài nguyên nhưng độ trễ vẫn tăng và đôi khi mất kết nối; bạn sẽ thiết kế metrics, logs, kiểm tra tình trạng hạ tầng, ngưỡng cảnh báo và quy trình điều tra như thế nào để phân biệt thiếu năng lực với lỗi cấu hình hoặc mạng?"
         knowledge: "Cần nắm phương pháp quan sát hạ tầng theo mô hình Golden Signals và USE (Utilization, Saturation, Errors), kết hợp thu thập metrics tài nguyên, đo lường mạng (packet drop, TCP retransmission, độ trễ DNS, bão hòa bảng kết nối), health check đa tầng và tương quan log tập trung theo mốc thời gian. Trọng tâm là thiết lập ngưỡng cảnh báo gắn với độ bão hòa và triệu chứng dịch vụ, cùng quy trình khoanh vùng có hệ thống để tách biệt nút thắt năng lực với lỗi định tuyến, firewall hoặc giới hạn cấu hình."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Khi tăng quy mô (scale out/up) mà độ trễ vẫn tăng và chập chờn mất kết nối, cần đối chiếu **Golden Signals** của dịch vụ với **mô hình USE (Utilization, Saturation, Errors)** trên hạ tầng, kết hợp **chỉ số mạng/giới hạn OS** và **health check đa tầng** để phân biệt nhanh *thiếu tài nguyên tính toán* với *nút thắt cấu hình, conntrack/port exhaustion hoặc lỗi mạng*.
+
+          **Thiết kế quan sát đa tầng và chỉ dấu phân biệt nguyên nhân:**
+
+          | Nhóm nguyên nhân | Metrics / Tín hiệu đặc trưng cần thu thập | Triệu chứng thực tế khi quan sát |
+          | :--- | :--- | :--- |
+          | **Thiếu năng lực (Capacity)** | CPU/RAM Utilization > 85%, CPU steal/throttling, run queue length, DB IOPS/connection pool wait | Tăng dần theo tải; khi scale thêm node mới thì tải trên từng node cũ giảm rõ |
+          | **Lỗi giới hạn cấu hình (Config Limit)** | `nf_conntrack` table full, `ulimit` (open files `EMFILE`), ephemeral port exhaustion, thread/DB pool cố định | CPU/RAM toàn cụm còn dư nhiều (30–40%) nhưng vẫn timeout/drop kết nối đồng loạt |
+          | **Lỗi mạng / Định tuyến / DNS** | TCP retransmissions, packet drop trên NIC/NAT Gateway, DNS lookup latency/SERVFAIL, Security Group/NACL deny trên Flow Logs | Mất kết nối theo burst hoặc chỉ xảy ra giữa một cặp AZ/subnet cụ thể, không tương quan với CPU |
+
+          **Health check, ngưỡng cảnh báo và quy trình điều tra:**
+          - **Health Check đa tầng:** Phân biệt *Liveness* (tiến trình sống), *Readiness* (sẵn sàng nhận tải: đã kết nối DB/cache) và *Network Path Probe* (kiểm tra kết nối từ LB → target ở từng AZ).
+          - **Ngưỡng cảnh báo gắn với Saturation & Errors:** Không chỉ cảnh báo CPU > 80%; phải cảnh báo *TCP retransmit rate*, *NAT Gateway port allocation errors*, *LB 5xx/TargetConnectionErrorCount* và *Saturation queue length*.
+          - **Quy trình khoanh vùng 3 bước theo mốc thời gian:**
+            1. So sánh thời điểm tăng độ trễ trên biểu đồ Golden Signals với thời điểm thay đổi IaC/config gần nhất và biểu đồ lưu lượng.
+            2. Kiểm tra từ ngoài vào trong (Client → DNS → Load Balancer → Node OS kernel/conntrack → Backend/DB) để xác định hop nào làm rơi gói hoặc tạo queue chờ.
+            3. Đối chiếu log lỗi tương quan theo `trace_id`/`request_id` với VPC Flow Logs và kernel `dmesg`/network metrics để chốt nút thắt (ví dụ: hết SNAT port trên NAT Gateway dùng chung dù đã tăng số VM).
+
+          **Ví dụ minh họa tín hiệu phân biệt lỗi hết kết nối hạ tầng vs. thiếu CPU:**
+          ```text
+          Scale 4 -> 8 nodes: CPU trung bình giảm 75% -> 38%, nhưng P99 latency tăng 300ms -> 2.4s
+            ├─ Kiểm tra DB pool & conntrack trên node: ổn định
+            └─ Kiểm tra NAT Gateway metrics: `ErrorPortAllocation` tăng vọt theo tổng số node
+            => Kết luận: Nút thắt giới hạn SNAT port ở tầng mạng dùng chung, không phải thiếu CPU compute.
+          ```
+
+          **Lưu ý & Bẫy phỏng vấn:**
+          - **Bẫy "Scale compute nhưng lại làm nghẽn downstream nặng hơn":** Tăng gấp đôi số máy chủ ứng dụng khi DB connection pool hoặc NAT Gateway đang là nút thắt duy nhất sẽ làm bùng phát *connection storm*, khiến độ trễ và tỷ lệ rớt kết nối tăng vọt thay vì giảm.
+          - **Cảnh báo theo giá trị trung bình (average) che giấu lỗi một AZ:** Nếu 1 trong 3 AZ bị lỗi routing hoặc suy hao mạng, CPU trung bình toàn cụm trông bình thường; luôn phải tách metrics và health check **theo từng AZ / node**.
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -74,12 +349,63 @@ interviewQuestion:
       - index: 0
         question: "Nếu một availability zone gặp sự cố và dữ liệu production bị xóa nhầm, bạn sẽ kết hợp tái dựng hạ tầng từ IaC, sao lưu dữ liệu, quản lý khóa và diễn tập khôi phục như thế nào để kiểm chứng mục tiêu RTO và RPO đã cam kết?"
         knowledge: "Cần hiểu cách phối hợp giữa khả năng tái dựng hạ tầng nhanh sang vùng khả dụng khác bằng IaC với chiến lược sao lưu dữ liệu độc lập (cross-AZ/cross-region backup, immutable snapshot, point-in-time recovery) để xử lý cả lỗi vùng lẫn lỗi xóa nhầm dữ liệu. Đồng thời cần nắm vai trò của quản lý khóa mã hóa (KMS key availability/replication) trong chuỗi giải mã bản sao lưu, và nguyên tắc diễn tập khôi phục định kỳ nhằm đo lường thực tế hai chỉ số RTO và RPO."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Để đối phó đồng thời với **lỗi Availability Zone (sự cố hạ tầng)** và **xóa nhầm dữ liệu production (lỗi logic)**, cần kết hợp **IaC đa vùng để tái dựng lớp compute/mạng ở AZ/region lành mạnh**, **sao lưu bất biến (immutable backup) + Point-in-Time Recovery (PITR) sao chép độc lập**, **KMS key khả dụng tại nơi khôi phục**, và **diễn tập DR định kỳ đo thực tế RTO/RPO**.
+
+          **Phối hợp 4 thành phần theo đúng mục tiêu RTO và RPO:**
+          1. **Sao lưu chống lỗi vùng & lỗi xóa nhầm (đạt RPO):**
+             - Replication thông thường giữa các AZ không cứu được lỗi `DELETE`/`DROP TABLE` vì lệnh xóa cũng được đồng bộ ngay lập tức sang bản sao.
+             - Bắt buộc kết hợp **PITR (khôi phục theo từng giây/phút trước thời điểm xóa nhầm)** và **Immutable Snapshots / Backup Vault Lock** copy sang tài khoản hoặc region tách biệt để chống xóa kể cả khi tài khoản chính bị lỗi vận hành hoặc tấn công.
+          2. **Tái dựng hạ tầng nhanh từ IaC (đạt RTO):**
+             - Mã IaC phải được tham số hóa danh sách AZ/subnet và không phụ thuộc trạng thái cục bộ trên VM; khi một AZ chết, pipeline tái dựng hoặc chuyển lưu lượng sang các AZ còn lại (hoặc DR region) hoàn toàn tự động từ Git thay vì cấu hình tay từng firewall/LB.
+          3. **Tính sẵn sàng của khóa mã hóa KMS (điểm nghẽn hay bị quên):**
+             - Snapshot có mã hóa sẽ **không thể khôi phục** ở tài khoản/region khác nếu không có khóa giải mã tương ứng. Cần dùng **Multi-Region KMS Key** hoặc tự động re-encrypt snapshot bằng khóa KMS của vùng/tài khoản đích ngay khi sao chép backup.
+          4. **Diễn tập khôi phục (DR GameDay) để kiểm chứng RTO & RPO:**
+             - Định kỳ (hàng quý) diễn tập khôi phục bản backup production sang một môi trường cô lập, bấm giờ từ lúc phát hiện sự cố đến khi ứng dụng chạy qua kiểm tra toàn vẹn dữ liệu (**RTO thực tế**) và đối chiếu mốc thời gian dữ liệu phục hồi được (**RPO thực tế**).
+
+          **Ví dụ minh họa bài toán phối hợp khôi phục sự cố kép:**
+          ```text
+          Sự cố: AZ-a mất điện lúc 14:05; trước đó lúc 13:58 có script chạy nhầm xóa bảng orders
+          ├─ RPO target <= 5 phút : Khôi phục DB bằng PITR về mốc 13:57:30 trên AZ-b/AZ-c
+          ├─ KMS readiness        : Dùng KMS key đa vùng đang hoạt động tại AZ-b để mở snapshot/WAL
+          └─ RTO target <= 30 phút: IaC tạo DB instance mới từ PITR + cập nhật endpoint -> chạy smoke test
+          ```
+
+          **Lưu ý & Bẫy phỏng vấn:**
+          - **Bẫy "chỉ có Multi-AZ synchronous replication là đủ DR":** Multi-AZ giải quyết lỗi phần cứng/AZ (Availability), **không giải quyết lỗi con người xóa nhầm hoặc ransomware (Data Corruption)**; ngược lại backup chỉ đọc không tự dựng lại VPC/LB nếu thiếu IaC.
+          - **Bẫy chưa từng test restore mà vẫn cam kết RTO/RPO:** Một bản backup chưa từng được khôi phục thử coi như chưa tồn tại — rất nhiều đội ngũ chỉ phát hiện thiếu quyền KMS, thiếu IOPS làm restore mất 6 tiếng thay vì 30 phút, hoặc backup bị hỏng ngay giữa sự cố thật.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Một dự án ngừng hoạt động nhưng còn máy ảo, địa chỉ IP, snapshot và quyền truy cập dùng chung với hệ thống khác; bạn sẽ quản lý quy trình ngừng cấp phát, xác minh phụ thuộc, lưu giữ dữ liệu, thu hồi quyền và kiểm soát chi phí tài nguyên còn sót ra sao?"
         knowledge: "Cần nắm quy trình quản lý giai đoạn cuối vòng đời hệ thống (decommissioning): kiểm kê toàn diện và xác minh phụ thuộc liên hệ thống trước khi hủy để tránh ảnh hưởng tới tài nguyên dùng chung (IP, kết nối mạng, vai trò truy cập), tách yêu cầu lưu giữ dữ liệu tuân thủ (retention policy) khỏi tài nguyên tính toán đang chạy, thu hồi danh tính và quyền truy cập liên quan, cùng cơ chế phát hiện và dọn dẹp tài nguyên mồ côi (orphan volumes, snapshots, static IPs) để kiểm soát chi phí."
-        answer: ""
+        answer: |
+          **Trả lời trực diện:**
+          Ngừng cấp phát (Decommissioning) hệ thống có tài nguyên dùng chung phải theo quy trình kiểm soát chặt chẽ gồm 5 bước: **kiểm kê & xác minh phụ thuộc chéo**, **tách dữ liệu tuân thủ sang kho lưu trữ lạnh trước khi tắt compute**, **cô lập mềm (soft-decommission) để quan sát trước khi xóa**, **thu hồi toàn bộ IAM/credentials/DNS**, và **quét dọn tài nguyên mồ côi để cắt chi phí ngầm**.
+
+          **Quy trình 5 bước đóng vòng đời hạ tầng an toàn:**
+          1. **Kiểm kê & Xác minh phụ thuộc liên hệ thống (Dependency Audit):**
+             - Dựa vào tag dự án, IaC state và nhật ký lưu lượng (VPC Flow Logs, DNS queries, IAM Access Advisor) để kiểm tra xem còn hệ thống nào khác đang trỏ tới IP tĩnh, sử dụng chung Security Group, VPC peering hay IAM role của dự án này không.
+             - Chuyển giao quyền sở hữu các tài nguyên dùng chung sang team/dự án đang tiêu thụ và cập nhật lại IaC state (`state mv`/`import`) trước khi đụng vào phần còn lại.
+          2. **Tách lưu giữ dữ liệu tuân thủ (Data Archival & Retention):**
+             - Dữ liệu cần giữ theo luật/kiểm toán không được giữ bằng cách để VM hoặc DB chạy tốn tiền: xuất bản sao/snapshot cuối cùng, lưu vào **object storage tầng lạnh (Glacier/Archive)** có chính sách vòng đời (lifecycle auto-expire theo năm quy định) và khóa bảo vệ tuân thủ.
+          3. **Cô lập mềm trước khi xóa cứng (Scream Test / Soft Quarantine):**
+             - Trước khi `destroy`: hạ bản ghi DNS hoặc đóng quy tắc firewall nhận tải, tắt (stop) VM một khoảng thời gian quan sát (VD: 7–14 ngày) để chắc chắn không có hệ thống ẩn nào bị ảnh hưởng trước khi xóa vĩnh viễn.
+          4. **Thu hồi quyền truy cập & Danh tính (Access Revocation):**
+             - Xóa IAM roles/users/service accounts riêng của dự án, gỡ quyền trong nhóm dùng chung, thu hồi API keys/tokens/SSH keys và xóa bản ghi DNS (tránh nguy cơ *dangling DNS subdomain takeover*).
+          5. **Kiểm soát tài nguyên mồ côi & Chi phí còn sót (Orphan Cleanup):**
+             - Chạy script/công cụ FinOps rà soát những thứ hay bị bỏ quên khi xóa VM: **EBS/unattached disks, old snapshots, Elastic/Static IPs không gắn (bị tính phí), Load Balancer rỗng, NAT Gateway và CloudWatch Logs giữ vĩnh viễn**.
+
+          **Ví dụ minh họa danh mục rà soát trước và sau khi chạy `terraform destroy`:**
+          ```text
+          [1] Pre-destroy : Export DB archive -> S3 Glacier (retain 5y); chuyển ownership Shared NAT/IP sang core-net
+          [2] Quarantine  : Đóng SG ingress + stop VM 7 ngày -> xác nhận 0 alert từ hệ thống liên quan
+          [3] Revoke/Clean: Thu hồi IAM role + xóa DNS + chạy audit orphan (unattached disk = 0, unassociated EIP = 0)
+          ```
+
+          **Lưu ý & Bẫy phỏng vấn:**
+          - **Bẫy "Dangling DNS" (chiếm quyền subdomain):** Nếu bạn xóa IP/Load Balancer/bucket của dự án cũ nhưng quên xóa bản ghi `CNAME`/`A` trên DNS công khai, kẻ tấn công có thể cấp phát lại đúng IP hoặc tên bucket đó để chiếm quyền subdomain hợp lệ của doanh nghiệp.
+          - **Bẫy chi phí ngầm sau khi đã tắt VM:** Tắt (stop) máy ảo chỉ ngừng tính tiền CPU/RAM chứ vẫn tính 100% tiền ổ đĩa gắn kèm, IP tĩnh bị giữ và hàng trăm GB snapshot tích lũy qua nhiều năm nếu không thiết lập vòng đời tự động dọn dẹp.
         readmeRelated:
           anchorList: []

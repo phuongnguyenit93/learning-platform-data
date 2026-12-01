@@ -5,19 +5,93 @@ interviewQuestion:
       - index: 0
         question: "Trước khi đưa một dịch vụ mới lên production, bạn sẽ xác định chủ sở hữu kỹ thuật, nhóm trực vận hành, trách nhiệm xử lý sự cố và đường leo thang như thế nào để không có khoảng trống hỗ trợ ngoài giờ làm việc?"
         knowledge: "Mô hình Service Ownership (You Build It, You Run It) kết hợp ma trận RACI trong vận hành: xác định rõ chủ sở hữu kỹ thuật trên danh mục dịch vụ, lịch trực On-call Rotation (Primary/Secondary), SLA phản hồi theo mức độ sự cố và Escalation Policy đa tầng. Nguyên tắc loại bỏ khoảng trống hỗ trợ bằng cách kiểm chứng cấu hình paging và quyền truy cập thực tế trước ngày golive."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để không có khoảng trống hỗ trợ ngoài giờ khi đưa dịch vụ lên production, trước khi golive bắt buộc phải đăng ký **chủ sở hữu kỹ thuật chính thức trong Service Catalog**, thiết lập **lịch trực On-call 2 lớp (Primary/Secondary)** kèm **Escalation Policy đa tầng** có SLA phản hồi theo mức độ sự cố, và **kiểm thử thực tế cả đường truyền paging lẫn quyền truy cập vận hành** của người trực.
+
+          **2. Khung thiết lập quyền sở hữu & chống khoảng trống hỗ trợ**
+          - **Service Ownership & RACI rõ ràng:** Theo nguyên tắc *"You Build It, You Run It"*, gắn rõ trên Service Catalog (như Backstage/PagerDuty): Engineering Owner, Product Owner, On-call Team, kênh Slack/Teams ứng phó và nhóm hỗ trợ hạ tầng/DB đi kèm (tách rõ ai sửa logic ứng dụng, ai xử lý hạ tầng/mạng).
+          - **On-call Rotation 24/7 không điểm mù:** Luôn có **Primary On-call** (nhận cảnh báo đầu tiên) và **Secondary On-call** (dự phòng khi Primary bận hoặc mất liên lạc), bố trí xoay ca hợp lý (tránh 1 người trực xuyên suốt) và đồng bộ múi giờ/ngày nghỉ lễ.
+          - **Escalation Policy & SLA phản hồi theo Severity:**
+            - `Sev-1 / Sev-2` (ảnh hưởng người dùng): Primary ACK trong **5–10 phút** → không phản hồi tự leo thang sang Secondary → sau 10–15 phút tiếp theo leo thang tới Engineering Manager/Director.
+            - Kiểm tra luôn **quyền truy cập sẵn sàng (Access Readiness)**: người trong lịch trực phải có sẵn quyền xem log, dashboard, công cụ rollback và quyền break-glass hợp lệ *trước* ngày mở tải thật.
+
+          **3. Ví dụ cấu hình Escalation Policy & RACI thu gọn**
+          ```yaml
+          service: checkout-api
+          owner_team: team-payments
+          raci_incident: { R: "Primary On-call", A: "Eng Manager", C: "DBA/Platform", I: "Support/CS" }
+          escalation_policy:
+            - step: 1, delay_min: 0,  target: "schedule:payments-primary"
+            - step: 2, delay_min: 5,  target: "schedule:payments-secondary"
+            - step: 3, delay_min: 15, target: "user:payments-eng-manager"
+          ```
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Chưa kiểm thử đường paging trước khi golive:** Rất nhiều đội cấu hình xong lịch trực trên giấy hoặc trên công cụ nhưng khi sự cố xảy ra lúc 2 giờ sáng thì webhook tới PagerDuty/Opsgenie lỗi token, người trực tắt thông báo điện thoại, hoặc người trực mới chưa được cấp quyền chạy lệnh rollback trên Kubernetes. ORR bắt buộc phải có bước **test page thực tế** thành công.
+          - **Bẫy phỏng vấn:** Đẩy toàn bộ dịch vụ mới cho nhóm SRE/NOC trực mà đội phát triển không tham gia luồng leo thang (escalation) — khi lỗi nằm ở logic nghiệp vụ mới ra mắt, đội vận hành trung tâm không thể tự sửa khiến MTTR kéo dài hàng giờ.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Một API thanh toán có yêu cầu độ tin cậy cao nhưng chỉ được theo dõi bằng CPU và số lượng request; bạn sẽ xác định hành trình người dùng quan trọng, lựa chọn SLI, thiết lập SLO và sử dụng error budget ra sao trong Operational Readiness Review?"
         knowledge: "Sự khác biệt giữa chỉ số hạ tầng (cause-based metrics như CPU) với SLI hướng người dùng (symptom-based metrics gắn với Critical User Journey như availability, tỷ lệ giao dịch thành công, độ trễ p95/p99). Cách thiết lập SLO dựa trên dữ liệu thực nghiệm hoặc kỳ vọng nghiệp vụ, và cơ chế dùng Error Budget Policy làm thước đo cân bằng giữa tốc độ phát hành tính năng với độ ổn định."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          **CPU và số lượng request** chỉ là chỉ số tài nguyên bên trong (*cause-based*), hoàn toàn không cho biết khách hàng có đang thanh toán thành công hay không (ví dụ CPU 20% nhưng DB deadlock làm 100% giao dịch trả 500 hoặc timeout). Trong Operational Readiness Review (ORR), ta phải xác định **Critical User Journey (CUJ)** của luồng thanh toán, chọn **SLI phản ánh trải nghiệm thật của người gọi** (tỷ lệ thành công, độ trễ p95/p99), đặt **SLO gắn với cửa sổ đo** và thống nhất **Error Budget Policy** làm cơ chế điều tiết giữa phát hành tính năng và ưu tiên ổn định.
+
+          **2. Quy trình chuyển từ chỉ số hạ tầng sang SLI/SLO & Error Budget**
+          - **Bước 1 — Xác định Critical User Journey (CUJ):** Với API thanh toán, CUJ cốt lõi là *"Người dùng xác nhận đơn và giao dịch thanh toán hoàn tất hợp lệ"* (gồm các endpoint như `POST /payments/authorize`, `POST /payments/capture`, webhook callback).
+          - **Bước 2 — Chọn SLI hướng triệu chứng (Good events / Valid events):**
+            - **Availability SLI:** Số phản hồi hợp lệ không phải lỗi hệ thống (trừ `4xx` do người dùng nhập sai thẻ, tính `5xx` và timeout là lỗi) trên tổng số request hợp lệ.
+            - **Latency SLI:** Tỷ lệ request hợp lệ hoàn thành dưới ngưỡng mục tiêu (ví dụ `< 500 ms` ở p95, `< 1.200 ms` ở p99).
+            - **Correctness/Freshness (nếu có xử lý bất đồng bộ):** Tỷ lệ callback/webhook đối soát hoàn tất trong vòng 30 giây.
+          - **Bước 3 — Thiết lập SLO thực tế:** Chốt mục tiêu theo cửa sổ trượt (rolling 28 hoặc 30 ngày) dựa trên kỳ vọng đối tác/nghiệp vụ và dữ liệu thực nghiệm ở load test/staging (ví dụ `Availability >= 99.95%`, tương đương Error Budget `0.05%` ~ 21,6 phút downtime toàn phần trong 30 ngày).
+          - **Bước 4 — Error Budget Policy trong vận hành:** Khi ngân sách lỗi còn dồi dào, đội phát triển được chủ động đẩy tính năng theo nhịp bình thường; khi Error Budget bị tiêu hao vượt ngưỡng (ví dụ tiêu > 50% trong tuần hoặc cạn về 0), tự động kích hoạt **freeze tính năng mới** và chuyển 100% nguồn lực sang cải thiện độ tin cậy, sửa nợ kỹ thuật hoặc gia cố kiểm thử.
+
+          **3. Ví dụ định nghĩa SLI/SLO cho API Thanh toán**
+          ```text
+          CUJ: Thanh toán đơn hàng (POST /v1/payments)
+          - Availability SLI: count(status < 500) / count(all_valid_requests)   --> SLO: >= 99.95% / 30 ngày
+          - Latency SLI:      count(duration <= 500ms) / count(good_requests)  --> SLO: >= 99.0% / 30 ngày
+          - Error Budget (0.05%): nếu 1 sự cố đốt >= 5% budget tháng trong 1 giờ -> mở Postmortem + rà soát phát hành.
+          ```
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Đừng đặt SLO 100% (hay 99.999% khi kiến trúc không gánh nổi):** SLO càng cao đòi hỏi kiến trúc đa vùng chủ động và chi phí vận hành tăng theo cấp số nhân, đồng thời bóp nghẹt mọi khả năng đổi mới/deploy nếu ngân sách lỗi gần như bằng 0; luôn chừa biên an toàn thấp hơn một chút so với khả năng của các phụ thuộc bên dưới (ví dụ nếu cổng thanh toán đối tác cam kết 99.9% thì API của bạn khó cam kết 99.99% nếu không có fallback).
+          - **Bẫy phỏng vấn:** Đo SLI ở tận **bên trong pod ứng dụng** thay vì điểm gần người dùng nhất (API Gateway / Load Balancer) — khi mạng ingress hoặc load balancer rớt gói/trả 502 trước khi vào pod, pod vẫn báo 100% khỏe mạnh trong khi khách hàng không thanh toán được.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Một ứng dụng phụ thuộc vào cơ sở dữ liệu, hàng đợi và dịch vụ xác thực bên thứ ba; bạn sẽ lập bản đồ phụ thuộc, xác định chế độ lỗi và kiểm chứng cơ chế timeout, retry, circuit breaker cùng suy giảm chức năng như thế nào trước ngày phát hành?"
         knowledge: "Phân loại phụ thuộc cứng (hard dependency) và phụ thuộc mềm (soft dependency) qua Dependency Mapping và phân tích chế độ lỗi (FMEA). Nguyên tắc thiết kế khả năng phục hồi (timeout phân tầng nhỏ hơn caller, bounded retry kèm exponential backoff và jitter, circuit breaker, bulkhead, graceful degradation) cùng phương pháp kiểm chứng bằng Fault Injection hoặc Chaos Testing trước production."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Trước ngày phát hành, ta phải **lập bản đồ phụ thuộc (Dependency Map)** phân tách rạch ròi **phụ thuộc cứng** với **phụ thuộc mềm**, chạy phân tích chế độ lỗi (**FMEA**) cho từng điểm nối (Database, Queue, Auth bên thứ ba), kiểm tra thông số **timeout/retry/circuit breaker/bulkhead** để tránh sập dây chuyền, và **kiểm chứng thực tế bằng Fault Injection trên staging** thay vì chỉ tin vào cấu hình trên giấy.
+
+          **2. Phân tích phụ thuộc, thiết kế chịu lỗi & phương pháp kiểm chứng**
+          - **Phân loại & FMEA từng thành phần phụ thuộc:**
+            | Thành phần | Phân loại & Chế độ lỗi (Failure Mode) | Thiết kế chịu lỗi & Suy giảm chức năng (Graceful Degradation) |
+            | :--- | :--- | :--- |
+            | **Cơ sở dữ liệu** | **Hard dependency:** chậm truy vấn, cạn connection pool, failover 60s | Đặt `connect/query timeout` chặt, giới hạn `maxPoolSize`, chia tách pool đọc/ghi (**Bulkhead**), retry ngắn chỉ cho lỗi kết nối tạm thời / idempotent |
+            | **Hàng đợi (Queue)** | **Soft/Async dependency:** broker nghẽn hoặc từ chối publish | Đặt publish timeout ngắn + **Local Outbox / Fallback buffer** hoặc trả về tác vụ nhận xử lý lại sau mà không giữ nghẽn luồng HTTP chính |
+            | **Dịch vụ Auth bên thứ ba** | Treo kết nối, rate limit (429), chứng chỉ/JWKS endpoint sập | Cache **JWKS public key** cục bộ (cho phép dùng stale cache ngắn hạn khi IdP gián đoạn kiểm chứng token hiện hữu); gắn **Circuit Breaker** để fail-fast thay vì làm treo toàn bộ thread pool |
+          - **Nguyên tắc vàng của Timeout – Retry – Circuit Breaker:**
+            - **Timeout phân tầng:** Timeout của bước gọi downstream phải nhỏ hơn ngân sách timeout còn lại của caller phía trên.
+            - **Bounded Retry + Exponential Backoff + Full Jitter:** Giới hạn số lần thử lại (ví dụ tối đa 2–3 lần) và **chỉ retry với thao tác idempotent** + lỗi tạm thời (`503`, timeout mạng), tuyệt đối không retry đồng loạt gây *Retry Storm*.
+          - **Kiểm chứng trước phát hành (Fault Injection):** Trên staging chạy load test đồng thời tiêm lỗi giả lập (ngắt mạng tới Auth 30 giây, tăng độ trễ DB lên 2 giây, đẩy queue đầy) để quan sát xem ứng dụng có **mở Circuit Breaker đúng lúc, không tràn RAM/thread** và tính năng khác không liên quan vẫn chạy bình thường hay không.
+
+          **3. Ví dụ chuỗi Timeout & Graceful Degradation cụ thể**
+          ```text
+          API Gateway Timeout: 3.0s
+            └── Service tổng thể: xử lý nội bộ <= 2.5s
+                 ├── Auth JWKS fetch: timeout 300ms + cache TTL 15m (lỗi -> dùng stale JWKS cache tạm thời)
+                 ├── DB Query:        timeout 800ms, max 20 connections (bulkhead)
+                 └── Queue Publish:   timeout 400ms, retry 2 lần (jitter) -> fail thì ghi bảng Outbox để worker đẩy bù
+          ```
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Retry không kiểm soát có thể tự giết hệ thống đang hấp hối:** Nếu một API gọi 3 tầng dịch vụ và mỗi tầng tự retry 3 lần khi downstream chậm, lưu lượng đổ vào Database đang quá tải sẽ bị nhân lên `3 × 3 × 3 = 27` lần (*retry amplification*) làm hệ thống không bao giờ hồi phục nổi.
+          - **Bẫy phỏng vấn:** Quên cấu hình **timeout mặc định** trong thư viện HTTP/gRPC client (nhiều client mặc định vô hạn hoặc 60–120 giây) — chỉ cần Auth bên thứ ba treo kết nối là toàn bộ worker thread của ứng dụng cạn sạch sau vài giây, kéo sập cả các endpoint không dùng tới Auth.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -26,13 +100,78 @@ interviewQuestion:
       - index: 0
         question: "Dashboard của dịch vụ hiển thị nhiều chỉ số nhưng cảnh báo thường xuyên đánh thức người trực dù người dùng không bị ảnh hưởng; bạn sẽ thiết kế tín hiệu giám sát, ngưỡng cảnh báo, mức độ ưu tiên và tuyến nhận thông báo thế nào để cảnh báo thực sự có thể hành động?"
         knowledge: "Triết lý Actionable Alerting: cảnh báo dựa trên triệu chứng ảnh hưởng người dùng hoặc tốc độ tiêu hao Error Budget (burn rate) thay vì chỉ số nhiễu nội bộ. Phân tầng mức độ cảnh báo và kênh định tuyến (Page khẩn cấp cho sự cố cần can thiệp ngay vs Ticket/Slack cho cảnh báo theo dõi), áp dụng khoảng trễ xác nhận (for-duration/hysteresis) để chống flapping và gắn kèm liên kết dashboard cùng runbook."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để chấm dứt tình trạng báo động giả (*alert fatigue*) đánh thức người trực vô ích, ta áp dụng nguyên tắc **Symptom-based & Burn-rate Alerting**: chỉ **Page (gọi khẩn)** khi người dùng đang thực sự bị ảnh hưởng hoặc **Error Budget đang bị đốt quá nhanh** đòi hỏi con người can thiệp ngay; mọi chỉ số nguyên nhân nội bộ (CPU tăng thoáng qua, disk 75%) chỉ đưa xuống kênh **Ticket/Slack** để xử lý trong giờ hành chính, kèm khoảng trễ xác nhận chống nhiễu và link thẳng tới **Dashboard + Runbook**.
+
+          **2. Thiết kế hệ thống cảnh báo hành động được (4 trụ cột)**
+          - **Chọn tín hiệu đúng bản chất (Triệu chứng > Nguyên nhân):**
+            - Thay vì page khi `CPU > 80%`, hãy page khi **Multi-window Multi-burn-rate SLO** vượt ngưỡng (ví dụ tốc độ đốt 2% Error Budget tháng trong vòng 1 giờ, hoặc tỷ lệ 5xx/latency p99 thực tế vi phạm cam kết).
+            - Chỉ giữ cảnh báo nguyên nhân ở mức Page nếu nó chắc chắn dẫn tới sập ngay tức thì và tự động hóa chưa xử lý được (ví dụ *Disk > 92% dự báo đầy trong 2 giờ tới*, chứng chỉ TLS sắp hết hạn < 7 ngày).
+          - **Phân tầng mức độ & Tuyến nhận thông báo (Routing):**
+            | Mức ưu tiên | Điều kiện kích hoạt | Kênh thông báo | Hành động kỳ vọng |
+            | :--- | :--- | :--- | :--- |
+            | **Page (Critical / P1-P2)** | Ảnh hưởng người dùng / Burn rate cao, cần xử lý ngay bất kể ngày đêm | PagerDuty / Opsgenie (gọi điện/SMS) | Người trực phản hồi trong 5–10 phút theo Runbook |
+            | **Warning / Ticket (P3)** | Suy giảm dự phòng (1 node chết nhưng còn N+1), đĩa 80%, queue bắt đầu dồn nhẹ | Slack nhóm / Jira Ticket | Xem xét và xử lý trong giờ làm việc kế tiếp |
+            | **Info / Log** | Sự kiện deployment, auto-scaling bình thường | Dashboard / Audit stream | Không gửi thông báo làm phiền |
+          - **Chống dao động ngưỡng (Anti-Flapping):** Dùng cửa sổ `for: 5m` hoặc kết hợp hai cửa sổ (1h + 5m burn rate) và ngưỡng phục hồi (hysteresis) để gai tải vài chục giây không bật/tắt cảnh báo liên tục.
+          - **Ngữ cảnh hành động ngay trong Alert Payload:** Mỗi alert gửi đi bắt buộc chứa tên dịch vụ, mức severity, biểu đồ đang vi phạm, **link Dashboard khoanh vùng** và **link đúng mục trong Runbook**.
+
+          **3. Ví dụ rule cảnh báo SLO Burn-Rate thay cho CPU alert**
+          ```yaml
+          alert: PaymentHighErrorBudgetBurn
+          expr: |
+            (job:http_errors:ratio_rate5m > (14.4 * 0.0005))
+            and
+            (job:http_errors:ratio_rate1h > (14.4 * 0.0005))
+          for: 2m
+          annotations:
+            summary: "Payment API đang đốt nhanh Error Budget (nguy cơ cạn trong 2 ngày)"
+            runbook_url: "https://wiki.company.com/runbooks/payment-5xx"
+            dashboard_url: "https://grafana.company.com/d/payments-slo"
+          ```
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Thiếu đánh giá định kỳ Alert Hygiene:** Cảnh báo không được rà soát sau các đợt thay đổi lưu lượng sẽ nhanh chóng trở thành rác; trong vận hành cần theo dõi chỉ số **"tỷ lệ alert page mà người trực không phải làm gì"** — nếu > 10–15% thì phải tinh chỉnh hoặc hạ cấp cảnh báo đó ngay.
+          - **Bẫy phỏng vấn:** Xóa cảnh báo CPU xong lại không đặt cảnh báo cho **Saturation / Capacity sớm ở mức Ticket** — hậu quả là hệ thống chạy sát ngưỡng 95% nhiều ngày liền mà không ai lên kế hoạch scale trước khi bùng nổ sự cố.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Khi một runbook hướng dẫn xử lý lỗi kết nối cơ sở dữ liệu mới chỉ ghi chung chung là khởi động lại dịch vụ, bạn sẽ yêu cầu bổ sung điều kiện kích hoạt, bước chẩn đoán, thao tác an toàn, phương án quay lui và cách kiểm thử runbook ra sao?"
         knowledge: "Tiêu chuẩn cấu trúc của một Runbook đạt chuẩn vận hành: điều kiện kích hoạt và phạm vi ảnh hưởng, câu lệnh/dashboard chẩn đoán nguyên nhân gốc (phân biệt lỗi pool, lock, mạng hay DB overload trước khi restart), các bước giảm thiểu an toàn (idempotent, có xác nhận tác động phụ), tiêu chí leo thang, phương án rollback và xác minh tính thực thi qua Game Day hoặc Peer Walkthrough."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Một runbook chỉ ghi *"khởi động lại dịch vụ"* là **không đạt chuẩn ORR** vì restart mù quáng có thể làm mất dấu vết nguyên nhân gốc, xóa sạch cache làm DB sập nặng hơn (*thundering herd*) hoặc vô dụng nếu lỗi nằm ở chính Database. Tôi sẽ yêu cầu chuẩn hóa runbook thành tài liệu **từng bước có kiểm chứng**, gồm đủ 5 phần: **điều kiện kích hoạt & tác động**, **cây chẩn đoán phân loại nguyên nhân**, **thao tác giảm thiểu an toàn có rào chắn**, **phương án quay lui/leo thang**, và **bằng chứng kiểm thử runbook trước golive**.
+
+          **2. Các thành phần bắt buộc bổ sung vào Runbook lỗi kết nối DB**
+          1. **Điều kiện kích hoạt & Phạm vi ảnh hưởng:** Nêu rõ alert nào dẫn tới runbook này (ví dụ `PaymentDBConnectionPoolExhausted`), triệu chứng người dùng thấy và các phụ thuộc bị kéo theo.
+          2. **Bước chẩn đoán có câu lệnh/link cụ thể (Trước khi chạm vào nút Restart):**
+             - Kiểm tra phía **App** (số active connections, thời gian chờ connection pool, gần đây có vừa deploy phiên bản mới hay không) vs phía **DB** (CPU/IOPS của DB, số session đang chờ **Lock/Deadlock**, chứng chỉ TLS hết hạn hay Security Group/Network thay đổi).
+             - Chỉ ra rõ tiêu chí rẽ nhánh: *nếu DB đang lock table -> không restart app mà xác định PID/query gây nghẽn để xử lý theo quy trình DBA; nếu app vừa deploy bị leak connection -> ưu tiên rollback bản deploy*.
+          3. **Thao tác giảm thiểu an toàn (Safe & Bounded Actions):**
+             - Ghi nguyên văn lệnh copy-paste chạy được (ví dụ kiểm tra trạng thái pod/pool, bật cờ giảm tải tính năng phụ, tăng tạm connection limit trong ngưỡng DB chịu được, hoặc thực hiện **rolling restart từng phần** có kiểm soát thay vì `restart all` cùng lúc).
+             - Ghi rõ **tác động phụ** của mỗi thao tác (ví dụ restart làm rớt request đang xử lý và mất local cache).
+          4. **Phương án quay lui (Rollback) & Tiêu chí leo thang (Escalation):**
+             - Nếu thao tác giảm thiểu làm tình hình tệ hơn hoặc không hồi phục sau X phút (ví dụ 10 phút), nêu rõ cách hoàn tác ngay và đối tượng DBA/Secondary On-call cần gọi đích danh.
+          5. **Kiểm thử Runbook (Verification):**
+             - Cho một kỹ sư **không phải tác giả** chạy thử từng bước trên môi trường Staging trong buổi **Peer Walkthrough / Game Day** (tiêm lỗi nghẽn DB giả lập) để xác nhận mọi link dashboard không chết, câu lệnh không sai tên tham số và người trực có đủ quyền thực thi.
+
+          **3. Ví dụ khung Runbook cô đọng đạt chuẩn ORR**
+          ```markdown
+          ## Runbook: DB Connection Timeout (Payment API)
+          1. Trigger: Alert `DBPoolExhausted > 5m` | Impact: Lỗi 503 ở POST /payments
+          2. Triage (chạy trước khi restart):
+             - Check Dashboard [DB Metrics]: nếu DB CPU > 90% hoặc Active Locks tăng vọt -> chuyển nhánh DBA.
+             - Check Deploy History 30m gần nhất: nếu vừa deploy -> thực hiện Rollback tại bước 3b.
+          3. Safe Mitigation:
+             - 3a (Nếu 1-2 pod kẹt cục bộ): `kubectl rollout restart deploy/payment-api` (rolling từng pod, maxUnavailable=0).
+             - 3b (Nếu do release mới): `helm rollback payment-api <rev>` -> theo dõi error rate giảm sau 3m.
+          4. Rollback/Escalate: Nếu sau 10m chưa phục hồi -> Page @dba-oncall và @payments-secondary.
+          ```
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Hiệu ứng bầy đàn (Thundering Herd) khi restart hàng loạt:** Nếu 20 pod mất kết nối DB cùng bị restart một lúc, cả 20 pod đồng thời mở lại hàng trăm kết nối và dựng lại cache nguội đập thẳng vào Database đang yếu, khiến DB sập hẳn; runbook phải quy định rõ **rolling restart với jitter/warm-up**.
+          - **Bẫy phỏng vấn:** Viết runbook rất dài theo kiểu tài liệu kiến trúc hàn lâm nhưng thiếu **lệnh thực thi cụ thể, quyền cần có và liên kết dashboard thật**, dẫn tới lúc 3 giờ sáng người trực mới vẫn phải mò đọc code hoặc nhắn hỏi tác giả.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -41,25 +180,118 @@ interviewQuestion:
       - index: 0
         question: "Trước chiến dịch có lưu lượng dự kiến gấp ba bình thường, bạn sẽ dùng kết quả kiểm thử tải, p95/p99 latency, mức bão hòa tài nguyên, giới hạn quota và khả năng chịu lỗi một vùng sẵn sàng để đánh giá năng lực dự phòng như thế nào?"
         knowledge: "Phương pháp thẩm định Capacity Readiness bằng bằng chứng thực nghiệm: đối chiếu kết quả Load/Stress Test với tải mục tiêu cộng biên an toàn, đánh giá độ trễ p95/p99 và ngưỡng bão hòa (CPU, memory, DB connections, IOPS) theo mô hình N+1 (chịu được mất một Availability Zone). Kiểm tra giới hạn cứng (cloud service quota, rate limit, IP subnet, tốc độ auto-scaling) trước chiến dịch."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để chứng minh hệ thống gánh được tải gấp ba lần bình thường một cách an toàn, ta đánh giá năng lực theo **bằng chứng Load/Stress Test ở mức `3× peak + 20–30% headroom`** trong điều kiện **mô phỏng mất một Availability Zone (mô hình N+1)**, kiểm chứng đồng thời 3 lớp: **độ trễ p95/p99 còn nằm trong SLO**, **mức bão hòa các tài nguyên thắt cổ chai còn dư địa an toàn**, và **toàn bộ giới hạn cứng (Cloud Quota, Subnet IP, Connection Pool, Partner Rate Limit) đã được nới đủ**.
+
+          **2. Năm trục kiểm chứng năng lực dự phòng (Capacity Readiness)**
+          - **Load Test vs Mục tiêu thực tế:** Chạy thử trên môi trường tương đồng cấu hình production (hoặc tỷ lệ chuẩn hóa rõ ràng) với lưu lượng mô phỏng đúng phân bố endpoint thực tế (không chỉ ping trang chủ nhẹ), bao gồm cả **Spike Test** xem tốc độ warm-up/scale-out của Auto Scaling có theo kịp độ dốc tăng tải của chiến dịch hay không.
+          - **Độ trễ p95/p99 & Điểm gãy (Knee of the Curve):** Quan sát đường cong latency theo RPS; nếu ở mức `3×` mà `p99` bắt đầu dựng đứng chạm ngưỡng timeout dù trung bình vẫn ổn, hệ thống đang sắp tắc nghẽn (*queueing build-up*) và chưa đạt chuẩn.
+          - **Mức bão hòa tài nguyên (Saturation):** Kiểm tra đồng loạt CPU, RAM, GC pause, Disk IOPS, Network bandwidth, **Database Connection Pool** và **Queue Depth** (ví dụ chạy ở mức tải chiến dịch thì DB CPU và connection pool nên giữ dưới ~65–70% để còn biên cho spike nhỏ).
+          - **Khả năng chịu lỗi mất một AZ (N+1 / AZ Resiliency):** Giả sử hệ thống chạy qua 3 AZ, công suất trên **2 AZ còn lại** phải đủ gánh toàn bộ tải `3×` khi 1 AZ sập hoàn toàn (nghĩa là không được để từng node/AZ chạy sát 90% ngay từ lúc bình thường).
+          - **Giới hạn cứng (Hard Quotas & Downstream Limits):** Kiểm tra Cloud Service Quotas (số EC2 vCPU, ENI/IP trống trong VPC subnet, Lambda concurrency, ALB target limit), hạn mức API bên thứ ba (cổng thanh toán, SMS OTP, IdP) và làm việc trước để xin tăng quota/rate limit nếu cần.
+
+          **3. Ví dụ bảng đối chiếu bằng chứng Capacity cho tải `3×` (3.000 RPS)**
+          | Hạng mục kiểm chứng | Kết quả đo ở 3.000 RPS (khi mất 1/3 AZ) | Ngưỡng đạt ORR |
+          | :--- | :--- | :--- |
+          | **Latency p95 / p99** | `180 ms` / `410 ms` (SLO `< 500 ms`) | Đạt (còn biên dưới ngưỡng timeout) |
+          | **RDS Connections & CPU** | `62%` CPU, `520 / 1.000` connections | Đạt (dưới ngưỡng bão hòa 70%) |
+          | **VPC Subnet IP & Cloud Quota** | Cần 120 pod IPs; subnet còn 450 IPs; vCPU quota đã nới gấp 2 | Đạt (không đụng trần cứng khi scale) |
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Lệch nhịp Auto Scaling khi Flash Sale mở màn:** Nhiều đội tính toán rằng Auto Scaling sẽ bật thêm pod khi CPU tăng, nhưng trong chiến dịch mở bán đồng loạt lúc 00:00, lượng request tăng từ `1×` lên `3×` chỉ trong **10 giây** trong khi pod mới cần 2 phút để khởi động và warm-up → giải pháp là **Pre-warming / Scheduled Scaling** trước giờ G thay vì chờ reactive scaling.
+          - **Bẫy phỏng vấn:** Chỉ nhìn tốc độ chịu tải của tầng ứng dụng stateless mà quên kiểm tra **số IP còn trống trong VPC Subnet**, **hạn mức connection tối đa của Database** hoặc **rate limit của đối tác bên ngoài**.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Một đợt phát hành có thay đổi schema cơ sở dữ liệu và cấu hình mạng, trong khi rollback mã ứng dụng không khôi phục được dữ liệu đã biến đổi; bạn sẽ xây dựng kế hoạch triển khai theo giai đoạn, tiêu chí dừng, kiểm tra tương thích và phục hồi ra sao?"
         knowledge: "Chiến lược phát hành an toàn cho thay đổi có trạng thái (Stateful Release): áp dụng mẫu Expand-and-Contract cho schema DB để duy trì tương thích ngược khi mã mới và cũ cùng chạy. Kết hợp triển khai từng bước (Canary/Blue-Green), định nghĩa ngưỡng dừng tự động (rollback trigger dựa trên tỷ lệ lỗi và độ trễ) và chuẩn bị kế hoạch Roll-forward hoặc Data Compensation khi không thể rollback đơn thuần."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Khi bản phát hành vừa sửa cấu trúc mạng vừa thay đổi schema DB khiến rollback code đơn thuần không hoàn tác được dữ liệu, nguyên tắc cốt lõi là **tách rời thay đổi schema khỏi thay đổi code theo mẫu Expand-and-Contract** để bản code cũ và bản code mới **tương thích ngược và chạy song song được**. Kết hợp **triển khai từng giai đoạn (Canary/Blue-Green)** với **tiêu chí dừng định lượng rõ ràng**, sao lưu point-in-time trước giờ G và chuẩn bị sẵn **kế hoạch Roll-forward hoặc Data Compensation** thay vì chỉ kỳ vọng vào nút `rollback` ứng dụng.
+
+          **2. Kế hoạch triển khai an toàn cho thay đổi Stateful**
+          - **Mẫu Expand-and-Contract cho Database Schema:**
+            1. **Expand:** Chỉ thực hiện thay đổi cộng thêm tương thích ngược (thêm cột mới nullable, thêm bảng mới, ghi kép *dual-write* hoặc backfill dữ liệu nền) *trước* hoặc cùng bước chuẩn bị — lúc này cả code cũ và code mới đều đọc/ghi bình thường.
+            2. **Migrate & Canary Code:** Triển khai code mới theo giai đoạn (1% → 10% → 50% → 100%). Nếu xảy ra lỗi ở bước này, ta chỉ cần **rollback ứng dụng về bản cũ** mà **dữ liệu không bị gãy** vì cột/bảng cũ vẫn còn nguyên.
+            3. **Contract:** Chỉ sau khi bản mới chạy ổn định hoàn toàn (ví dụ 24–72 giờ không rollback), mới chạy đợt migration riêng để xóa cột cũ hoặc thắt chặt `NOT NULL`.
+          - **Kiểm tra tương thích & Thay đổi cấu hình mạng:** Tách thay đổi mạng (route, SG, TLS/DNS) thành bước riêng biệt có kiểm chứng kết nối trước (additive rules trước, không cắt rule cũ ngay) để thu hẹp biến số khi chẩn đoán sự cố.
+          - **Tiêu chí dừng (Abort / Rollback Triggers):** Định nghĩa trước các ngưỡng định lượng trên dashboard theo dõi trong suốt cửa sổ rollout (ví dụ: tỷ lệ `5xx > 0.5%` trong 3 phút, `p99 latency` tăng > 30%, lỗi DB constraint tăng đột biến) → kích hoạt dừng ngay lập tức.
+          - **Phương án phục hồi dữ liệu (Rollback vs Roll-forward):** Chụp snapshot/đánh dấu mốc **PITR (Point-in-Time Recovery)** trước migration; chuẩn bị sẵn script **Data Compensation** (đối soát/sửa các bản ghi sai định dạng mới tạo trong cửa sổ canary) hoặc kịch bản **Roll-forward** sửa nhanh nếu không thể khôi phục toàn bộ DB vì sẽ làm mất giao dịch hợp lệ vừa phát sinh.
+
+          **3. Ví dụ chuỗi Expand-and-Contract an toàn khi đổi tên cột**
+          ```text
+          Phase 1 (Expand):   ALTER TABLE orders ADD COLUMN status_v2 VARCHAR(32); + backfill nền
+          Phase 2 (App):      Code mới đọc fallback (status_v2 ?? status) và dual-write cả 2 cột; Canary 5% -> 100%
+                              (Nếu lỗi ở Phase 2 -> Rollback App về bản cũ, bản cũ vẫn dùng cột `status` bình thường)
+          Phase 3 (Contract): Sau 48h ổn định mới DROP COLUMN status trong PR độc lập.
+          ```
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Khóa bảng (Table Lock) khi chạy `ALTER TABLE`:** Trên bảng lớn hàng chục triệu dòng, một lệnh sửa schema tưởng vô hại (như thêm cột có giá trị mặc định ở engine cũ hoặc tạo index không `CONCURRENTLY`) có thể khóa ghi toàn bảng và gây sập production ngay ở pha Expand; luôn kiểm tra cơ chế online DDL và chạy thử trên bản sao dữ liệu kích thước thật.
+          - **Bẫy phỏng vấn:** Đưa cả `DROP COLUMN`, `RENAME TABLE`, đổi Security Group và nâng phiên bản code vào **cùng một lần bấm deploy duy nhất**, đến khi lỗi xảy ra thì rollback code lại văng `Column not found` còn restore snapshot DB thì mất sạch đơn hàng của khách vừa đặt.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Hệ thống được quảng bá có RPO 15 phút và RTO 2 giờ nhưng chưa từng diễn tập khôi phục; bạn sẽ kiểm tra lịch sao lưu, tính toàn vẹn dữ liệu, khả năng truy cập khóa mã hóa và kết quả thử khôi phục như thế nào để xác nhận hai mục tiêu này?"
         knowledge: "Nguyên tắc kiểm chứng Backup và Disaster Recovery dựa trên bằng chứng: đối chiếu chu kỳ backup/WAL archiving với cam kết RPO 15 phút, kiểm tra quyền truy cập bản sao lưu độc lập (cross-region/account) và khóa mã hóa KMS. Đo lường thời gian khôi phục thực tế đến khi dịch vụ hoạt động đầy đủ kèm kiểm tra checksum và tính toàn vẹn dữ liệu để chứng minh đạt RTO 2 giờ."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Theo nguyên tắc kiểm chứng thực nghiệm trong ORR, *"một bản sao lưu chưa từng được khôi phục thử coi như không tồn tại"*. Để xác nhận hệ thống thực sự đạt **RPO 15 phút** và **RTO 2 giờ**, ta không chỉ xem dòng cấu hình backup trên console mà phải đối chiếu **tần suất đẩy log giao dịch/snapshot thực tế**, xác minh **khả năng cô lập và giải mã độc lập (KMS/IAM)**, rồi **bấm giờ thực hiện một ca khôi phục toàn phần sang môi trường tách biệt** kèm kiểm tra tính toàn vẹn dữ liệu ở đầu ra.
+
+          **2. Quy trình 4 bước thu thập bằng chứng RPO & RTO**
+          - **Bước 1 — Chứng minh RPO ≤ 15 phút:**
+            - Kiểm tra cơ chế sao lưu liên tục: snapshot hằng ngày thôi không thể đạt RPO 15 phút; phải xác nhận cơ chế **WAL / Binlog / Transaction Log archiving** đang đẩy liên tục với độ trễ thực tế dưới 5–15 phút và **sao chép ra ngoài vùng lỗi** (Cross-Region hoặc tách AWS Account/Vault chống xóa nhầm hay ransomware).
+            - Kiểm tra log báo cáo chạy backup gần nhất không bị lỗi ngầm hoặc bỏ sót bảng/volume mới tạo thêm.
+          - **Bước 2 — Kiểm tra Quyền truy cập & Khóa mã hóa (KMS / Key Custody):**
+            - Xác minh bản backup có bị mã hóa bằng khóa cục bộ chỉ nằm ở vùng/tài khoản chính hay không: khi vùng chính sập hoặc tài khoản chính bị khóa, đội trực tại vùng DR có **IAM Role + KMS Key (Multi-Region Key hoặc re-encrypt bằng key tại vùng đích)** để giải mã snapshot mà không phụ thuộc vào hệ thống đang chết hay không.
+          - **Bước 3 — Bấm giờ Diễn tập Khôi phục đo RTO ≤ 2 giờ:**
+            - Chạy kịch bản khôi phục vào môi trường cách ly hoàn toàn, đo tổng thời gian từ lúc phát lệnh (T0) tới khi **ứng dụng chạy ổn định, nhận traffic và pass smoke test** (bao gồm thời gian tạo DB từ snapshot, áp dụng transaction log, dựng hạ tầng IaC, cập nhật DNS/connection string và warm-up cache).
+            - Kiểm tra kỹ xem dung lượng DB hàng TB có làm bước kéo snapshot/khôi phục vượt quá mốc 2 giờ hay không.
+          - **Bước 4 — Xác nhận tính toàn vẹn dữ liệu (Data Integrity):**
+            - Chạy truy vấn đối soát số bản ghi, checksum tổng giao dịch gần nhất tại mốc trước giờ T0 ≤ 15 phút, kiểm tra ứng dụng đọc/ghi bình thường và không bị lệch schema hoặc hỏng index.
+
+          **3. Ví dụ bảng chấm điểm nghiệm thu DR Drill cho RPO 15m / RTO 2h**
+          ```text
+          T0 = 09:00:00  Bắt đầu diễn tập khôi phục tại môi trường DR cô lập
+          T1 = 09:42:00  Hoàn tất restore DB + áp dụng WAL tới mốc 08:51:00 (=> RPO thực tế = 9 phút <= 15m: PASS)
+          T2 = 10:18:00  IaC dựng compute, giải mã KMS thành công, Smoke Test & Data Checksum PASS
+          => RTO thực tế = 78 phút <= 120 phút (PASS). Biên bản lưu kèm log & thời gian từng bước.
+          ```
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Đánh đổi giữa tần suất sao chép và hiệu năng/chi phí:** Giảm RPO xuống vài phút đòi hỏi đẩy WAL/binlog liên tục và nhân bản cross-region (tốn thêm băng thông và I/O); còn kéo dài RTO lên nhiều giờ lại tăng thiệt hại kinh doanh — ORR cần xác nhận mức chi phí DR tương xứng với cam kết hợp đồng.
+          - **Bẫy phỏng vấn:** Quên rằng **snapshot DB được mã hóa bằng KMS Key ở Region A** không thể tự giải mã ở Region B nếu chưa sao chép và mã hóa lại bằng key ở Region B, hoặc đo RTO chỉ tính lúc bấm nút *Restore DB* xong mà quên mất mất thêm 90 phút để dựng lại hạ tầng phụ trợ, xoay secret và kiểm tra dữ liệu.
         readmeRelated:
           anchorList: []
       - index: 3
         question: "Trong buổi Operational Readiness Review, bạn sẽ thu thập bằng chứng nào về IAM, quản lý secret, cấu hình mạng, vá lỗ hổng, ghi nhật ký kiểm toán và quyền truy cập khẩn cấp để chứng minh dịch vụ đủ an toàn khi vận hành?"
         knowledge: "Danh mục bằng chứng Security và Compliance trong ORR: áp dụng Least Privilege cho IAM/Service Account, quản lý secrets tập trung kèm cơ chế rotation (không hardcode), kiểm soát mạng (TLS/mTLS, security group tối thiểu), kết quả quét lỗ hổng (SAST/DAST/container scan) không còn lỗi nghiêm trọng chặn phát hành, audit logging tập trung chống sửa đổi và quy trình Break-glass access có kiểm soát."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Buổi ORR đánh giá an ninh vận hành dựa trên **bằng chứng cấu hình thực tế và báo cáo kiểm tra mới nhất**, tuyệt đối không chấp nhận cam kết miệng. Tôi sẽ thu thập đủ **6 nhóm bằng chứng bắt buộc**: phân quyền tối thiểu (**IAM**), quản lý & xoay vòng (**Secrets**), cô lập & mã hóa đường truyền (**Network**), kết quả rà soát lỗ hổng sạch ngưỡng chặn (**Vulnerability/Patching**), lưu vết không thể chối bỏ (**Audit Logging**) và quy trình cấp quyền khẩn cấp (**Break-glass Access**).
+
+          **2. Danh mục 6 nhóm bằng chứng cụ thể cần nộp trong ORR**
+          | Lĩnh vực an ninh | Bằng chứng cụ thể cần kiểm chứng trong ORR |
+          | :--- | :--- |
+          | **1. IAM & Danh tính** | Policy thực tế của Workload Role/Service Account (dùng **Least Privilege**, không chứa `*:*`), dùng OIDC/STS thay vì Access Key dài hạn |
+          | **2. Quản lý Secrets** | Chứng minh mọi DB password/API key nằm trong Vault/Secrets Manager, **không hardcode trong Git/CI env** (kèm log quét secret sạch) và có chính sách/lịch **rotation** |
+          | **3. Cấu hình Mạng & Mã hóa** | Bật **TLS 1.2+/mTLS** cho lưu lượng ngoài và nội bộ nhạy cảm; Security Group/Network Policy chỉ mở đúng port/CIDR cần thiết; DB/Storage nằm ở private subnet và mã hóa at-rest |
+          | **4. Vá lỗ hổng (SAST/SCA/Container)** | Báo cáo build gần nhất xác nhận **0 lỗ hổng Critical/High chưa vá hoặc chưa có waiver hợp lệ có thời hạn**, base image đã cập nhật bản vá OS mới nhất |
+          | **5. Audit Logging tập trung** | Bật CloudTrail / K8s Audit Log / DB Audit Log, đẩy tập trung về kho lưu trữ **chỉ ghi thêm (append-only / tách tài khoản)** có chính sách lưu giữ rõ ràng |
+          | **6. Quyền khẩn cấp (Break-glass)** | Tài liệu quy trình & kiểm thử thực tế tài khoản break-glass: bình thường bị khóa/cần phê duyệt + MFA khi kích hoạt, có **cảnh báo tức thì gửi Security** và tự thu hồi sau X giờ |
+
+          **3. Ví dụ trích xuất bằng chứng thực tế trên CI/Cloud**
+          ```text
+          - IAM Evidence:      IAM Access Analyzer report = 0 unused/wildcard admin permissions trên role `checkout-prod`
+          - Secret Evidence:   Gitleaks scan = 0 findings; AWS Secrets Manager rotationEnabled = true (30 days)
+          - Scan Evidence:     Trivy image scan @sha256:abc... -> Critical: 0, High: 0; SBOM archived
+          - Audit Evidence:    CloudTrail + App Audit logs -> Central Security SIEM bucket (Object Lock bật)
+          ```
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Cân bằng giữa chặt chẽ và khả năng cứu hộ lúc 2 giờ sáng:** Nếu khóa hết quyền admin của đội trực mà lại không thiết kế và diễn tập sẵn **cơ chế Break-glass Access** (JIT elevation có audit log), đến lúc sự cố nghiêm trọng đội trực không thể can thiệp hoặc buộc phải dùng lén tài khoản root/shared admin.
+          - **Bẫy phỏng vấn:** Chỉ nộp file PDF báo cáo pentest cũ từ 6 tháng trước hoặc nói *"chúng tôi có dùng Secrets Manager"* nhưng kiểm tra thực tế lại thấy secret đó đang được copy dán thẳng vào file YAML cấu hình Kubernetes/CI không mã hóa hoặc để lộ quyền `iam:PassRole` rộng toàn tài khoản.
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -68,18 +300,91 @@ interviewQuestion:
       - index: 0
         question: "Nếu API bắt đầu trả lỗi hàng loạt ngay sau khi được bàn giao cho đội trực, bạn sẽ tổ chức phân loại mức độ sự cố, chỉ huy ứng phó, kênh liên lạc, cập nhật khách hàng và ghi nhận mốc thời gian như thế nào để giảm thời gian khôi phục?"
         knowledge: "Khung tổ chức ứng phó sự cố chuẩn (Incident Command System): phân loại Severity theo mức độ tác động người dùng, phân vai rõ ràng (Incident Commander, Tech Lead, Communications Lead) để tách điều tra kỹ thuật khỏi truyền thông. Thiết lập kênh điều phối (war room) và cập nhật trạng thái theo nhịp cố định cho nội bộ và khách hàng, đồng thời ghi nhận timeline sự cố phục vụ Blameless Postmortem."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Khi API gặp lỗi hàng loạt ngay sau khi bàn giao, yếu tố quyết định để giảm **MTTR (thời gian khôi phục)** là lập tức kích hoạt mô hình **Incident Command System (ICS)** để **tách bạch vai trò điều phối, xử lý kỹ thuật và truyền thông**. Ta phân loại mức độ sự cố theo tác động thực tế tới người dùng, mở một kênh điều phối duy nhất (*War Room*), cập nhật khách hàng theo nhịp cố định và ghi vết mốc thời gian theo thời gian thực để phục vụ điều tra lẫn **Blameless Postmortem**.
+
+          **2. Tổ chức ứng phó theo 4 trụ cột giảm MTTR**
+          - **Phân loại Severity nhanh (1–2 phút đầu):**
+            - Đánh giá theo **tỷ lệ người dùng/giao dịch bị ảnh hưởng** và tác động doanh thu/bảo mật (ví dụ lỗi 5xx hàng loạt trên luồng thanh toán/API lõi → khai báo **`Sev-1`**, gọi hỗ trợ khẩn cấp cả nhóm phát triển vừa bàn giao nếu cần).
+          - **Phân vai rõ ràng (Chống giẫm chân lên nhau):**
+            - **Incident Commander (IC):** Điều phối tổng thể, phân công đầu việc, canh thời gian chuyển hướng (ví dụ quá 15 phút chưa tìm ra gốc → ưu tiên **rollback/failover** giảm thiệt hại thay vì debug sâu), không tự gõ lệnh sửa kỹ thuật để giữ cái nhìn toàn cục.
+            - **Technical / Operations Lead:** Tập trung kiểm tra log/metrics, đối chiếu thay đổi gần nhất và thực thi giảm thiểu (rollback, tắt feature flag, tăng replica).
+            - **Communications Lead & Scribe:** Phụ trách viết thông báo lên Status Page, cập nhật cho CS/Lãnh đạo và ghi chép dòng thời gian sự cố.
+          - **Kênh liên lạc & Nhịp cập nhật (Communication Cadence):**
+            - Mở một kênh Slack riêng cho từng sự cố (ví dụ `#inc-2026-1130-api-5xx`) kèm cầu gọi trực tiếp (bridge call) để toàn bộ bằng chứng tập trung một chỗ.
+            - Cập nhật trạng thái định kỳ **15–30 phút/lần** với `Sev-1` (nêu rõ: *đang ảnh hưởng gì → đang làm gì → thời điểm cập nhật tiếp theo*), ngay cả khi chưa tìm ra nguyên nhân gốc để tránh CS và khách hàng đoán mò hoặc liên tục hỏi chen ngang làm phân tâm người debug.
+          - **Ghi nhận Timeline (Mốc thời gian):**
+            - Ghi rõ `T_detect`, `T_ack`, `T_mitigate_start`, `T_resolved` cùng các giả thuyết đã loại trừ và lệnh đã chạy làm dữ liệu chuẩn cho **Blameless Postmortem** sau khi hệ thống ổn định.
+
+          **3. Ví dụ Timeline ứng phó mẫu trong 30 phút đầu**
+          ```text
+          14:02 [Detect/Sev-1] Alert Burn-Rate nổ; mở #inc-api-5xx + cầu thoại. IC nhận chỉ huy, Ops Lead kiểm tra deploy.
+          14:06 [Triage]       Phát hiện bản release 14:00 làm rò connection DB; Comms Lead đăng Status Page "Investigating".
+          14:10 [Mitigate]     IC quyết định rollback trước thay vì hotfix; Ops Lead chạy rollback về bản trước đó.
+          14:18 [Recover]      Tỷ lệ 5xx về 0%, p99 ổn định. Comms Lead cập nhật "Monitoring"; lên lịch Postmortem sau 24h.
+          ```
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Cố sửa (Fix-forward) quá lâu thay vì khôi phục dịch vụ (Mitigate first):** Khi sự cố mới xảy ra ngay sau phát hành/bàn giao, sai lầm phổ biến nhất là để kỹ sư giỏi nhất vừa debug mò nguyên nhân gốc vừa phải trả lời sếp và khách hàng trong suốt 1 giờ. Nguyên tắc chuẩn là **giảm thiểu tác động trước** (rollback, chuyển traffic, tắt feature flag) rồi mới phân tích nguyên nhân sâu ở giai đoạn Postmortem.
+          - **Bẫy phỏng vấn:** Một người trực ôm trọn cả 3 vai (vừa chỉ huy, vừa đọc log debug, vừa chat trả lời nhóm CS/khách hàng), hoặc để xảy ra nhiều phòng chat song song khiến các quyết định mâu thuẫn nhau (người thì restart, người thì rollback cùng lúc).
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Một dịch vụ đạt kiểm thử chức năng nhưng thiếu cảnh báo về lỗi nghiệp vụ và chưa có người chịu trách nhiệm xử lý sự cố dữ liệu; bạn sẽ sử dụng ma trận rủi ro, bằng chứng kiểm chứng, ngoại lệ có thời hạn và tiêu chí go/no-go như thế nào để quyết định có cho lên production?"
         knowledge: "Cơ chế ra quyết định Go/No-Go dựa trên rủi ro và bằng chứng (Evidence-based Gatekeeping): phân biệt hạng mục chặn phát hành bắt buộc (Blocker như thiếu ownership, thiếu cảnh báo lõi) với hạng mục có thể cấp ngoại lệ có điều kiện (Time-bound Waiver có người phê duyệt, biện pháp giảm thiểu tạm thời và hạn khắc phục). Sử dụng Risk Matrix (Likelihood vs Impact) để minh bạch trách nhiệm."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Với tình huống này, quyết định mặc định là **No-Go (chưa cho phép lên production)** vì **thiếu người chịu trách nhiệm sự cố dữ liệu** là một **Hard Blocker** (lỗ hổng ownership không thể bù đắp bằng công cụ). Chỉ sau khi chốt xong chủ sở hữu xử lý sự cố dữ liệu trên danh mục trực, phần **cảnh báo lỗi nghiệp vụ** mới được đưa lên **Ma trận rủi ro** để xét xem nó thuộc diện Blocker bắt buộc làm ngay hay có thể cấp **Ngoại lệ có thời hạn (Time-bound Waiver)** kèm biện pháp giám sát bù đắp tạm thời.
+
+          **2. Cơ chế ra quyết định Go/No-Go dựa trên rủi ro & bằng chứng**
+          - **Phân loại Tiêu chí Cứng (Hard Blockers) vs Tiêu chí Có thể Waiver:**
+            - **Hard Blocker (No-Go tuyệt đối):** Không có Primary/Secondary On-call hoặc không có **người chịu trách nhiệm khi dữ liệu sai/hỏng**; không có backup/cách phục hồi; có lỗ hổng bảo mật Critical; không có cảnh báo sập dịch vụ cơ bản. Nếu dữ liệu bị hỏng trên production lúc 1 giờ sáng mà không ai nhận trách nhiệm sửa thì dù tính năng chạy đúng lúc test vẫn không được phát hành.
+            - **Hạng mục xét Risk Matrix (Likelihood × Impact):** Đánh giá cảnh báo lỗi nghiệp vụ còn thiếu ảnh hưởng gì (ví dụ tính sai tiền hay chỉ sai thống kê hiển thị phụ):
+              - Nếu lỗi nghiệp vụ liên quan **tiền/tài khoản/pháp lý** (Impact High/Critical) và không có tín hiệu phát hiện âm thầm → vẫn là **Blocker**, bắt buộc bổ sung trước khi launch.
+              - Nếu Impact Low/Medium và có kế hoạch ra mắt giới hạn (Beta/1% traffic), có thể xét **Time-bound Waiver**.
+          - **Điều kiện để một Ngoại lệ (Conditional Go / Waiver) hợp lệ:**
+            1. Đã có **kiểm soát bù đắp tạm thời** (ví dụ query đối soát chạy mỗi giờ hoặc dashboard theo dõi thủ công trong thời gian canary).
+            2. Ghi rõ ngày **hết hạn (TTL)** ngắn (ví dụ 7–14 ngày) và ticket ưu tiên sửa trong sprint kế tiếp.
+            3. Có **Risk Owner ký duyệt chính thức** (Engineering Manager + Product/Business Owner + SRE/ORR Reviewer).
+
+          **3. Ví dụ bảng chấm Go/No-Go cho tình huống đề bài**
+          | Hạng mục thiếu sót | Đánh giá rủi ro (L × I) | Phân loại quyết định | Điều kiện mở cổng Go |
+          | :--- | :--- | :--- | :--- |
+          | **Chưa có người chịu trách nhiệm sự cố dữ liệu** | Cao × Nghiêm trọng | **HARD BLOCKER (NO-GO)** | Bắt buộc phân công rõ Data/Eng Owner + Runbook khôi phục dữ liệu trong lịch trực |
+          | **Thiếu cảnh báo lỗi nghiệp vụ** | Trung bình × Trung bình (nếu là luồng phụ) | **Conditional Waiver (14 ngày)** | Có job đối soát log hằng giờ + gắn ticket hoàn thiện alert trước khi mở 100% traffic |
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Tránh biến ORR thành "cảnh sát quan liêu" hoặc "dấu cao su":** Nếu mọi thiếu sót nhỏ đều đóng băng phát hành vô điều kiện, kinh doanh bị đình trệ; ngược lại nếu cứ chịu áp lực deadline mà bấm "Go" bằng miệng không ghi nhận **Waiver & Risk Owner**, đến khi xảy ra sự cố dữ liệu mọi người sẽ đùn đẩy trách nhiệm.
+          - **Bẫy phỏng vấn:** Nghĩ rằng "đã vượt qua 100% kiểm thử chức năng (QA passed)" đồng nghĩa với sẵn sàng lên production, mà quên mất kiểm thử chức năng chỉ chứng minh phần mềm **chạy đúng lúc điều kiện lý tưởng**, hoàn toàn không chứng minh nó **vận hành và cứu chữa được khi có sự cố thật**.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Sau khi dịch vụ vượt qua Operational Readiness Review và chuyển sang vận hành thường xuyên, bạn sẽ thiết kế bàn giao tài liệu, quyền truy cập, lịch trực, diễn tập, theo dõi hành động tồn đọng và chu kỳ đánh giá lại ra sao khi kiến trúc hoặc tải thay đổi?"
         knowledge: "Quy trình Production Handover và duy trì trạng thái sẵn sàng liên tục (Continuous Operational Readiness): bàn giao đầy đủ tài liệu kiến trúc, runbook, quyền truy cập có kiểm soát, shadow on-call và theo dõi các action item hậu ORR đến khi đóng hoàn toàn. Thiết lập lịch diễn tập định kỳ (Game Day/DR drill) và kích hoạt tái đánh giá ORR khi có thay đổi lớn về kiến trúc, phụ thuộc hoặc mức tải."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          ORR không phải cột mốc "chấm xong rồi quên" mà là khởi đầu của chu trình **Sẵn sàng vận hành liên tục (Continuous Operational Readiness)**. Sau khi đạt Go, ta thực hiện **Production Handover có kiểm chứng** (tài liệu + quyền + *shadow on-call* cho người trực mới), lập bảng theo dõi **tất cả Action Items/Waivers hậu ORR đến khi đóng hoàn toàn**, duy trì **Game Day định kỳ** và đặt **cơ chế kích hoạt tái đánh giá ORR (Re-ORR)** mỗi khi kiến trúc, phụ thuộc hoặc lưu lượng thay đổi đáng kể.
+
+          **2. Sáu thành phần duy trì trạng thái sẵn sàng sau khi lên Production**
+          1. **Bàn giao tài liệu sống (Living Documentation):** Lưu kiến trúc hệ thống, bản đồ phụ thuộc, SLI/SLO, Runbook và sơ đồ luồng dữ liệu trong repo/Wiki gắn với **Owner & ngày kiểm tra gần nhất** (tránh tài liệu PDF chết sau 3 tháng).
+          2. **Bàn giao quyền truy cập & Lịch trực (Access & Shadow On-call):** Kiểm tra toàn bộ thành viên trong lịch trực đều có quyền xem dashboard/log/rollback chuẩn RBAC; tổ chức **giai đoạn Shadow On-call (1–2 tuần hoặc 2 tuần Hypercare)** có đội phát triển kề vai cùng đội trực trước khi bàn giao hoàn toàn.
+          3. **Theo dõi hành động tồn đọng hậu ORR (Post-ORR Action Tracker):** Mọi mục được cấp Waiver có điều kiện đều phải thành ticket có **Owner + Deadline rõ ràng**, được rà soát hằng tuần tại cuộc họp vận hành; quá hạn chưa đóng phải kích hoạt cảnh báo leo thang quản lý và cân nhắc **tạm dừng mở rộng traffic/tính năng**.
+          4. **Diễn tập định kỳ (Game Day & DR Drill):** Tổ chức diễn tập quý/nửa năm (ngắt kết nối một AZ, chạy thử rollback, kiểm thử khôi phục backup, luân phiên người mới làm Incident Commander) để phát hiện **documentation drift** và đảm bảo người trực mới vẫn thao tác trơn tru.
+          5. **Chu kỳ đánh giá lại (Scheduled & Triggered Re-ORR):**
+             - *Định kỳ:* Rà soát nhẹ hằng quý (SLO/Error Budget, cảnh báo nhiễu, chi phí, quyền truy cập).
+             - *Theo sự kiện kích hoạt (Event-driven Trigger):* Bắt buộc mở lại ORR thu gọn (*Delta ORR*) khi có sự kiện lớn như **tải tăng gấp 2–3×**, thêm **phụ thuộc cứng bên thứ ba/database mới**, đổi kiến trúc sang **đa vùng**, hoặc sau một **sự cố Sev-1 lớn**.
+
+          **3. Ví dụ chu trình duy trì Operational Readiness sau Golive**
+          ```text
+          Day 0 (Go):     Hypercare / Shadow On-call (2 tuần) + Mở tracker cho toàn bộ Waiver hậu ORR
+          Day 14–30:      Đóng sạch Conditional Waivers; nghiệm thu bàn giao trực độc lập
+          Hàng quý:       Review Alert Hygiene + Error Budget + Chạy 1 buổi Game Day / DR Drill
+          Khi có biến cố: Tải tăng >=2x hoặc thêm DB/Dependency mới -> Kích hoạt Delta ORR trước khi rollout
+          ```
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Nợ vận hành sau Hypercare ("Waiver Debt"):** Rất nhiều đội đồng ý cho Go kèm 5 action item hậu ORR, nhưng ngay ngày hôm sau cả đội lại bị kéo sang dự án tính năng mới khiến 5 hạng mục đó treo suốt một năm cho tới khi xảy ra sự cố sập hệ thống đúng vào điểm từng được miễn trừ.
+          - **Bẫy phỏng vấn:** Coi ORR là thủ tục một lần duy nhất lúc khai sinh dịch vụ — hệ thống sống sẽ liên tục đổi kiến trúc, đổi nhân sự trực và tăng trưởng tải gấp nhiều lần; nếu không có **Trigger Re-ORR** và **Game Day định kỳ**, trạng thái sẵn sàng ban đầu sẽ xuống cấp nhanh chóng.
         readmeRelated:
           anchorList: []

@@ -5,25 +5,125 @@ interviewQuestion:
       - index: 0
         question: "Trong Sonatype Nexus Repository, hosted, proxy và group repository khác nhau về mục đích và luồng dữ liệu như thế nào, và bạn sẽ phối hợp chúng ra sao cho một nhóm vừa dùng thư viện bên ngoài vừa phát hành artifact nội bộ?"
         knowledge: "Vai trò và hướng luồng dữ liệu của ba loại repository trong Nexus: hosted (lưu trữ trực tiếp artifact nội bộ được upload/publish), proxy (làm bộ nhớ đệm cục bộ cho kho upstream bên ngoài) và group (điểm truy cập đọc hợp nhất nhiều hosted/proxy theo thứ tự cấu hình nhưng không cho phép publish trực tiếp); cách tách luồng đọc qua group URL và luồng publish trực tiếp vào hosted repository."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Trong Nexus Repository, **hosted** là nơi lưu trữ trực tiếp artifact nội bộ do đội ngũ phát hành, **proxy** là bộ nhớ đệm cục bộ cho kho công cộng bên ngoài, còn **group** là điểm truy cập đọc hợp nhất nhiều kho hosted và proxy qua một URL duy nhất. Để phối hợp hiệu quả, toàn bộ lập trình viên và CI sẽ **đọc/tải dependency qua group URL**, còn thao tác **publish bắt buộc trỏ thẳng vào hosted repository** tương ứng.
+
+          **2. Bảng so sánh mục đích và luồng dữ liệu**
+          | Loại Repository | Mục đích sử dụng | Luồng đọc (Pull / Resolve) | Luồng ghi (Push / Publish) |
+          | :--- | :--- | :--- | :--- |
+          | **Hosted** | Lưu trữ các thư viện, package, image nội bộ hoặc bên thứ ba tự upload | Đọc trực tiếp từ blob store nội bộ của Nexus | **Cho phép** (từ CI/CD hoặc người dùng có quyền write) |
+          | **Proxy** | Cache artifact từ upstream (Maven Central, npmjs, Docker Hub) nhằm tăng tốc build và giảm phụ thuộc Internet | Hit cache trên Nexus → trả ngay; Miss → kéo từ upstream, lưu cache rồi trả client | **Không cho phép** client publish trực tiếp |
+          | **Group** | Gom nhiều kho hosted và proxy vào một endpoint duy nhất cho client | Duyệt tuần tự danh sách thành viên từ trên xuống cho tới khi thấy artifact khớp | **Không hỗ trợ** publish trực tiếp |
+
+          **3. Ví dụ phối hợp cho đội phát triển Maven/npm**
+          - Tạo `maven-releases` (hosted) + `maven-snapshots` (hosted) cho artifact nội bộ.
+          - Tạo `maven-central` (proxy) trỏ ra `https://repo1.maven.org/maven2/`.
+          - Tạo `maven-public` (group) gộp theo thứ tự: `maven-releases` → `maven-snapshots` → `maven-central`.
+          - Máy dev và CI cấu hình `<mirrorOf>*</mirrorOf>` trỏ vào `maven-public` để cài dependency, trong khi `<distributionManagement>` của `pom.xml` trỏ vào `maven-releases` hoặc `maven-snapshots` để deploy.
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Tách Blob Store theo vòng đời:** Nếu đặt chung một blob store cho cả `proxy`, `snapshots` và `releases`, việc dọn dẹp cache hay snapshot có thể khó cô lập dung lượng; thực tế nên tách blob store cho `proxy` riêng và `hosted-releases` riêng.
+          - **Bẫy phỏng vấn:** Rất nhiều người trỏ cả lệnh `mvn deploy` / `npm publish` vào URL của **group repository** và gặp ngay lỗi `405 Method Not Allowed` hoặc `400/403` vì group repository chỉ phục vụ đọc (read-only virtual endpoint).
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Bạn sẽ tổ chức các repository Maven dành cho snapshot và release như thế nào để quản lý vòng đời phiên bản và ngăn việc vô tình thay đổi một bản phát hành đã được sử dụng?"
         knowledge: "Phân biệt version policy trong Maven trên Nexus gồm Snapshot (các bản build đang phát triển kèm timestamp, cho phép ghi đè/dọn dẹp định kỳ) và Release (phiên bản bất biến phục vụ kiểm chứng và triển khai); thiết kế deployment policy dạng Disable Redeploy trên Maven hosted release repository để bảo đảm tính bất biến (immutability), kết hợp cấu hình distributionManagement trong pom.xml và tách riêng quyền giữa snapshot với release."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phải tách thành hai hosted repository riêng biệt theo **Version Policy**: một kho **Snapshot** cho bản dựng đang phát triển (cho phép ghi đè và dọn định kỳ) và một kho **Release** cho bản phát hành chính thức. Để ngăn việc vô tình ghi đè một bản release đã đưa vào kiểm thử hoặc production, bắt buộc đặt **Deployment Policy = Disable Redeploy** trên kho Release và siết quyền publish chỉ cho pipeline release.
+
+          **2. Cơ chế quản lý vòng đời & bảo vệ tính bất biến**
+          - **Tách Version Policy ở cấp Repository:**
+            - `maven-snapshots` (`Version Policy: Snapshot`, `Deployment Policy: Allow Redeploy`): nhận các phiên bản có hậu tố `-SNAPSHOT` (ví dụ `1.2.0-SNAPSHOT`); Nexus tự đánh số timestamp cho mỗi lần deploy và hỗ trợ xóa bản cũ dễ dàng.
+            - `maven-releases` (`Version Policy: Release`, `Deployment Policy: Disable Redeploy`): chỉ nhận phiên bản cố định (ví dụ `1.2.0`); nếu ai đó cố `mvn deploy` lại đúng tọa độ GAV `groupId:artifactId:1.2.0` đã tồn tại, Nexus trả lỗi HTTP `400` (`Repository does not allow updating assets`) ngay lập tức.
+          - **Khớp `distributionManagement` & Quyền RBAC:**
+            - Trong `pom.xml` (hoặc CI profile), `<repository>` trỏ về `maven-releases` và `<snapshotRepository>` trỏ về `maven-snapshots`.
+            - Chỉ tài khoản CI chạy nhánh `main`/tag release mới có quyền `add` trên `maven-releases`; nhánh feature/PR chỉ được deploy lên `maven-snapshots` (hoặc không deploy).
+
+          **3. Ví dụ cấu hình `distributionManagement` trong `pom.xml`**
+          ```xml
+          <distributionManagement>
+            <repository>
+              <id>nexus-releases</id>
+              <url>https://nexus.example.com/repository/maven-releases/</url>
+            </repository>
+            <snapshotRepository>
+              <id>nexus-snapshots</id>
+              <url>https://nexus.example.com/repository/maven-snapshots/</url>
+            </snapshotRepository>
+          </distributionManagement>
+          ```
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Tính tái lập build (Reproducibility):** Nếu cho phép `Allow Redeploy` trên kho release, hai máy build khác nhau tải cùng phiên bản `1.2.0` ở hai thời điểm có thể nhận mã nhị phân khác nhau, làm vô hiệu hóa mọi kiểm thử trước đó và gây lỗi lệch checksum (`maven-metadata`/`.sha1`).
+          - **Bẫy phỏng vấn:** Quên rằng khi một build gặp lỗi sau khi đã lỡ deploy bản release hỏng lên `maven-releases`, cách đúng là **tăng lên phiên bản vá mới** (`1.2.1`) thay vì tạm mở `Allow Redeploy` rồi ghi đè `1.2.0`, vì các cache cục bộ (`.m2`) trên máy dev và CI đã lưu bản cũ sẽ không tự kéo lại bản ghi đè.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Khi đưa Nexus vào quy trình npm, bạn sẽ cấu hình nơi cài đặt dependency và nơi publish package nội bộ như thế nào để các package có scope được phân giải đúng nguồn?"
         knowledge: "Cơ chế phân giải và xác thực trong npm (.npmrc với registry mặc định, scoped registry dạng @scope:registry, token xác thực và npm Bearer Token Realm trong Nexus); nguyên tắc trỏ registry cài đặt về npm group repository để hợp nhất package nội bộ lẫn npmjs upstream, đồng thời trỏ publishConfig hoặc lệnh npm publish vào npm hosted repository và cấu hình routing rule nếu cần ngăn rò rỉ scope nội bộ ra ngoài."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Với npm, ta trỏ `registry` cài đặt về **npm group repository** (hợp nhất `npm-hosted` nội bộ và `npm-proxy` tới `registry.npmjs.org`) để tải mọi dependency qua một nguồn duy nhất, đồng thời trỏ `publishConfig.registry` trong `package.json` về **npm hosted repository** để publish. Với package có scope (ví dụ `@company/*`), có thể dùng `@company:registry` nếu muốn tách luồng phân giải riêng, kết hợp **Routing Rules** trên proxy để chặn scope nội bộ lọt ra upstream công cộng.
+
+          **2. Cơ chế phân giải, xác thực và bảo vệ scope nội bộ**
+          - **Luồng cài đặt (`npm ci` / `npm install`):**
+            - Cấu hình `registry=https://nexus.example.com/repository/npm-group/` trong `.npmrc`.
+            - Để xử lý đúng thứ tự ưu tiên hoặc cô lập scope nội bộ, đặt `npm-hosted` ở đầu danh sách thành viên của `npm-group`, hoặc khai báo thêm `@company:registry=https://nexus.example.com/repository/npm-hosted/` khi muốn package `@company/*` không bao giờ hỏi ra proxy.
+          - **Luồng phát hành (`npm publish`):**
+            - Khai báo `publishConfig` trong `package.json` (hoặc truyền `--registry`) trỏ thẳng tới `npm-hosted` vì `npm-group` không nhận lệnh publish.
+          - **Xác thực & Chống rò rỉ scope:**
+            - Bật **npm Bearer Token Realm** trong mục *Security → Realms* của Nexus để npm client gửi `_authToken` hợp lệ qua `.npmrc`.
+            - Tạo **Routing Rule** kiểu `BLOCK` theo regex `^/@company/.*` gắn lên `npm-proxy` để đảm bảo nếu package `@company/foo` chưa có trong `npm-hosted`, Nexus **không bao giờ chuyển tiếp yêu cầu ra npmjs.org**.
+
+          **3. Ví dụ `.npmrc` và `package.json`**
+          ```ini
+          # .npmrc (CI / Project)
+          registry=https://nexus.example.com/repository/npm-group/
+          //nexus.example.com/repository/npm-hosted/:_authToken=${NEXUS_NPM_TOKEN}
+          //nexus.example.com/repository/npm-group/:_authToken=${NEXUS_NPM_TOKEN}
+          ```
+          ```json
+          {
+            "name": "@company/ui-kit",
+            "version": "1.4.0",
+            "publishConfig": {
+              "registry": "https://nexus.example.com/repository/npm-hosted/"
+            }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Quên `_authToken` cho path chính xác:** Trong `.npmrc`, đường dẫn gắn `_authToken` phải khớp chính xác host + path của repository (`//nexus.example.com/repository/npm-hosted/:_authToken=...`); chỉ khai báo cho `npm-group` sẽ khiến `npm publish` vào `npm-hosted` bị từ chối `401 Unauthorized`.
+          - **Bẫy phỏng vấn:** Quên bật **npm Bearer Token Realm** trong Nexus Admin khiến người dùng cấu hình `_authToken` hoặc `npm login` đúng mật khẩu nhưng vẫn không xác thực được khi cài hoặc publish.
         readmeRelated:
           anchorList: []
       - index: 3
         question: "Bạn sẽ thiết kế đường truy cập và cơ chế xác thực cho Docker registry trên Nexus ra sao để pipeline có thể push image còn các môi trường triển khai chỉ pull những image được phép?"
         knowledge: "Cấu hình giao thức Docker Registry API V2 trên Nexus (HTTP/HTTPS connector port riêng cho từng hosted/proxy/group Docker repository hoặc reverse proxy ánh xạ theo subdomain/path) cùng Docker Bearer Token Realm; nguyên tắc tách Docker hosted repository cho từng giai đoạn hoặc phân quyền riêng giữa tài khoản CI push (write/edit) với tài khoản môi trường triển khai chỉ có quyền read/pull trên repository hoặc group được cấp phép."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Vì Docker client giao tiếp qua Docker Registry API V2 ở đường dẫn gốc (`/v2/...`), ta cần cấp **connector port riêng** hoặc dùng **reverse proxy (Nginx/Ingress) ánh xạ theo subdomain** (như `docker-push.example.com` và `docker-pull.example.com`) cho từng Docker repository trên Nexus, đồng thời bật **Docker Bearer Token Realm**. Quyền truy cập được tách rạch ròi: tài khoản CI chỉ có quyền ghi lên kho đích cần push, còn cụm triển khai (Kubernetes/Docker host) chỉ dùng tài khoản `read/pull` trên kho hoặc group được phép.
+
+          **2. Cơ chế định tuyến truy cập & phân tầng quyền hạn**
+          - **Đường truy cập (Reverse Proxy Subdomain vs Connector Port):**
+            - Cấu hình trên mỗi Docker repo trong Nexus một HTTP connector port nội bộ (ví dụ `8082` cho `docker-hosted`, `8083` cho `docker-group` gồm hosted + Docker Hub proxy), rồi đặt Reverse Proxy TLS ở phía trước chuyển `docker.example.com/v2/*` về cổng `8083` (pull) và `docker-push.example.com/v2/*` về cổng `8082` (push). Cách này giữ cổng chuẩn `443` cho client và không cần cấu hình insecure-registry.
+          - **Xác thực & Tách quyền theo môi trường:**
+            - Bật **Docker Bearer Token Realm** trong Nexus để lệnh `docker login` hoạt động chuẩn qua `/v2/token`.
+            - **Tài khoản CI (`svc-ci-docker`):** chỉ được cấp privilege `nx-repository-view-docker-docker-hosted-add/edit` (tùy chọn bổ sung `Content Selector` giới hạn `path =~ "^/v2/team-a/.*"`).
+            - **Tài khoản Runtime (`svc-k8s-pull`):** chỉ được cấp `nx-repository-view-docker-*-read/browse` trên kho `docker-release` (hoặc `docker-group` không chứa image snapshot/thử nghiệm), tuyệt đối không có quyền `edit/delete`.
+
+          **3. Ví dụ luồng cấu hình Reverse Proxy & Docker CLI**
+          ```text
+          CI Pipeline:  docker push docker-push.example.com/payments-api:1.8.0  ──(Nginx TLS 443)──> Nexus :8082 (docker-hosted)
+          K8s Cluster:  image: docker.example.com/payments-api:1.8.0             ──(Nginx TLS 443)──> Nexus :8083 (docker-group)
+          ```
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Tách kho hoặc dùng Content Selector cho Prod vs Dev:** Nếu đẩy chung image dev (`:pr-123`) và image production (`:1.8.0`) vào cùng một kho `docker-hosted` rồi cho production pull thẳng không qua giới hạn, cụm production có thể vô tình pull nhầm tag thử nghiệm; tách `docker-dev` / `docker-prod` (re-tag & promote khi release) hoặc dùng Content Selector sẽ an toàn hơn.
+          - **Bẫy phỏng vấn:** Quên bật **Docker Bearer Token Realm** (làm `docker login` fail dù sai/đúng mật khẩu), hoặc cấu hình Nginx thiếu `client_max_body_size 0` và header `X-Forwarded-Proto https` khiến push layer lớn bị lỗi `413 Request Entity Too Large` hoặc redirect về HTTP.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -32,19 +132,95 @@ interviewQuestion:
       - index: 0
         question: "Nếu một group repository chứa nhiều nguồn có package trùng tên và phiên bản, bạn sẽ xác định thứ tự ưu tiên và kiểm tra kết quả phân giải như thế nào để tránh lấy nhầm artifact?"
         knowledge: "Cơ chế phân giải tuần tự từ trên xuống trong danh sách thành viên (member order) của group repository khi tìm thấy artifact khớp đầu tiên; rủi ro dependency confusion khi package nội bộ trùng tên với kho công cộng và cách phòng ngừa bằng đặt hosted repository lên trước proxy, kết hợp Routing Rules (chặn/cho phép theo regex đường dẫn) và kiểm tra metadata/checksum thực tế được trả về."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Group repository phân giải theo nguyên tắc **first-match-wins từ trên xuống dưới** trong danh sách thành viên (*Member Order*). Để tránh lấy nhầm artifact hoặc bị tấn công **Dependency Confusion**, bắt buộc đặt các **hosted repository nội bộ lên trên proxy repository**, gắn **Routing Rules** để chặn namespace/scope nội bộ trên proxy, và kiểm chứng bằng checksum/metadata thực tế ở đầu ra.
+
+          **2. Cơ chế ưu tiên & các lớp phòng vệ**
+          - **Thứ tự thành viên (Member Order):**
+            - Khi client yêu cầu một artifact qua Group URL, Nexus duyệt từng thành viên từ vị trí số 1 trở xuống và trả về bản **khớp đầu tiên** tìm thấy (với `maven-metadata.xml` hay `package.json`, Nexus hợp nhất danh sách phiên bản từ các thành viên, nhưng file nhị phân/tarball vẫn ưu tiên kho đứng trước khi trùng phiên bản).
+            - Thứ tự chuẩn: `hosted-releases` → `hosted-snapshots` → `proxy-upstream` (hoặc kho bên thứ ba tin cậy đứng trước kho công cộng rộng hơn).
+          - **Routing Rules chống Dependency Confusion:**
+            - Nếu chỉ đặt hosted trước proxy là **chưa đủ**: giả sử package nội bộ `com.company.auth` chưa kịp phát hành bản `2.0.0` (hoặc viết nhầm phiên bản), yêu cầu vẫn rơi xuống proxy và kéo nhầm mã độc trùng tên trên kho công cộng.
+            - Khắc phục bằng tạo **Routing Rule** (`BLOCK` các đường dẫn nội bộ như `^/com/company/.*` hoặc `^/@company/.*`) và gắn trực tiếp vào proxy repository.
+          - **Kiểm tra nguồn thực tế đã phân giải:**
+            - Xem trên UI Nexus ở tab **Browse / Assets** xem file được lưu ở repo nào (hosted hay proxy cache), đối chiếu `SHA-1`/`SHA-256` trong Nexus với artifact gốc nội bộ, và kiểm tra `request.log` hoặc `resolved` URL trong lockfile (`package-lock.json`, `mvn dependency:tree`).
+
+          **3. Ví dụ Routing Rule chặn namespace nội bộ trên Proxy**
+          ```text
+          Group: maven-public = [1. maven-releases, 2. maven-snapshots, 3. maven-central-proxy]
+          Routing Rule trên maven-central-proxy:
+            Mode: BLOCK
+            Matcher: ^/com/mycompany/.*
+          Kết quả: mọi request com.mycompany:* không bao giờ thoát ra Maven Central dù thiếu phiên bản trong hosted.
+          ```
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Rủi ro từ phiên bản cao hơn trên kho công cộng (npm/pip):** Với file metadata hợp nhất như npm `package.json` khi dùng semver `^1.0.0`, nếu không chặn bằng Routing Rule, kẻ tấn công upload bản `99.0.0` lên npmjs có thể thắng phiên bản `1.2.0` trong `npm-hosted`.
+          - **Bẫy phỏng vấn:** Nghĩ rằng chỉ cần xếp `hosted` lên đầu danh sách Group là an toàn tuyệt đối trước Dependency Confusion mà không cấu hình thêm **Routing Rule** trên proxy.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Bạn sẽ tích hợp Nexus với pipeline CI/CD như thế nào để chỉ công bố artifact sau khi kiểm thử đạt, lưu được liên hệ với lần build và cho phép triển khai lại đúng phiên bản đã phát hành?"
         knowledge: "Nguyên tắc cổng kiểm soát chất lượng (quality gate) trong CI/CD: chỉ thực hiện bước publish vào hosted repository sau khi build và automated test vượt qua, hoặc dùng cơ chế staging/promotion tách kho tạm trước khi công bố chính thức; cách gắn thẻ phiên bản bất biến (tránh tag động như latest khi triển khai), lưu vết metadata liên kết commit SHA/build ID và tái sử dụng artifact đã ký/kiểm chứng qua các môi trường."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Ta tổ chức pipeline theo nguyên tắc **Build Once, Test Before Publish, Deploy by Immutable Version**: chỉ thực hiện bước publish lên Nexus hosted repository **sau khi toàn bộ build, unit/integration test và security scan vượt qua**, gắn phiên bản bất biến có liên kết với `Git Commit SHA` / `Build ID`, và mọi môi trường sau đó (QA, Staging, Prod) đều kéo lại **đúng một artifact đã công bố đó** thay vì build lại từ mã nguồn.
+
+          **2. Thiết kế quy trình tích hợp CI/CD & truy vết**
+          - **Cổng kiểm soát trước khi Publish (Quality Gate):**
+            - Tách stage pipeline thành `Build & Package` → `Automated Tests & Scan` → `Publish to Nexus` (chỉ chạy ở nhánh chính/tag phát hành).
+            - Với quy trình nhiều bước kiểm duyệt phức tạp, có thể publish vào kho trung gian (`docker-staging` / `maven-staging`) rồi chạy integration test E2E trước khi **promote** (copy/re-tag) sang `prod-release`.
+          - **Liên kết Build & Tính bất biến khi triển khai:**
+            - Không dùng tag động như `:latest` để deploy; sử dụng phiên bản bất biến như `1.4.2-abc123f` (SemVer + short Commit SHA) hoặc **Docker image digest (`@sha256:...`)**.
+            - Đính kèm metadata truy vết vào artifact: nhúng `git.commit`, `build.url`, `build.number` vào `MANIFEST.MF`, `OCI labels` (`org.opencontainers.image.revision`) hoặc đẩy kèm file SBOM/checksum lên Nexus.
+          - **Triển khai lại đúng phiên bản cũ (Rollback / Redeploy):**
+            - Khi triển khai qua các môi trường hoặc rollback, CD pipeline nhận tham số `artifactVersion` / `digest` và kéo thẳng artifact bất biến từ kho `release` (với `Disable Redeploy`) nên đảm bảo byte-for-byte giống hệt bản đã kiểm chứng.
+
+          **3. Ví dụ luồng pipeline CI/CD chuẩn**
+          ```yaml
+          stages: [build, test_scan, publish_nexus, deploy_staging, deploy_prod]
+          # build: tạo artifact gắn version=${TAG}-${CI_COMMIT_SHORT_SHA}
+          # test_scan: chạy unit test + SAST/container scan; fail -> dừng trước publish_nexus
+          # publish_nexus: upload lên hosted-releases (Disable Redeploy) + lưu nhãn commit SHA
+          # deploy_*: Helm/K8s/Ansible pull đúng ${VERSION}@${DIGEST} từ Nexus (không build lại)
+          ```
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Build lại ở mỗi môi trường làm mất ý nghĩa Artifact Repository:** Nếu Staging và Production tự chạy lại `mvn package` / `docker build` từ Git thay vì kéo từ Nexus, sự thay đổi dependency ở upstream hoặc thời điểm build sẽ tạo ra bản nhị phân khác với bản QA đã test.
+          - **Bẫy phỏng vấn:** Triển khai production bằng tag `:latest` hoặc `-SNAPSHOT` rồi tin rằng chỉ cần chạy lại pipeline deploy là rollback được bản cũ (thực tế `:latest` đã bị ghi đè nên rollback lại kéo nhầm bản lỗi hiện tại).
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Khi một proxy repository vẫn trả kết quả cũ hoặc không tìm thấy dependency vừa xuất hiện ở upstream, bạn sẽ điều tra cơ chế cache, kết nối và cấu hình proxy theo trình tự nào?"
         knowledge: "Cơ chế lưu đệm hai lớp của proxy repository trên Nexus gồm Maximum Component Age, Maximum Metadata Age (như maven-metadata.xml, package.json) và Negative Cache TTL (lưu tạm kết quả 404 khiến artifact mới bị ẩn); trình tự kiểm tra từ invalidate cache/negative cache trên Nexus, đối chiếu trạng thái kết nối mạng/TLS/HTTP proxy ra upstream, trạng thái Remote Storage URL và log truy cập."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Khi proxy repository không thấy phiên bản mới hoặc trả kết quả cũ từ upstream, nguyên nhân phổ biến nhất nằm ở **Metadata Age chưa hết hạn** hoặc **Negative Cache** đang ghi nhớ phản hồi `404` trước đó. Ta điều tra theo trình tự từ **trạng thái cache trên Nexus → cấu hình & sức khỏe kết nối ra upstream → log mạng/TLS và cache phía client**.
+
+          **2. Trình tự điều tra chi tiết 4 bước**
+          1. **Kiểm tra & làm mới bộ đệm hai lớp trên Nexus:**
+             - **Maximum Metadata Age:** Nexus giữ bản cũ của `maven-metadata.xml`, `package.json`, `repodata` trong thời gian TTL (mặc định thường 1440 phút / 24 giờ cho release metadata); nếu chưa hết TTL, client sẽ không thấy bản mới vừa publish ở upstream. Thực hiện **Invalidate cache** trên proxy repository để ép tải lại metadata.
+             - **Negative Cache (Not Found Cache):** Nếu có ai đó tải trước khi upstream hoàn tất đồng bộ, Nexus lưu kết quả `404` vào Negative Cache (ví dụ TTL 1440 phút) và tiếp tục trả `404` dù upstream đã có file. Cần xóa/vô hiệu hóa tạm **Negative Cache** (hoặc giảm TTL) khi xử lý.
+             - **Maximum Component Age:** Với bản không đổi (như release) thường là `-1` (cache vĩnh viễn); với snapshot hoặc tag mutable cần kiểm tra giá trị TTL phù hợp.
+          2. **Kiểm tra trạng thái Proxy Repository & Remote Storage:**
+             - Xem trạng thái **Remote Connection Status** trên UI Nexus (có báo `Remote Auto Blocked` do upstream lỗi trước đó không).
+             - Kiểm tra lại **Remote Storage URL** có đúng đường dẫn gốc không, đồng thời kiểm tra **Routing Rule** gắn trên proxy xem có vô tình `BLOCK` nhầm đường dẫn package cần tìm hay không.
+          3. **Kiểm tra kết nối mạng, HTTP Proxy & chứng chỉ TLS:**
+             - Xác minh Nexus server ra được Internet/upstream trực tiếp hay phải qua corporate HTTP/HTTPS Proxy (kiểm tra cấu hình *System → HTTP* trên Nexus), kiểm tra firewall, DNS và **truststore SSL/TLS** nếu upstream dùng chứng chỉ nội bộ/mới hết hạn.
+          4. **Kiểm tra log và cache phía Client:**
+             - Soi `nexus.log` xem có lỗi timeout/SSL handshake/403 từ upstream không; kiểm tra lại `.m2`, `npm cache` hoặc cờ `--no-cache` phía client để chắc chắn client không đọc bản cached cục bộ trước khi hỏi Nexus.
+
+          **3. Ví dụ tình huống lệch cache điển hình**
+          ```text
+          10:00  Client yêu cầu pkg@2.1.0 khi upstream chưa publish xong ──> Upstream trả 404 ──> Nexus ghi Negative Cache (TTL 24h)
+          10:05  Upstream publish xong pkg@2.1.0, nhưng client gọi lại vẫn 404 do trúng Negative Cache trên Nexus.
+          Xử lý: Admin bấm "Invalidate cache" (xóa cả Negative Cache) trên proxy repo ──> Nexus hỏi lại upstream và trả 200 OK.
+          ```
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Đánh đổi của TTL Metadata & Negative Cache:** Giảm `Maximum Metadata Age` xuống quá thấp (ví dụ 1 phút) sẽ khiến mọi build liên tục gọi ra upstream gây chậm và dễ dính rate limit từ Docker Hub/npmjs; còn tắt hẳn Negative Cache làm Nexus liên tục gửi request 404 vô nghĩa cho các artifact không tồn tại.
+          - **Bẫy phỏng vấn:** Chỉ bấm *Rebuild Index* hoặc xóa cache ở máy dev trong khi nguyên nhân thực sự là **Auto-Blocked** do upstream gián đoạn tạm thời hoặc **Negative Cache** trên Nexus giữ kết quả 404.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -53,19 +229,91 @@ interviewQuestion:
       - index: 0
         question: "Bạn sẽ thiết kế quyền truy cập, tài khoản dịch vụ và cách quản lý thông tin xác thực trên Nexus như thế nào để tách quyền đọc, quyền publish và quyền quản trị giữa các nhóm?"
         knowledge: "Mô hình RBAC trong Nexus gồm Privileges (nx-repository-view-*, nx-repository-admin-*, Content Selectors giới hạn theo định dạng hoặc đường dẫn), Roles và Users/Realms (tích hợp LDAP/SAML hoặc user cục bộ); nguyên tắc tạo service account riêng theo từng pipeline/nhóm với quyền tối thiểu, kích hoạt đúng Realm tương ứng định dạng và cấp phát/luân chuyển credential qua secret manager của CI/CD."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phân tách quyền trên Nexus theo mô hình **RBAC bốn lớp** (*Content Selector → Privilege → Role → User/Service Account*), trong đó tách bạch hoàn toàn nhóm quyền **Read/Pull**, **Publish/Write** và **Admin**. Lập trình viên dùng danh tính tập trung (LDAP/SAML/SSO) chỉ có quyền đọc trên production repo, mỗi nhóm/pipeline dùng một **service account riêng** lưu mật khẩu/token trong Secret Manager của CI/CD, và bật đúng Realms theo định dạng đang sử dụng.
+
+          **2. Thiết kế phân tầng RBAC & quản lý xác thực**
+          - **Tách Privilege theo phạm vi tối thiểu:**
+            - **Quyền đọc (`read`, `browse`):** gán `nx-repository-view-*-*-read` / `browse` trên các **group** hoặc kho release; cân nhắc tắt Anonymous Access trong môi trường doanh nghiệp nội bộ.
+            - **Quyền publish (`add`, `edit`):** tạo **Content Selector** giới hạn theo đường dẫn/tọa độ nhóm (ví dụ `format == "maven2" and path =^ "/com/company/payments/"`), tạo privilege gắn selector đó để CI của đội Payments chỉ ghi được vào đúng namespace của mình trên `maven-releases` / `docker-hosted` — không cấp `delete` hay `nx-repository-admin-*`.
+            - **Quyền quản trị (`nx-all` / `nx-repository-admin-*`):** chỉ cấp cho nhóm Platform/DevOps quản trị hạ tầng Nexus, không dùng tài khoản admin cho CI/CD.
+          - **Quản lý Tài khoản & Realms:**
+            - Con người đăng nhập qua LDAP/Active Directory hoặc SAML SSO (Nexus OSS hỗ trợ LDAP; Nexus Pro hỗ trợ SAML/User Tokens).
+            - Pipeline CI/CD dùng **service account cục bộ** (tránh phụ thuộc khi AD gián đoạn) theo nguyên tắc mỗi pipeline/đội một tài khoản (`svc-ci-payments`, `svc-k8s-prod-pull`), lưu token vào Vault/CI Secrets và xoay vòng định kỳ.
+            - Kiểm tra đúng **Realms** đã kích hoạt (*Local Authenticating Realm*, *npm Bearer Token Realm*, *Docker Bearer Token Realm*, *LDAP Realm*).
+
+          **3. Ví dụ ma trận Role phân tách giữa các nhóm**
+          | Đối tượng | Kho áp dụng | Privileges được cấp | Ràng buộc |
+          | :--- | :--- | :--- | :--- |
+          | **Developer (LDAP Group)** | `*-group`, `*-snapshots` | `read`, `browse` (tùy chọn `add` snapshot ở dev) | Không xóa release, không đổi cấu hình Nexus |
+          | **CI Team A (`svc-ci-team-a`)** | `maven-releases`, `docker-hosted` | `add`, `edit`, `read` qua **Content Selector** `/com/company/teama/*` | Không có `delete`, không chạm artifact của Team B |
+          | **Prod Runtime (`svc-prod-pull`)** | `docker-release`, `maven-releases` | `read`, `browse` | Chỉ pull, tuyệt đối không có `add/edit/delete` |
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Phân biệt `nx-repository-view` vs `nx-repository-admin`:** Cấp `nx-repository-admin-*-*` cho phép sửa luôn cấu hình repo (như đổi `Disable Redeploy` thành `Allow Redeploy` hoặc đổi Remote URL của proxy), đây là lỗ hổng lớn nếu cấp nhầm cho tài khoản CI.
+          - **Bẫy phỏng vấn:** Dùng chung một tài khoản `ci-deployer` có quyền ghi toàn bộ repository cho mọi đội nhóm — khi một repo Git bị lộ secret hoặc một team ghi nhầm tọa độ, không thể cô lập bán kính ảnh hưởng và rất khó xoay vòng mật khẩu mà không làm gãy hàng loạt pipeline.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Nếu nhóm bảo mật nghi ngờ một package tải từ repository đã bị thay thế hoặc can thiệp, bạn sẽ thu thập và kiểm chứng những bằng chứng nào từ Nexus và quy trình build để đánh giá độ tin cậy của artifact?"
         knowledge: "Các bằng chứng kiểm chứng tính toàn vẹn và nguồn gốc artifact: đối chiếu checksum (SHA-1, SHA-256, SHA-512) và chữ ký số (GPG/Cosign) lưu trên Nexus với nguồn gốc hoặc bản ghi build log; kiểm tra lịch sử truy cập/tải lên trong Audit log và Request log của Nexus (ai publish, thời điểm, IP nguồn), kiểm tra deployment policy (có cho phép redeploy ghi đè hay không) và đối chiếu lockfile/SBOM của lần build."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để kiểm chứng một package trên Nexus có bị can thiệp hay tráo đổi không, ta thực hiện điều tra song song theo **ba trục bằng chứng**: **tính toàn vẹn mật mã** (checksum/chữ ký số so với nguồn build gốc), **lịch sử thay đổi & truy cập trên Nexus** (Audit/Request log và chính sách redeploy), và **chuỗi nguồn gốc bên phía build/upstream** (build log, commit SHA, SBOM/lockfile).
+
+          **2. Danh mục bằng chứng cần thu thập & đối chiếu**
+          - **Tính toàn vẹn tệp nhị phân & chữ ký số:**
+            - Lấy `SHA-1`, `SHA-256`, `SHA-512` của asset đang lưu trên Nexus (mục *Asset Attributes → Summary / Checksum*) đối chiếu với checksum lưu trong log lần build CI gốc (`mvn deploy` / `npm publish` output), SBOM hoặc lockfile (`package-lock.json` trường `integrity: sha512-...`).
+            - Nếu có ký số (Maven `.asc` GPG signature hoặc OCI image ký bằng **Cosign**), xác minh chữ ký bằng public key tin cậy của pipeline/tác giả.
+          - **Bằng chứng kiểm toán trên Nexus Repository:**
+            - Kiểm tra metadata asset: `Blob Created`, `Last Modified`, `Uploader` và `Uploader IP` xem bản hiện tại được tải lên khi nào, bởi tài khoản nào.
+            - Đọc **`audit.log`** (lịch sử tạo/xóa/thay đổi cấu hình repo, đổi `Deployment Policy` từ Disable sang Allow Redeploy, đổi Remote URL của proxy, thay đổi quyền user) và **`request.log`** (các yêu cầu `PUT`/`POST`/`DELETE` kèm HTTP status, User-Agent, IP nguồn tại thời điểm nghi vấn).
+            - Kiểm tra xem repository đó là **hosted** hay **proxy** (nếu từ proxy, đối chiếu checksum trực tiếp với upstream chính thức để loại trừ rủi ro Dependency Confusion hoặc cache poisoning).
+          - **Bằng chứng phía CI/CD:**
+            - Đối chiếu lần chạy CI đã tạo ra phiên bản đó: Commit SHA, người kích hoạt, runner IP và artifact digest trước khi upload lên Nexus.
+
+          **3. Ví dụ chuỗi đối chiếu nhanh khi xử lý sự cố**
+          ```text
+          1. Kiểm tra Asset trên Nexus: sha256 = aaa111... | uploader = svc-ci-app | blob_created = 2026-10-02T03:15Z
+          2. So với Build Log CI gốc:   sha256 = bbb222... (LỆCH) hoặc uploader = dev-laptop (IP lạ)
+          3. Soi audit.log & request.log quanh 03:15Z: kiểm tra có lệnh DELETE + PUT hoặc đổi Disable Redeploy trước đó không
+          4. Cách ly ngay repository/quarantine package và thu hồi token của tài khoản uploader nghi vấn.
+          ```
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Giới hạn của `audit.log` nếu bị xoay vòng ngắn hoặc thiếu log ngoài:** Nếu chỉ dựa vào `Last Modified` trên UI mà không đẩy `audit.log` và `request.log` ra SIEM tập trung (ELK/Splunk/Loki), kẻ tấn công có quyền admin hoặc lỗi xoay vòng log có thể làm mất dấu vết thao tác trước đó.
+          - **Bẫy phỏng vấn:** Chỉ kiểm tra file `.sha1` nằm cạnh `.jar` trong cùng thư mục repository (vì nếu ai đó thay được `.jar`, họ cũng thay luôn được `.sha1` đi kèm) thay vì đối chiếu digest với **build log/lockfile/SBOM độc lập** hoặc **chữ ký số GPG/Cosign**.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Bạn sẽ xây dựng chính sách cleanup và lưu giữ cho Maven snapshot, npm package và Docker image như thế nào để kiểm soát dung lượng mà vẫn giữ đủ phiên bản cho rollback và kiểm toán?"
         knowledge: "Cơ chế giải phóng dung lượng hai giai đoạn trên Nexus: Cleanup Policies (xác định tiêu chí xóa component theo tuổi phát hành, lần tải cuối hoặc regex phiên bản) chỉ xóa tham chiếu metadata, cần chạy tiếp task Admin - Compact blob store để thu hồi dung lượng đĩa thực tế; cách thiết kế chính sách giữ lại N snapshot gần nhất, bảo vệ các release/tag sản xuất đang dùng hoặc phục vụ rollback và loại trừ bản gắn nhãn kiểm toán."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Việc dọn dẹp trên Nexus bắt buộc phải phối hợp **cơ chế giải phóng hai pha** — trước hết là **Cleanup Policy** (hoặc task chuyên biệt theo định dạng) để gỡ bỏ metadata/component hết hạn, sau đó là task **`Admin - Compact blob store`** để thực sự thu hồi dung lượng ổ đĩa. Chính sách lưu giữ phải phân biệt rõ dữ liệu tạm (snapshot, dev tag, proxy cache) với dữ liệu sản xuất cần giữ để rollback và kiểm toán.
+
+          **2. Chính sách lưu giữ khuyến nghị theo từng định dạng**
+          - **Maven Snapshots:**
+            - Dùng task **`Maven - Delete SNAPSHOT`** (hiệu quả hơn Cleanup Policy thông thường cho Maven): đặt `Minimum snapshot count = 3–5` (luôn giữ lại N bản mới nhất), `Snapshot retention = 14–30 ngày`, và bật tùy chọn xóa snapshot nếu phiên bản release tương ứng đã tồn tại.
+          - **npm Packages:**
+            - Không xóa package release đang được `package-lock.json` của production tham chiếu. Áp dụng Cleanup Policy riêng cho các bản pre-release/canary (regex như `.*-(alpha|beta|rc|pr)\..*`) theo tiêu chí `Last Downloaded > 30–60 ngày` và `Published > 60 ngày`; với proxy cache (`npm-proxy`), xóa package không được tải lại sau 60–90 ngày (khi cần Nexus sẽ tải lại từ upstream).
+          - **Docker Images:**
+            - Với `docker-hosted` chứa tag CI/PR (`pr-*`, `dev-*`, `sha-*` chưa promote): xóa theo `Published > 14–30 ngày` hoặc `Last Downloaded > 30 ngày`, hoặc chạy **`Docker - Delete unused manifests and images`** để xóa các manifest không còn tag trỏ tới.
+            - Tách `docker-release` (hoặc loại trừ theo regex semver `^\d+\.\d+\.\d+$`) và giữ tối thiểu N bản release gần nhất đang chạy trên production + lịch sử rollback/audit.
+          - **Pha thu hồi đĩa bắt buộc (Compaction):**
+            - Cleanup Policy chỉ đánh dấu xóa mềm (*soft delete*) trong blob store; phải lập lịch task **`Admin - Compact blob store`** (chạy ngoài giờ cao điểm) thì dung lượng đĩa vật lý mới thực sự giảm.
+
+          **3. Ví dụ chuỗi tác vụ dọn dẹp định kỳ (Scheduled Tasks)**
+          ```text
+          01:00 hằng ngày: Task Cleanup Policies + Maven Delete SNAPSHOT (giữ 5 bản, 14 ngày)
+          02:00 hằng ngày: Task "Docker - Delete incomplete uploads" & "Docker - Delete unused manifests and images"
+          03:00 cuối tuần: Task "Admin - Compact blob store" -> thu hồi block đĩa của blob đã xóa mềm
+          ```
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Chỉ xóa dựa trên `Last Downloaded` dễ xóa nhầm release ổn định ít deploy lại:** Một thư viện lõi ổn định có thể không được CI tải lại trong 90 ngày nhưng lại cần khi build bản vá khẩn cấp; vì vậy **không đặt `Last Downloaded` tự xóa trên kho release chính thức** mà nên tách kho dev/staging riêng.
+          - **Bẫy phỏng vấn:** Rất nhiều người cấu hình xong Cleanup Policy thấy component biến mất khỏi giao diện Nexus nhưng ổ đĩa server vẫn đầy 100% — nguyên nhân kinh điển là **quên chạy task `Admin - Compact blob store`** (hoặc chạy nhầm thứ tự trước khi task xóa manifest Docker hoàn tất).
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -74,12 +322,66 @@ interviewQuestion:
       - index: 0
         question: "Một pipeline có thể tải dependency nhưng bị lỗi 403 khi publish lên Nexus; bạn sẽ khoanh vùng nguyên nhân qua repository đích, quyền, thông tin xác thực và log như thế nào?"
         knowledge: "Các nguyên nhân phổ biến gây lỗi HTTP 403 Forbidden khi publish lên Nexus: cấu hình nhầm URL đích sang group hoặc proxy repository (chỉ hỗ trợ đọc) thay vì hosted repository; thiếu privilege edit/add trên repository hoặc Content Selector; chính sách Disable Redeploy chặn ghi đè phiên bản đã tồn tại; thiếu Realm xác thực (như npm/Docker Bearer Token) hoặc credential gửi lên bị sai/hết hạn khi đối chiếu qua nexus.log và request.log."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          HTTP `403 Forbidden` (hoặc `401/403` tùy client) khi tải được nhưng không publish được cho thấy đường truyền tới Nexus thông suốt, vấn đề nằm ở **chính sách ghi của repository đích, quyền RBAC của tài khoản hoặc cơ chế xác thực/Realm khi ghi**. Ta khoanh vùng nhanh từ cấu hình đích trên pipeline đến log phía Nexus theo 4 bước kiểm tra tuần tự.
+
+          **2. Trình tự khoanh vùng nguyên nhân qua 4 điểm kiểm tra**
+          1. **Kiểm tra Repository đích trên Pipeline (`pom.xml`, `.npmrc`, `docker push`):**
+             - Xác nhận URL publish có trỏ đúng vào **hosted repository** hay đang trỏ nhầm vào **group** / **proxy repository** (cả hai đều chỉ hỗ trợ đọc; chẳng hạn đẩy vào `maven-public` hay `npm-group` sẽ bị từ chối).
+             - Kiểm tra đúng **Version Policy**: đẩy bản không có `-SNAPSHOT` vào kho Snapshot (hoặc đẩy `-SNAPSHOT` vào kho Release) sẽ bị Nexus chặn ngay.
+          2. **Kiểm tra Deployment Policy (Chống ghi đè):**
+             - Trên kho Release đặt **`Disable Redeploy`**, nếu pipeline chạy lại một commit cũ có cùng số phiên bản đã từng upload (kể cả khi trước đó chỉ upload dở hoặc đã có file `maven-metadata`/layer trùng), Nexus sẽ từ chối cập nhật asset.
+          3. **Kiểm tra Quyền RBAC & Realms xác thực:**
+             - Khi tải (pull), pipeline có thể đang dùng Anonymous hoặc một token chỉ có `read`. Khi publish, kiểm tra tài khoản dịch vụ dùng cho bước publish đã có đủ privilege **`add` và `edit`** trên **chính hosted repository đó** chưa (Maven và Docker thường cần cả `edit` để cập nhật `maven-metadata.xml` / manifest).
+             - Nếu dùng **Content Selector**, kiểm tra regex đường dẫn có khớp tọa độ package mới đổi tên/groupId không.
+             - Kiểm tra đã bật **npm Bearer Token Realm** / **Docker Bearer Token Realm** trong Nexus Realms chưa, và token trong CI secret còn hạn hoặc đúng repo path chưa.
+          4. **Đối chiếu `request.log` và `nexus.log`:**
+             - Xem `request.log` tìm dòng trả `403` để biết chính xác **URI đích**, **HTTP method (`PUT`/`POST`)** và **username** Nexus nhận diện được (chú ý xem username có bị rỗng/thành `anonymous` do client không gửi header `Authorization` khi publish).
+             - Xem `nexus.log` để đọc thông báo từ chối cụ thể (thiếu quyền, sai realm, hay vi phạm Content Selector / Disable Redeploy).
+
+          **3. Ví dụ bảng ánh xạ nhanh triệu chứng → nguyên nhân**
+          | Dấu hiệu trong Log / Client | Nguyên nhân gốc điển hình | Cách xử lý |
+          | :--- | :--- | :--- |
+          | `request.log` hiện user `anonymous` ở lệnh `PUT` | Client chưa cấu hình `_authToken`/`<server>` cho hosted repo hoặc thiếu Realm | Bật Bearer Token Realm & kiểm tra secret/ID server khớp nhau |
+          | User đúng (`svc-ci`), `PUT .../maven-releases/...` trả 403 | Thiếu privilege `add/edit` hoặc sai regex Content Selector | Bổ sung role `add/edit` / cập nhật path Content Selector |
+          | Trỏ URL tới `.../maven-public/...` hoặc `.../npm-group/...` | Publish nhầm vào Group/Proxy repository | Đổi target publish sang `hosted` repository |
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Maven cần quyền `edit` chứ không chỉ `add`:** Nhiều admin chỉ cấp `nx-repository-view-maven2-*-add` cho CI nên file `.jar` đầu tiên lên được nhưng bước cập nhật `maven-metadata.xml` hoặc `SNAPSHOT` kế tiếp bị lỗi `403`.
+          - **Bẫy phỏng vấn:** Khi gặp `403` do `Disable Redeploy` chặn ghi đè phiên bản đã có, đừng vội sửa repo thành `Allow Redeploy` để qua cửa — hãy kiểm tra lại logic đánh version của CI để mỗi lần build phát hành một phiên bản mới duy nhất.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Bạn sẽ lập và diễn tập kế hoạch sao lưu, khôi phục Nexus Repository như thế nào để bảo toàn cả metadata, blob store và cấu hình, đồng thời xác nhận các pipeline có thể hoạt động lại sau sự cố?"
         knowledge: "Kiến trúc lưu trữ của Nexus tách biệt giữa cơ sở dữ liệu metadata (OrientDB hoặc PostgreSQL) với blob store chứa tệp nhị phân và thư mục cấu hình/keystore; yêu cầu đồng bộ thời điểm sao lưu (chạy task Admin - Export databases for backup trước khi snapshot blob store để tránh lệch tham chiếu giữa DB và blob); quy trình diễn tập khôi phục định kỳ vào môi trường kiểm thử và kiểm chứng cả tải lẫn publish qua pipeline."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Vì Nexus lưu **metadata** (OrientDB nhúng hoặc PostgreSQL ngoài) và **tệp nhị phân (Blob Store)** ở hai nơi tách biệt, kế hoạch backup bắt buộc phải **đồng bộ nhất quán tại cùng một thời điểm** (chạy task export/dump database ngay sát lúc snapshot blob store và cấu hình), tránh chạy cleanup/compaction xen giữa lúc sao lưu. Khôi phục chỉ được xem là đạt khi đã **diễn tập định kỳ trên môi trường tách biệt** và chạy thử thành công cả luồng pull lẫn publish của CI/CD.
+
+          **2. Thiết kế quy trình Sao lưu, Khôi phục & Diễn tập**
+          - **Xác định đủ 3 thành phần cần sao lưu (đồng bộ theo thứ tự):**
+            1. **Metadata Database:** Nếu dùng OrientDB (mặc định bản cũ/đơn), chạy scheduled task **`Admin - Export databases for backup`** (`component`, `security`, `config`) ra thư mục backup; nếu dùng PostgreSQL (Nexus Pro HA/external DB), chạy `pg_dump` hoặc snapshot đồng thời.
+            2. **Blob Stores (`sonatype-work/nexus3/blobs` hoặc S3 Blob Store):** Chụp snapshot ổ đĩa/volume hoặc đồng bộ sang region/storage dự phòng **ngay sau khi task export DB hoàn tất** (tuyệt đối không chạy task `Compact blob store` hay `Cleanup` trong cửa sổ backup để tránh DB trỏ tới blob đã bị xóa hoặc blob mồ côi).
+            3. **Cấu hình & Bí mật hệ thống:** Sao lưu thư mục `etc/`, keystore/SSL, cấu hình JVM/reverse proxy và secret mã hóa để khôi phục nguyên vẹn user, token và chứng chỉ.
+          - **Quy trình Khôi phục (Restore Procedure):**
+            - Dừng dịch vụ Nexus mới (không cho traffic vào trong lúc phục hồi).
+            - Đưa dữ liệu DB backup vào thư mục `restore-from-backup` (OrientDB) hoặc restore PostgreSQL dump; khôi phục nguyên trạng `blobs/` và `etc/` với đúng quyền sở hữu file (`nexus:nexus`).
+            - Khởi động Nexus, kiểm tra log khởi động không có lỗi `MissingBlobException` hoặc lệch chỉ mục; nếu cần chạy task `Reconcile` cho blob store/metadata.
+          - **Diễn tập & Nghiệm thu cùng CI/CD (DR Drill):**
+            - Định kỳ hàng quý dựng một instance Nexus cô lập từ bản backup (không trỏ nhầm vào blob store S3 production!).
+            - Kiểm tra UI đăng nhập (LDAP/local/realms), chạy các smoke test: `mvn dependency:resolve`, `npm ci`, `docker pull` các bản release cũ, và chạy **publish thử một phiên bản test** từ CI sandbox để xác nhận vòng khép kín hoạt động bình thường.
+
+          **3. Ví dụ cửa sổ sao lưu đồng bộ an toàn**
+          ```text
+          00:30  Đảm bảo các task Cleanup / Compact blob store đã kết thúc trước 00:00
+          00:35  Chạy Task "Admin - Export databases for backup" (OrientDB) hoặc pg_dump (PostgreSQL)
+          00:45  Chụp EBS/Volume Snapshot cho Blob Store + thư mục sonatype-work/nexus3/etc
+          01:00  Sao chép bản backup (DB dump + snapshot + config) sang vùng/lưu trữ ngoài site chính
+          ```
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **S3 Blob Store vs Local Disk Backup:** Với kho lớn hàng TB, backup Blob Store trên ổ đĩa cục bộ tốn nhiều I/O và thời gian; chuyển Blob Store sang **S3 (có bật S3 Versioning & Cross-Region Replication)** giúp tách biệt bài toán độ bền file nhị phân, nhưng vẫn phải đồng bộ thời điểm với DB backup để tránh trỏ tới blob chưa đồng bộ hoặc đã xóa.
+          - **Bẫy phỏng vấn:** Chỉ backup thư mục `blobs/` mà quên dump database (hoặc chạy `Compact blob store` giữa lúc backup đang copy) — kết quả là khi restore, Nexus khởi động lên trắng trơn metadata hoặc báo `Missing blob` hàng loạt khi pipeline tải artifact; hoặc diễn tập restore lại trỏ S3 Blob Store của môi trường test vào **chung bucket S3 của production** dẫn đến ghi đè/xóa dữ liệu thật.
         readmeRelated:
           anchorList: []

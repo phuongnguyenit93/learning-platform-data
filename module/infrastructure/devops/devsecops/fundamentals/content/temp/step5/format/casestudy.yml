@@ -6,14 +6,199 @@ caseStudy:
         situation: "Một nhóm chuẩn bị phát triển tính năng xuất báo cáo khách hàng cho nhân viên kinh doanh; tài liệu yêu cầu chỉ mô tả định dạng CSV và thời gian phản hồi, chưa chỉ rõ ai được xem dữ liệu, phạm vi hồ sơ được phép xuất và thời hạn lưu tệp trên máy chủ. Product Owner muốn đóng yêu cầu để kịp sprint, còn bộ phận tuân thủ lo ngại lộ thông tin cá nhân. Nhóm cần phân tích cách đưa yêu cầu bảo mật và tiêu chí kiểm chứng vào công việc từ đầu."
         resolve: "Không đóng yêu cầu khi mới chỉ có tiêu chí chức năng mà thiếu tiêu chí bảo vệ dữ liệu cá nhân (PII). Bổ sung ngay các tiêu chí chấp nhận bảo mật (Security Acceptance Criteria) vào Definition of Ready trước khi đưa vào sprint: quy định rõ kiểm soát truy cập theo quyền (nhân viên kinh doanh chỉ xuất được hồ sơ khách hàng thuộc phạm vi phụ trách qua RBAC/ABAC), nguyên tắc tối thiểu hóa dữ liệu (chỉ xuất các cột nghiệp vụ cần thiết, che mờ trường nhạy cảm), cơ chế lưu trữ an toàn và thời hạn tự động xóa tệp tạm trên máy chủ sau khi tải, kèm yêu cầu ghi nhật ký kiểm toán mọi lượt xuất báo cáo. Đồng thời viết sẵn kịch bản kiểm thử phân quyền và kiểm tra dọn tệp tự động để xác minh ngay trong sprint."
         knowledge: "Nguyên lý Shift-Left Security và Security by Design đưa kiểm soát bảo mật vào ngay giai đoạn đặc tả yêu cầu (Security Requirements & Abuse Cases) thay vì kiểm tra ở cuối chu kỳ phát triển. Xác định tường minh Authorization, Data Minimization, Data Retention và Auditability trong user story giúp ngăn lỗ hổng truy cập trái phép đối tượng (IDOR/BOLA) và rò rỉ PII ngay từ gốc."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ (Before — Thiếu Security Requirements trong User Story)
+
+          User story chỉ mô tả yêu cầu chức năng (`xuất CSV`, `response < 3s`) mà bỏ trống hoàn toàn 4 yêu cầu bảo vệ PII: **Authorization** (ai được xuất hồ sơ nào), **Data Minimization** (cột nào không được xuất hoặc phải che mờ), **Data Retention** (tệp tạm lưu ở đâu và khi nào xóa), và **Auditability** (ai đã xuất, lúc nào, bao nhiêu bản ghi). Nếu đóng sprint với đặc tả này, lập trình viên thường viết query `SELECT * FROM customers` trả về toàn bộ bảng cho bất kỳ nhân viên kinh doanh nào (lỗ hổng **IDOR/BOLA** + rò rỉ CCCD/SĐT) và để lại hàng nghìn tệp CSV chứa PII vĩnh viễn trên ổ đĩa `/tmp` của server.
+
+          **Before (User Story thiếu ràng buộc bảo mật & code endpoint dễ bị IDOR/rò PII):**
+          ```yaml
+          # user-story-bad.yml
+          story: "Là nhân viên kinh doanh, tôi muốn xuất danh sách khách hàng ra CSV trong < 3s."
+          acceptance_criteria:
+            - "Trả về file customers.csv đúng định dạng UTF-8."
+            - "Thời gian phản hồi dưới 3 giây cho 1.000 dòng."
+          # SAI: Không có tiêu chí RBAC/ABAC phạm vi khách hàng, không che PII, không TTL xóa file tạm, không audit log!
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After — Definition of Ready + Abuse Cases + Kiểm chứng)
+
+          Bổ sung **Security Acceptance Criteria** và **Abuse Cases** vào User Story trước khi đưa vào Sprint (`Definition of Ready`), kèm mẫu policy kiểm soát truy cập & kiểm thử tự động kiểm chứng ngay trong CI.
+
+          **1) User Story & Definition of Ready chuẩn Shift-Left (`customer-export-story.yml`):**
+          ```yaml
+          story_id: CRM-412
+          title: "Xuất báo cáo khách hàng theo phạm vi phụ trách (PII-Protected)"
+          security_classification: CONFIDENTIAL_PII
+          definition_of_ready_gate:
+            threat_check_completed: true
+            compliance_reviewed: true
+          security_acceptance_criteria:
+            authorization_abac:
+              - "Chỉ vai trò SALES_REP và SALES_MANAGER được gọi GET /api/v1/reports/customers/export."
+              - "SALES_REP chỉ xuất được khách hàng có owner_id == caller.user_id; SALES_MANAGER chỉ xuất theo region_id phụ trách (chặn IDOR/BOLA)."
+            data_minimization_and_csv_safety:
+              - "Chỉ xuất cột: customer_code, full_name, masked_phone (*******1234), region, tier."
+              - "Cấm xuất national_id, email cá nhân đầy đủ, địa chỉ nhà."
+              - "Escape tiền tố '=', '+', '-', '@' trong mọi ô CSV để chống CSV Formula Injection."
+            retention_and_storage:
+              - "Stream CSV trực tiếp qua HTTPS (Cache-Control: no-store) hoặc lưu tạm trên object storage mã hóa SSE-KMS với Lifecycle TTL = 15 phút."
+              - "Không lưu tệp CSV trên local disk không mã hóa của server."
+            audit_logging:
+              - "Mọi lượt xuất (cả 200 OK lẫn 403 Forbidden) phải ghi audit log bất biến: timestamp, actor_id, role, scope_filter, row_count, client_ip."
+          abuse_cases_to_test:
+            - "IDOR: SALES_REP-A truyền ?ownerId=SALES_REP-B -> Bắt buộc trả 403 Forbidden."
+            - "Excessive Data Exposure: Kiểm tra header CSV trả về không chứa cột national_id."
+            - "Retention: File tạm quá 15 phút không còn truy cập được."
+          ```
+
+          **2) Kịch bản kiểm thử bảo mật tự động cho Acceptance Criteria (`export_security_test.sh`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          BASE_URL="${1:-https://staging-crm.internal}"
+
+          # Test 1: IDOR/BOLA — Nhân viên A cố xuất dữ liệu thuộc phạm vi nhân viên B -> phải nhận 403
+          STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
+            -H "Authorization: Bearer ${SALES_A_TOKEN:-<EXAMPLE_TOKEN_A>}" \
+            "${BASE_URL}/api/v1/reports/customers/export?ownerId=sales-rep-b")
+          [[ "$STATUS" == "403" ]] || { echo "FAIL: Expected 403 for cross-owner export, got $STATUS"; exit 1; }
+
+          # Test 2: Data Minimization & Header Cache — Xuất hợp lệ không được chứa cột nhạy cảm
+          HEADERS=$(curl -sD - -o /tmp/export.csv \
+            -H "Authorization: Bearer ${SALES_A_TOKEN:-<EXAMPLE_TOKEN_A>}" \
+            "${BASE_URL}/api/v1/reports/customers/export")
+          echo "$HEADERS" | grep -qi "Cache-Control:.*no-store" || { echo "FAIL: Missing no-store header"; exit 1; }
+          head -n 1 /tmp/export.csv | grep -qiE "national_id|ssn|tax_code" && { echo "FAIL: PII column leaked!"; exit 1; }
+          echo "PASS: Security acceptance criteria verified."
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Validate tĩnh tài liệu yêu cầu & script kiểm thử trong repo:**
+            ```bash
+            python3 -c "import yaml; yaml.safe_load(open('customer-export-story.yml'))"
+            bash -n export_security_test.sh
+            ```
+          - **Tích hợp vào quy trình Sprint Planning:** Thiết lập Jira/GitLab Issue template bắt buộc tick 4 mục `Authorization`, `Data Minimization`, `Retention`, `Auditability` cho mọi story chạm tới dữ liệu khách hàng (`CONFIDENTIAL_PII`) mới được chuyển sang trạng thái `Ready for Dev`.
+          - **Case biên tự thực hành:**
+            1. Thử trường hợp tên khách hàng chứa công thức Excel độc hại như `=cmd|'/C calc'!A0`: bổ sung thêm 1 test case kiểm tra xem ký tự đầu `=`, `+`, `-`, `@` có được tiền tố hóa bằng dấu nháy đơn `'` hay không.
+            2. Thử trường hợp nhân viên nghỉ việc/chuyển vùng giữa lúc link tải file tạm còn hiệu lực: thêm kiểm tra xác thực quyền lại ngay tại thời điểm tải file thay vì dùng Pre-signed URL công khai dài hạn.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Kiến trúc mới của dịch vụ thanh toán nhận yêu cầu từ ứng dụng di động, gọi nhà cung cấp thanh toán bên ngoài và đẩy sự kiện vào hàng đợi cho dịch vụ hóa đơn. Sơ đồ hiện chỉ thể hiện các thành phần mà chưa xác định ranh giới tin cậy, nơi lưu token và cách kiểm tra tính hợp lệ của callback; cuộc họp thiết kế sắp kết thúc. Nhóm cần tổ chức đánh giá mối đe dọa và xác định những luồng có thể bị giả mạo hoặc lạm dụng trước khi triển khai."
         resolve: "Tổ chức phiên đánh giá mối đe dọa (Threat Modeling) ngắn gọn theo khung STRIDE dựa trên sơ đồ luồng dữ liệu (DFD) trước khi chốt thiết kế: vạch rõ ba ranh giới tin cậy (Trust Boundaries) giữa ứng dụng di động và dịch vụ thanh toán, giữa dịch vụ thanh toán và nhà cung cấp thanh toán bên ngoài, và giữa hàng đợi với dịch vụ hóa đơn. Từ đó gắn biện pháp kiểm soát cho các luồng rủi ro: tuyệt đối không lưu khóa/token gọi nhà cung cấp thanh toán trên ứng dụng di động mà lưu trong Secrets Manager phía backend; xác thực mọi callback/webhook từ đối tác bằng chữ ký HMAC, kiểm tra timestamp chống phát lại (replay) và đối chiếu trạng thái giao dịch với khóa idempotency; đồng thời xác thực/ký thông điệp trên hàng đợi để dịch vụ hóa đơn không bị tiêm sự kiện giả."
         knowledge: "Threat Modeling (áp dụng mô hình STRIDE trên Data Flow Diagram và Trust Boundaries) giúp đội ngũ nhận diện sớm các nguy cơ giả mạo danh tính (Spoofing), can thiệp dữ liệu (Tampering) và lạm dụng luồng callback ngay ở pha thiết kế kiến trúc. Xử lý các lỗ hổng ranh giới tin cậy trên bản vẽ tiết kiệm chi phí hơn nhiều so với sửa đổi hệ thống thanh toán sau khi đã lập trình."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ (Before — Kiến trúc mù Trust Boundary)
+
+          Bản thiết kế hiện tại chỉ vẽ các hộp thành phần (`Mobile App -> Payment Service -> PSP -> Queue -> Invoice Service`) mà không vạch **Trust Boundaries**, dẫn tới 3 điểm mù chí mạng:
+          1. **Lộ khóa đối tác trên thiết bị di động (Information Disclosure / Spoofing):** Nếu token/API key của nhà cung cấp thanh toán (PSP) nằm trên app di động, kẻ tấn công chỉ cần giải dịch IPA/APK là lấy được key gọi thanh toán giả mạo.
+          2. **Webhook/Callback không xác thực (Spoofing / Tampering):** Kẻ tấn công gọi thẳng `POST /webhooks/psp` với body `{"orderId":"123","status":"PAID"}` để đánh dấu đơn hàng đã thanh toán mà không trả tiền thật!
+          3. **Queue không bảo vệ tính toàn vẹn & chống trùng (Tampering / Repudiation):** Một dịch vụ nội bộ bị xâm nhập hoặc lỗi gửi trùng có thể đẩy thông điệp `PAYMENT_CONFIRMED` giả lên queue sang dịch vụ hóa đơn.
+
+          **Before (Webhook handler không xác thực chữ ký HMAC và replay timestamp):**
+          ```yaml
+          # Thiết kế lỗi: tin tưởng mù quáng payload callback từ Internet
+          webhook_endpoint: POST /api/v1/payments/callback
+          validation: "Chỉ kiểm tra orderId tồn tại trong DB rồi cập nhật PAID"
+          secret_storage: "Mobile app giữ PSP client_secret để gọi trực tiếp"
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After — DFD Trust Boundaries + Bảng STRIDE + Kiểm soát Callback)
+
+          Thực hiện Threat Modeling nhanh theo **DFD + STRIDE** trong 45 phút trước khi chốt thiết kế, chuyển toàn bộ bí mật PSP về Backend Secrets Manager và áp đặt xác thực **HMAC-SHA256 + Timestamp Anti-Replay + Idempotency** cho Webhook & Event Queue.
+
+          **1) Sơ đồ Luồng dữ liệu & Ranh giới Tin cậy (DFD + Trust Boundaries):**
+          ```mermaid
+          flowchart LR
+            Mobile["Mobile App (Untrusted Client)"]
+            subgraph TB1["Trust Boundary 1: API Gateway + Auth"]
+              PaySvc["Payment Service"]
+              Vault["Secrets Manager / KMS"]
+            end
+            subgraph TB2["Trust Boundary 2: External Network"]
+              PSP["External Payment Provider"]
+            end
+            subgraph TB3["Trust Boundary 3: Internal Event Bus"]
+              Queue["TLS + SASL Message Queue"]
+              InvSvc["Invoice Service"]
+            end
+
+            Mobile -- "1. User JWT + TLS 1.3 (No PSP Key)" --> PaySvc
+            PaySvc -. "Read PSP API Key" .- Vault
+            PaySvc -- "2. Server-to-Server mTLS/API Key" --> PSP
+            PSP -- "3. Webhook + HMAC-SHA256 + Timestamp" --> PaySvc
+            PaySvc -- "4. Signed/Schema Event + IdempotencyKey" --> Queue
+            Queue -- "5. Authenticated Consumer" --> InvSvc
+          ```
+
+          **2) Bảng phân tích STRIDE & Biện pháp kiểm soát (`payment-threat-model.yml`):**
+          ```yaml
+          threat_model:
+            system: payment-service-v2
+            trust_boundaries:
+              - id: TB-1
+                boundary: "Untrusted Mobile App <-> Backend Payment API"
+              - id: TB-2
+                boundary: "External PSP <-> Payment Callback Webhook"
+              - id: TB-3
+                boundary: "Payment Service <-> Message Queue <-> Invoice Service"
+            stride_findings:
+              - id: TM-01
+                stride: "Spoofing / Information Disclosure"
+                flow: "Mobile App -> PSP"
+                risk: "Lộ PSP secret nếu nhúng trong mobile binary."
+                mitigation: "Mobile chỉ giữ User OAuth2 Access Token; mọi lời gọi PSP đi qua Payment Service lấy secret từ Vault/Secrets Manager."
+              - id: TM-02
+                stride: "Spoofing / Tampering"
+                flow: "PSP -> Payment Callback"
+                risk: "Giả mạo webhook báo thanh toán thành công hoặc replay callback cũ."
+                mitigation: "Kiểm tra header chữ ký HMAC-SHA256 (constant-time compare), chặn timestamp lệch > 300s, đối chiếu trạng thái & số tiền qua Server-to-Server Query API của PSP."
+              - id: TM-03
+                stride: "Tampering / Elevation of Privilege"
+                flow: "Queue -> Invoice Service"
+                risk: "Tiêm event giả hoặc xử lý trùng gây xuất hóa đơn 2 lần."
+                mitigation: "Bật TLS + ACL theo topic/queue riêng từng service (Payment chỉ được publish, Invoice chỉ được consume) + gắn chữ ký/schema validation + bảng idempotency_keys ở Invoice DB."
+          ```
+
+          **3) Mẫu xác thực Webhook HMAC + Anti-Replay phía Backend (`verify_webhook.py`):**
+          ```python
+          import hmac, hashlib, time
+
+          def verify_psp_webhook(raw_body: bytes, sig_header: str, ts_header: str, webhook_secret: str) -> None:
+              now = int(time.time())
+              ts = int(ts_header)
+              if abs(now - ts) > 300:  # Chặn replay attack quá 5 phút
+                  raise ValueError("Webhook timestamp expired")
+              signed_payload = f"{ts}.".encode("utf-8") + raw_body
+              expected = hmac.new(webhook_secret.encode("utf-8"), signed_payload, hashlib.sha256).hexdigest()
+              if not hmac.compare_digest(expected, sig_header):  # Constant-time comparison chống timing attack
+                  raise PermissionError("Invalid webhook HMAC signature")
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng logic xác thực webhook & replay attack bằng Python:**
+            ```bash
+            python3 -c "
+            import hmac, hashlib, time
+            sec = '<EXAMPLE_WEBHOOK_SECRET>'
+            body = b'{\"orderId\":\"ORD-1\",\"amount\":50000}'
+            ts = str(int(time.time()))
+            sig = hmac.new(sec.encode(), f'{ts}.'.encode() + body, hashlib.sha256).hexdigest()
+            assert hmac.compare_digest(sig, hmac.new(sec.encode(), f'{ts}.'.encode() + body, hashlib.sha256).hexdigest())
+            print('Webhook HMAC & replay check syntax OK')
+            "
+            ```
+          - **Validate tĩnh tài liệu Threat Model:**
+            ```bash
+            python3 -c "import yaml; d = yaml.safe_load(open('payment-threat-model.yml')); print('Threats:', len(d['threat_model']['stride_findings']))"
+            ```
+          - **Case biên tự thực hành:**
+            1. Mô phỏng tấn công đổi 1 chữ số trong `amount` (`50000` -> `500`) mà giữ nguyên `sig_header` để kiểm chứng `hmac.compare_digest` từ chối ngay; sau đó mô phỏng replay lại đúng gói tin hợp lệ từ 10 phút trước để kiểm chứng cửa sổ `abs(now - ts) > 300`.
+            2. Bổ sung vào bảng STRIDE mối đe dọa **Denial of Service (DoS)** ở TB-2 (bão webhook rác đẩy tràn Queue): đặt rate limiting ở API Gateway và xác thực chữ ký HMAC **trước** khi đẩy sự kiện vào hàng đợi.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -23,21 +208,326 @@ caseStudy:
         situation: "Khi mở pull request cho API tìm kiếm đơn hàng Java, công cụ SAST báo luồng dữ liệu từ tham số truy vấn đến câu lệnh SQL có nguy cơ injection. Lập trình viên cho rằng cảnh báo sai vì đầu vào đã được kiểm tra độ dài, trong khi người rà soát chỉ thấy ảnh chụp kết quả quét và bài kiểm thử hiện tại không bao phủ đầu vào bất thường. Nhóm phải đánh giá bằng chứng kỹ thuật và cách xử lý phát hiện trong quy trình review trước khi cho phép merge."
         resolve: "Từ chối merge khi mới chỉ có ảnh chụp màn hình và lập luận kiểm tra độ dài chuỗi, vì kiểm tra độ dài không ngăn được tấn công SQL Injection (nhiều payload độc hại rất ngắn). Người rà soát và lập trình viên phải kiểm tra trực tiếp vết luồng dữ liệu (Source-to-Sink trace) ngay trong công cụ SAST tích hợp trên PR: nếu câu truy vấn đang ghép chuỗi từ tham số truy vấn, bắt buộc sửa sang PreparedStatement hoặc Parameterized Query (như cú pháp tham số hóa của JPA/MyBatis) và bổ sung kiểm thử tự động với đầu vào chứa ký tự đặc biệt/payload injection để xác minh truy vấn an toàn. Chỉ đánh dấu False Positive kèm giải trình kỹ thuật lưu dấu vết khi đã xác nhận sink thực sự được tham số hóa hoặc kiểm soát chặt bằng whitelist kiểu dữ liệu."
         knowledge: "Công cụ SAST (Static Application Security Testing) truy vết luồng dữ liệu từ nguồn đầu vào không tin cậy (Source) tới điểm thực thi nhạy cảm (Sink) qua Taint Analysis. Kiểm tra độ dài không phải là làm sạch đầu vào (sanitization) cho SQL Injection; biện pháp khắc phục chuẩn xác là tách dữ liệu khỏi cấu trúc câu lệnh bằng Parameterized Query, kết hợp tích hợp kết quả SAST trực tiếp lên PR và negative security tests."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ (Before — Vulnerable Code & Quy trình Review sai)
+
+          Hai sai lầm xảy ra đồng thời trong tình huống này:
+          1. **Lập luận kỹ thuật sai:** Kiểm tra `query.length() <= 50` hoàn toàn **không** chống được SQL Injection — payload như `' OR '1'='1` chỉ dài `11` ký tự, hoặc `' UNION SELECT 1,2--` chỉ dài `21` ký tự! Khi dùng phép cộng chuỗi `+` nối thẳng vào SQL, bộ phân tích taint của SAST (từ `Source: @RequestParam` tới `Sink: Statement.executeQuery`) cảnh báo **True Positive**, không phải False Positive.
+          2. **Quy trình review mù thông tin:** Chỉ gửi ảnh chụp màn hình rời rạc thay vì tích hợp SARIF lên Pull Request khiến reviewer không xem được toàn bộ đường đi Source-to-Sink và không kiểm chứng được liệu fix đã thực sự cắt đứt taint hay chưa.
+
+          **Before (ghép chuỗi SQL dù đã kiểm tra độ dài `<= 50`):**
+          ```java
+          // LỖ HỔNG SQL INJECTION (True Positive): Kiểm tra độ dài KHÔNG ngăn được payload ngắn!
+          public List<String> searchOrdersUnsafe(Connection conn, String keyword) throws SQLException {
+              if (keyword == null || keyword.length() > 50) {
+                  throw new IllegalArgumentException("Invalid length");
+              }
+              String sql = "SELECT order_code FROM orders WHERE status = '" + keyword + "'";
+              try (Statement st = conn.createStatement();
+                   ResultSet rs = st.executeQuery(sql)) {
+                  List<String> out = new ArrayList<>();
+                  while (rs.next()) {
+                      out.add(rs.getString(1));
+                  }
+                  return out;
+              }
+          }
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After — Parameterized Query + Negative Test + SAST PR Gate)
+
+          Sửa code sang **`PreparedStatement`** (hoặc tham số hóa của JPA/MyBatis), bổ sung kiểm thử tự động chứa payload injection vào JUnit/CI, và tích hợp Semgrep/SAST xuất chuẩn **SARIF** trực tiếp lên Pull Request để reviewer thấy rõ dòng Source–Sink.
+
+          **1) Code đã sửa an toàn kèm Negative Security Test (`OrderSearchSecurityExample.java`):**
+          ```java
+          package com.example.security;
+
+          import java.sql.Connection;
+          import java.sql.PreparedStatement;
+          import java.sql.ResultSet;
+          import java.sql.SQLException;
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.Set;
+
+          public class OrderSearchSecurityExample {
+
+              private static final Set<String> ALLOWED_STATUSES = Set.of("PENDING", "PAID", "SHIPPED");
+
+              // AN TOÀN: Kết hợp Allowlist nghiệp vụ + PreparedStatement tách biệt dữ liệu khỏi cú pháp SQL
+              public static List<String> searchOrdersSafe(Connection conn, String statusInput) throws SQLException {
+                  if (statusInput == null || statusInput.length() > 20 || !ALLOWED_STATUSES.contains(statusInput)) {
+                      throw new IllegalArgumentException("Unsupported status filter");
+                  }
+                  String sql = "SELECT order_code FROM orders WHERE status = ?";
+                  try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                      ps.setString(1, statusInput);
+                      try (ResultSet rs = ps.executeQuery()) {
+                          List<String> out = new ArrayList<>();
+                          while (rs.next()) {
+                              out.add(rs.getString(1));
+                          }
+                          return out;
+                      }
+                  }
+              }
+
+              // Tự kiểm chứng negative security test (không cần DB thật: test validator chặn payload ngắn)
+              public static void main(String[] args) {
+                  String shortPayload = "' OR '1'='1"; // Chỉ 11 ký tự -> vượt qua check length <= 50 cũ!
+                  boolean blocked = false;
+                  try {
+                      searchOrdersSafe(null, shortPayload);
+                  } catch (IllegalArgumentException expected) {
+                      blocked = true;
+                  } catch (SQLException e) {
+                      throw new AssertionError(e);
+                  }
+                  if (!blocked) {
+                      throw new AssertionError("Short SQLi payload must be rejected!");
+                  }
+                  System.out.println("PASS: Negative SQLi payload test blocked.");
+              }
+          }
+          ```
+
+          **2) Workflow CI tích hợp SAST xuất SARIF trực tiếp lên Pull Request (`.github/workflows/sast-pr-gate.yml`):**
+          ```yaml
+          name: SAST Taint Analysis PR Gate
+          on:
+            pull_request:
+              branches: [main]
+
+          jobs:
+            semgrep-sast:
+              runs-on: ubuntu-latest
+              permissions:
+                security-events: write # Cho phép upload SARIF lên GitHub Code Scanning / PR diff
+                contents: read
+              steps:
+                - uses: actions/checkout@v4
+                - name: Run Semgrep SAST with SARIF output
+                  uses: semgrep/semgrep-action@v1
+                  with:
+                    config: >-
+                      p/java
+                      p/owasp-top-ten
+                      p/sql-injection
+                    generateSarif: "1"
+                - name: Upload SARIF to PR review tab
+                  if: always()
+                  uses: github/codeql-action/upload-sarif@v3
+                  with:
+                    sarif_file: semgrep.sarif
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy nhanh Negative Test bằng JDK thuần:**
+            ```bash
+            javac OrderSearchSecurityExample.java && java com.example.security.OrderSearchSecurityExample
+            ```
+          - **Chạy quét SAST cục bộ trước khi đẩy PR để xem trực tiếp Source-to-Sink:**
+            ```bash
+            semgrep scan --config p/sql-injection --sarif -o semgrep.sarif src/
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử trường hợp câu truy vấn có mệnh đề `ORDER BY <sortColumn>` hoặc tên bảng động: `PreparedStatement` **không** truyền tham số `?` cho tên cột/bảng được — khi đó **bắt buộc** dùng `Map<String, String>` / `Set` allowlist ánh xạ từ tham số đầu vào sang tên cột cứng trong code!
+            2. Thiết lập quy trình ghi nhận **False Positive Justification**: nếu thực sự là cảnh báo giả (ví dụ sau khi đã dùng allowlist ánh xạ sang hằng số), lập trình viên phải ghi chú giải trình trực tiếp trên dòng code hoặc file cấu hình review có sự đồng thuận của Security Champion thay vì bỏ qua âm thầm.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Ứng dụng Java dùng một thư viện xử lý tài liệu kéo theo nhiều phụ thuộc bắc cầu; báo cáo SCA phát hiện một CVE nghiêm trọng trong phiên bản phụ thuộc, nhưng đội phát triển cho biết ứng dụng không trực tiếp gọi phần chức năng bị ảnh hưởng. Bản phát hành đang gần đến hạn, bản vá có thể gây lỗi tương thích, còn nhóm bảo mật chưa có thông tin về khả năng khai thác ở môi trường production. Nhóm cần cân nhắc dữ liệu, mức phơi nhiễm và trách nhiệm chấp nhận rủi ro."
         resolve: "Không bỏ qua cảnh báo CVE nghiêm trọng chỉ dựa trên nhận định chưa gọi trực tiếp hàm lỗi, vì phụ thuộc bắc cầu (transitive dependency) vẫn có thể bị kích hoạt gián tiếp khi xử lý tệp tài liệu đầu vào. Phối hợp đánh giá nhanh ba yếu tố: thực hiện phân tích khả năng tiếp cận mã lỗi (Reachability Analysis) và kiểm tra mức phơi nhiễm thực tế trên production (tài liệu đến từ người dùng ngoài hay nguồn nội bộ đã xác thực, dữ liệu EPSS/tính sẵn có của mã khai thác); đánh giá mức độ ảnh hưởng thực sự nếu nâng cấp bản vá qua bộ kiểm thử hồi quy; nếu bản vá gây xung đột không kịp xử lý trước giờ phát hành, phải áp dụng biện pháp giảm thiểu tạm thời (tắt tính năng phân tích định dạng tài liệu rủi ro, giới hạn đầu vào/sandbox) và lập hồ sơ chấp nhận rủi ro có thời hạn (Time-bound Risk Exception) được đại diện bảo mật và chủ sản phẩm cùng ký duyệt kèm lịch vá dứt điểm."
         knowledge: "SCA (Software Composition Analysis) phát hiện lỗ hổng đã biết (CVE) trong cả thư viện trực tiếp lẫn phụ thuộc bắc cầu qua cây phụ thuộc/SBOM. Để ưu tiên xử lý chính xác thay vì chặn mù quáng hoặc bỏ qua rủi ro, DevSecOps kết hợp điểm mức độ (CVSS) với khả năng khai thác (EPSS), Reachability Analysis và mức phơi nhiễm môi trường (Exposure), đồng thời quản trị ngoại lệ có thời hạn và trách nhiệm giải trình rõ ràng."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ (Before — Bỏ qua Transitive CVE theo cảm tính)
+
+          Chỉ dựa vào câu *"chúng tôi không gọi trực tiếp hàm đó"* là rất rủi ro đối với **transitive dependency** (phụ thuộc bắc cầu) trong thư viện xử lý tài liệu (như Apache POI, PDFBox, Jackson, Commons): khi ứng dụng gọi hàm cấp cao `parseDocument(file)`, chính thư viện trung gian có thể tự động kích hoạt đoạn mã dễ tổn thương ở tầng dưới thông qua file đầu vào độc hại (ví dụ XXE, deserialization, buffer overflow). Hơn nữa, tự ý bỏ qua CVE mức Critical/High mà không có dữ liệu Reachability, EPSS và chữ ký phê duyệt rủi ro sẽ đẩy trách nhiệm pháp lý và vận hành không rõ ràng khi sự cố xảy ra.
+
+          **Before (tắt cảnh báo SCA không điều kiện khi cận ngày phát hành):**
+          ```xml
+          <!-- suppression-bad.xml: bỏ qua vĩnh viễn CVE transitive không ngày hết hạn và không chứng cứ! -->
+          <suppress>
+              <cve>CVE-2026-99881</cve>
+          </suppress>
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After — Ma trận Đánh giá Rủi ro + Giảm thiểu tạm + Exception có thời hạn)
+
+          Áp dụng quy trình **Risk-Based Prioritization** dựa trên 4 dữ liệu (`CVSS`, `EPSS / KEV`, `Reachability`, `Production Exposure`), áp đặt biện pháp giảm thiểu tạm thời (compensating controls) và lập hồ sơ **Time-Bound Risk Exception** + **OpenVEX** có chữ ký đồng phê duyệt.
+
+          **1) Ma trận quyết định & Hồ sơ ngoại lệ rủi ro có thời hạn (`risk-exception-record.yml`):**
+          ```yaml
+          risk_exception:
+            id: SEC-EXC-2026-118
+            application: doc-processor-service
+            release_version: "2.8.0"
+            finding:
+              cve: CVE-2026-99881
+              package: "pkg:maven/org.example/transitive-xml-parser@1.4.2"
+              cvss_score: 9.1
+              cvss_severity: CRITICAL
+              epss_probability: 0.04   # Tỷ lệ dự đoán bị khai thác trong 30 ngày tới
+              cisa_kev: false          # Chưa có khai thác ngoài thực tế
+            technical_assessment:
+              reachability_analysis:
+                tool: "Maven Dependency Tree + Call Graph Inspection"
+                result: "PARTIALLY_REACHABLE"
+                detail: "Hàm parseExternalDtd() chỉ được gọi khi xử lý định dạng XML/DOCX legacy; service hiện chỉ bật parser PDF thuần."
+              production_exposure:
+                endpoint_auth: "Internal authenticated staff only (no public unauthenticated upload)"
+                compensating_controls:
+                  - "Chặn upload mọi file không phải PDF magic bytes (%PDF-) ở API Gateway & Servlet Filter."
+                  - "Tắt hỗ trợ XML external entity và định dạng DOCX trong DocumentParserFactory."
+                  - "Chạy container với read-only rootfs và seccomp/AppArmor giới hạn egress network."
+            decision:
+              status: APPROVED_TIME_BOUND
+              expires_at: "2026-12-20" # Tối đa 21 ngày — tự động fail CI sau ngày này!
+              remediation_ticket: "JIRA-DOC-904"
+              approvers:
+                product_owner: "po-lead@company.internal"
+                security_lead: "appsec-lead@company.internal"
+                engineering_lead: "tech-lead@company.internal"
+          ```
+
+          **2) Kiểm soát bù đắp tại tầng code + Rule Maven Enforcer (`dependency-override-check.sh`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          # Kiểm tra cây phụ thuộc bắc cầu và xác nhận ngày hết hạn ngoại lệ trước khi cho phép build phát hành
+          mvn -q dependency:tree -Dincludes=org.example:transitive-xml-parser
+
+          EXPIRY=$(python3 -c "import yaml; print(yaml.safe_load(open('risk-exception-record.yml'))['risk_exception']['decision']['expires_at'])")
+          TODAY=$(date -u +%Y-%m-%d)
+          if [[ "$TODAY" > "$EXPIRY" ]]; then
+            echo "ERROR: Security Risk Exception SEC-EXC-2026-118 EXPIRED on $EXPIRY. Upgrade dependency now!" >&2
+            exit 1
+          fi
+          echo "OK: Time-bound exception valid until $EXPIRY with compensating controls active."
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra khả năng tiếp cận (Reachability) và kiểm thử biện pháp giảm thiểu tạm:**
+            ```bash
+            # 1. Xác minh cây phụ thuộc thực tế trong build Maven
+            mvn dependency:tree -Dverbose
+
+            # 2. Kiểm tra file ngoại lệ & validate tính hợp lệ của ngày hết hạn
+            bash -n dependency-override-check.sh
+            python3 -c "import yaml; yaml.safe_load(open('risk-exception-record.yml'))"
+            ```
+          - **Kiểm tra tác dụng của Compensating Control:** Gửi một tệp `.docx` hoặc `.xml` đổi đuôi thành `.pdf` vào endpoint upload trên staging — xác nhận hệ thống từ chối `415 Unsupported Media Type` ngay ở lớp kiểm tra magic bytes trước khi chạm tới thư viện phân tích tài liệu.
+          - **Case biên tự thực hành:**
+            1. Thử nâng cấp riêng phụ thuộc bắc cầu qua `<dependencyManagement>` trong `pom.xml` lên bản đã vá lỗi trong khi giữ nguyên thư viện cha, rồi chạy bộ integration test để kiểm tra xem có gãy tương thích thật không trước khi xin ngoại lệ.
+            2. Nếu dữ liệu `epss_probability` tăng vọt hoặc CVE được đưa vào danh sách **CISA KEV** (đang bị khai thác ngoài thực tế), thiết lập webhook cảnh báo hủy bỏ ngay ngoại lệ `SEC-EXC-2026-118` và kích hoạt vá khẩn cấp.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Nhóm QA triển khai DAST trên môi trường staging của cổng đặt lịch có đăng nhập và hai vai trò người dùng. Báo cáo hiện chỉ quét được trang công khai, trả nhiều lỗi 401 ở luồng cần xác thực, trong khi một chức năng hủy lịch có thể làm thay đổi dữ liệu thử nghiệm; đội dự án vẫn coi việc chạy công cụ là bằng chứng đã kiểm thử bảo mật toàn hệ thống. Nhóm cần đánh giá phạm vi quét, độ tin cậy của kết quả và tác động khi kiểm thử các luồng có trạng thái."
         resolve: "Không công nhận báo cáo DAST hiện tại là bằng chứng an toàn toàn hệ thống vì công cụ chưa vượt qua bước xác thực (nhận 401) nên bỏ sót toàn bộ chức năng cốt lõi sau đăng nhập. Cấu hình lại DAST theo ba bước: cung cấp kịch bản/token xác thực tự động cho từng vai trò người dùng kèm đặc tả OpenAPI/Swagger để công cụ quét đủ các endpoint nội bộ; cô lập dữ liệu kiểm thử bằng cách chạy DAST trên môi trường/tài khoản sandbox chuyên dụng có cơ chế khôi phục dữ liệu mẫu sau mỗi lượt quét (hoặc loại trừ/giả lập các hành động hủy lịch gây tác dụng phụ ngoài ý muốn); và bổ sung kiểm thử chuyên biệt cho phân quyền chéo vai trò (Broken Access Control) mà DAST tự động khó tự phát hiện đầy đủ."
         knowledge: "DAST (Dynamic Application Security Testing) kiểm thử hộp đen trên ứng dụng đang chạy, nên chất lượng kết quả phụ thuộc trực tiếp vào độ phủ đường dẫn (Authenticated Scan + API Schema). Các thao tác thay đổi trạng thái (stateful endpoints như hủy lịch, thanh toán) dễ làm hỏng dữ liệu staging trong quá trình quét chủ động, và quét DAST tự động luôn cần kết hợp kiểm thử logic phân quyền giữa các vai trò."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ (Before — Unauthenticated Scan & Phá dữ liệu Staging)
+
+          Báo cáo DAST hiện tại là **ảo giác an toàn (False Sense of Security)**:
+          1. **Độ phủ gần bằng 0 ở lõi nghiệp vụ:** Công cụ chỉ quét được các trang công khai và dừng lại trước bức tường `401 Unauthorized` trên toàn bộ API đặt lịch, quản lý hồ sơ và admin.
+          2. **Gây hỏng dữ liệu dùng chung trên Staging:** Khi crawler tự động thử `POST`/`DELETE` lên endpoint hủy lịch (`POST /appointments/{id}/cancel`), nó phá hỏng lịch đặt thử nghiệm của các đội QA/Dev khác.
+          3. **Điểm mù phân quyền (Broken Access Control):** Máy quét DAST tự động thường không hiểu ngữ nghĩa nghiệp vụ để tự phát hiện User A hủy được lịch của User B nếu cả hai đều trả HTTP 200 hợp lệ theo ngữ pháp.
+
+          **Before (chạy DAST baseline không cấu hình đăng nhập, không OpenAPI và bắn thẳng vào Staging dùng chung):**
+          ```bash
+          # SAI: Chỉ crawl HTML công khai -> 401 ở mọi API sau login, hoặc hủy sạch dữ liệu staging chung!
+          zap-baseline.py -t https://staging-booking.internal
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After — Authenticated DAST Sandbox + OpenAPI + Cross-Role IDOR Test)
+
+          Thiết lập môi trường **DAST Sandbox cô lập** (reset dữ liệu mẫu trước/sau lượt quét), cung cấp đặc tả **OpenAPI** + **Authentication Script / Token** cho cả hai vai trò (`CUSTOMER` và `STAFF`), loại trừ hoặc giả lập endpoint phá hủy trạng thái nhạy cảm, và bổ sung bộ **kiểm thử tự động phân quyền chéo vai trò**.
+
+          **1) Cấu hình OWASP ZAP Automation Framework (`dast-automation.yaml`):**
+          ```yaml
+          env:
+            contexts:
+              - name: "booking-portal-sandbox"
+                urls:
+                  - "https://dast-sandbox-booking.internal"
+                includePaths:
+                  - "https://dast-sandbox-booking.internal/api/.*"
+                excludePaths:
+                  # Loại trừ các endpoint phá hủy dữ liệu không khôi phục hoặc logout làm mất phiên giữa chừng
+                  - "https://dast-sandbox-booking.internal/api/v1/auth/logout"
+                  - "https://dast-sandbox-booking.internal/api/v1/admin/purge-all"
+                authentication:
+                  method: "script" # Hoặc json/header token qua replacer
+                  parameters:
+                    script: "scripts/auth-customer-role.js"
+                  verification:
+                    method: "response"
+                    loggedOutRegex: "\\Q401 Unauthorized\\E"
+            parameters:
+              failOnError: true
+              progressToStdout: true
+
+          jobs:
+            - type: openapi
+              parameters:
+                apiUrl: "https://dast-sandbox-booking.internal/v3/api-docs"
+                targetUrl: "https://dast-sandbox-booking.internal"
+            - type: spiderAjax
+              parameters:
+                maxDuration: 5
+            - type: activeScan
+              parameters:
+                policy: "API-minimal"
+                maxRuleDurationInMins: 5
+            - type: report
+              parameters:
+                template: "sarif-json"
+                reportDir: "/zap/reports"
+                reportFile: "dast-authenticated-report.sarif"
+          ```
+
+          **2) Script kiểm thử tự động Broken Access Control / IDOR giữa 2 vai trò (`cross_role_authz_test.sh`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          TARGET="https://dast-sandbox-booking.internal"
+
+          # 1. Reset dữ liệu sandbox sạch sẽ trước khi chạy DAST
+          curl -sf -X POST -H "X-Sandbox-Key: ${SANDBOX_RESET_KEY:-<EXAMPLE_SECRET>}" "${TARGET}/internal/sandbox/reset"
+
+          # 2. Kiểm tra BOLA/IDOR: Customer A cố hủy lịch hẹn ID=102 thuộc Customer B -> PHẢI 403
+          CODE_IDOR=$(curl -s -o /dev/null -w "%{http_code}" -X POST \
+            -H "Authorization: Bearer ${CUSTOMER_A_TOKEN:-<EXAMPLE_TOKEN_A>}" \
+            "${TARGET}/api/v1/appointments/102/cancel")
+          [[ "$CODE_IDOR" == "403" ]] || { echo "FAIL: IDOR vulnerability! Customer A canceled B's booking ($CODE_IDOR)"; exit 1; }
+
+          # 3. Kiểm tra BFLA (Privilege Escalation): Customer A gọi endpoint duyệt lịch của STAFF -> PHẢI 403
+          CODE_BFLA=$(curl -s -o /dev/null -w "%{http_code}" -X POST \
+            -H "Authorization: Bearer ${CUSTOMER_A_TOKEN:-<EXAMPLE_TOKEN_A>}" \
+            "${TARGET}/api/v1/staff/appointments/102/approve")
+          [[ "$CODE_BFLA" == "403" ]] || { echo "FAIL: Privilege escalation! Customer accessed staff endpoint ($CODE_BFLA)"; exit 1; }
+          echo "PASS: Cross-role access control tests verified."
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Xác minh báo cáo DAST thực sự có độ phủ sau đăng nhập (Coverage Audit):**
+            ```bash
+            # Kiểm tra số lượng endpoint quét được và tỷ lệ lỗi 401 trong báo cáo ZAP SARIF
+            jq '[.runs[0].invocations[0].executionSuccessful, (.runs[0].results | length)]' dast-authenticated-report.sarif
+            # Kiểm tra log access của dast-sandbox đảm bảo các route /api/v1/appointments/* trả 200/400/403 chứ KHÔNG toàn bộ 401!
+            ```
+          - **Validate tĩnh script và YAML:**
+            ```bash
+            python3 -c "import yaml; yaml.safe_load(open('dast-automation.yaml'))"
+            bash -n cross_role_authz_test.sh
+            ```
+          - **Case biên tự thực hành:**
+            1. Thiết lập chạy `dast-automation.yaml` thành **hai lượt tách biệt** cho hai vai trò (`auth-customer-role.js` và `auth-staff-role.js`) để xác minh không bỏ sót chức năng quản trị nội bộ của `STAFF`.
+            2. Đảm bảo môi trường DAST Sandbox tắt các integration ra ngoài thật (SMS/Email gateway, thanh toán thật) bằng mock adapter để máy quét không gửi hàng nghìn SMS/email rác khi fuzzing các form!
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -47,21 +537,302 @@ caseStudy:
         situation: "Một kỹ sư vô tình đưa token dịch vụ bên thứ ba vào tệp cấu hình của repository rồi xóa trong commit kế tiếp. Token đã xuất hiện trong lịch sử Git, log của một job CI và gói artifact dùng cho kiểm thử nội bộ; không rõ có ai tải những bản ghi đó trước khi phát hiện. Quản lý kỹ thuật muốn chỉ xóa dòng log vì token đã không còn trong mã nguồn hiện tại. Nhóm cần xác định phạm vi sự cố, cách thu thập bằng chứng và các điểm cần kiểm soát trong vòng đời secrets."
         resolve: "Bác bỏ hướng xử lý chỉ xóa dòng log vì token đã ghi nhận trong lịch sử Git, log CI và gói artifact kiểm thử được coi là đã bị lộ hoàn toàn. Thực hiện ứng phó sự cố ngay lập tức: (1) Thu hồi và xoay vòng (Revoke & Rotate) token bị lộ tại nhà cung cấp dịch vụ bên thứ ba trước tiên; (2) Thu thập bằng chứng bằng cách kiểm tra nhật ký gọi API phía nhà cung cấp bên thứ ba và audit log tải mã nguồn/artifact/CI log nội bộ trong khoảng thời gian từ lúc commit đến khi thu hồi để đánh giá xem token có bị lạm dụng hay không; (3) Dọn sạch lịch sử Git (git filter-repo) cùng log và artifact cũ; (4) Thiết lập kiểm soát vòng đời secrets gồm pre-commit/CI secret scanning, lưu secret trong Secrets Manager/Vault có che giấu tự động (log masking) và ưu tiên thông tin xác thực ngắn hạn (OIDC/dynamic credentials)."
         knowledge: "Trong quản trị vòng đời bí mật (Secrets Lifecycle), một secret một khi đã đi vào Git commit history, CI output hay build artifact đều không thể khôi phục độ tin cậy bằng cách xóa ở commit sau hay xóa log; biện pháp bắt buộc đầu tiên luôn là Revoke & Rotate. Phòng ngừa lâu dài đòi hỏi kết hợp Secret Scanning đa lớp (trên máy dev, repo và CI), cơ chế quản lý tập trung ngoài mã nguồn và log masking."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ (Before — Chỉ xóa log / xóa ở commit mới)
+
+          Một secret một khi đã từng được `git push` lên remote, in ra CI log hoặc đóng gói vào build artifact thì **đã bị lộ vĩnh viễn** dưới góc độ bảo mật:
+          1. **Commit sau không xóa được lịch sử Git:** Bất kỳ ai có quyền đọc repo (hoặc fork/mirror/cache CI) vẫn lấy lại được token chỉ bằng `git log -p` hoặc truy cập SHA commit cũ.
+          2. **Xóa mỗi CI log bỏ sót bản sao:** Token vẫn nằm trong gói artifact kiểm thử đã phát hành nội bộ và các bản clone/backup trước thời điểm phát hiện.
+          3. **Thiếu log masking & secret scanner:** Cho phép token đi qua mà không bị chặn từ máy dev hoặc CI.
+
+          **Before (sai lầm xử lý sự cố & cấu hình CI thiếu secret masking):**
+          ```yaml
+          # SAI: 1) Chỉ tạo commit mới xóa token và xóa log CI -> token cũ vẫn còn hiệu lực và nằm trong git history!
+          #      2) In thẳng config có secret ra stdout trong CI job
+          - run: cat config/prod-application.yml
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After — Incident Playbook + Prevention Controls)
+
+          Thực hiện quy trình ứng phó chuẩn theo thứ tự ưu tiên (**Revoke & Rotate ngay lập tức → Thu thập bằng chứng kiểm toán → Dọn sạch lịch sử & artifact → Thiết lập kiểm soát đa lớp**).
+
+          **1) Runbook ứng phó sự cố lộ Secret (`secret-leak-response.sh`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          # BƯỚC 1 (Ưu tiên số 1 - T+0): REVOKE & ROTATE tại nhà cung cấp bên thứ ba TRƯỚC khi dọn Git!
+          # (Gọi API nhà cung cấp thu hồi token cũ, cấp token mới lưu trực tiếp vào Vault/Secrets Manager)
+          echo "[T+00] Revoke old token at vendor portal/API and issue rotated secret into Vault."
+
+          # BƯỚC 2 (T+10m): Thu thập bằng chứng phạm vi lộ lọt
+          # - Xuất audit log gọi API từ nhà cung cấp bên thứ ba trong cửa sổ [commit_time .. revoke_time]
+          # - Kiểm tra log clone/fetch Git repo, CI job log download và artifact registry download logs
+          git log --all -S "<REDACTED_TOKEN_PREFIX>" --stat > /tmp/git-leak-commits.txt
+
+          # BƯỚC 3 (T+30m): Dọn sạch lịch sử Git (trên bản mirror sạch, phối hợp force-push + đóng PR cũ)
+          # git filter-repo --replace-text expressions.txt --force
+          # Xóa CI job logs & build artifacts chứa secret thông qua CI/Registry API
+
+          # BƯỚC 4 (T+60m): Quét toàn bộ repo tìm các secret tiềm ẩn khác bằng Gitleaks
+          gitleaks detect --source . --verbose --redact
+          ```
+
+          **2) Kiểm soát phòng ngừa đa lớp (Pre-commit + CI Secret Gate + Vault/OIDC):**
+          ```yaml
+          # .pre-commit-config.yaml — Chặn secret ngay trên máy kỹ sư trước khi git commit
+          repos:
+            - repo: https://github.com/gitleaks/gitleaks
+              rev: v8.21.2
+              hooks:
+                - id: gitleaks
+          ```
+          ```yaml
+          # .github/workflows/secret-guard.yml — Cổng CI quét toàn bộ diff + bật log masking
+          name: Secret Scanning and Vault Injection
+          on: [pull_request, push]
+
+          jobs:
+            secret-scan:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                  with:
+                    fetch-depth: 0 # Bắt buộc fetch full history để quét cả commit cũ trong PR!
+                - name: Run Gitleaks secret scan
+                  uses: gitleaks/gitleaks-action@v2
+                  env:
+                    GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                - name: Mask dynamic secret before using
+                  run: |
+                    # Nếu lấy secret động từ Vault, luôn đăng ký mask để CI runner ẩn khỏi log!
+                    TOKEN_VAL="<EXAMPLE_DYNAMIC_SECRET>"
+                    echo "::add-mask::${TOKEN_VAL}"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Validate tĩnh cấu hình và kiểm tra độ phủ quét Git history:**
+            ```bash
+            gitleaks detect --source . --log-opts="--all" --redact
+            python3 -c "import yaml; yaml.safe_load(open('.pre-commit-config.yaml'))"
+            ```
+          - **Kiểm chứng quy trình kiểm tra log CI masking:** In thử giá trị đã đăng ký `::add-mask::` (sử dụng chuỗi thử nghiệm giả `<EXAMPLE_MASK_TEST>`) và xác nhận log CI hiển thị `***`.
+          - **Case biên tự thực hành:**
+            1. Trường hợp kỹ sư tạo Pull Request từ fork hoặc đã mở PR trước khi force-push `git filter-repo`: GitHub/GitLab vẫn giữ snapshot commit cũ ở ref `refs/pull/<id>/head`! Phải liên hệ admin đóng/xóa cache ref và luôn giữ nguyên tắc **Revoke & Rotate là lớp bảo vệ thực sự**, dọn lịch sử chỉ là vệ sinh bổ sung.
+            2. Chuyển tích hợp dịch vụ bên thứ ba (AWS/GCP/Azure/Registry) sang **OIDC short-lived workload identity** hoặc dynamic Vault secrets có TTL 15 phút để loại bỏ hoàn toàn static API key.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Pipeline CI/CD của ba nhóm sản phẩm vừa bổ sung kiểm tra SAST và SCA, nhưng một nhóm đặt mọi cảnh báo ở chế độ không chặn, nhóm khác dừng build nếu có bất kỳ cảnh báo mức medium, còn hotfix production liên tục được miễn kiểm tra mà không có hồ sơ. Sự khác biệt gây tranh cãi về tiến độ và chất lượng giữa phát triển, bảo mật và vận hành. Nhóm cần xác định nguyên tắc ưu tiên, cơ chế ngoại lệ và cách theo dõi khắc phục có thể áp dụng nhất quán."
         resolve: "Chuẩn hóa chính sách cổng bảo mật CI/CD thống nhất theo mức độ rủi ro cho cả ba nhóm sản phẩm: cấu hình chặn hợp nhất/phát hành đối với phát hiện mới mức Critical/High có rủi ro cao hoặc secrets lộ lọt (Incremental Gate trên code thay đổi), còn các cảnh báo mức Medium/Low hoặc nợ tồn đọng cũ ghi nhận tự động vào backlog với hạn mức SLA khắc phục thay vì chặn cứng mọi build gây ách tắc. Với luồng hotfix production khẩn cấp, thay việc miễn kiểm tra vô điều kiện bằng cơ chế Break-glass có kiểm soát: vẫn chạy quét nhanh bắt buộc (secret scan + critical check), mọi bỏ qua cổng bảo mật phải ghi nhận tự động hồ sơ ngoại lệ có người phê duyệt và hạn chót vá bù sau sự cố, đồng thời theo dõi tập trung chỉ số thời gian khắc phục trung bình (MTTR) giữa ba nhóm."
         knowledge: "Chính sách bảo mật CI/CD đồng nhất phải cân bằng giữa an toàn và tốc độ giao hàng bằng phân tầng theo mức rủi ro (Risk-based Policy Gates): tránh hai thái cực là không chặn gì cả (bỏ lọt lỗ hổng nghiêm trọng) và chặn cả mức Medium trên mã cũ (gây mệt mỏi cảnh báo và thúc đẩy lách luật). Cơ chế ngoại lệ Break-glass có truy vết và SLA khắc phục giúp duy trì kỷ luật chung giữa Dev, Sec và Ops."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ (Before — Không thống nhất Gate & Lách luật Hotfix)
+
+          Cả ba nhóm đang rơi vào hai thái cực phản tác dụng của DevSecOps:
+          1. **Nhóm để `continue-on-error: true` cho mọi lỗi:** Lỗ hổng Critical/Secret vẫn đi thẳng lên Production mà không ai sửa.
+          2. **Nhóm chặn cả mức `Medium` trên toàn bộ mã nguồn cũ:** Gây nghẽn hàng trăm PR vì nợ kỹ thuật tồn đọng (alert fatigue), dẫn tới áp lực phải tắt cổng bảo mật.
+          3. **Hotfix miễn kiểm tra không hồ sơ (Bypass vô điều kiện):** Kẻ xấu hoặc sự vội vàng dễ đẩy mã độc/secret/lỗ hổng Critical lên Production qua đường hotfix mà không có kiểm soát bù đắp hay lịch vá lại.
+
+          **Before (mỗi team tự đặt gate cực đoan hoặc bypass không vết):**
+          ```yaml
+          # SAI: Team A không chặn gì, Team B chặn cả Medium cũ, Hotfix thì bỏ qua toàn bộ!
+          - name: Security Check
+            if: "!startsWith(github.ref, 'refs/heads/hotfix/')"
+            run: semgrep scan --severity INFO --error
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After — Risk-Based Policy Gate + Controlled Break-Glass)
+
+          Áp dụng một **Policy chuẩn chung toàn tổ chức** phân tầng theo mức độ nghiêm trọng và thời điểm phát sinh (`New/Incremental` vs `Backlog`), kết hợp quy trình **Break-glass có truy vết** cho hotfix khẩn cấp và bảng SLA khắc phục (MTTR tracking).
+
+          **1) Chính sách cổng bảo mật & SLA thống nhất (`org-security-policy.yml`):**
+          ```yaml
+          security_policy:
+            version: "2.0"
+            # Áp dụng thống nhất cho tất cả 3 nhóm sản phẩm
+            ci_gates:
+              secret_scanning:
+                mode: BLOCK_ALL          # Luôn chặn 100% ở mọi nhánh (kể cả hotfix!)
+              sast_and_sca:
+                pull_request_diff:       # Kiểm tra gia tăng trên code/dependency mới thay đổi
+                  CRITICAL: BLOCK
+                  HIGH: BLOCK            # Với SCA: chặn nếu fix_available=true hoặc EPSS >= 0.1
+                  MEDIUM: WARN_AND_TICKET
+                  LOW: LOG_ONLY
+                main_branch_backlog:     # Nợ cũ theo dõi theo SLA, không làm tắc nghẽn PR không liên quan
+                  CRITICAL_SLA_DAYS: 7
+                  HIGH_SLA_DAYS: 30
+                  MEDIUM_SLA_DAYS: 90
+            break_glass_hotfix:
+              allowed_only_for_severity: ["HIGH_WITHOUT_PATCH", "MEDIUM"]
+              never_bypass: ["SECRET_LEAK", "CRITICAL_RCE_EXPLOITABLE"]
+              requirements:
+                - "Vẫn BẮT BUỘC chạy Secret Scan + Critical SAST trước khi merge hotfix."
+                - "Yêu cầu label `break-glass-approved` từ On-call Incident Commander + Security Champion."
+                - "Tự động mở ticket vá bù với hạn SLA = 48 giờ sau sự cố."
+          ```
+
+          **2) Shared Reusable CI Workflow dùng chung cho cả 3 nhóm (`reusable-devsecops-gate.yml`):**
+          ```yaml
+          # .github/workflows/reusable-devsecops-gate.yml
+          name: Org Standardized DevSecOps Gate
+          on:
+            workflow_call:
+              inputs:
+                is_hotfix:
+                  type: boolean
+                  default: false
+                break_glass_ticket:
+                  type: string
+                  default: ""
+
+          jobs:
+            security-gate:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                  with:
+                    fetch-depth: 0
+
+                # 1. Secret Scan: KHÔNG BAO GIỜ ĐƯỢC MIỄN (kể cả hotfix)
+                - name: Mandatory Secret Scan
+                  uses: gitleaks/gitleaks-action@v2
+
+                # 2. SAST Incremental trên PR diff (chặn High/Critical mới, không chặn Medium cũ)
+                - name: SAST Incremental Gate
+                  run: |
+                    semgrep ci --baseline-commit origin/main --config p/java --config p/owasp-top-ten || SAST_RC=$?
+                    if [[ "${SAST_RC:-0}" != "0" ]]; then
+                      if [[ "${{ inputs.is_hotfix }}" == "true" && -n "${{ inputs.break_glass_ticket }}" ]]; then
+                        echo "::warning::Break-glass invoked for hotfix under ticket ${{ inputs.break_glass_ticket }}. Creating 48h remediation SLA."
+                      else
+                        exit 1
+                      fi
+                    fi
+
+                # 3. SCA Gate (chặn Critical/High có bản vá hoặc exploit cao)
+                - name: SCA Dependency Gate
+                  run: |
+                    trivy fs --scanners vuln --severity CRITICAL,HIGH --ignore-unfixed --exit-code 1 .
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Validate tĩnh file chính sách và workflow tái sử dụng:**
+            ```bash
+            python3 -c "import yaml; yaml.safe_load(open('org-security-policy.yml'))"
+            python3 -c "import yaml; yaml.safe_load(open('reusable-devsecops-gate.yml'))"
+            ```
+          - **Đo lường hiệu quả liên nhóm hàng tuần (DevSecOps Metrics):**
+            Theo dõi 3 chỉ số chung cho cả 3 đội: **MTTR theo severity** (`Critical <= 7 ngày`, `High <= 30 ngày`), **số lần kích hoạt Break-glass/tháng** (nếu tăng chứng tỏ quy trình/cảnh báo có vấn đề), và **tỷ lệ nợ Medium quá hạn SLA**.
+          - **Case biên tự thực hành:**
+            1. Thử cấu hình trường hợp một `break_glass_ticket` bị quá hạn 48 giờ mà chưa vá: thiết lập job kiểm tra hằng ngày tự động gắn trạng thái `BLOCK_NON_HOTFIX_RELEASE` cho service đó cho tới khi ticket hotfix remediation được đóng.
+            2. Tinh chỉnh rule SCA bằng cách phân biệt `--ignore-unfixed`: nếu lỗ hổng High chưa có bản vá từ vendor, chuyển sang luồng đánh giá VEX/compensating control thay vì chặn build vô vọng.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Trong đợt phát hành thư viện nội bộ, pipeline tải package từ registry công khai rồi đóng gói thành artifact và triển khai theo tag phiên bản; bản build ngày hôm sau dùng cùng tag nhưng checksum thay đổi sau khi một phụ thuộc được cập nhật. Nhật ký phát hành chỉ lưu commit Git, không có danh mục thành phần hay bằng chứng nguồn gốc của gói cuối. Nhóm cần đánh giá rủi ro chuỗi cung ứng và khả năng chứng minh artifact trên production là bản đã được kiểm thử."
         resolve: "Khắc phục lỗ hổng chuỗi cung ứng phần mềm theo ba lớp kiểm soát: (1) Sử dụng tệp khóa phụ thuộc (lockfile kèm checksum) và cấu hình pipeline chỉ tải package qua kho proxy/registry nội bộ đã kiểm duyệt thay vì kéo trôi nổi trực tiếp từ registry công khai, ngăn việc bản phụ thuộc tự cập nhật âm thầm làm thay đổi kết quả dựng; (2) Áp dụng nguyên tắc Build Once, Promote Many kèm định danh bất biến (SHA-256 digest / phiên bản release không cho ghi đè) để bảo đảm không dựng lại cùng một tag và bản lên production chính là bản đã qua kiểm thử; (3) Tự động tạo SBOM (SPDX/CycloneDX) và chứng thực nguồn gốc dựng (Build Provenance Attestation theo chuẩn SLSA) gắn với checksum của artifact cuối cùng kèm chữ ký số, rồi xác minh lại chữ ký và digest trước khi triển khai."
         knowledge: "Bảo mật chuỗi cung ứng phần mềm (Software Supply Chain Security) bảo vệ tính toàn vẹn từ phụ thuộc đầu vào đến gói chạy cuối cùng: Lockfile và Private Proxy Registry ngăn phụ thuộc biến đổi ngoài ý muốn hoặc bị chèn mã độc, Immutable Digest duy trì danh tính nhất quán giữa kiểm thử và sản xuất, còn SBOM kèm Provenance có chữ ký số (SLSA) tạo bằng chứng truy vết nguồn gốc đáng tin cậy."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ (Before — Build không tái lập & Thiếu Provenance)
+
+          Chuỗi cung ứng phần mềm đang hở ở 3 khâu liên tiếp:
+          1. **Phụ thuộc trôi nổi trực tiếp từ public registry:** Không có lockfile chứa checksum SHA-256 và không đi qua Private Proxy Registry đã kiểm duyệt → một bản vá phụ thuộc trên Internet âm thầm thay đổi nội dung gói build hôm sau (cùng tag, khác checksum) và dễ dính tấn công **Dependency Confusion** hoặc **Typosquatting**.
+          2. **Rebuild & ghi đè tag:** Dựng lại gói mới đè lên cùng tag phiên bản làm bản chạy ở Production không giống bản đã kiểm thử.
+          3. **Thiếu SBOM & Provenance Attestation:** Chỉ có Git commit SHA là không đủ chứng minh artifact trên Production thực sự được build từ commit đó trên CI sạch (không bị sửa tay hoặc chèn mã độc lúc đóng gói).
+
+          **Before (dùng phiên bản dải mở `^` / `LATEST`, không lockfile và không SBOM/chữ ký):**
+          ```json
+          {
+            "name": "@internal/core-sdk",
+            "version": "1.5.0",
+            "dependencies": {
+              "http-helper": "^2.1.0"
+            }
+          }
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After — Lockfile + Private Proxy + SBOM + SLSA Provenance)
+
+          Khóa chặt toàn bộ chuỗi cung ứng bằng 3 lớp kiểm soát kỹ thuật: (1) cấu hình dùng **Private Proxy Registry + Lockfile (`npm ci` / Maven checksum)**, (2) **Build Once** tạo artifact bất biến kèm **SBOM (CycloneDX/SPDX)**, và (3) ký **SLSA Build Provenance Attestation** bằng Cosign để xác minh trước khi triển khai.
+
+          **1) Cấu hình ép dùng Private Proxy Registry (chặn tải trôi nổi từ ngoài — `.npmrc` / `settings.xml`):**
+          ```ini
+          # .npmrc — Chỉ tải qua kho proxy nội bộ (Verdaccio/Nexus/Artifactory) có kiểm duyệt & cache
+          registry=https://artifacts.company.internal/repository/npm-group/
+          @internal:registry=https://artifacts.company.internal/repository/npm-internal/
+          strict-ssl=true
+          ```
+
+          **2) Pipeline CI tạo Immutable Artifact + SBOM + SLSA Provenance có chữ ký (`.github/workflows/supply-chain-release.yml`):**
+          ```yaml
+          name: Reproducible Supply Chain Release
+          on:
+            push:
+              tags: ["v*"]
+
+          jobs:
+            build-and-attest:
+              runs-on: ubuntu-latest
+              permissions:
+                id-token: write
+                packages: write
+                attestations: write
+                contents: read
+              steps:
+                - uses: actions/checkout@v4
+
+                # 1. Cài đặt phụ thuộc TUYỆT ĐỐI theo lockfile & kiểm tra integrity checksum (cấm sửa lockfile)
+                - name: Deterministic install with lockfile
+                  run: npm ci --ignore-scripts
+
+                - name: Build and pack immutable artifact
+                  run: |
+                    npm run build
+                    TARBALL=$(npm pack)
+                    SHA256=$(sha256sum "$TARBALL" | awk '{print $1}')
+                    echo "TARBALL=${TARBALL}" >> $GITHUB_ENV
+                    echo "ARTIFACT_SHA256=${SHA256}" >> $GITHUB_ENV
+
+                # 2. Sinh SBOM chuẩn CycloneDX gắn với chính bản build này
+                - name: Generate CycloneDX SBOM
+                  run: |
+                    npx @cyclonedx/cyclonedx-npm --output-file sbom.cdx.json
+
+                # 3. Ký Artifact & đính kèm SBOM + SLSA Provenance Attestation (dùng Cosign / GitHub Attestation)
+                - name: Sign artifact and generate provenance attestation
+                  uses: actions/attest-build-provenance@v1
+                  with:
+                    subject-path: ${{ env.TARBALL }}
+                - name: Sign SBOM predicate with Cosign
+                  run: |
+                    cosign attest-blob --yes --key env://COSIGN_PRIVATE_KEY \
+                      --predicate sbom.cdx.json --type cyclonedx \
+                      --output-signature "${TARBALL}.sbom.sigstore.json" \
+                      "${TARBALL}"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Xác minh tính toàn vẹn, SBOM và nguồn gốc build trước khi đưa lên Production:**
+            ```bash
+            # 1. Xác minh artifact đúng là được build bởi CI workflow chính thức trên đúng Git commit/tag
+            gh attestation verify dist/internal-core-sdk-1.5.0.tgz --owner org-prod
+
+            # 2. Xác minh chữ ký Cosign của SBOM gắn với đúng checksum tarball
+            cosign verify-blob-attestation \
+              --key cosign.pub \
+              --type cyclonedx \
+              --signature internal-core-sdk-1.5.0.tgz.sbom.sigstore.json \
+              --check-claims=true \
+              internal-core-sdk-1.5.0.tgz
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử bật cờ `--ignore-scripts` trong `npm ci` (và chỉ cho phép build script ở danh sách thư viện tin cậy) để ngăn mã độc chèn qua lifecycle hook `postinstall` của package bên thứ ba!
+            2. Cấu hình **Priority/Routing Scope** trên Private Proxy Registry (Artifactory/Nexus) sao cho mọi scope `@internal/*` chỉ phân giải từ kho nội bộ, tuyệt đối không fallback ra npmjs công cộng — bịt hoàn toàn lỗ hổng **Dependency Confusion**.
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -71,13 +842,220 @@ caseStudy:
         situation: "Nhóm hạ tầng dùng Infrastructure as Code để tạo môi trường kiểm thử mới; pull request thay đổi quyền truy cập object storage và cấu hình mạng để nhóm QA dễ tải dữ liệu, nhưng bản cấu hình tương tự cũng được dùng làm cơ sở triển khai production. Công cụ kiểm tra cấu hình báo nguy cơ truy cập công khai, trong khi người tạo thay đổi cho rằng đây chỉ là việc của đội vận hành sau khi release. Nhóm cần làm rõ trách nhiệm chung, thời điểm đánh giá và cách kiểm soát rủi ro ngay từ thay đổi hạ tầng."
         resolve: "Xác lập nguyên tắc trách nhiệm chung ngay tại thời điểm mở pull request IaC: không chấp nhận đẩy cấu hình có nguy cơ mở truy cập công khai vào mã nguồn hạ tầng dùng chung với lý do đội vận hành sẽ tự chỉnh sau release. Bắt buộc kiểm tra IaC Security Scanning (như Checkov, tfsec, Trivy) và Policy-as-Code (OPA/Conftest) ở chế độ chặn merge đối với lỗi nghiêm trọng như public object storage hoặc mở cổng mạng tùy tiện. Đồng thời tái cấu trúc module IaC theo hướng an toàn mặc định (Secure-by-Default): tách rõ biến cấu hình giữa môi trường test và production, không cho phép mở public bucket ngay cả ở môi trường test mà cấp cho QA quyền tải dữ liệu qua IAM role nội bộ hoặc đường dẫn riêng có xác thực."
         knowledge: "Trong DevSecOps, Infrastructure as Code (IaC) đưa cấu hình hạ tầng lên kiểm soát như mã nguồn ứng dụng thông qua IaC Scanning và Policy-as-Code ngay trên Pull Request (Shift-Left Infrastructure Security). Mô hình Trách nhiệm chung (Shared Responsibility) yêu cầu người tạo thay đổi hạ tầng phải xử lý cảnh báo bảo mật trước khi merge chứ không đẩy rủi ro cấu hình sai sang giai đoạn hậu kiểm của đội vận hành."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ (Before — Mở Public Bucket để QA tiện tải + Đẩy trách nhiệm sang Ops)
+
+          Thái độ *"đây chỉ là môi trường test, đội Ops sẽ chỉnh lại sau khi release"* vi phạm trực tiếp mô hình **Shared Responsibility** và nguyên lý **Immutable IaC**:
+          1. **Cấu hình dùng chung rò sang Production:** Vì cùng module Terraform làm nền cho cả Test và Production, việc mặc định mở `public_access` hoặc `0.0.0.0/0` rất dễ đi thẳng vào Production trong lần apply kế tiếp.
+          2. **Mở public bucket ngay cả ở Test là không cần thiết:** Dữ liệu test thường chứa cấu trúc hoặc bản sao dữ liệu khách hàng; mở công khai lên Internet khiến bot quét S3/Object Storage thu thập trong vài phút.
+
+          **Before (Terraform module mở công khai bucket & security group):**
+          ```hcl
+          # SAI: Cho phép bật public ACL / 0.0.0.0/0 trong module dùng chung để QA tải nhanh!
+          resource "aws_s3_bucket_public_access_block" "test_data" {
+            bucket                  = aws_s3_bucket.test_data.id
+            block_public_acls       = false
+            block_public_policy     = false
+            ignore_public_acls      = false
+            restrict_public_buckets = false
+          }
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After — Secure-by-Default Terraform + OPA/Conftest PR Gate)
+
+          Thiết kế module Terraform **Secure-by-Default** (khóa cứng `block_public_* = true`, cấp quyền tải cho QA qua **IAM Role nội bộ + VPC Endpoint / Pre-signed URL xác thực**) và tích hợp **Checkov/Trivy + OPA Conftest Policy-as-Code** chặn merge ngay trên Pull Request IaC.
+
+          **1) Terraform Module an toàn mặc định + cấp quyền QA qua IAM nội bộ (`storage-secure.tf`):**
+          ```hcl
+          resource "aws_s3_bucket" "env_data" {
+            bucket = "${var.environment}-qa-datasets"
+          }
+
+          # Khóa cứng chặn public access ở mọi môi trường (không nhận biến override mở public!)
+          resource "aws_s3_bucket_public_access_block" "env_data" {
+            bucket                  = aws_s3_bucket.env_data.id
+            block_public_acls       = true
+            block_public_policy     = true
+            ignore_public_acls      = true
+            restrict_public_buckets = true
+          }
+
+          resource "aws_s3_bucket_server_side_encryption_configuration" "env_data" {
+            bucket = aws_s3_bucket.env_data.id
+            rule {
+              apply_server_side_encryption_by_default {
+                sse_algorithm = "aws:kms"
+              }
+            }
+          }
+
+          # Cấp cho QA tải dữ liệu thuận tiện nhưng có xác thực IAM & chỉ trong VPN/VPC công ty
+          data "aws_iam_policy_document" "qa_authenticated_read" {
+            statement {
+              sid       = "AllowQaGroupReadFromCorporateVpn"
+              effect    = "Allow"
+              actions   = ["s3:GetObject", "s3:ListBucket"]
+              resources = [aws_s3_bucket.env_data.arn, "${aws_s3_bucket.env_data.arn}/*"]
+              principals {
+                type        = "AWS"
+                identifiers = [var.qa_sso_role_arn]
+              }
+              condition {
+                test     = "IpAddress"
+                variable = "aws:SourceIp"
+                values   = var.corporate_vpn_cidrs
+              }
+            }
+          }
+          ```
+
+          **2) Policy-as-Code chặn Public Storage trên Pull Request (`policy/s3_security.rego` + CI Gate):**
+          ```rego
+          # policy/s3_security.rego (chạy qua conftest trên terraform plan JSON)
+          package main
+
+          deny[msg] {
+            rc := input.resource_changes[_]
+            rc.type == "aws_s3_bucket_public_access_block"
+            after := rc.change.after
+            not all_public_blocked(after)
+            msg := sprintf("IaC Policy Violation: %s must enable all 4 public access block flags.", [rc.address])
+          }
+
+          all_public_blocked(cfg) {
+            cfg.block_public_acls == true
+            cfg.block_public_policy == true
+            cfg.ignore_public_acls == true
+            cfg.restrict_public_buckets == true
+          }
+          ```
+          ```yaml
+          # .github/workflows/iac-security-gate.yml
+          name: IaC Shift-Left Policy Gate
+          on: [pull_request]
+          jobs:
+            iac-check:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - name: Run Trivy IaC Config Scan (block HIGH/CRITICAL)
+                  uses: aquasecurity/trivy-action@0.28.0
+                  with:
+                    scan-type: "config"
+                    scan-ref: "."
+                    severity: "CRITICAL,HIGH"
+                    exit-code: "1"
+                - name: Run OPA Conftest on Terraform Plan JSON
+                  run: |
+                    terraform init -backend=false
+                    terraform plan -out=tfplan.binary
+                    terraform show -json tfplan.binary > tfplan.json
+                    conftest test tfplan.json --policy policy/
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Validate tĩnh Terraform, Rego Policy và YAML workflow trước khi merge:**
+            ```bash
+            terraform fmt -check -recursive && terraform validate
+            opa check policy/s3_security.rego
+            trivy config --severity CRITICAL,HIGH --exit-code 1 .
+            ```
+          - **Kiểm thử Policy-as-Code bằng unit test Rego (`conftest verify` / `opa test`):**
+            Viết test âm tính (truyền `block_public_acls: false`) khẳng định `deny` trả về thông báo lỗi và chặn PR ngay trên GitHub/GitLab.
+          - **Case biên tự thực hành:**
+            1. Mở rộng `policy/s3_security.rego` để chặn luôn rule `aws_security_group_rule` mở `0.0.0.0/0` vào cổng quản trị (`22`, `3389`, `5432`, `6379`) bất kể biến môi trường là `test` hay `prod`.
+            2. Thiết lập **CODEOWNERS** cho thư mục `infra/` và `policy/`: mọi thay đổi nới lỏng policy trong `policy/` bắt buộc phải có chữ ký duyệt của nhóm Security Engineering + Platform Ops.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Tuần sau khi phát hành bản mới của dịch vụ tài khoản, hệ thống quan sát ghi nhận tăng đột biến yêu cầu thất bại và các lần gọi API từ nguồn lạ; nhóm vận hành nghĩ đây là lỗi hiệu năng, còn đội bảo mật nghi có hành vi dò quét tài khoản. Một hotfix được đề xuất nhưng chưa liên kết cảnh báo với phiên bản đã triển khai, các quyết định ứng phó trước đó cũng không được phản hồi vào backlog. Nhóm cần phân tích cách phối hợp điều tra, ưu tiên xử lý và chuyển bài học vận hành thành cải tiến liên tục."
         resolve: "Phối hợp điều tra liên nhóm Dev–Ops–Sec trên một bảng dữ liệu quan sát chung có gắn định danh phiên bản phát hành: đối chiếu mã lỗi (401/403/429 so với 5xx/timeout), mẫu IP nguồn và endpoint bị gọi để phân tách lỗi hiệu năng nội tại với hành vi dò quét/tấn công tài khoản. Ưu tiên cô lập rủi ro tức thì bằng kiểm soát ở lớp biên (WAF rate limiting, chặn dải IP bất thường, tăng bảo vệ chống brute-force) song song với rà soát xem bản release mới có làm suy yếu cơ chế giới hạn tốc độ hoặc thay đổi mã phản hồi gây lộ trạng thái tài khoản hay không trước khi đẩy hotfix. Sau khi ổn định, thực hiện tổng kết sự cố để chuyển thẳng bài học thành các hạng mục cải tiến trong backlog (bổ sung kiểm thử bảo mật tự động cho rate-limit/enumeration và đồng bộ cảnh báo giữa Ops và Sec)."
         knowledge: "Vòng lặp phản hồi liên tục (Continuous Feedback) trong DevSecOps kết nối dữ liệu giám sát và sự cố ở pha vận hành (Observability-driven Security) ngược trở lại backlog phát triển và bộ kiểm thử CI. Việc gắn thẻ phiên bản triển khai vào log/metric giúp đội Ops và Sec cùng truy vết nhanh nguyên nhân thay đổi bất thường sau release, phân biệt lỗi hiệu năng với tấn công ứng dụng và cải tiến phòng ngừa bền vững."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ (Before — Tách rời Ops/Sec & Hotfix mù thông tin)
+
+          Quy trình vận hành hiện tại đứt gãy ở 3 điểm:
+          1. **Thiếu phiên bản phát hành (`app.version`) trong dữ liệu quan sát:** Không liên kết được sự tăng đột biến của lỗi `401`/`403`/`429` với bản release mới tuần trước, dẫn đến tranh cãi giữa *"lỗi hiệu năng"* (Ops) và *"tấn công brute-force/enumeration"* (Sec).
+          2. **Hotfix không dựa trên dữ liệu phân tách:** Đẩy hotfix mù mà không kiểm tra liệu bản release mới có vô tình làm hỏng cơ chế rate-limit hay trả khác mã lỗi (ví dụ `404 User Not Found` vs `401 Sai mật khẩu` giúp kẻ tấn công dò quét tài khoản).
+          3. **Đứt vòng lặp phản hồi (No Continuous Feedback):** Sau khi dập lửa sự cố, bài học không quay ngược thành regression test trong CI hay backlog item.
+
+          **Before (log & metric thiếu `release_version` và gộp chung lỗi bảo mật vào `5xx/error`):**
+          ```json
+          {"ts":"2026-11-23T09:12:00Z","path":"/api/v1/accounts/login","status":401,"msg":"failed"}
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After — Version-Tagged Observability + Triage Playbook + CI Feedback Loop)
+
+          Gắn nhãn **`release_version` / `git_commit`** vào toàn bộ metric/structured log, sử dụng **PromQL phân biệt lỗi hiệu năng vs dò quét tài khoản**, áp dụng kiểm soát cô lập tức thì ở WAF/Gateway, và chuyển kết quả postmortem thành **automated security regression test** trong CI.
+
+          **1) Bộ truy vấn PromQL phân tách Sự cố Hiệu năng vs Dò quét Tài khoản (gắn `release_version`):**
+          ```promql
+          # 1. Phân biệt theo nhóm status code và release_version:
+          # - Nếu 401/403/429 tăng đột biến từ vài IP/ASN lạ trong khi p99 DB vẫn thấp -> Account Enumeration / Credential Stuffing!
+          # - Nếu 500/504 tăng đồng thời với p99 latency sau bản release mới -> Lỗi hiệu năng / regression code!
+          sum by (release_version, status_code, route) (
+            rate(http_server_requests_seconds_count{service="account-service"}[2m])
+          )
+
+          # 2. Phát hiện dấu hiệu Credential Stuffing / Account Enumeration (tỷ lệ 401/404 bất thường trên /login hoặc /lookup)
+          sum by (client_asn, release_version) (
+            rate(account_auth_attempts_total{outcome=~"INVALID_CREDENTIALS|USER_NOT_FOUND"}[5m])
+          ) > 20
+          ```
+
+          **2) Runbook phối hợp Dev–Ops–Sec theo mốc thời gian & Chuyển hóa thành CI Regression Test:**
+          ```yaml
+          # incident-feedback-runbook.yml
+          incident_triage_timeline:
+            T_plus_05m_correlate:
+              owner: "Ops + Sec"
+              action: "Đối chiếu biểu đồ status_code theo release_version và top source IP/ASN trên WAF/Access Log."
+            T_plus_15m_contain:
+              owner: "Ops + Sec"
+              action: "Kích hoạt WAF rate-limit (vd 10 req/min/IP trên /login, /reset-password) và chặn dải IP tấn công; KHÔNG đẩy hotfix mù khi chưa xác định regression."
+            T_plus_30m_root_cause:
+              owner: "Dev + Sec"
+              action: "Kiểm tra diff code của release mới: xác minh xem có vô tình gỡ bỏ rate limiter hoặc làm lộ trạng thái tồn tại tài khoản (404 vs 401, response time chênh lệch) hay không."
+            T_plus_24h_continuous_feedback:
+              owner: "Dev + Sec + PO"
+              action: "Mở backlog ticket có SLA: (1) Thống nhất thông báo lỗi chung 'Invalid credentials' chống enumeration; (2) Bổ sung CI regression test kiểm tra rate-limit & uniform error response."
+          ```
+
+          **3) CI Regression Test chống tái diễn lỗ hổng sau Postmortem (`auth_hardening_regression_test.sh`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          API="${1:-https://staging-account.internal}"
+
+          # Kiểm tra 1: Chống Account Enumeration — tài khoản tồn tại (sai pass) và không tồn tại PHẢI trả cùng status & message!
+          RESP_EXISTS=$(curl -s -w "\n%{http_code}" -X POST "${API}/api/v1/accounts/login" \
+            -H "Content-Type: application/json" -d '{"email":"existing@company.internal","password":"<EXAMPLE_WRONG_PASS>"}')
+          RESP_MISSING=$(curl -s -w "\n%{http_code}" -X POST "${API}/api/v1/accounts/login" \
+            -H "Content-Type: application/json" -d '{"email":"no-such-user-999@company.internal","password":"<EXAMPLE_WRONG_PASS>"}')
+          [[ "$RESP_EXISTS" == "$RESP_MISSING" ]] || { echo "FAIL: Account enumeration leak detected!"; exit 1; }
+
+          # Kiểm tra 2: Xác minh Rate Limiting hoạt động (request vượt ngưỡng phải bị chặn 429)
+          GOT_429=0
+          for i in $(seq 1 15); do
+            CODE=$(curl -s -o /dev/null -w "%{http_code}" -X POST "${API}/api/v1/accounts/login" \
+              -H "Content-Type: application/json" -d '{"email":"rate-test@company.internal","password":"<EXAMPLE_WRONG_PASS>"}')
+            if [[ "$CODE" == "429" ]]; then GOT_429=1; break; fi
+          done
+          [[ "$GOT_429" == "1" ]] || { echo "FAIL: Rate limiting missing on login endpoint!"; exit 1; }
+          echo "PASS: Anti-enumeration and rate-limit regression checks passed."
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Validate tĩnh runbook, PromQL và regression test script:**
+            ```bash
+            python3 -c "import yaml; yaml.safe_load(open('incident-feedback-runbook.yml'))"
+            bash -n auth_hardening_regression_test.sh
+            ```
+          - **Đóng vòng lặp Continuous Feedback trong quy trình Sprint:** Gắn nhãn `postmortem-action` cho các hạng mục tạo ra từ sự cố và quy định ít nhất 15–20% capacity sprint (hoặc bắt buộc hoàn thành trước release tính năng lớn kế tiếp) để tránh các quyết định chữa cháy bị trôi vào quên lãng.
+          - **Case biên tự thực hành:**
+            1. Kiểm tra **Timing Attack Enumeration**: ngay cả khi status code và message giống hệt nhau (`401 Invalid credentials`), nếu email có thật chạy BCrypt mất `120ms` còn email không tồn tại trả về ngay trong `3ms`, kẻ tấn công vẫn dò ra được tài khoản hợp lệ! Hãy bổ sung test đo chênh lệch thời gian phản hồi hoặc chạy dummy hash khi user không tồn tại.
+            2. Liên kết webhook từ Alertmanager (`AccountEnumerationSpike`) tự động gửi thông báo kèm đường dẫn Grafana có lọc sẵn `release_version` vào kênh Slack chung của cả Dev, Ops và Sec.
         readmeRelated:
           anchorList: []

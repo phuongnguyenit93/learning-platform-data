@@ -6,13 +6,140 @@ caseStudy:
         situation: "Một đội phát triển triển khai ứng dụng Java lên Docker và nhận thấy image sản xuất nặng 1,8 GB, mỗi lần chỉnh một tệp mã nguồn lại mất 16 phút build, còn trong image có cả công cụ biên dịch, tệp thử nghiệm và thư mục Git của dự án. Pipeline chạy trên máy CI có bộ nhớ giới hạn, nhóm cần phát hành nhiều lần mỗi ngày và ứng dụng phải khởi động bằng tài khoản không có quyền quản trị. Nhóm phải phân tích cách tổ chức Dockerfile, build context, thứ tự layer, cơ chế cache của BuildKit, ranh giới giữa giai đoạn biên dịch và chạy, cùng các tiêu chí đo kích thước và tính tái lập của bản dựng trước khi phát hành."
         resolve: "Chuyển sang Dockerfile đa giai đoạn (multi-stage build): giai đoạn builder sử dụng image JDK/Maven hoặc Gradle để biên dịch mã nguồn, còn giai đoạn runtime dùng image JRE tối giản (như `eclipse-temurin` bản JRE hoặc distroless) chỉ sao chép tệp JAR đầu ra, loại bỏ hoàn toàn công cụ biên dịch và mã nguồn. Tạo tệp `.dockerignore` để loại `.git`, thư mục `target/`, tài liệu và dữ liệu kiểm thử khỏi build context. Sắp xếp các chỉ thị theo thứ tự ít thay đổi lên trước (tải phụ thuộc trước khi sao chép thư mục `src/`) kết hợp `RUN --mount=type=cache` của BuildKit cho kho cache Maven/Gradle để không phải tải lại thư viện khi sửa mã nguồn, thiết lập người dùng không có quyền root qua chỉ thị `USER`, và kiểm tra kích thước cùng cấu trúc layer bằng `docker history` trước khi phát hành."
         knowledge: "Quá trình build Docker đóng gói toàn bộ build context gửi cho BuildKit/daemon và tạo các layer bất biến theo từng chỉ thị `RUN`, `COPY`, `ADD`; chỉ cần một layer thay đổi thì toàn bộ layer kế tiếp mất cache. Multi-stage build tách biệt hoàn toàn môi trường biên dịch nặng khỏi môi trường chạy tối giản, trong khi BuildKit cache mount giữ bộ nhớ đệm trình quản lý gói giữa các lần dựng mà không đưa dữ liệu cache vào image sản phẩm cuối cùng."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Image nặng **1,8 GB** và mất **16 phút** mỗi lần sửa 1 dòng code xuất phát từ 3 sai lầm phổ biến trong Dockerfile đơn giai đoạn:
+          1. **Thiếu `.dockerignore`:** `COPY . .` đẩy toàn bộ `.git/`, `target/`, log và dữ liệu test vào build context lẫn image cuối.
+          2. **Không dùng Multi-stage Build:** giữ nguyên JDK, Maven/Gradle, mã nguồn và thư mục `~/.m2` (hàng trăm MB) trong image chạy production, đồng thời chạy mặc định dưới quyền `root`.
+          3. **Đảo ngược thứ tự Layer:** `COPY . .` trước `mvn package` làm mất cache tải thư viện mỗi khi sửa 1 tệp `.java`.
+
+          **Phản ví dụ Dockerfile nặng & mất cache:**
+          ```dockerfile
+          FROM maven:3.9-eclipse-temurin-21
+          WORKDIR /app
+          COPY . .
+          RUN mvn clean package -DskipTests
+          CMD ["java", "-jar", "target/app.jar"]
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Loại bỏ rác khỏi build context (`.dockerignore`):**
+          ```gitignore
+          .git
+          .gitignore
+          target
+          build
+          *.md
+          src/test
+          .env*
+          ```
+
+          **B. Multi-stage Dockerfile tối ưu BuildKit Cache Mount + Non-root Runtime (`Dockerfile`):**
+          ```dockerfile
+          # syntax=docker/dockerfile:1
+          FROM eclipse-temurin:21-jdk-jammy AS builder
+          WORKDIR /workspace
+          COPY mvnw pom.xml ./
+          COPY .mvn .mvn
+          # Tải dependency trước và giữ cache Maven giữa các lần build (không ghi vào layer ảnh)
+          RUN --mount=type=cache,target=/root/.m2 \
+              ./mvnw -B dependency:go-offline
+
+          COPY src ./src
+          RUN --mount=type=cache,target=/root/.m2 \
+              ./mvnw -B package -DskipTests
+
+          # Stage 2: Chỉ mang JRE + file JAR sang môi trường chạy non-root (~200MB thay vì 1.8GB)
+          FROM eclipse-temurin:21-jre-jammy AS runtime
+          RUN groupadd --gid 10001 appgrp && useradd --uid 10001 --gid 10001 --no-create-home appusr
+          WORKDIR /app
+          COPY --from=builder --chown=root:root --chmod=0644 /workspace/target/*.jar /app/app.jar
+          USER 10001:10001
+          ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75.0", "-jar", "/app/app.jar"]
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. **Kiểm tra kích thước, lịch sử layer và user thực thi:**
+             ```bash
+             DOCKER_BUILDKIT=1 docker build -t order-app:optimized .
+             docker image ls order-app:optimized
+             docker history order-app:optimized
+             docker run --rm --entrypoint id order-app:optimized # Kỳ vọng: uid=10001(appusr) gid=10001(appgrp)
+             ```
+          2. **Case biên cần tự thử:** nếu muốn thu gọn thêm nữa xuống ~90–120 MB và tăng tốc layer cache khi sửa code Java, kết hợp giải nén bằng Spring Boot `layertools` hoặc tạo custom runtime bằng `jlink` trên stage runtime `gcr.io/distroless/base-debian12:nonroot`.
         readmeRelated: {anchorList: []}
       - index: 1
         situation: "Một công ty fintech đóng gói dịch vụ thanh toán bằng Docker; trong lần kiểm tra image phát hành, chuyên viên bảo mật phát hiện token tải gói phần mềm từng được truyền qua biến build và xuất hiện trong lịch sử một layer, trong khi image nền sử dụng tag có thể thay đổi và gói thư viện đã có cảnh báo lỗ hổng nghiêm trọng. Doanh nghiệp cần truy xuất nguồn gốc chính xác của bản dựng, chứng minh thành phần phần mềm đã đóng gói, giới hạn quyền truy cập registry và xoay vòng thông tin xác thực mà không làm gián đoạn lịch phát hành hằng ngày. Đội DevSecOps phải đánh giá ranh giới bảo mật của build, cách cấp bí mật cho BuildKit, kiểm soát phiên bản và nguồn image, chính sách kiểm tra chuỗi cung ứng và bằng chứng phê duyệt trước khi đưa image vào sản xuất."
         resolve: "Loại bỏ ngay việc truyền token qua `ARG` hoặc `ENV` trong Dockerfile; thay bằng cơ chế `RUN --mount=type=secret` của BuildKit để nạp bí mật tạm thời tại `/run/secrets/` chỉ trong bước tải gói mà không lưu vào bất kỳ layer hay lịch sử image nào, đồng thời xoay vòng toàn bộ token từng bị lộ trong các bản dựng cũ. Ghim chặt image nền theo digest SHA-256 bất biến thay vì dùng tag có thể bị ghi đè, tích hợp bước tạo SBOM (Software Bill of Materials), ký số image và quét lỗ hổng CVE vào CI để tự động chặn image có lỗ hổng nghiêm trọng lên registry sản xuất. Siết quyền đẩy image (push) trên registry theo từng repository chỉ dành cho pipeline CI đã xác thực và lưu trữ chứng nhận nguồn gốc bản dựng (build provenance) làm bằng chứng phê duyệt phát hành."
         knowledge: "Tham số `ARG` và biến `ENV` trong quá trình build có thể bị truy xuất từ lịch sử metadata hoặc lớp trung gian của image, trong khi BuildKit secret mount chỉ ánh xạ bí mật vào bộ nhớ tạm trong lúc thực thi lệnh và không ghi xuống hệ thống tệp của layer. Tag container thông thường có thể bị thay đổi nội dung trỏ tới, do đó chỉ kết hợp digest SHA-256 bất biến, SBOM, chữ ký số và quét lỗ hổng tự động mới bảo đảm tính toàn vẹn chuỗi cung ứng phần mềm."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ (Before — Vulnerable)
+
+          Dùng `ARG` hoặc `ENV` để truyền token tải gói riêng tư trong Dockerfile làm lộ bí mật vĩnh viễn trong metadata lịch sử layer (`docker history --no-trunc`) và cache registry; đồng thời `FROM eclipse-temurin:21-jre` có thể âm thầm kéo bản image khác khi tag bị cập nhật.
+
+          **Before (Vulnerable Dockerfile lộ token qua `ARG`/`ENV` + tag động):**
+          ```dockerfile
+          FROM eclipse-temurin:21-jdk
+          ARG NEXUS_TOKEN
+          # NGUY HIỂM: Giá trị NEXUS_TOKEN nằm vĩnh viễn trong image history / intermediate layer!
+          RUN echo "token=$NEXUS_TOKEN" > /root/.npmrc && npm ci && rm -f /root/.npmrc
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After — Fixed)
+
+          **A. Hardened Dockerfile dùng BuildKit Secret Mount + Ghim SHA-256 Digest (`Dockerfile`):**
+          ```dockerfile
+          # syntax=docker/dockerfile:1
+          FROM eclipse-temurin:21-jdk-jammy@sha256:6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b AS builder
+          WORKDIR /src
+          COPY pom.xml mvnw ./
+          COPY .mvn .mvn
+          # Nạp settings.xml chứa token tạm vào RAM (/run/secrets) CHỈ trong bước RUN này -> không lưu vào layer!
+          RUN --mount=type=secret,id=mvn_settings,target=/root/.m2/settings.xml \
+              ./mvnw -B dependency:go-offline
+          COPY src ./src
+          RUN --mount=type=secret,id=mvn_settings,target=/root/.m2/settings.xml \
+              ./mvnw -B package -DskipTests
+
+          FROM gcr.io/distroless/java21-debian12@sha256:9c2e8a0b1d4f... AS runtime
+          COPY --from=builder /src/target/payment.jar /app/payment.jar
+          ENTRYPOINT ["java", "-jar", "/app/payment.jar"]
+          ```
+
+          **B. Pipeline CI/CD build an toàn + Sinh SBOM + Quét CVE + Ký số & Provenance (`ci-supply-chain.sh`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          # 1. Build với BuildKit secret mount & provenance attestation
+          DOCKER_BUILDKIT=1 docker build \
+            --secret id=mvn_settings,src="$RUNNER_TEMP/mvn-settings.xml" \
+            --provenance=true --sbom=true \
+            -t registry.example.com/payment:v2.1.0 .
+
+          # 2. Sinh SBOM CycloneDX và chặn ngay nếu có lỗ hổng CRITICAL/HIGH đã có bản vá
+          syft registry.example.com/payment:v2.1.0 -o cyclonedx-json=payment-sbom.cdx.json
+          trivy image --exit-code 1 --severity CRITICAL,HIGH --ignore-unfixed registry.example.com/payment:v2.1.0
+
+          # 3. Push theo digest bất biến & ký số bằng Cosign (chỉ CI role có quyền push trên prod repo)
+          docker push registry.example.com/payment:v2.1.0
+          DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' registry.example.com/payment:v2.1.0)
+          cosign sign --yes "$DIGEST"
+          cosign attach sbom --sbom payment-sbom.cdx.json "$DIGEST"
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. **Kiểm tra lịch sử image không còn bất kỳ dấu vết secret nào và xác minh chữ ký số:**
+             ```bash
+             docker history --no-trunc registry.example.com/payment:v2.1.0 | grep -i -E "secret|token|password" || echo "PASS: Clean history"
+             cosign verify registry.example.com/payment@sha256:...
+             ```
+          2. **Case biên cần tự thử:**
+             - Xoay vòng token cũ mà không gây gián đoạn phát hành bằng cơ chế **dual-token grace window**: cấp token mới trên Nexus/registry -> cập nhật CI secret -> theo dõi 24h không còn lượt dùng token cũ -> thu hồi token cũ đã từng lộ trong layer lịch sử.
+             - Cẩn trọng không copy file từ `/run/secrets/...` sang `/app/` trong lệnh `RUN`, nếu copy ra ngoài `/run/secrets` thì file đó vẫn sẽ lọt vào layer hiện tại!
         readmeRelated: {anchorList: []}
   - groupID: 2
     groupName: "Lưu trữ, mạng và điều phối dịch vụ với Docker Compose"
@@ -21,19 +148,248 @@ caseStudy:
         situation: "Một phòng khám thử nghiệm hệ thống quản lý lịch hẹn bằng Docker Compose gồm API và PostgreSQL; sau khi nhóm vận hành xóa rồi tạo lại container cơ sở dữ liệu để nâng cấp, dữ liệu lịch hẹn biến mất dù một bản sao tệp cấu hình Compose vẫn còn nguyên. Một chi nhánh khác dùng bind mount từ thư mục máy chủ nhưng tiến trình trong container không ghi được tệp vì quyền sở hữu không phù hợp; công ty cần khôi phục dữ liệu trong 30 phút và không mất quá năm phút giao dịch. Đội kỹ thuật phải phân tích sự khác biệt giữa lớp ghi của container, named volume và bind mount, vòng đời dữ liệu, quyền truy cập tệp, cách sao lưu nhất quán và kiểm chứng khôi phục trước khi thay đổi image hoặc phiên bản cơ sở dữ liệu."
         resolve: "Tách hoàn toàn dữ liệu bền vững khỏi lớp ghi tạm của container bằng cách khai báo `named volume` gắn vào thư mục dữ liệu PostgreSQL (`/var/lib/postgresql/data`) và tuyệt đối không dùng tùy chọn xóa volume (`docker compose down -v`) khi nâng cấp container. Tại chi nhánh dùng bind mount, đồng bộ UID/GID của thư mục trên máy chủ với tài khoản chạy `postgres` trong container (hoặc chuyển sang named volume do Docker quản lý quyền sở hữu, đồng thời kiểm tra ngữ cảnh SELinux nếu chạy trên họ RedHat). Để đạt mục tiêu khôi phục dưới 30 phút và mất dưới 5 phút giao dịch, thiết lập sao lưu nhất quán kết hợp lưu trữ WAL liên tục ra ngoài máy chủ và diễn tập khôi phục thực tế trước mỗi lần nâng cấp phiên bản cơ sở dữ liệu."
         knowledge: "Lớp ghi trên cùng của container (writable layer) gắn chặt với vòng đời của từng container và bị hủy hoàn toàn khi container bị xóa hoặc tạo lại. Named volume do Docker Engine quản lý độc lập với vòng đời container để lưu trữ dữ liệu lâu dài, trong khi bind mount ánh xạ trực tiếp đường dẫn của máy chủ nên phụ thuộc vào quyền UID/GID và chính sách bảo mật tệp của hệ điều hành host."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Hai sự cố dữ liệu tại phòng khám bắt nguồn từ đặc tính lưu trữ của Docker:
+          1. **Dữ liệu lịch hẹn biến mất khi nâng cấp container DB:** PostgreSQL ghi vào lớp writable layer bên trong container (hoặc nhóm vận hành chạy `docker compose down -v` xóa cả volume) → xóa container là mất sạch dữ liệu.
+          2. **Bind mount báo `Permission denied` ở chi nhánh khác:** thư mục trên host do `root` hoặc user `1000` sở hữu, trong khi tiến trình `postgres` trong container chạy dưới UID `999` (Debian) hoặc `70` (Alpine) hoặc bị nhãn SELinux (`Enforcing`) chặn ghi!
+
+          **Bảng so sánh 3 cơ chế lưu trữ trong Docker:**
+          ```text
+          | Cơ chế          | Vòng đời dữ liệu              | Quyền UID/GID & SELinux | Khuyến nghị cho PostgreSQL |
+          |-----------------|-------------------------------|-------------------------|----------------------------|
+          | Writable layer  | Mất ngay khi xóa container    | Không phù hợp DB        | Tuyệt đối KHÔNG dùng       |
+          | Bind mount      | Gắn theo path host            | Dễ lỗi UID/GID & `:Z`   | Dùng cho config/backup out |
+          | Named volume    | Độc lập vòng đời container    | Docker tự cấp quyền đúng| KHUYẾN NGHỊ cho PGDATA     |
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. `compose.yaml` chuẩn dùng Named Volume cho `PGDATA` + Bind Mount an toàn cho Backup/WAL Archive (đạt RPO <= 5 phút, RTO <= 30 phút):**
+          ```yaml
+          services:
+            db:
+              image: postgres:16.3-bookworm
+              restart: unless-stopped
+              environment:
+                POSTGRES_DB: clinic_appointments
+                POSTGRES_USER: clinic_app
+                POSTGRES_PASSWORD: <EXAMPLE_SECRET>
+              command:
+                - "postgres"
+                - "-c"
+                - "wal_level=replica"
+                - "-c"
+                - "archive_mode=on"
+                - "-c"
+                - "archive_timeout=300" # Ép xoay & lưu WAL tối đa mỗi 5 phút (RPO <= 5m)
+                - "-c"
+                - "archive_command=test ! -f /wal_archive/%f && cp %p /wal_archive/%f"
+              volumes:
+                - pg_data:/var/lib/postgresql/data
+                - ./wal_archive:/wal_archive:Z # :Z gắn nhãn SELinux đúng trên RHEL/Fedora
+          volumes:
+            pg_data:
+              name: clinic_pg_data
+          ```
+
+          **B. Đồng bộ quyền Bind Mount tại chi nhánh + Quy trình Backup/Restore diễn tập < 30 phút (`pg_backup_restore.sh`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          # Sửa quyền sở hữu cho thư mục bind mount khớp UID 999 của image postgres:16-bookworm
+          mkdir -p ./wal_archive ./basebackups && chown -R 999:999 ./wal_archive ./basebackups
+
+          # Backup nhất quán trực tuyến (chạy định kỳ hàng ngày + đồng bộ WAL mỗi 5 phút ra ngoài host)
+          docker compose exec -T db pg_basebackup -U clinic_app -D /tmp/base -Ft -z -P
+          # Khi nâng cấp container DB: KHÔNG dùng `down -v`; chỉ chạy:
+          # docker compose pull db && docker compose up -d db
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. **Kiểm chứng tính bền vững của Named Volume qua chu kỳ xóa/tạo lại container:**
+             ```bash
+             docker compose config
+             docker compose up -d db
+             docker compose up -d --force-recreate db # Dữ liệu trong clinic_pg_data vẫn nguyên vẹn
+             ```
+          2. **Case biên cần tự thử:** khi nâng cấp **major version** PostgreSQL (`15` → `16`), **không** gắn thẳng volume `pg_data` của bản 15 vào image 16 (Postgres từ chối khởi động vì khác định dạng `PG_VERSION`); bắt buộc chạy `pg_dumpall` hoặc `pg_upgrade` sang volume mới và giữ volume cũ sẵn sàng rollback.
         readmeRelated: {anchorList: []}
       - index: 1
         situation: "Một sàn thương mại điện tử chạy frontend, API, Redis và PostgreSQL trên một máy chủ bằng Docker Compose; frontend gọi API bằng địa chỉ localhost nên hoạt động trên máy lập trình viên nhưng thất bại khi chạy trong container, đồng thời cổng cơ sở dữ liệu đang được publish ra mọi giao diện mạng của máy chủ. Nhân viên kiểm thử cần truy cập frontend từ xa, Redis chỉ được phép nhận kết nối nội bộ, còn API phải liên lạc với cơ sở dữ liệu ngay cả khi container được tạo lại và địa chỉ IP thay đổi. Nhóm phải đánh giá mô hình mạng bridge và mạng do Compose quản lý, cách phân giải tên dịch vụ, khác biệt giữa port nội bộ và port công bố trên host, phạm vi cô lập và các điểm cần quan sát để chẩn đoán lỗi kết nối."
         resolve: "Cấu hình giao tiếp phía máy chủ của frontend hoặc reverse proxy gọi tới API bằng tên dịch vụ trong Compose (như `http://api:8080`) thay cho `localhost`, còn trình duyệt của nhân viên kiểm thử kết nối vào cổng công bố của frontend để proxy chuyển tiếp nội bộ. Gỡ bỏ khai báo `ports` trên dịch vụ PostgreSQL và Redis (chỉ giữ kết nối nội bộ trong mạng Compose) nhằm chặn truy cập từ bên ngoài host, chỉ công bố cổng frontend theo địa chỉ mạng phù hợp. Tổ chức mạng bridge do Compose quản lý (có thể tách mạng `frontend` và `backend` cô lập) để Docker embedded DNS tự động phân giải tên dịch vụ sang IP mới mỗi khi container khởi tạo lại, đồng thời kiểm tra kết nối qua `docker compose exec` và `docker network inspect`."
         knowledge: "Mỗi container sở hữu network namespace độc lập nên `localhost` bên trong container chỉ trỏ về chính container đó chứ không trỏ tới host hay container lân cận. Mạng bridge tùy chỉnh do Compose tạo sẵn tích hợp DNS nội bộ cho phép các dịch vụ giao tiếp ổn định bằng tên dịch vụ ngay cả khi IP container thay đổi, trong khi `ports` mở lưu lượng từ ngoài máy chủ (mặc định `0.0.0.0`) còn các dịch vụ không publish cổng được giữ cô lập nội bộ."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Hai lỗi mạng điển hình khi đưa ứng dụng từ máy dev vào Docker Compose:
+          1. **Gọi `http://localhost:8080` từ bên trong container `frontend`:** mỗi container có network namespace riêng, nên `localhost` trỏ ngược về chính `frontend`, không sang được container `api`.
+          2. **Mở `ports: ["5432:5432"]` và `["6379:6379"]`:** Docker mặc định bind ra `0.0.0.0` (mọi giao diện mạng và thường chèn rule `DOCKER` qua mặt `ufw`!) khiến toàn bộ DB và Redis bị phơi ra Internet/LAN.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. `compose.yaml` cô lập 2 mạng (`edge_net` & `internal_backend_net` đặt `internal: true`), gỡ bỏ `ports` khỏi Postgres/Redis:**
+          ```yaml
+          services:
+            frontend:
+              image: nginx:1.27-alpine
+              ports:
+                - "80:80" # Chỉ công bố cổng frontend cho nhân viên kiểm thử truy cập từ xa
+              volumes:
+                - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+              networks: [ edge_net ]
+
+            api:
+              image: registry.example.com/ecom-api:1.0.0
+              # Không khai báo ports -> không lộ ra ngoài host; frontend gọi qua http://api:8080
+              environment:
+                DB_HOST: postgres
+                REDIS_HOST: redis
+              networks: [ edge_net, internal_backend_net ]
+
+            postgres:
+              image: postgres:16.3-alpine
+              # KHÔNG có ports: -> hoàn toàn cô lập trong mạng internal_backend_net
+              networks: [ internal_backend_net ]
+
+            redis:
+              image: redis:7.4-alpine
+              networks: [ internal_backend_net ]
+
+          networks:
+            edge_net:
+              driver: bridge
+            internal_backend_net:
+              driver: bridge
+              internal: true # Ngăn container DB/Redis truy cập ra Internet và cô lập khỏi frontend
+          ```
+
+          **B. `nginx.conf` phân giải tên dịch vụ động qua Docker Embedded DNS (`127.0.0.11`):**
+          ```nginx
+          server {
+              listen 80;
+              location /api/ {
+                  # Docker DNS tại 127.0.0.11 tự động cập nhật IP mới khi container api bị recreate
+                  resolver 127.0.0.11 valid=10s;
+                  set $api_upstream http://api:8080;
+                  proxy_pass $api_upstream;
+              }
+              location / {
+                  root /usr/share/nginx/html;
+                  try_files $uri /index.html;
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. **Kiểm chứng cấu hình Compose, DNS nội bộ và xác nhận cổng 5432/6379 không mở ra host:**
+             ```bash
+             docker compose config
+             docker compose exec frontend getent hosts api
+             docker compose exec frontend sh -c "getent hosts postgres || echo 'ISOLATED OK'"
+             ss -tulpn | grep -E "5432|6379" || echo "PASS: DB/Redis ports not exposed on host"
+             ```
+          2. **Case biên cần tự thử:** chú ý phân biệt **SSR / Nginx proxy** (chạy trong container → dùng `http://api:8080`) với **JavaScript SPA chạy trên trình duyệt của nhân viên kiểm thử** (chạy ngoài Docker → phải gọi đường dẫn tương đối `/api/...` qua cổng `80` của `frontend` chứ trình duyệt không phân giải được tên `api`!).
         readmeRelated: {anchorList: []}
       - index: 2
         situation: "Một công ty logistics dùng Docker Compose để chạy dịch vụ nhận đơn, một cơ sở dữ liệu và tiến trình xử lý hàng đợi; sau khi khởi động lại máy chủ, tiến trình nhận đơn bắt đầu gửi truy vấn ngay khi container cơ sở dữ liệu được tạo nhưng PostgreSQL vẫn đang khởi tạo và chưa sẵn sàng nhận kết nối. Trong lần triển khai khác, API báo container đang chạy nhưng endpoint nghiệp vụ trả lỗi liên tục, trong khi tiến trình xử lý hàng đợi tự thoát sau một lỗi kết nối tạm thời. Đội vận hành cần phân biệt trạng thái tiến trình, thứ tự tạo container và mức sẵn sàng thực tế của dịch vụ; đồng thời đánh giá healthcheck, khả năng thử lại có giới hạn, chính sách khởi động lại và cách kiểm thử kịch bản phục hồi mà không che giấu lỗi cấu hình lâu dài."
         resolve: "Khai báo khối `healthcheck` thực chất cho PostgreSQL (dùng `pg_isready`) và cho API (kiểm tra điểm cuối sẵn sàng bao gồm kết nối tới phụ thuộc), sau đó cấu hình `depends_on` kèm `condition: service_healthy` trong Docker Compose để dịch vụ nhận đơn chỉ chạy khi cơ sở dữ liệu thực sự sẵn sàng phục vụ. Ở tầng ứng dụng và tiến trình xử lý hàng đợi, thiết lập cơ chế thử lại kết nối có giới hạn và độ trễ tăng dần (bounded retry with backoff) khi gặp lỗi mạng tạm thời, kết hợp chính sách `restart: on-failure` hoặc `unless-stopped` có kiểm soát thay vì để dịch vụ chết ngay lần lỗi đầu. Kiểm chứng khả năng phục hồi bằng cách khởi động lại đột ngột từng thành phần phụ thuộc và theo dõi trạng thái `healthy`/`unhealthy` qua `docker compose ps` để bảo đảm lỗi cấu hình thật sự không bị che giấu bởi vòng lặp khởi động lại."
         knowledge: "Trong Docker Compose, `depends_on` mặc định chỉ kiểm soát thứ tự tạo và khởi chạy tiến trình (`running`) chứ không bảo đảm ứng dụng bên trong đã khởi tạo xong và sẵn sàng nhận lưu lượng (readiness). Cơ chế `healthcheck` giúp Docker Engine giám sát khả năng phục vụ thực tế qua các trạng thái `starting`, `healthy` và `unhealthy`, còn cơ chế retry có giới hạn ở ứng dụng giúp dịch vụ chống chịu tốt trước các gián đoạn mạng ngắn."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          `depends_on: [db]` ở dạng rút gọn chỉ chờ container `db` chuyển sang trạng thái `running` (vài chục mili-giây), chứ không chờ tiến trình PostgreSQL bên trong chạy xong script khởi tạo và mở cổng TCP `5432`. Ngoài ra, một healthcheck chỉ kiểm tra TCP mở hoặc trả cứng `200 OK` vẫn khiến API báo `Up` trong khi kết nối DB đang hỏng.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. `compose.yaml` chuẩn với `healthcheck` thực chất & `condition: service_healthy`:**
+          ```yaml
+          services:
+            db:
+              image: postgres:16.3-alpine
+              restart: unless-stopped
+              healthcheck:
+                # Truyền -h 127.0.0.1 để kiểm tra cổng TCP thực sự đã lắng nghe (không chỉ Unix socket lúc initdb)
+                test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U logistics -d orders"]
+                interval: 5s
+                timeout: 3s
+                retries: 10
+                start_period: 20s
+
+            order-api:
+              image: registry.example.com/order-api:1.0.0
+              restart: on-failure:5 # Giới hạn số lần restart để không che giấu lỗi cấu hình sai kéo dài
+              depends_on:
+                db:
+                  condition: service_healthy
+              healthcheck:
+                test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/actuator/health/readiness | grep -q UP"]
+                interval: 10s
+                timeout: 3s
+                retries: 3
+                start_period: 25s
+
+            queue-worker:
+              image: registry.example.com/order-worker:1.0.0
+              restart: on-failure:5
+              depends_on:
+                order-api:
+                  condition: service_healthy
+          ```
+
+          **B. Cơ chế thử lại kết nối có giới hạn & độ trễ tăng dần ở Worker (`BoundedRetryConnector.java`):**
+          ```java
+          package com.example.logistics;
+
+          import java.util.function.Supplier;
+
+          public class BoundedRetryConnector {
+              public static <T> T connectWithBackoff(Supplier<T> attempt, int maxAttempts, long initialDelayMs) {
+                  long delay = initialDelayMs;
+                  RuntimeException lastErr = null;
+                  for (int i = 1; i <= maxAttempts; i++) {
+                      try {
+                          return attempt.get();
+                      } catch (RuntimeException ex) {
+                          lastErr = ex;
+                          if (i == maxAttempts) break;
+                          try {
+                              Thread.sleep(delay);
+                          } catch (InterruptedException ie) {
+                              Thread.currentThread().interrupt();
+                              throw new IllegalStateException("Retry interrupted", ie);
+                          }
+                          delay = Math.min(delay * 2, 10_000L);
+                      }
+                  }
+                  throw new IllegalStateException("Failed after " + maxAttempts + " bounded attempts", lastErr);
+              }
+
+              public static void main(String[] args) {
+                  int[] calls = {0};
+                  String conn = connectWithBackoff(() -> {
+                      if (++calls[0] < 3) throw new RuntimeException("DB still starting");
+                      return "CONNECTED";
+                  }, 4, 50L);
+                  if (!"CONNECTED".equals(conn) || calls[0] != 3) throw new AssertionError("Retry failed");
+                  System.out.println("Worker connected after " + calls[0] + " attempts");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. **Kiểm tra tĩnh YAML, biên dịch logic retry và kiểm thử phục hồi khi restart DB đột ngột:**
+             ```bash
+             docker compose config
+             javac BoundedRetryConnector.java && java BoundedRetryConnector
+             docker compose ps --format "table {{.Name}}\t{{.Status}}"
+             docker compose restart db && sleep 2 && docker compose ps
+             ```
+          2. **Case biên cần tự thử:** chú ý không đặt `restart: always` mù quáng cho container lỗi cấu hình (như sai mật khẩu DB) vì vòng lặp crash-restart vô tận làm ẩn lỗi và đốt CPU/log; dùng `restart: on-failure:5` kết hợp cảnh báo trạng thái `unhealthy` hoặc `exited`.
         readmeRelated: {anchorList: []}
   - groupID: 3
     groupName: "Vòng đời container, kiểm soát tài nguyên và bảo mật runtime"
@@ -42,19 +398,199 @@ caseStudy:
         situation: "Một nền tảng bán vé chạy ứng dụng Node.js trong Docker, mỗi phiên xử lý giữ một giao dịch tạm thời tối đa 40 giây; khi đội vận hành thay image, Docker yêu cầu container dừng nhưng hàng trăm giao dịch đang xử lý bị ngắt, còn nhật ký đôi lúc không được ghi hoàn chỉnh. Ứng dụng được khởi chạy qua một lệnh shell trung gian, hệ thống ngoài chỉ biết container còn chạy hay đã thoát và hợp đồng yêu cầu giảm thiểu yêu cầu bị xử lý hai lần sau lần khởi động mới. Nhóm kỹ thuật phải phân tích hành vi tiến trình chính trong container, đường truyền tín hiệu kết thúc, thời gian chờ dừng, quản lý kết nối còn mở, khả năng thoát an toàn và các tiêu chí xác minh trạng thái nghiệp vụ khi thay thế container."
         resolve: "Thay thế lệnh khởi chạy dạng shell (shell form của `CMD`) bằng dạng mảng exec trực tiếp (`CMD` dạng mảng JSON) hoặc dùng `exec` trong script entrypoint (kết hợp `--init` nếu cần thu dọn tiến trình con) để tiến trình Node.js làm PID 1 và nhận trực tiếp tín hiệu `SIGTERM` từ Docker Engine. Tăng thời gian chờ dừng `stop_grace_period` trong Compose (hoặc tham số `--time` của `docker stop`) vượt trên 40 giây (ví dụ 60 giây) để Docker không gửi `SIGKILL` cắt ngang giao dịch đang thực thi. Trong ứng dụng Node.js, bắt sự kiện `SIGTERM` để ngừng nhận kết nối mới (trả trạng thái không sẵn sàng cho bộ cân bằng tải), chờ các giao dịch đang mở hoàn tất và xả hết bộ đệm log trước khi thoát với mã 0, đồng thời gắn khóa chống trùng lặp (idempotency key) cho giao dịch để tránh xử lý lặp khi chuyển container."
         knowledge: "Khi khởi chạy container bằng chuỗi lệnh shell, tiến trình `/bin/sh` giữ PID 1 và mặc định không chuyển tiếp tín hiệu `SIGTERM` xuống tiến trình ứng dụng con; sau thời gian chờ mặc định chỉ 10 giây, Docker gửi `SIGKILL` buộc tiến trình dừng đột ngột khiến giao dịch bị đứt và log chưa ghi xong. Cơ chế thoát an toàn (graceful shutdown) đòi hỏi tiến trình ứng dụng nhận được `SIGTERM`, cấu hình `stop_grace_period` lớn hơn thời lượng giao dịch tối đa và đóng kết nối theo đúng trình tự."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ (Before — Vulnerable)
+
+          Hai nguyên nhân khiến hàng trăm giao dịch tối đa 40 giây bị cắt ngang và log ghi dở:
+          1. **Khởi chạy bằng shell trung gian (`CMD npm start` hoặc `CMD "node server.js"`):** `/bin/sh` hoặc `npm` giữ PID 1 và không chuyển tiếp `SIGTERM` xuống tiến trình `node`.
+          2. **Thời gian chờ mặc định `10s` quá ngắn:** sau 10 giây không thấy container thoát, Docker gửi `SIGKILL` (exit `137`) chặt đứt giao dịch đang xử lý ở giây thứ 11–40!
+
+          **Before (Vulnerable Dockerfile & Compose):**
+          ```dockerfile
+          CMD "node server.js"
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After — Fixed)
+
+          **A. Dockerfile dạng Exec Form + `stop_grace_period: 60s` (`Dockerfile` & `compose.yaml`):**
+          ```dockerfile
+          # After (Fixed) — Node.js nhận trực tiếp PID 1 và SIGTERM
+          FROM node:22-bookworm-slim
+          WORKDIR /app
+          COPY package*.json ./
+          RUN npm ci --omit=dev
+          COPY server.js ./
+          USER 1000:1000
+          CMD ["node", "server.js"]
+          ```
+          ```yaml
+          # compose.yaml
+          services:
+            ticketing:
+              build: .
+              stop_grace_period: 60s # Lớn hơn thời lượng giao dịch tối đa 40s
+              healthcheck:
+                test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:8080/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+                interval: 5s
+                timeout: 2s
+                retries: 2
+          ```
+
+          **B. Xử lý `SIGTERM`, xả log, rút giao dịch & Idempotency Key trong `server.js`:**
+          ```javascript
+          const http = require("http");
+          let isShuttingDown = false;
+          const processedTx = new Set(); // Thực tế lưu trong Redis/DB với TTL
+
+          const server = http.createServer((req, res) => {
+            if (req.url === "/health/ready") {
+              res.writeHead(isShuttingDown ? 503 : 200);
+              return res.end(isShuttingDown ? "draining" : "ok");
+            }
+            const txId = req.headers["idempotency-key"];
+            if (txId && processedTx.has(txId)) {
+              res.writeHead(200);
+              return res.end("already-processed");
+            }
+            if (txId) processedTx.add(txId);
+            res.writeHead(200);
+            res.end("ticket-reserved");
+          });
+
+          process.on("SIGTERM", () => {
+            isShuttingDown = true; // Báo load balancer ngừng gửi request mới
+            server.close(() => {
+              process.stdout.write("All in-flight transactions drained cleanly\n", () => process.exit(0));
+            });
+          });
+          server.listen(8080);
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. **Kiểm tra PID 1, gửi lệnh `docker compose stop` trong lúc có request đang giữ và xác minh exit code `0`:**
+             ```bash
+             docker compose config
+             node --check server.js
+             # Sau khi test stop trong lúc giao dịch chạy: kiểm tra phải thoát mã 0 (không phải 137)
+             docker inspect --format '{{.State.ExitCode}}' ticketing-1
+             ```
+          2. **Case biên cần tự thử:** nếu container có gọi tiến trình con (như `ffmpeg` hoặc `wkhtmltopdf`), thêm `init: true` vào `compose.yaml` (dùng `tini` thu dọn tiến trình zombie mà vẫn chuyển tiếp `SIGTERM` xuống Node.js).
         readmeRelated: {anchorList: []}
       - index: 1
         situation: "Một dịch vụ xử lý ảnh chạy 25 Docker container trên máy chủ có 64 GB RAM và 16 vCPU; khi khách hàng tải đồng thời nhiều ảnh lớn, vài container thoát với mã liên quan đến thiếu bộ nhớ, các container còn lại bị tăng độ trễ dù biểu đồ CPU trung bình của máy chủ chưa vượt 70%. Nhóm phát triển đề xuất tăng số container, nhưng đội hạ tầng lo thời điểm xử lý đỉnh có thể làm ảnh hưởng cả các dịch vụ khác trên cùng host; công việc đang xử lý phải có khả năng thử lại mà không tạo ảnh trùng. Đội vận hành phải đánh giá giới hạn tài nguyên theo container, tiêu thụ bộ nhớ thực tế, khác biệt giữa nghẽn CPU và kết thúc do thiếu bộ nhớ, các tín hiệu giám sát của Docker Engine cùng cách kiểm thử tải và xử lý tác vụ bị ngắt."
         resolve: "Hoãn đề xuất tăng thêm container vì nút thắt hiện tại là cạn kiệt bộ nhớ chứ không phải thiếu CPU; sử dụng `docker stats` và `docker inspect` (kiểm tra `State.OOMKilled` và exit code `137`) để đo mức tiêu thụ RAM thực tế của từng container khi xử lý ảnh lớn. Thiết lập giới hạn tài nguyên tường minh (`memory` limit và `cpus`) cho từng container sao cho tổng định mức của 25 container không vượt quá phần RAM khả dụng dành cho dịch vụ này trên máy chủ 64 GB, đồng thời giới hạn số ảnh xử lý đồng thời trong mỗi container để tránh tăng vọt bộ nhớ. Đưa tác vụ xử lý ảnh qua hàng đợi có khả năng thử lại kèm định danh duy nhất (idempotency key theo mã tác vụ) để không sinh ảnh trùng nếu container bị ngắt, rồi thực hiện kiểm thử tải đỉnh xác nhận không phát sinh OOM."
         knowledge: "Docker Engine áp đặt cô lập tài nguyên bằng Linux cgroups: khi một container vượt giới hạn RAM (hoặc máy chủ hết bộ nhớ), nhân Linux kích hoạt OOM killer kết thúc tiến trình với mã thoát `137` (`OOMKilled`), khác hoàn toàn với giới hạn CPU vốn chỉ làm tiến trình chạy chậm lại chứ không bị giết. Vì thế mức CPU trung bình dưới 70% không thể hiện áp lực bộ nhớ hay tranh chấp I/O; thiếu giới hạn bộ nhớ theo container sẽ gây hiệu ứng láng giềng ồn ào (noisy neighbor) đe dọa toàn bộ dịch vụ khác trên cùng host."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Việc tăng từ 25 lên nhiều container hơn khi chưa kiểm soát RAM sẽ làm tình hình **tệ hơn gấp bội**:
+          - **Khác biệt bản chất cgroups:** thiếu CPU chỉ gây chậm (throttling), còn vượt RAM (hoặc cạn RAM host) kích hoạt Linux OOM Killer giết thẳng container bằng `SIGKILL` (**Exit Code `137`**, `State.OOMKilled = true`).
+          - Khi tải nhiều ảnh độ phân giải cao đồng thời, việc giải nén bitmap vào RAM trong 25 container không giới hạn cgroup dễ vượt 64 GB host, giết lẫn nhau và làm dịch vụ khác trên cùng máy chủ chết theo (*noisy neighbor*).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Bộ lệnh kiểm tra dấu hiệu OOMKill & đo đỉnh RAM thực tế (`inspect_oom.sh`):**
+          ```bash
+          # 1. Xác nhận chính xác container chết do OOMKilled (Exit 137)
+          docker ps -a --filter "status=exited" --format "table {{.Names}}\t{{.Status}}"
+          docker inspect <container_id> --format 'OOMKilled={{.State.OOMKilled}} ExitCode={{.State.ExitCode}}'
+          # 2. Theo dõi tiêu thụ RAM + CPU thực tế lúc tải đỉnh
+          docker stats --no-stream --format "table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.MemPerc}}"
+          ```
+
+          **B. Giới hạn tài nguyên cgroups cho 25 container trên host 64 GB / 16 vCPU + Giới hạn đồng thời nội bộ (`compose.yaml`):**
+          ```yaml
+          # Tính toán cho 25 container trên host 64 GB RAM (chừa 14 GB cho OS + dịch vụ khác -> còn 50 GB):
+          # Mỗi container giới hạn tối đa 2048M (2 GB * 25 = 50 GB max) và 0.60 vCPU (15 vCPU tổng)
+          services:
+            image-worker:
+              image: registry.example.com/image-worker:2.0.0
+              environment:
+                WORKER_CONCURRENCY: "2" # Chặn chỉ xử lý tối đa 2 ảnh lớn cùng lúc trong 1 container
+              deploy:
+                replicas: 25
+                resources:
+                  limits:
+                    memory: 2048M
+                    cpus: "0.60"
+                  reservations:
+                    memory: 1024M
+                    cpus: "0.30"
+          ```
+          *(Tác vụ xử lý ảnh nhận từ hàng đợi kèm `job_id` duy nhất: ghi ra file tạm `<job_id>.tmp` trên Object Storage/Volume rồi atomic rename/upsert theo `job_id`, đảm bảo retry sau OOM không tạo bản ghi ảnh trùng.)*
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. **Kiểm tra cấu hình giới hạn và diễn tập tải đỉnh ảnh lớn xác nhận `OOMKilled=false`:**
+             ```bash
+             docker compose config
+             # Trong lúc bắn batch ảnh 4K/8K thử nghiệm, theo dõi:
+             docker stats --no-stream
+             ```
+          2. **Case biên cần tự thử:** chú ý cài đặt runtime bên trong container (ví dụ JVM `-Xmx1400m` hoặc Node `--max-old-space-size=1400`) luôn nhỏ hơn giới hạn `2048M` của cgroup để runtime tự GC trước khi chạm trần cgroup OOMKill, và kiểm tra `memory-swap` để tránh swap làm tụt hiệu năng nặng hơn cả OOM.
         readmeRelated: {anchorList: []}
       - index: 2
         situation: "Một công ty phần mềm có máy build Docker dùng chung cho tám đội, trong đó một ứng dụng web được cấp quyền truy cập Docker socket của host để tự tạo container phục vụ kiểm thử; sau một lần thay đổi cấu hình, các tiến trình trong container thử nghiệm có khả năng thao tác tài nguyên không thuộc dự án của mình. Đồng thời nhiều container sản xuất chạy với quyền root, gắn thư mục nhạy cảm của host và sử dụng image chưa được kiểm duyệt, trong khi công ty muốn tiếp tục cho phép xây dựng image tự động. Nhóm bảo mật phải đánh giá ranh giới tin cậy giữa container, Docker daemon và máy chủ, quyền của tài khoản vận hành, ảnh hưởng của socket và mount đặc quyền, lựa chọn cơ chế giảm quyền và quy trình kiểm toán việc tạo hoặc chạy container."
         resolve: "Thu hồi ngay quyền gắn `/var/run/docker.sock` khỏi container ứng dụng web trên máy dùng chung; chuyển việc build và chạy container kiểm thử sang môi trường tách biệt không cần đặc quyền root (như rootless BuildKit, Kaniko hoặc cụm runner riêng cho từng đội có phân quyền rõ ràng). Với toàn bộ container sản xuất, ép buộc chạy bằng tài khoản non-root (`USER`), bật hệ thống tệp gốc chỉ đọc (`read_only: true`), loại bỏ toàn bộ Linux capabilities không cần thiết (`cap_drop: [ALL]`), bật `no-new-privileges` và gỡ bỏ mọi bind mount trỏ vào thư mục nhạy cảm của host. Chỉ cho phép triển khai image từ registry nội bộ đã qua kiểm duyệt bảo mật và thiết lập ghi nhận nhật ký kiểm toán tập trung cho mọi sự kiện tạo và chạy container."
         knowledge: "Docker daemon hoạt động với quyền root trên máy chủ; việc chia sẻ Docker socket (`/var/run/docker.sock`) vào trong một container tương đương với việc trao toàn quyền quản trị máy chủ cho bất kỳ tiến trình nào bên trong container đó (có thể khởi chạy container đặc quyền gắn toàn bộ hệ thống tệp host). Bảo mật runtime container đòi hỏi tuân thủ nguyên tắc đặc quyền tối thiểu: chạy non-root, cắt giảm capabilities, hạn chế mount nhạy cảm và cô lập hoàn toàn môi trường build đa người dùng."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ (Before — Vulnerable)
+
+          Gắn `/var/run/docker.sock` vào một container trên máy build dùng chung phá vỡ hoàn toàn cơ chế cô lập: tiến trình bên trong container có thể gọi thẳng Docker daemon chạy quyền `root` trên host để tạo container mới gắn toàn bộ `/` của host, đọc secret của cả 8 đội khác, và chiếm quyền toàn máy chủ!
+
+          **Before (Vulnerable `compose.yaml` & Payload leo thang đặc quyền qua Docker socket):**
+          ```yaml
+          # NGUY HIỂM: Root + Docker socket + mount nhạy cảm
+          services:
+            webapp-test:
+              image: untrusted/webapp:latest
+              volumes:
+                - /var/run/docker.sock:/var/run/docker.sock
+                - /etc:/host-etc
+          ```
+          *Payload kiểm chứng rủi ro (chứng minh mức nguy hiểm nếu giữ socket):* bên trong container chỉ cần chạy `docker run --rm -v /:/mnt alpine cat /mnt/etc/shadow` là đọc được toàn bộ hệ thống tệp của máy chủ!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After — Fixed)
+
+          **A. Hardened Runtime `compose.yaml` (gỡ socket, chạy non-root, `read_only`, `cap_drop: ALL`, `no-new-privileges`, ghim digest registry nội bộ):**
+          ```yaml
+          # After (Fixed)
+          services:
+            webapp-prod:
+              image: registry.internal.example.com/apps/webapp@sha256:9f86d081884c...
+              user: "10001:10001"
+              read_only: true
+              cap_drop:
+                - ALL
+              security_opt:
+                - no-new-privileges:true
+              tmpfs:
+                - /tmp:rw,noexec,nosuid,size=64m
+              # Đã gỡ hoàn toàn /var/run/docker.sock và mọi host bind mount nhạy cảm
+          ```
+
+          **B. Build Image tự động không cần Docker Socket (`rootless BuildKit` / `Kaniko`) & Kiểm toán `auditd`:**
+          ```bash
+          # Build image an toàn không cần cấp quyền root hay /var/run/docker.sock:
+          docker run --rm --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
+            -v "$PWD:/workspace:ro" moby/buildkit:rootless \
+            --addr tcp://buildkitd.internal:1234 build --frontend dockerfile.v0 ...
+          ```
+          ```ini
+          # /etc/audit/rules.d/docker.rules — Kiểm toán mọi thao tác tới dockerd và docker.sock
+          -w /usr/bin/dockerd -k docker-audit
+          -w /var/run/docker.sock -k docker-audit
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. **Kiểm tra tĩnh cấu hình và xác minh thuộc tính bảo mật runtime trên container đang chạy:**
+             ```bash
+             docker compose config
+             docker inspect webapp-prod --format 'User={{.Config.User}} ReadOnly={{.HostConfig.ReadonlyRootfs}} CapDrop={{.HostConfig.CapDrop}} SecOpt={{.HostConfig.SecurityOpt}}'
+             ```
+          2. **Case biên cần tự thử:** nếu một dịch vụ cần bind cổng đặc quyền `< 1024` (như `80`/`443`) sau khi đã `cap_drop: [ALL]`, thay vì mở lại quyền root, hãy đổi app lắng nghe cổng `8080` trong container và map `"80:8080"` ở tầng Docker/proxy (hoặc chỉ cấp riêng `cap_add: [NET_BIND_SERVICE]`).
         readmeRelated: {anchorList: []}
   - groupID: 4
     groupName: "Bản dựng đa kiến trúc và vận hành triển khai với Compose"
@@ -63,11 +599,136 @@ caseStudy:
         situation: "Một ứng dụng xử lý video được xây dựng trên máy CI dùng kiến trúc x86-64 nhưng phải triển khai lên cả máy chủ x86-64 và thiết bị edge ARM64; một số container trên thiết bị mới không khởi động được và báo lỗi định dạng chương trình, dù tag image trên registry giống với image chạy thành công tại trung tâm dữ liệu. Ứng dụng còn phụ thuộc thư viện xử lý ảnh có thành phần mã máy, quá trình build đa nền tảng dùng runner giới hạn và đội kiểm thử chỉ kiểm tra một kiến trúc trước phát hành. Nhóm DevOps phải đánh giá mối liên hệ giữa kiến trúc image, manifest đa nền tảng, binary và thư viện native, khả năng build bằng BuildKit/Buildx, độ tin cậy của tag và kế hoạch kiểm chứng hành vi trên từng kiến trúc đích."
         resolve: "Sử dụng Docker Buildx kết hợp BuildKit để đóng gói image đa nền tảng (`--platform linux/amd64,linux/arm64`) và xuất bản lên registry thành một manifest list (OCI image index) chung cho cả hai kiến trúc dưới cùng một tag phát hành. Đối với các thư viện xử lý ảnh có thành phần mã máy (native binary), cấu hình Dockerfile biên dịch tách biệt theo `$TARGETARCH`/`$TARGETPLATFORM` trên runner ARM64 hoặc dùng giả lập QEMU với Buildx để tránh chép nhị phân x86-64 vào image ARM64. Bổ sung kiểm thử tự động thực thi container trên cả hai kiến trúc đích trước khi phát hành và kiểm tra `docker manifest inspect` để chắc chắn tag chứa đầy đủ cả hai biến thể kiến trúc."
         knowledge: "Một Docker image thông thường chứa mã máy biên dịch cho một kiến trúc CPU cố định (`amd64` hoặc `arm64`); cố khởi chạy nhị phân x86-64 trên nhân ARM64 sẽ gây lỗi `exec format error` ngay lúc nạp tiến trình. Cơ chế multi-platform manifest list cho phép một tag registry trỏ tới nhiều image con tương ứng từng kiến trúc và hệ điều hành, giúp Docker Engine trên máy chủ trung tâm dữ liệu lẫn thiết bị edge tự động chọn đúng biến thể phù hợp."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi CI chạy `docker build` trên máy chủ `x86-64` (`linux/amd64`) rồi đẩy một single-arch image lên registry, toàn bộ nhị phân ứng dụng lẫn thư viện native xử lý video bên trong đều là mã máy `x86_64`. Khi thiết bị edge `ARM64` (`linux/arm64`) kéo image đó và chạy, nhân Linux từ chối thực thi ngay lúc `execve()` với lỗi **`exec /app/video-worker: exec format error`**.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Dockerfile đa kiến trúc dùng `$TARGETARCH` để biên dịch/chọn đúng thư viện native (`Dockerfile`):**
+          ```dockerfile
+          # syntax=docker/dockerfile:1
+          FROM --platform=$BUILDPLATFORM golang:1.23-bookworm AS builder
+          ARG TARGETOS TARGETARCH
+          WORKDIR /src
+          COPY . .
+          # Hoặc biên dịch chéo Go/C++ theo TARGETARCH, hoặc chọn đúng thư viện native theo TARGETARCH
+          RUN echo "Building for ${TARGETOS}/${TARGETARCH}" && \
+              CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -o /out/video-worker ./cmd/worker
+
+          FROM gcr.io/distroless/static-debian12:nonroot
+          COPY --from=builder /out/video-worker /app/video-worker
+          ENTRYPOINT ["/app/video-worker"]
+          ```
+          *(Nếu thư viện xử lý ảnh/video C++ cần `CGO` hoặc OpenCV/FFmpeg nặng khó cross-compile trên QEMU, chạy `docker buildx build` trên 2 runner thật `amd64` + `arm64` rồi gộp bằng `docker buildx imagetools create` để nhanh gấp 10 lần QEMU.)*
+
+          **B. Pipeline Buildx đóng gói Multi-Platform Manifest List & Kiểm thử trên cả 2 kiến trúc (`.github/workflows/multiarch-docker.yml`):**
+          ```yaml
+          jobs:
+            build-multiarch:
+              runs-on: ubuntu-24.04
+              steps:
+                - uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11
+                - uses: docker/setup-qemu-action@29109295f81e9208d7d25ff696c9a0472f0b6545 # v3.2.0
+                - uses: docker/setup-buildx-action@c47758b77c9736f4b2ef4073d4d51994fabfe349 # v3.7.1
+                - name: Build and push OCI Image Index (amd64 + arm64)
+                  uses: docker/build-push-action@4f58ea79222b3b9dc2c8bbdd6debcef730109a75 # v6.9.0
+                  with:
+                    push: true
+                    platforms: linux/amd64,linux/arm64
+                    tags: registry.example.com/video-worker:v1.5.0
+            test-per-arch:
+              needs: build-multiarch
+              strategy:
+                matrix:
+                  include:
+                    - runner: ubuntu-24.04     ; platform: linux/amd64
+                    - runner: ubuntu-24.04-arm ; platform: linux/arm64
+              runs-on: ${{ matrix.runner }}
+              steps:
+                - run: docker run --rm --platform ${{ matrix.platform }} registry.example.com/video-worker:v1.5.0 --self-test
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. **Kiểm tra Manifest List trên Registry đã chứa đủ cả hai kiến trúc với digest riêng biệt:**
+             ```bash
+             docker buildx imagetools inspect registry.example.com/video-worker:v1.5.0
+             # Kỳ vọng thấy 2 manifest con: linux/amd64 và linux/arm64
+             ```
+          2. **Case biên cần tự thử:** trong các thư viện C++/Python/Java JNI tự copy file `.so` vào image, kiểm tra từng file `.so` trong stage cuối trên từng kiến trúc (`docker run --rm --platform linux/arm64 --entrypoint file ...`) để tránh lỗi copy nhầm file `.so` `x86_64` vào image `arm64`.
         readmeRelated: {anchorList: []}
       - index: 1
         situation: "Một doanh nghiệp SaaS chạy 14 dịch vụ bằng Docker Compose trên hai máy chủ độc lập; trong lần cập nhật gần đây, đội trực triển khai tag latest nên một máy lấy image mới còn máy kia vẫn dùng image đã cache, khiến API và worker có định dạng thông điệp không tương thích. Khi rollback, cấu trúc dữ liệu đã được phiên bản mới ghi xuống volume không còn phù hợp với ứng dụng cũ, trong khi nhóm không có cách tổng hợp nhật ký và xác định container nào đang chạy phiên bản nào. Khách hàng yêu cầu giảm thời gian gián đoạn dưới mười phút và có thể truy vết bản phát hành của từng dịch vụ. Nhóm vận hành phải phân tích chiến lược định danh image bất biến, quản lý thay đổi trong Compose, phụ thuộc dữ liệu khi rollback, quan sát log và trạng thái container, cũng như giới hạn của Compose khi quản lý triển khai trên nhiều host."
         resolve: "Loại bỏ hoàn toàn tag `:latest` trong Compose; sử dụng tag phiên bản bất biến (như semver gắn mã commit Git hoặc kèm digest SHA-256) lưu trong tệp Compose quản lý dưới Git và chạy `docker compose pull` tường minh trên cả hai máy để bảo đảm đồng nhất phiên bản. Áp dụng nguyên tắc tương thích ngược cho lược đồ dữ liệu trên volume và định dạng thông điệp giữa API với worker (mô hình expand-and-contract) kèm sao lưu volume trước khi nâng cấp để có thể rollback ứng dụng dưới 10 phút mà không làm hỏng dữ liệu. Gắn nhãn phiên bản (`LABEL`) vào image, cấu hình trình thu thập log tập trung cho mọi container trên cả hai host (gắn nhãn tên dịch vụ, host và phiên bản), đồng thời xem xét chuyển sang bộ điều phối đa node (Docker Swarm hoặc Kubernetes) khi quy mô dịch vụ vượt khả năng đồng bộ thủ công của Compose trên từng máy riêng lẻ."
         knowledge: "Docker Compose chỉ điều phối container trên phạm vi một máy chủ đơn lẻ và không tự đồng bộ trạng thái giữa nhiều host độc lập; việc dùng tag động `:latest` kết hợp cache cục bộ tất yếu gây lệch phiên bản giữa các nút và giữa các thành phần phụ thuộc. Rollback an toàn trên hệ thống có lưu trữ trạng thái đòi hỏi định danh image bất biến, thiết kế dữ liệu tương thích hai chiều và hạ tầng thu thập log tập trung ngoài vòng đời container."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Triển khai 14 dịch vụ bằng Docker Compose trên **2 máy chủ độc lập** với tag `:latest` gặp 4 lỗ hổng vận hành:
+          1. **Lệch phiên bản giữa 2 host:** máy 1 chạy `docker compose up -d` kéo `:latest` mới; máy 2 dùng bản `:latest` đã cache cục bộ từ tuần trước → API (v2) gửi message format mới làm Worker (v1) crash!
+          2. **Schema dữ liệu không tương thích ngược:** bản v2 ghi cột/trường mới vào volume khiến khi rollback về v1, v1 không đọc được.
+          3. **Thiếu log tập trung & truy vết phiên bản:** không biết container nào đang chạy commit nào.
+          4. **Giới hạn của Compose:** Compose không điều phối đa host, không tự cân bằng hay rolling update xuyên 2 máy.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Định danh bất biến trong `Dockerfile` + `compose.prod.yaml` kèm Log tập trung & `LABEL` truy vết:**
+          ```dockerfile
+          # Dockerfile gắn OCI Label truy vết phiên bản & commit ngay bên trong image
+          ARG APP_VERSION=dev
+          ARG GIT_SHA=unknown
+          LABEL org.opencontainers.image.version="${APP_VERSION}" \
+                org.opencontainers.image.revision="${GIT_SHA}"
+          ```
+          ```yaml
+          # compose.prod.yaml (Lưu trong Git — KHÔNG dùng :latest, ghim tag + SHA-256 digest)
+          services:
+            api:
+              image: registry.example.com/saas/api:v3.2.0-a9f31c2@sha256:8f3a9d1c7b2e...
+              logging:
+                driver: fluentd
+                options:
+                  fluentd-address: "logs.internal.example.com:24224"
+                  tag: "prod.api.v3.2.0"
+                  fluentd-async: "true"
+            worker:
+              image: registry.example.com/saas/worker:v3.2.0-a9f31c2@sha256:4c1e7b2a9d0f...
+              logging:
+                driver: fluentd
+                options:
+                  fluentd-address: "logs.internal.example.com:24224"
+                  tag: "prod.worker.v3.2.0"
+                  fluentd-async: "true"
+          ```
+
+          **B. Script triển khai đồng bộ 2 host & Rollback < 10 phút với tương thích dữ liệu (`deploy_hosts.sh`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          HOSTS=("host1.internal" "host2.internal")
+          # 1. Sao lưu volume trạng thái trước khi nâng cấp & đảm bảo schema/message theo Expand-and-Contract
+          # 2. Kéo trước toàn bộ image digest mới lên cả 2 host TRƯỚC KHI restart container (giảm downtime < 1 phút)
+          for h in "${HOSTS[@]}"; do
+            scp compose.prod.yaml "${h}:/opt/saas/compose.prod.yaml"
+            ssh "$h" "cd /opt/saas && docker compose -f compose.prod.yaml pull"
+          done
+          for h in "${HOSTS[@]}"; do
+            ssh "$h" "cd /opt/saas && docker compose -f compose.prod.yaml up -d --remove-orphans"
+          done
+          # Rollback: git checkout <commit_truoc> compose.prod.yaml && chạy lại script (< 2 phút vì image cũ còn sẵn hoặc kéo theo digest)
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. **Đối chiếu phiên bản thực tế đang chạy trên cả 2 host và kiểm tra cấu hình Compose:**
+             ```bash
+             docker compose -f compose.prod.yaml config
+             for h in host1.internal host2.internal; do
+               echo "=== $h ==="
+               ssh "$h" "docker ps --format 'table {{.Names}}\t{{.Image}}\t{{.Label \"org.opencontainers.image.revision\"}}'"
+             done
+             ```
+          2. **Case biên cần tự thử:** khi số dịch vụ hoặc máy chủ tăng lên (ví dụ 3+ host cần tự động chuyển pod khi 1 host chết và quản lý secrets/rolling update đồng bộ), lên kế hoạch di chuyển sang **Kubernetes** (hoặc Docker Swarm) thay vì tiếp tục mở rộng script SSH quanh `docker compose`.
         readmeRelated: {anchorList: []}

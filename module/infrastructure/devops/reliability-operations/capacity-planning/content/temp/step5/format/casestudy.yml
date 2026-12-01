@@ -6,14 +6,190 @@ caseStudy:
         situation: "Một sàn thương mại điện tử có lưu lượng ngày thường khoảng 900 request/giây, từng đạt đỉnh 2.200 request/giây trong chương trình giảm giá năm trước; chiến dịch sắp tới dự kiến có lượng khách đăng ký tăng 70% và đỉnh tải kéo dài 20 phút. SLO yêu cầu 99% yêu cầu API phản hồi dưới 350 ms, nhưng dữ liệu đo tải hiện chỉ đến mức 1.800 request/giây. Nhóm SRE cần đánh giá cách dự báo nhu cầu theo thời gian, mức dự phòng và bằng chứng cần có để xác nhận năng lực phục vụ trước ngày mở bán."
         resolve: "Thiết lập dự báo công suất bằng cách kết hợp đường cơ sở lịch sử với hệ số tăng trưởng kinh doanh: lấy đỉnh năm trước (2.200 request/giây) nhân theo mức tăng trưởng dự kiến (+70%, tương đương khoảng 3.740 request/giây) và cộng thêm biên dự phòng (headroom 20–30%) cho biến động ngắn hạn trong cửa sổ 20 phút. Vì dữ liệu thực tế hiện mới đo tới 1.800 request/giây và độ trễ p99 tăng phi tuyến khi tiệm cận bão hòa, không ngoại suy tuyến tính mà phải chạy kiểm thử tải (load/stress test) liên tục trong ít nhất 20 phút trên môi trường tương đồng production tới ngưỡng mục tiêu để lấy bằng chứng p99 duy trì dưới 350 ms. Đồng thời kiểm tra công suất toàn bộ chuỗi phụ thuộc (cơ sở dữ liệu, cache, cổng thanh toán) trước giờ mở bán."
         knowledge: "Dự báo năng lực (capacity forecasting) hiệu quả kết hợp tín hiệu quá khứ (seasonal peaks) với các biến số thúc đẩy tăng trưởng nghiệp vụ (business drivers), nhưng luôn phải kiểm chứng bằng thực nghiệm thay vì suy diễn tuyến tính vượt ngoài vùng đã đo. Theo lý thuyết hàng đợi, khi mức sử dụng tài nguyên tiến gần điểm bão hòa (~70–80%), độ trễ đuôi (p99) tăng vọt phi tuyến tính và nhanh chóng phá vỡ SLO. Biên dự phòng (headroom) cùng bằng chứng từ bài kiểm thử tải kéo dài đúng bằng thời gian đỉnh thực tế giúp phát hiện các hiệu ứng tích lũy như cạn bộ nhớ hay nghẽn kết nối."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Nhóm hiện chỉ có dữ liệu kiểm thử tới `1.800 req/s`, thấp hơn cả đỉnh năm ngoái (`2.200 req/s`) và thấp hơn rất nhiều so với dự báo năm nay (`2.200 × 1.70 = 3.740 req/s`). Hai sai lầm nguy hiểm khi lập kế hoạch công suất:
+          1. **Ngoại suy tuyến tính từ vùng tải thấp:** Thấy `1.800 req/s` tốn 35% CPU và `p99 = 140 ms`, rồi kết luận `3.740 req/s` sẽ chỉ tốn ~73% CPU và `p99 = 290 ms`. Theo định luật hàng đợi ($W \propto \frac{1}{1 - \rho}$), khi độ bão hòa $\rho \to 80\%$, `p99` tăng vọt theo đường cong tiệm cận đứng và phá vỡ SLO `350 ms`!
+          2. **Chạy test ngắn 2–3 phút:** Không phát hiện được tích lũy connection pool, GC Old Gen hoặc tràn cache xảy ra ở phút thứ 12–20 của đỉnh tải thật.
+
+          **Phản ví dụ (ước lượng tuyến tính không chạy test 20 phút tới ngưỡng mục tiêu):**
+          ```text
+          # SAI: 1.800 req/s -> p99=140ms => suy luận 3.740 req/s -> p99 ≈ 291ms (< 350ms) -> ĐỦ TẢI!
+          # Thực tế tại ~3.200 req/s, DB connection pool hoặc CPU chạm ngưỡng 85% -> p99 vọt lên 1.800ms!
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Bảng tính Dự báo Công suất & Biên dự phòng (Capacity Model cho chiến dịch 20 phút):**
+
+          | Hạng mục | Công thức / Nguồn dữ liệu | Giá trị tính toán |
+          | --- | --- | --- |
+          | **Baseline ngày thường** | Quan sát Production | `900 req/s` |
+          | **Đỉnh năm trước (N-1)** | Lịch sử Flash Sale năm trước | `2.200 req/s` |
+          | **Dự báo đỉnh năm nay (Expected Peak)** | `2.200 × (1 + 0.70)` | **`3.740 req/s`** |
+          | **Biên dự phòng (Headroom 25%)** | Đỡ micro-burst & mất 1 node/AZ: `3.740 × 1.25` | **`4.675 req/s` (Target Test Rate)** |
+          | **Giới hạn bão hòa cho phép ở Target** | CPU `<= 70%`, DB Conn `<= 75%`, `p99 < 350 ms` | Kiểm chứng đủ **20 phút liên tục** |
+
+          **B. Script Kiểm thử tải Open-Loop bằng `k6` mô phỏng đúng 20 phút đỉnh + ramp-up (`flash-sale-capacity.js`):**
+          ```javascript
+          import http from "k6/http";
+          import { check } from "k6";
+
+          export const options = {
+            scenarios: {
+              flash_sale_peak: {
+                executor: "ramping-arrival-rate", // Open-loop: giữ nhịp đến độc lập với latency server
+                startRate: 900,
+                timeUnit: "1s",
+                preAllocatedVUs: 1000,
+                maxVUs: 6000,
+                stages: [
+                  { target: 2200, duration: "3m" },  // Vượt đỉnh năm trước
+                  { target: 3740, duration: "3m" },  // Chạm mức dự báo +70%
+                  { target: 4675, duration: "20m" }, // Giữ nguyên mục tiêu +25% headroom suốt 20 phút!
+                  { target: 900, duration: "3m" },   // Kiểm tra khả năng hồi phục (recovery)
+                ],
+              },
+            },
+            thresholds: {
+              "http_req_duration": ["p(99)<350"],   // SLO bắt buộc: 99% < 350ms
+              "http_req_failed": ["rate<0.005"],    // Lỗi < 0.5%
+            },
+          };
+
+          export default function () {
+            const res = http.get("https://staging-api.example.com/api/v1/flash-items?page=1");
+            check(res, { "status is 200": (r) => r.status === 200 });
+          }
+          ```
+
+          **C. Checklist bằng chứng Sign-off trước ngày mở bán (Capacity Readiness Gate):**
+          - [ ] `k6` báo **PASS** ngưỡng `p(99) < 350ms` và `error_rate < 0.5%` trong trọn 20 phút ở `4.675 req/s`.
+          - [ ] Chuỗi phụ thuộc (RDS Primary + Read Replica, Redis Cluster, Payment Gateway sandbox quota) đã xác nhận hạn mức >= `4.675 req/s`.
+          - [ ] Có kế hoạch **Pre-warming** (mở rộng trước giờ G 15 phút) và **Load Shedding** (trả `429`/`503` cho API phụ nếu vượt `4.675 req/s`).
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Kiểm tra cú pháp script & chạy dry-run kiểm thử tải:**
+            ```bash
+            k6 inspect flash-sale-capacity.js
+            k6 run --out json=capacity_evidence.json flash-sale-capacity.js
+            ```
+          - **Case biên cần tự thử:** Mô phỏng tỷ lệ **cache miss tăng từ 2% lên 20%** trong 5 phút đầu của đỉnh 20 phút (khi khách hàng tìm kiếm sản phẩm mới giảm giá chưa có trong Redis) và đo lại mức tăng CPU của tầng cơ sở dữ liệu.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Dịch vụ Java chạy trong Kubernetes có CPU trung bình của node chỉ 42%, nhưng khi đạt 1.600 request/giây, p99 latency vượt 800 ms so với mục tiêu 400 ms và biểu đồ ghi nhận CPU throttling tăng mạnh. Mỗi Pod yêu cầu 250 millicore, giới hạn 500 millicore; HPA dựa trên CPU utilization đôi khi tăng số bản sao sau khi lỗi đã xảy ra. Đội vận hành cần phân tích điểm bão hòa thực tế, tác động của request/limit và số liệu cần thu thập trước khi quyết định thay đổi tài nguyên hoặc cơ chế mở rộng."
         resolve: "Thu thập bộ chỉ số chi tiết ở cấp container và runtime JVM trước khi điều chỉnh: đối chiếu `container_cpu_cfs_throttled_periods_total`, tỷ lệ thời gian bị cắt nhịp (throttled time), thời gian dừng GC, số thread runnable và phân bố tải theo từng Pod để xác nhận điểm nghẽn thực chất nằm tại hạn mức `500 millicore` dù node mới dùng 42% CPU. Sau đó nâng `CPU requests` sát với nhu cầu thực tế lúc tải cao và nới rộng hoặc bỏ `CPU limits` (chuyển sang kiểm soát bằng request và QoS phù hợp nếu cụm còn dư năng lực) để triệt tiêu CFS throttling trong các xung burst ngắn của Java, đồng thời bổ sung HPA theo chỉ số dẫn trước như request/giây mỗi Pod hoặc độ trễ thay vì chỉ dựa vào CPU trung bình vốn phản ứng chậm."
         knowledge: "Trong Kubernetes, `CPU requests` quyết định việc lập lịch và trọng số chia sẻ tài nguyên khi node tranh chấp, còn `CPU limits` áp đặt trần tuyệt đối theo chu kỳ CFS (thường 100 ms), gây ra CPU throttling và làm tăng vọt p99 latency ngay cả khi node còn nhiều CPU rỗi. Đối với runtime có tải xung ngắn như JVM (biên dịch JIT, thu gom rác, xử lý request đồng thời), chỉ số CPU trung bình theo phút che khuất hoàn toàn các điểm bão hòa vi mô. Ngoài ra, HPA theo CPU utilization chịu độ trễ tổng hợp metric và thời gian khởi động ứng dụng, nên cần chỉ số lưu lượng hoặc chiến lược mở rộng chủ động để bảo vệ SLO."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Tại sao node chỉ dùng `42%` CPU nhưng Pod lại bị `CPU throttling` nặng và `p99 > 800 ms`?
+          1. **Cơ chế Linux CFS Quota (`cpu.cfs_quota_us` = `50 ms` / chu kỳ `100 ms` cho `500m`):** Nếu trong `100 ms`, các thread JVM (JIT, G1GC concurrent threads, Tomcat/Jetty/Netty worker) dùng hết `50 ms` CPU time chỉ trong `25 ms` đầu tiên, kernel sẽ **đóng băng hoàn toàn toàn bộ Pod trong `75 ms` còn lại** của chu kỳ dù node vẫn còn 58% CPU rỗi!
+          2. **HPA theo CPU phản ứng trễ:** Khi CPU limit kẹp chặt Pod ở `500m` và metric CPU bị làm mượt 1–3 phút, HPA scale-out rất muộn sau khi `p99` đã vỡ SLO `400 ms` từ lâu.
+
+          **Phản ví dụ (Before — `requests: 250m`, `limits: 500m` quá chật cho JVM + HPA chỉ dựa vào CPU):**
+          ```yaml
+          # SAI: CPU limit 500m khóa chặt JVM burst -> CFS throttle đẩy p99 > 800ms dù node CPU mới 42%!
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "1Gi"
+            limits:
+              cpu: "500m"
+              memory: "1Gi"
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Bộ truy vấn PromQL thu thập bằng chứng Throttling & Điểm bão hòa thực tế trước khi chỉnh sửa:**
+          ```promql
+          # 1. Tỷ lệ chu kỳ container bị CFS CPU Throttling (> 5% là có dấu hiệu nghẽn vi mô, > 25% là nghiêm trọng)
+          sum by (pod) (rate(container_cpu_cfs_throttled_periods_total{namespace="prod",container="order-api"}[2m]))
+          /
+          clamp_min(sum by (pod) (rate(container_cpu_cfs_periods_total{namespace="prod",container="order-api"}[2m])), 1)
+
+          # 2. Thời gian bị kìm hãm tính bằng giây/giây trên từng Pod
+          sum by (pod) (rate(container_cpu_cfs_throttled_seconds_total{namespace="prod",container="order-api"}[2m]))
+
+          # 3. Đối chiếu tải request/s mỗi Pod để định cỡ lại CPU requests thực tế
+          sum(rate(http_server_requests_seconds_count{app="order-api"}[2m])) by (pod)
+          ```
+
+          **B. Cấu hình Deployment + HPA theo chỉ số dẫn trước (RPS per Pod) (After — bỏ CPU limits, nâng `requests` theo tải thực và đặt `-XX:ActiveProcessorCount` phù hợp):**
+          ```yaml
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: order-api
+            namespace: prod
+          spec:
+            template:
+              spec:
+                containers:
+                  - name: order-api
+                    image: registry.example.com/order-api:v1.8.0
+                    env:
+                      # RẤT QUAN TRỌNG khi bỏ CPU limit: ghim số core nhìn thấy của JVM theo CPU request (ví dụ 2 vCPU)
+                      # để G1GC/ForkJoinPool không tự tính theo tổng 32 core của cả node vật lý!
+                      - name: JAVA_TOOL_OPTIONS
+                        value: "-XX:ActiveProcessorCount=2 -XX:+UseG1GC -XX:MaxGCPauseMillis=100"
+                    resources:
+                      requests:
+                        cpu: "1000m"  # Nâng requests sát nhu cầu tải cao thực tế để đảm bảo weight lập lịch
+                        memory: "1Gi"
+                      limits:
+                        # Bỏ CPU limit để triệt tiêu CFS throttling khi burst ngắn (giữ nguyên memory limit!)
+                        memory: "1Gi"
+          ---
+          apiVersion: autoscaling/v2
+          kind: HorizontalPodAutoscaler
+          metadata:
+            name: order-api-hpa
+            namespace: prod
+          spec:
+            scaleTargetRef:
+              apiVersion: apps/v1
+              kind: Deployment
+              name: order-api
+            minReplicas: 4
+            maxReplicas: 24
+            behavior:
+              scaleUp:
+                stabilizationWindowSeconds: 0 # Phản ứng ngay khi RPS vượt ngưỡng dẫn trước
+                policies:
+                  - type: Percent
+                    value: 50
+                    periodSeconds: 30
+            metrics:
+              # Mở rộng theo chỉ số dẫn trước (RPS per Pod) thay vì đợi CPU trung bình trễ pha!
+              - type: Pods
+                pods:
+                  metric:
+                    name: http_requests_per_second
+                  target:
+                    type: AverageValue
+                    averageValue: "200" # Mỗi Pod gánh mục tiêu 200 RPS (1600 RPS -> scale lên ~8-10 Pods kèm headroom)
+              - type: Resource
+                resource:
+                  name: cpu
+                  target:
+                    type: Utilization
+                    averageUtilization: 70
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Kiểm tra tĩnh manifest & quan sát sau triển khai:**
+            ```bash
+            kubectl apply --dry-run=client -f order-api-hpa.yaml
+            # Kiểm tra trực tiếp trên cgroup v2 của Pod (cpu.stat) xem nr_throttled có giảm về 0:
+            kubectl -n prod exec deploy/order-api -- cat /sys/fs/cgroup/cpu.stat
+            ```
+          - **Lưu ý bài toán QoS khi bỏ `CPU limits`:** Khi `requests.memory == limits.memory` và bỏ `limits.cpu`, Pod có lớp QoS là `Burstable` (thay vì `Guaranteed`). Hãy đảm bảo **PriorityClass** cao cho dịch vụ trọng yếu và kiểm soát `requests.cpu` sát thực tế trên node để không xảy ra tranh chấp CPU kéo dài giữa các Pod.
+          - **Case biên cần tự thử:** Nếu chính sách nền tảng bắt buộc phải giữ `CPU limits`, hãy nâng `limits.cpu` lên gấp `3–4x` `requests.cpu` (ví dụ `requests: 500m`, `limits: 2000m` với `-XX:ActiveProcessorCount=2`) và đo lại `container_cpu_cfs_throttled_periods_total` ở `1.600 req/s` để chọn mức trần không cắt nhịp JIT/GC.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -23,14 +199,177 @@ caseStudy:
         situation: "Một ứng dụng Spring Boot xử lý tệp lớn chạy trên 36 Pod, mỗi Pod có giới hạn bộ nhớ 1 GiB và Java heap tối đa 768 MiB. Khi 200 tác vụ xử lý đồng thời, RSS của nhiều Pod tiến sát giới hạn, thời gian GC tăng và một số Pod bị OOMKilled dù CPU còn thấp. Đội phát triển đề nghị tăng heap lên 1,5 GiB nhưng cụm Kubernetes đang thiếu khả năng cấp phát thêm bộ nhớ ở giờ cao điểm. Nhóm cần xác định mô hình dùng bộ nhớ, ngưỡng an toàn và tác động tới mật độ Pod cùng mục tiêu độ trễ."
         resolve: "Không chấp nhận phương án tăng heap lên 1,5 GiB một cách cô lập vì cụm đang thiếu bộ nhớ lập lịch và sẽ làm giảm số Pod chạy được ở giờ cao điểm. Trước hết đo chi tiết phân bổ bộ nhớ JVM (Native Memory Tracking gồm heap, Metaspace, thread stacks và đặc biệt là direct/off-heap buffer khi đọc tệp lớn) để lý giải vì sao RSS vượt 1 GiB dù heap chỉ 768 MiB; tối ưu ứng dụng sang xử lý dạng luồng (streaming) và giới hạn số tác vụ xử lý đồng thời trên mỗi Pod (backpressure) để giữ RSS đỉnh dưới ngưỡng an toàn 75–80% memory limit. Nếu nghiệp vụ vẫn bắt buộc cần bộ nhớ lớn hơn, phải tính lại mật độ Pod trên node (nâng memory limit đồng thời giảm số replica hoặc mở rộng node) và giữ `requests == limits` cho bộ nhớ nhằm tránh bị cgroup OOMKilled đột ngột."
         knowledge: "Tổng bộ nhớ vật lý (RSS) của tiến trình Java trong container luôn lớn hơn giới hạn Java Heap do cộng thêm vùng bộ nhớ ngoài heap (Metaspace, ngăn xếp luồng, direct buffers, mã biên dịch và bộ nhớ native). Khi tỷ lệ `Heap / Container Limit` quá sát (768 MiB trên 1 GiB), phần đệm cho off-heap và biến động cấp phát bị thu hẹp dẫn đến vòng xoáy GC làm tăng độ trễ rồi kích hoạt cgroup OOMKiller. Hoạch định năng lực bộ nhớ trên Kubernetes đòi hỏi kiểm soát mức đồng thời theo lượng RAM tiêu thụ mỗi tác vụ và cân bằng giữa kích thước từng Pod với mật độ đóng gói trên node."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Tại sao `Xmx = 768 MiB` trong container `1 GiB (1024 MiB)` vẫn bị `OOMKilled` (Exit Code 137) khi 200 tác vụ chạy đồng thời trên 36 Pod (~5–6 tác vụ/Pod)?
+          1. **RSS ≠ Java Heap:** `RSS = Heap (768M) + Metaspace (~120M) + Thread Stacks (~60-100M) + CodeCache (~48-128M) + Direct/Off-heap Buffers (NIO file I/O) + glibc malloc arenas (~40-80M)`. Chỉ còn `256 MiB` cho toàn bộ off-heap khiến RSS vượt `1024 MiB` ngay khi đọc tệp lớn hoặc nén/parse vào `ByteArrayOutputStream` / DirectBuffer!
+          2. **Tăng `-Xmx` lên `1,5 GiB` trên cụm thiếu RAM sẽ làm tình hình tệ hơn:** 36 Pod × (1,5G heap + ~500M off-heap = 2 GiB limit) tăng tổng nhu cầu cụm từ **36 GiB lên 72 GiB** -> Pod bị `Pending` hoặc node cạn RAM!
+
+          **Phản ví dụ (Before — giữ bộ nhớ tệp trong RAM, không giới hạn concurrency per-Pod, Heap chiếm 75% limit):**
+          ```yaml
+          # SAI: Không đặt MaxDirectMemorySize, Heap chiếm sát 75% container limit, không giới hạn tác vụ/Pod!
+          resources:
+            requests:
+              memory: "512Mi" # Request < Limit -> node overcommit dễ OOMKill đột ngột!
+            limits:
+              memory: "1Gi"
+          env:
+            - name: JAVA_TOOL_OPTIONS
+              value: "-Xmx768m"
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Mô hình ngân sách bộ nhớ JVM chuẩn trong Container `1 GiB` (giữ RSS đỉnh < 80% limit = ~820 MiB):**
+
+          | Vùng bộ nhớ JVM / OS | Ngân sách phân bổ | Ghi chú |
+          | --- | --- | --- |
+          | **Java Heap (`-Xms512m -Xmx512m`)** | `512 MiB` (50% limit) | Giảm từ 768 MiB nhờ chuyển xử lý tệp sang **streaming** |
+          | **Metaspace (`-XX:MaxMetaspaceSize=128m`)** | `128 MiB` | Chặn tăng không kiểm soát |
+          | **Direct Memory (`-XX:MaxDirectMemorySize=128m`)** | `128 MiB` | Chặn NIO/Netty off-heap buffer phình quá trần |
+          | **Thread Stacks + CodeCache + Native/glibc** | `~120 MiB` | Đặt `-Xss256k` hoặc Virtual Threads / bounded pool |
+          | **Headroom an toàn (tránh cgroup OOMKill)** | `~136 MiB` (13%) | Đủ giữ tổng RSS <= `888 MiB` (< `1024 MiB`) |
+
+          **B. Code Spring Boot Streaming + Semaphore giới hạn đồng thời theo Pod + Cấu hình K8s `requests == limits`:**
+          ```java
+          package com.example.filesvc;
+
+          import java.io.IOException;
+          import java.io.InputStream;
+          import java.io.OutputStream;
+          import java.util.concurrent.Semaphore;
+          import java.util.concurrent.TimeUnit;
+
+          public final class BoundedStreamingFileProcessor {
+              // Tổng tải 200 tác vụ / 36 Pod ≈ 5.5 tác vụ/Pod -> giới hạn cứng tối đa 6 tác vụ/Pod (buffer ~64KB/task)
+              private final Semaphore concurrencyLimiter = new Semaphore(6);
+
+              public void processStream(InputStream in, OutputStream out) throws Exception {
+                  if (!concurrencyLimiter.tryAcquire(2, TimeUnit.SECONDS)) {
+                      // Trả 429/503 sớm (backpressure) để client/HPA xử lý thay vì nhồi 50 file vào cùng 1 Pod gây OOMKill!
+                      throw new IllegalStateException("Pod concurrent file capacity reached (429 Too Many Requests)");
+                  }
+                  try {
+                      // Đọc/ghi streaming theo buffer cố định 64 KB thay vì readAllBytes() nạp cả file vào Heap!
+                      byte[] buf = new byte[64 * 1024];
+                      int n;
+                      while ((n = in.read(buf)) != -1) {
+                          out.write(buf, 0, n);
+                      }
+                  } finally {
+                      concurrencyLimiter.release();
+                  }
+              }
+          }
+          ```
+
+          ```yaml
+          # Deployment K8s giữ nguyên tổng RAM cụm (36 GiB) với requests == limits và NMT bật sẵn
+          resources:
+            requests:
+              memory: "1Gi"
+            limits:
+              memory: "1Gi"
+          env:
+            - name: JAVA_TOOL_OPTIONS
+              value: "-Xms512m -Xmx512m -XX:MaxMetaspaceSize=128m -XX:MaxDirectMemorySize=128m -XX:NativeMemoryTracking=summary"
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Đo phân bổ bộ nhớ thực tế trong Pod đang chạy tải (trước khi chỉnh limit):**
+            ```bash
+            kubectl -n prod exec deploy/file-processor -- jcmd 1 VM.native_memory summary
+            kubectl -n prod exec deploy/file-processor -- cat /sys/fs/cgroup/memory.current /sys/fs/cgroup/memory.peak
+            ```
+          - **Biên dịch kiểm chứng nhanh lớp Java:** `javac BoundedStreamingFileProcessor.java` phải thành công sạch sẽ, sau đó chạy tải 200 tác vụ đồng thời trên 36 Pod xác nhận `memory.peak <= 850 MiB` (`< 83%` của `1 GiB`), 0 sự cố `OOMKilled`, và thời gian GC pause giảm mạnh.
+          - **Case biên cần tự thử:** Nếu nghiệp vụ thực sự không thể streaming (ví dụ buộc giữ cả cấu trúc file XML DOM 150 MiB/tác vụ trong Heap), hãy tính toán lại **mật độ Pod**: với `6 tác vụ × 150 MiB + 400 MiB nền = 1,3 GiB -> limit 2 GiB`, khi đó cụm 36 GiB chỉ chứa tối đa `18 Pod` (11 tác vụ/Pod -> cần thêm RAM node nếu muốn giữ 200 tác vụ đồng thời!).
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "API đặt hàng mở rộng từ 12 lên 30 replica để xử lý mùa cao điểm; mỗi replica cấu hình pool tối đa 30 kết nối PostgreSQL, trong khi cơ sở dữ liệu giới hạn 450 kết nối và CPU chỉ khoảng 50% lúc xuất hiện lỗi lấy kết nối sau 5 giây. Đồng thời p95 thời gian ghi giao dịch tăng gấp ba và hàng đợi truy vấn thường xuyên kéo dài. Nhóm cần phân biệt thiếu kết nối với nút thắt xử lý dữ liệu, dự đoán ảnh hưởng khi tiếp tục mở rộng API và xác định phép đo để hoạch định năng lực giữa ứng dụng và database."
         resolve: "Ngừng mở rộng thêm replica API vì tổng kết nối tiềm năng (`30 × 30 = 900`) đã gấp đôi trần 450 kết nối của PostgreSQL và sẽ làm trầm trọng thêm cả lỗi chờ kết nối lẫn tranh chấp ghi dữ liệu. Phân tách rõ hai vấn đề qua số liệu `pg_stat_activity` (wait events), thống kê lock và độ trễ I/O ghi đĩa/WAL: lỗi hết thời gian chờ 5 giây đến từ việc cạn giới hạn kết nối và giữ kết nối lâu, còn p95 ghi tăng gấp ba khi CPU DB chỉ 50% cho thấy nút thắt nằm ở tranh chấp khóa (lock contention) hoặc bão hòa IOPS lưu trữ chứ không phải CPU. Cần hạ kích thước pool mỗi Pod hoặc đặt connection pooler trung gian (như PgBouncer transaction pooling) để giữ tổng kết nối vật lý trong vùng an toàn, đồng thời giải quyết nút thắt lock/I/O trước khi tính toán lại tỷ lệ replica API trên công suất giao dịch thực tế của DB."
         knowledge: "Mở rộng ngang tầng ứng dụng phi trạng thái (stateless scale-out) sẽ phản tác dụng nếu tầng cơ sở dữ liệu phía sau là điểm nghẽn có trạng thái (stateful bottleneck). Khi CPU database ở mức trung bình nhưng độ trễ ghi và hàng đợi tăng mạnh, nguyên nhân phổ biến là tranh chấp khóa bản ghi/bảng hoặc bão hòa thông lượng I/O đĩa (WAL/fsync), làm kéo dài thời gian nắm giữ mỗi kết nối và đẩy pool vào trạng thái cạn kiệt dây chuyền. Hoạch định năng lực giữa ứng dụng và DB yêu cầu ràng buộc `replicas × max_pool_size` nhỏ hơn ngưỡng kết nối tối ưu của DB và gắn ngưỡng mở rộng API với thông lượng giao dịch bền vững của DB."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Nhìn vào các con số trong sự cố:
+          - **Toán học kết nối bị phá vỡ:** `12 replica × 30 conn = 360` (vừa đủ dưới trần `450`), nhưng khi HPA mở rộng lên `30 replica × 30 conn = 900` (gấp **2 lần** `max_connections = 450`!). Các replica mở sau bị PostgreSQL từ chối `FATAL: sorry, too many clients already`, hoặc tranh chấp khiến `HikariPool.getConnection()` timeout sau 5 giây!
+          - **Tại sao CPU DB mới 50% nhưng `p95` ghi tăng 3x?** Khi nhiều kết nối cùng `UPDATE`/`INSERT` vào cùng hàng nóng (tồn kho/đơn hàng) hoặc bão hòa IOPS ghi WAL (`WALWriteLock` / `DataFileWrite`), các backend PostgreSQL nằm ở trạng thái chờ lock/I/O (`0%` CPU!) -> giữ kết nối lâu hơn -> kéo dài hàng đợi pool dây chuyền. Nếu tiếp tục tăng từ 30 lên 50 replica, độ trễ và tỷ lệ lỗi sẽ tăng theo cấp số nhân!
+
+          **Phản ví dụ (Before — công thức `replicas × pool_size > max_connections` không có PgBouncer):**
+          ```yaml
+          # SAI: 30 Pods * 30 HikariCP connections = 900 kết nối tiềm năng > 450 max_connections DB!
+          spring:
+            datasource:
+              hikari:
+                maximum-pool-size: 30
+                connection-timeout: 5000
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Bộ truy vấn PostgreSQL phân biệt Thiếu kết nối vs Lock Contention vs I/O Saturation (`db_bottleneck_diag.sql`):**
+          ```sql
+          -- 1. Phân biệt trạng thái kết nối và Wait Events thực tế (Lock vs I/O vs Idle-in-tx)
+          SELECT state,
+                 wait_event_type,
+                 wait_event,
+                 count(*) AS session_count,
+                 round(max(extract(epoch FROM (now() - state_change)))::numeric, 2) AS max_wait_sec
+          FROM pg_stat_activity
+          WHERE backend_type = 'client backend'
+          GROUP BY state, wait_event_type, wait_event
+          ORDER BY session_count DESC;
+
+          -- 2. Kiểm tra chính xác truy vấn đang giữ lock hoặc bị block lâu nhất
+          SELECT blocked.pid AS blocked_pid,
+                 blocker.pid AS blocker_pid,
+                 now() - blocked.query_start AS blocked_duration,
+                 left(blocked.query, 120) AS blocked_query,
+                 left(blocker.query, 120) AS blocker_query
+          FROM pg_stat_activity blocked
+          JOIN pg_stat_activity blocker ON blocker.pid = ANY(pg_blocking_pids(blocked.pid));
+          ```
+
+          **B. Bảng cân đối công suất Kết nối App <-> PgBouncer <-> PostgreSQL & Cấu hình `pgbouncer.ini` chuẩn:**
+
+          | Tham số | Trước tối ưu | Sau tối ưu (với PgBouncer `transaction` mode) |
+          | --- | --- | --- |
+          | **Max API Replicas** | `30` (không có trần HPA theo DB) | `30` (giới hạn `maxReplicas: 30` theo thông lượng DB) |
+          | **App HikariCP `maximum-pool-size`** | `30` (`30 × 30 = 900` > `450`) | **`10`** (`30 × 10 = 300` kết nối client tới PgBouncer) |
+          | **PgBouncer `default_pool_size`** | Không có | **`80–120`** kết nối vật lý tới PostgreSQL (`<= 4 × vCPU DB` cho IOPS tối ưu!) |
+          | **PostgreSQL `max_connections`** | `450` (quá cao gây context switch) | `300` (dành riêng 150+ cho PgBouncer pool + admin/replication) |
+
+          ```ini
+          ; /etc/pgbouncer/pgbouncer.ini — Transaction Pooling giảm 90% số backend PostgreSQL nhàn rỗi
+          [databases]
+          orders_db = host=10.20.30.10 port=5432 dbname=orders
+
+          [pgbouncer]
+          listen_addr = 0.0.0.0
+          listen_port = 6432
+          auth_type = scram-sha-256
+          pool_mode = transaction
+          max_client_conn = 600
+          default_pool_size = 100
+          reserve_pool_size = 20
+          reserve_pool_timeout = 2
+          server_idle_timeout = 60
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Kiểm chứng công suất trên PgBouncer & DB:**
+            ```bash
+            # Xem số client đang chờ (cl_waiting) và số kết nối server đang active (sv_active) trên PgBouncer:
+            psql -p 6432 -U pgbouncer pgbouncer -c "SHOW POOLS;"
+            # Xác nhận tổng kết nối vật lý tại PostgreSQL luôn giữ ổn định <= 120 dù API mở rộng 30 Pods:
+            psql -h 10.20.30.10 -U postgres -c "SELECT count(*) FROM pg_stat_activity WHERE datname='orders';"
+            ```
+          - **Lưu ý khi chuyển sang `pool_mode = transaction`:** Tắt prepared statement phía server trên JDBC (`?prepareThreshold=0` với driver PostgreSQL) nếu PgBouncer bản cũ không bật `max_prepared_statements` (> 0 ở PgBouncer 1.21+), và tuyệt đối không dùng `SET` / `LISTEN` cấp session qua transaction pool!
+          - **Case biên cần tự thử:** Kiểm tra `wait_event_type = 'IO'` (`WALSync` / `DataFileRead`) trong `db_bottleneck_diag.sql` — nếu là nghẽn IOPS ghi WAL, việc tăng `default_pool_size` từ 100 lên 300 sẽ làm chậm hơn nữa; lúc đó phải nâng cấp đĩa IOPS (ESSD/io2), gom batch hoặc bật `synchronous_commit = off` cho log không quan trọng (chỉ nếu chấp nhận mất vài trăm ms dữ liệu phụ).
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -40,14 +379,173 @@ caseStudy:
         situation: "Một nền tảng Kubernetes phục vụ nhiều nhóm sản phẩm có HPA dự kiến tăng tổng số Pod từ 100 lên 180 trong giờ cao điểm, nhưng chỉ khoảng 135 Pod được lên lịch; các Pod còn lại Pending vì yêu cầu CPU theo khai báo vượt phần tài nguyên allocatable và nhóm node đã chạm hạn mức máy ảo của tài khoản cloud. Nhiều Pod đang chạy thực tế dùng ít CPU hơn request nhưng vẫn có lúc đạt đỉnh ngắn. Nhóm Platform cần đánh giá sự khác biệt giữa công suất tính toán, khả năng lập lịch, giới hạn cloud và độ tin cậy của dự báo mở rộng."
         resolve: "Xử lý đồng thời ba lớp giới hạn đang chặn kịch bản mở rộng từ 100 lên 180 Pod: (1) rà soát và tinh chỉnh lại `CPU requests` dựa trên phân bố sử dụng thực tế (p95 kèm headroom hợp lý cho các xung ngắn) để giải phóng phần tài nguyên đang bị khóa dư (stranded capacity) trên các node hiện tại; (2) làm việc với nhà cung cấp cloud nâng hạn mức máy ảo/vCPU (service quotas) và kiểm tra dải IP subnet dự phòng để Cluster Autoscaler không bị kẹt ở mốc 135 Pod; (3) thiết lập `ResourceQuota` và `PriorityClass` theo mức độ quan trọng của dịch vụ nhằm bảo đảm khi cụm tiệm cận giới hạn, các workload trọng yếu vẫn được lập lịch trước thay vì bị Pending ngẫu nhiên."
         knowledge: "Trong Kubernetes, công suất lập lịch (scheduling capacity) được tính hoàn toàn dựa trên tổng `requests` đã khai báo so với phần tài nguyên `allocatable` của node, chứ không dựa trên mức sử dụng CPU thực tế. Khoảng chênh quá lớn giữa `requests` và mức dùng thực tạo ra lãng phí đóng gói (bin-packing inefficiency) khiến Pod rơi vào trạng thái Pending dù phần cứng còn rảnh. Bên cạnh đó, dự báo mở rộng tự động (HPA + Cluster Autoscaler) chỉ đáng tin cậy khi đã kiểm chứng trước các trần cứng bên ngoài cụm như cloud VM/vCPU quota, địa chỉ IP mạng và thời gian khởi tạo node mới."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi HPA đặt mục tiêu `180` Pod nhưng cụm dừng cứng ở `135` Pod (`45` Pod `Pending`), nhóm đang đụng **hai trần hoàn toàn khác nhau**:
+          1. **Stranded Capacity do `CPU requests` khai báo quá cao:** `kube-scheduler` chỉ nhìn `sum(pod.requests.cpu) <= node.allocatable.cpu`. Nếu mỗi Pod dùng thực trung bình `150m` (đỉnh ngắn `350m`) nhưng khai báo `requests.cpu = 1000m`, `65%` CPU vật lý trên node bị khóa chết không thể lập lịch thêm Pod mới dù CPU thực tế mới ~20%!
+          2. **Chạm trần hạ tầng ngoài Kubernetes (Cloud vCPU/VM Quota hoặc Subnet IP):** Ngay cả khi Cluster Autoscaler muốn thêm node để chứa `45` Pod còn lại, API cloud trả về `VcpuLimitExceeded` (hoặc `InsufficientIpAddressInSubnet`), làm dự báo HPA trở nên vô nghĩa!
+
+          **Phản ví dụ (khai báo `requests` thổi phồng đồng loạt + không có `PriorityClass` nên dịch vụ thanh toán bị `Pending` ngang hàng với job phụ):**
+          ```yaml
+          # SAI: Không đo p95 thực tế -> khai báo requests 1000m cho Pod chỉ dùng ~150m, thiếu PriorityClass!
+          resources:
+            requests:
+              cpu: "1000m"
+              memory: "1Gi"
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Truy vấn PromQL tính tỷ lệ Stranded Capacity & Right-Sizing `CPU requests` theo phân vị p95 thực tế:**
+          ```promql
+          # 1. Tìm top workload khai báo CPU requests lãng phí lớn nhất (Actual p95 << Declared Request)
+          (
+            sum by (namespace, pod) (kube_pod_container_resource_requests{resource="cpu"})
+            -
+            quantile_over_time(0.95, sum by (namespace, pod) (rate(container_cpu_usage_seconds_total[2m]))[7d:2m])
+          ) > 0.2
+
+          # 2. Tổng CPU đã khóa bởi requests so với phần allocatable toàn cụm (tỷ lệ > 0.85 sẽ gây Pending)
+          sum(kube_pod_container_resource_requests{resource="cpu"}) / sum(kube_node_status_allocatable{resource="cpu"})
+          ```
+
+          **B. Bảng cân đối công suất Lập lịch & Kế hoạch mở trần từ `135` lên `180` Pod (kèm headroom 20%):**
+          | Hạng mục | Trước tối ưu | Sau Right-Sizing + Mở Quota |
+          | --- | --- | --- |
+          | **`CPU request` trung bình / Pod** | `1.000m` (thực dùng p95 = `350m`) | **`450m`** (`350m` p95 + `~28%` headroom) |
+          | **Số Pod chứa được trên node hiện tại** | `135` Pod (`135 vCPU` locked) | **`180+` Pod chỉ cần ~`81 vCPU`** (dư chỗ trên chính node hiện hữu!) |
+          | **Cloud Service Quota (vCPU & Subnet IP)** | Chạm trần tại `135` Pod | Nâng vCPU quota thêm `+50%` và kiểm tra `/21` subnet dư IP cho node + ENI Pod |
+
+          **C. Bảo vệ workload trọng yếu khi cụm tiệm cận giới hạn bằng `PriorityClass` & `ResourceQuota` (`k8s-scheduling-guard.yaml`):**
+          ```yaml
+          apiVersion: scheduling.k8s.io/v1
+          kind: PriorityClass
+          metadata:
+            name: tier-0-revenue-critical
+          value: 1000000
+          globalDefault: false
+          description: "Uu tien lap lich va preemption cho API thanh toan/dat hang khi cum sat nguong"
+          ---
+          apiVersion: scheduling.k8s.io/v1
+          kind: PriorityClass
+          metadata:
+            name: tier-3-batch-low
+          value: 1000
+          preemptionPolicy: PreemptLowerPriority
+          description: "Batch/report non-critical co the bi day ra khi workload tier-0 can mo rong"
+          ---
+          apiVersion: v1
+          kind: ResourceQuota
+          metadata:
+            name: non-critical-cap
+            namespace: analytics-batch
+          spec:
+            hard:
+              requests.cpu: "20"
+              requests.memory: 40Gi
+              pods: "40"
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Kiểm tra tĩnh manifest & xác minh headroom lập lịch + cloud quota trước giờ cao điểm:**
+            ```bash
+            kubectl apply --dry-run=client -f k8s-scheduling-guard.yaml
+            # Xem lý do chính xác các Pod đang Pending và tỷ lệ requests trên từng node:
+            kubectl get pods -A --field-selector=status.phase=Pending
+            kubectl describe nodes | grep -A 6 "Allocated resources"
+            # Kiểm tra logs Cluster Autoscaler xem có lỗi cloud quota hoặc hết IP không:
+            kubectl -n kube-system logs deploy/cluster-autoscaler --tail=100 | grep -iE "limit|quota|failed|scale"
+            ```
+          - **Case biên cần tự thử:** Trên cụm dùng CNI cấp IP riêng cho từng Pod (như AWS VPC CNI / Alibaba Terway), hãy tính cả **trần số Pod tối đa trên mỗi loại instance (`maxPods`)** và số **IP trống trong subnet** (`available_ips >= 180 Pods + spare nodes`) — nhiều cụm vẫn bị `Pending` vì cạn IP subnet dù vCPU quota vẫn còn dư!
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Đội hiệu năng kết luận dịch vụ thanh toán chịu được 1.500 request/giây sau bài thử với 500 người dùng ảo, dữ liệu thử nhỏ và cache đã được làm nóng; công cụ phát sinh yêu cầu mới chỉ sau khi nhận được phản hồi của yêu cầu trước. Trong production, luồng yêu cầu đến theo các đợt độc lập, có phút đạt 2.700 request/giây, còn p95 vượt SLO khi kết nối tới dịch vụ ngoài chậm. Nhóm cần đánh giá mức đại diện của mô hình tải, tác động của thời gian chờ và điều kiện kiểm thử cần kiểm chứng trước khi dùng kết quả để đặt giới hạn công suất."
         resolve: "Chưa sử dụng con số 1.500 request/giây làm chuẩn công suất vận hành vì bài kiểm thử hiện tại không đại diện cho production ở ba điểm: dùng mô hình khép kín (closed-loop) tự giảm nhịp gửi khi dịch vụ chậm, dữ liệu thử nhỏ kết hợp cache nóng che lấp áp lực I/O và bỏ qua biến động phụ thuộc ngoài. Cần chạy lại kiểm thử với mô hình mở (open-loop constant arrival rate) phát xung tải độc lập tới 2.700 request/giây, dùng tập dữ liệu lớn có tỷ lệ cache miss sát thực tế và chủ động tiêm độ trễ vào dịch vụ bên ngoài (latency injection) để đo mức bão hòa thread pool, timeout và p95 dưới kịch bản xấu nhất trước khi chốt ngưỡng công suất an toàn."
         knowledge: "Mô hình sinh tải khép kín (closed-loop: người dùng ảo đợi phản hồi trước khi gửi tiếp) mắc hiện tượng bỏ sót đồng bộ (coordinated omission), khiến kết quả đo che giấu sự sụp đổ hàng đợi khi độ trễ tăng hoặc dịch vụ phụ thuộc ngoài phản hồi chậm. Ngược lại, lưu lượng người dùng thực tế vận hành theo mô hình mở (open-loop arrival rate), nơi yêu cầu mới tiếp tục đổ vào độc lập với thời gian xử lý hiện tại. Để dùng kết quả kiểm thử tải làm căn cứ hoạch định năng lực, kịch bản thử phải tái hiện đúng phân phối tải đến, độ đa dạng dữ liệu (cache miss) và cơ chế timeout khi phụ thuộc ngoài suy giảm."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Con số `1.500 req/s` đo được là **ảo giác công suất (Capacity Illusion)** vì 3 sai lệch mô hình thử nghiệm:
+          1. **Coordinated Omission (Closed-Loop `500 VUs`):** Công cụ chỉ gửi request mới *sau khi nhận được phản hồi cũ*. Theo định luật Little ($\lambda = \frac{L}{W}$), với `500 VUs`: khi response time là `100 ms` -> đạt `500 / 0.1 = 5.000` (hoặc `1.500 req/s` ở `333 ms`), nhưng khi đối tác thanh toán chậm lên `2 giây` -> công cụ tự động giảm tốc độ gửi xuống chỉ còn **`500 / 2.0 = 250 req/s`**, giúp server "thở" và che giấu hoàn toàn thảm họa hàng đợi! Trong production thực tế (`2.700 req/s`), khách hàng vẫn bấm thanh toán liên tục không đợi ai cả!
+          2. **Tập dữ liệu thử quá nhỏ + Cache nóng sẵn (`100% cache hit`):** Che giấu toàn bộ tải đọc DB khi gặp `cache miss`.
+          3. **Bỏ qua suy giảm dịch vụ ngoài:** Không test lúc đối tác thanh toán tăng độ trễ (gây giữ worker thread -> cạn pool dây chuyền).
+
+          **Phản ví dụ (Before — Closed-Loop `vus: 500`, 1 item tĩnh, không timeout/latency injection):**
+          ```javascript
+          // SAI: Closed-loop tự giảm nhịp gửi khi server chậm (Coordinated Omission!) + luôn query 1 key cache nóng
+          export const options = { vus: 500, duration: "5m" };
+          export default function () {
+            http.post("https://staging/pay", JSON.stringify({ merchantId: "M001" }));
+          }
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Kịch bản Kiểm thử tải Open-Loop thực tế bằng `k6` (`constant-arrival-rate` tới `2.700 req/s` + Zipf/Random phân bố dữ liệu lớn gây Cache Miss + Chaos Fault Injection ở đối tác ngoài):**
+          ```javascript
+          import http from "k6/http";
+          import { check } from "k6";
+          import { SharedArray } from "k6/data";
+
+          // Tạo 100.000 merchant/account ID đa dạng để tái hiện đúng tỷ lệ Cache Miss thực tế (ví dụ 15%)
+          const accounts = new SharedArray("accounts", () => {
+            const arr = [];
+            for (let i = 0; i < 100000; i++) arr.push(`ACCT-${i}`);
+            return arr;
+          });
+
+          export const options = {
+            scenarios: {
+              open_loop_production_spike: {
+                executor: "ramping-arrival-rate", // OPEN-LOOP: giữ tốc độ đến độc lập với response time!
+                startRate: 1000,
+                timeUnit: "1s",
+                preAllocatedVUs: 2000,
+                maxVUs: 10000, // Dự phòng VU lớn để KHÔNG BAO GIỜ bị thiếu VU khi đối tác chậm!
+                stages: [
+                  { target: 1500, duration: "3m" },
+                  { target: 2700, duration: "10m" }, // Giữ nguyên nhịp 2.700 req/s kể cả lúc độ trễ tăng!
+                ],
+              },
+            },
+            thresholds: {
+              "http_req_duration": ["p(95)<400", "p(99)<800"],
+              "http_req_failed": ["rate<0.01"],
+              "dropped_iterations": ["count==0"], // Bắt buộc = 0 để chắc chắn k6 không bị kẹt VU gây sai lệch!
+            },
+          };
+
+          export default function () {
+            // Phân phối 85% hot keys + 15% long-tail cold keys
+            const idx = Math.random() < 0.85
+              ? Math.floor(Math.random() * 500)
+              : Math.floor(Math.random() * accounts.length);
+            const payload = JSON.stringify({ accountId: accounts[idx], amount: 250000 });
+            const res = http.post("https://staging-pay.example.com/api/v1/pay", payload, {
+              headers: { "Content-Type": "application/json" },
+              timeout: "5s",
+            });
+            check(res, { "200 or controlled 503 circuit-break": (r) => r.status === 200 });
+          }
+          ```
+
+          **B. Tiêm độ trễ vào Mock Đối tác Thanh toán ngoài (Toxiproxy / Chaos Mesh) trong khi chạy `k6`:**
+          ```bash
+          # Bơm độ trễ 1.500ms ± 500ms cho 20% kết nối tới mock cổng thanh toán ngoài để kiểm chứng thread pool & timeout!
+          toxiproxy-cli toxic add payment_provider_mock -t latency -a latency=1500 -a jitter=500 --toxicity 0.2
+          k6 run open-loop-payment-test.js
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Kiểm tra điều kiện hợp lệ của bài đo trước khi công nhận ngưỡng công suất:**
+            1. `dropped_iterations == 0` (chứng minh công cụ phát tải giữ đúng nhịp `2.700 req/s` thực sự).
+            2. Tỷ lệ cache hit trên Redis khi test khớp với production (tránh test trên 100% cache hit).
+            3. Trong giai đoạn tiêm độ trễ `1.500 ms` vào đối tác ngoài, kiểm tra Circuit Breaker + Timeout ngắn (ví dụ `800 ms`) có ngắt sớm giữ cho thread pool của dịch vụ thanh toán không sập dây chuyền cho các đối tác khác hay không.
+          - **Case biên cần tự thử:** Quan sát sự khác biệt giữa **nhịp đều `2.700 req/s`** với **nhịp Poisson / Burst** (bắn 5.400 request dồn trong 500 ms đầu mỗi 2 giây) — trên thực tế, traffic thanh toán thường có dạng chùm (bursty), nên công suất an toàn đặt vận hành thường thấp hơn ngưỡng gãy đo được 25–30%.
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -57,14 +555,126 @@ caseStudy:
         situation: "Hệ thống tiếp nhận sự kiện thanh toán nhận trung bình 800 message/giây nhưng tăng tới 5.000 message/giây trong 20 phút khi đối tác gửi dữ liệu dồn; các worker xử lý tối đa khoảng 1.200 message/giây và SLO yêu cầu 99% sự kiện được xử lý trong 5 phút. Trong đợt vừa qua, hàng đợi tăng rất nhanh dù CPU worker thấp, đồng thời dịch vụ xác thực bên ngoài bắt đầu giới hạn tốc độ gọi. Nhóm cần phân tích tốc độ vào, tốc độ xử lý, thời gian xả backlog và nút thắt phụ thuộc để hoạch định công suất đầu cuối."
         resolve: "Phân tích cân bằng dòng dữ liệu cho thấy với tốc độ vào đỉnh 5.000 message/giây trong 20 phút và tốc độ xử lý 1.200 message/giây, lượng tồn đọng tích lũy đạt `3.800 × 1.200 = 4,56 triệu` sự kiện; ngay cả sau khi hết đỉnh, tốc độ 1.200 message/giây cần hơn 63 phút (nếu tải nền về 0) để xả xong, chắc chắn phá vỡ SLO 5 phút. Việc CPU worker thấp nhưng hàng đợi dồn cùng lỗi rate-limit chứng tỏ nút thắt đầu-cuối nằm ở lời gọi đồng bộ sang dịch vụ xác thực bên ngoài chứ không phải năng lực tính toán worker — tăng thêm worker sẽ chỉ làm nghẽn rate-limit nặng hơn. Cần giảm phụ thuộc gọi ra ngoài bằng cơ chế gom lô (batching), lưu đệm kết quả xác thực ngắn hạn hoặc đàm phán nâng hạn mức đối tác, đồng thời nâng song song thông lượng xử lý đầu-cuối (số partition và tốc độ tiêu thụ) đạt mức cân bằng với đỉnh tải hoặc thỏa điều kiện xả backlog trong giới hạn 5 phút."
         knowledge: "Trong hệ thống xử lý bất đồng bộ, hàng đợi giúp hấp thụ xung tải ngắn hạn nhưng không thể bù đắp cho sự thiếu hụt thông lượng xử lý bền vững kéo dài: thời gian tồn lưu thông điệp tỷ lệ thuận với khối lượng backlog chia cho tốc độ xả ròng (`μ - λ`). Thông lượng đầu-cuối luôn bị chặn bởi mắt xích phụ thuộc hẹp nhất trên đường xử lý (như giới hạn rate-limit của API bên ngoài) thay vì công suất CPU của worker. Hoạch định năng lực hàng đợi phải tính đồng thời tốc độ tích lũy đỉnh, thời gian phục hồi backlog (drain time) và giới hạn của toàn bộ dịch vụ hạ lưu."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Tính toán cân bằng dòng ($\lambda$ = tốc độ vào, $\mu$ = tốc độ xử lý đầu-cuối) cho thấy hệ thống **chắc chắn phá vỡ SLO `5 phút`** dù hàng đợi có lớn đến đâu:
+          - Trong 20 phút (`1.200 s`) đỉnh tải: $\lambda_{\text{peak}} = 5.000\text{ msg/s}$, $\mu = 1.200\text{ msg/s}$ -> tốc độ tích lũy ròng là $5.000 - 1.200 = 3.800\text{ msg/s}$.
+          - Tổng backlog sau 20 phút: $3.800 \times 1.200 = \mathbf{4.560.000\text{ messages}}$!
+          - Thời gian xả backlog khi tải trở về bình thường ($\lambda_{\text{base}} = 800\text{ msg/s}$): tốc độ xả ròng chỉ còn $\mu - \lambda_{\text{base}} = 1.200 - 800 = 400\text{ msg/s}$, nên để xả sạch `4,56 triệu` message cần:
+            $$\frac{4.560.000}{400} = \mathbf{11.400\text{ giây} \approx 190\text{ phút (3 giờ 10 phút)}} \gg 5\text{ phút SLO!}$$
+          - Tệ hơn, CPU worker thấp trong khi đối tác báo `429 Rate Limit` chứng minh **nút thắt là hạn mức API xác thực bên ngoài**, nên chỉ tăng số Pod worker/partition Kafka sẽ khiến `429` bùng nổ và giảm thông lượng xuống thấp hơn nữa!
+
+          **Phản ví dụ (tăng replica worker khi nút thắt nằm ở rate-limit API ngoài):**
+          ```text
+          # SAI: Thấy hàng đợi đầy -> tăng worker từ 10 lên 50 Pod!
+          # Kết quả: 50 Pod đồng loạt bắn vào dịch vụ xác thực ngoài -> dính 429 nặng hơn + retry storm!
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Bảng tính & Chương trình Python mô phỏng Thời gian xả Backlog theo SLO `5 phút` (`queue_capacity_model.py`):**
+
+          | Kịch bản | $\lambda_{\text{peak}}$ (20m) | $\mu$ (Xử lý) | Backlog tối đa sau 20m | Thời gian chờ tối đa lúc đỉnh | Đạt SLO `<= 5 phút`? |
+          | --- | --- | --- | --- | --- | --- |
+          | **Hiện tại** | `5.000/s` | `1.200/s` | `4.560.000` | `4.56M / 400 = 190 phút` | **THẤT BẠI** |
+          | **Mục tiêu tối thiểu** | `5.000/s` | **`>= 4.100/s`** | `1.080.000` | `1.08M / 3.300 ≈ 5,45 phút` (gần biên) | Sát biên |
+          | **Khuyến nghị (có headroom)** | `5.000/s` | **`>= 4.500/s`** | `600.000` | `600k / 3.700 ≈ 2,7 phút` | **ĐẠT (`< 5m`)** |
+
+          ```python
+          #!/usr/bin/env python3
+          """Mô hình tính toán thông lượng xử lý tối thiểu mu để đạt SLO backlog drain <= 5 phút."""
+          lambda_peak = 5000      # msg/s
+          lambda_base = 800       # msg/s
+          peak_duration_sec = 20 * 60
+          slo_max_drain_sec = 5 * 60
+
+          def simulate(mu: float) -> tuple[float, float]:
+              backlog = max(0.0, (lambda_peak - mu) * peak_duration_sec)
+              net_drain = mu - lambda_base
+              drain_sec = float("inf") if net_drain <= 0 else backlog / net_drain
+              return backlog, drain_sec
+
+          for candidate_mu in [1200, 3000, 4200, 4500, 5000]:
+              b, d = simulate(candidate_mu)
+              print(f"mu={candidate_mu}/s -> max_backlog={b:,.0f} msgs, drain_after_peak={d/60:.2f} min")
+          ```
+
+          **B. Giải pháp kỹ thuật nâng $\mu$ từ `1.200` lên `>= 4.500 msg/s` mà KHÔNG vượt Rate Limit đối tác:**
+          1. **Cache kết quả xác thực ngắn hạn (Redis TTL 5–15 phút):** Nếu một đối tác/token/merchant gửi 5.000 sự kiện lặp lại trong 20 phút, tỷ lệ cache hit 80% lập tức giảm lời gọi API ngoài từ `5.000/s` xuống còn `1.000/s` (dưới trần rate-limit!).
+          2. **Batching Verification & Token Bucket Rate Limiter ở Worker:** Gom nhóm 20–50 ID xác thực vào 1 batch API call (nếu đối tác hỗ trợ) và đặt `RateLimiter` phía consumer ngang bằng quota đối tác, kết hợp tăng số Kafka partitions lên `>= 24` để đủ độ song song sau khi đã gỡ nút thắt API ngoài.
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Chạy kiểm chứng mô hình toán học:**
+            ```bash
+            python3 -m py_compile queue_capacity_model.py && python3 queue_capacity_model.py
+            ```
+          - **Xác minh thực tế trong kiểm thử tải 20 phút:** Theo dõi metric `kafka_consumergroup_lag` và `event_end_to_end_latency_seconds` (`p99 <= 300s`) khi bơm `5.000 msg/s` liên tục 20 phút với cache xác thực bật + rate-limiter bảo vệ API ngoài.
+          - **Case biên cần tự thử:** Tính toán thêm trường hợp ngay khi kết thúc 20 phút đỉnh, đối tác vẫn giữ lưu lượng trung bình cao hơn ngày thường (`1.500 msg/s` thay vì `800 msg/s`): khi đó tốc độ xả ròng giảm đi, nên $\mu$ tối thiểu để xả xong trong 5 phút phải nâng từ `4.200` lên `~4.400–4.600 msg/s`.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Cơ sở dữ liệu phân tích của công ty tăng khoảng 1,8 TB mỗi tháng; volume đang dùng 82% dung lượng và thời gian chụp snapshot dài hơn trước, trong khi truy vấn ban ngày thường chậm khi tác vụ sao lưu chạy trùng giờ. Dự báo sản phẩm cho thấy dữ liệu sẽ tăng gấp đôi trong sáu tháng, nhưng đội tài chính giới hạn chi phí lưu trữ và yêu cầu giữ dữ liệu lịch sử hai năm. Nhóm hạ tầng cần đánh giá năng lực dung lượng, I/O, thời gian sao lưu và các ràng buộc duy trì dịch vụ trước khi đề xuất kế hoạch mở rộng."
         resolve: "Xây dựng kế hoạch mở rộng lưu trữ theo hai trục gồm giải quyết áp lực dung lượng khẩn cấp ở mức 82% và phân tầng dữ liệu để khống chế chi phí trong vòng 2 năm: chuyển dữ liệu lịch sử ít truy vấn theo phân vùng thời gian từ khối lưu trữ hiệu năng cao (SSD/NVMe) sang tầng lưu trữ đối tượng chi phí thấp (cold/archive tier) để đáp ứng quy định lưu giữ 2 năm mà không phải nhân đôi chi phí đĩa nóng khi dữ liệu tăng gấp đôi sau sáu tháng. Về mặt I/O và sao lưu, tách tác vụ chụp snapshot/backup ra khỏi khung giờ truy vấn cao điểm ban ngày, sử dụng snapshot gia tăng (incremental) hoặc chuyển việc sao lưu sang bản sao chỉ đọc (read replica) kèm giới hạn băng thông I/O để bảo vệ độ trễ truy vấn sản xuất."
         knowledge: "Hoạch định năng lực lưu trữ không chỉ là tính dung lượng tổng (capacity) để tránh chạm ngưỡng tới hạn (>85% gây phân mảnh và lỗi ghi), mà còn phải tính đủ băng thông IOPS cho các tác vụ nền như sao lưu, nén dữ liệu và phục hồi (backup/restore window). Khi khối lượng tăng trưởng nhanh đi kèm yêu cầu lưu giữ dài hạn và ngân sách hạn chế, kiến trúc phân tầng vòng đời dữ liệu (data lifecycle tiering: nóng - ấm - lạnh) kết hợp tách tải sao lưu sang replica là nguyên tắc nền tảng để vừa đáp ứng tuân thủ vừa giữ ổn định hiệu năng."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Phân tích số liệu tăng trưởng thực tế:
+          - **Tốc độ tăng trưởng:** `1,8 TB/tháng` -> sau `6 tháng` tăng thêm `10,8 TB`; nếu dự báo "tăng gấp đôi" (do thêm sản phẩm/log mới), tốc độ mới có thể lên tới **`~3,6 TB/tháng`**, tức **24 tháng (2 năm) cần lưu ~`50–85 TB`**!
+          - **Nguy cơ khẩn cấp ngay hiện tại:** Volume đang ở **`82%`** (chỉ còn `18%` trống). Khi chạm `85–90%`, hệ thống tệp/DB phân mảnh nặng, autovacuum/compaction nghẽn và DB sẽ khóa ghi (`No space left on device`) trong vài tuần tới!
+          - **Xung đột I/O ban ngày:** Snapshot toàn phần + backup chạy trùng giờ cao điểm chiếm hết băng thông đọc đĩa (disk IOPS/throughput) của truy vấn phân tích.
+
+          **Phản ví dụ (mua thêm 80 TB Block Storage SSD NVMe đắt đỏ cho toàn bộ 2 năm & chạy `pg_dump` full ban ngày trên Primary):**
+          ```text
+          # SAI: Lưu toàn bộ 60-80 TB dữ liệu lạnh 2 năm trên NVMe SSD block storage -> đội chi phí 5-10x!
+          # Và chạy backup full lúc 10:00 sáng trên Primary -> làm chậm toàn bộ báo cáo ban ngày!
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Bảng hoạch định Phân tầng Lưu trữ 24 tháng (Hot / Warm / Cold Object Tier) tối ưu chi phí:**
+
+          | Tầng dữ liệu | Độ tuổi dữ liệu | Hạ tầng lưu trữ | Dung lượng ước tính | Ghi chú hiệu năng & Chi phí |
+          | --- | --- | --- | --- | --- |
+          | **Hot Tier (SSD/NVMe)** | `0 – 90 ngày` (3 tháng gần nhất) | Block Storage NVMe (3.000–6.000 IOPS) | `~5,4 – 10,8 TB` | Phục vụ 95% truy vấn phân tích hằng ngày với độ trễ thấp; giữ usage `<= 70%` |
+          | **Warm Tier (HDD / Parquet on Object Storage)** | `91 – 365 ngày` | Object Storage Standard / ClickHouse S3 / Trino | `~16 – 30 TB` | Nén cột Parquet/Zstd (giảm 3–5x dung lượng thực tế), truy vấn theo yêu cầu |
+          | **Cold / Compliance Tier** | `366 – 730 ngày` (năm 2) | Object Storage Infrequent Access / Archive | `~21 – 43 TB` | Chi phí bằng `~10–20%` SSD, đáp ứng đủ hạn lưu giữ **2 năm** |
+
+          **B. Script tự động Offload phân vùng cũ sang Object Storage nén Zstd & Tách Backup sang Read Replica với giới hạn băng thông I/O (`storage_tiering_and_backup.sh`):**
+          ```sql
+          -- 1. Ví dụ thiết kế bảng phân vùng theo tháng (PostgreSQL / TimescaleDB / ClickHouse) để drop/offload không gây lock
+          -- Xuất các partition > 90 ngày ra định dạng Parquet nén Zstd lên Object Storage (S3/OSS) rồi DETACH & DROP khỏi đĩa NVMe nóng:
+          ALTER TABLE analytics_events DETACH PARTITION analytics_events_2026_07 CONCURRENTLY;
+          -- Sau khi đã kiểm chứng checksum tệp Parquet trên Object Storage Archive:
+          -- DROP TABLE analytics_events_2026_07;
+          ```
+
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          # 2. Chạy Backup CHỈ vào ban đêm (01:00 AM) trên READ REPLICA (tách khỏi Primary) + giới hạn I/O 80 MB/s
+          # Bảo đảm không bao giờ làm chậm truy vấn phân tích ban ngày và tận dụng Incremental Snapshot!
+          pg_basebackup \
+            -h "<ANALYTICS_READ_REPLICA_HOST>" \
+            -U backup_user \
+            -D "/mnt/backup-staging/$(date +%F)" \
+            --format=tar --gzip --compress=3 \
+            --max-rate=80M \
+            --checkpoint=spread
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Kiểm tra cú pháp & Kiểm chứng dung lượng/thời gian sao lưu thực tế:**
+            ```bash
+            bash -n storage_tiering_and_backup.sh
+            # Đo thực tế tốc độ nén và thời gian khôi phục từ Cold Parquet/Backup vào môi trường staging:
+            # Mục tiêu: Đĩa NVMe nóng luôn giữ < 70% capacity sau khi offload partition > 90 ngày,
+            # và tác vụ backup chạy từ 01:00–03:00 hoàn tất trước giờ làm việc ban ngày.
+            ```
+          - **Case biên cần tự thử:** Trước khi xóa bất kỳ partition lịch sử nào khỏi đĩa SSD nóng sau khi xuất sang Object Storage, luôn chạy đối chiếu **`row_count` + `SUM(amount)` / checksum** giữa bảng nguồn và tệp Parquet trên Object Storage, đồng thời thử đọc lại một tháng dữ liệu từ năm trước để chứng minh quy trình truy vấn lịch sử 2 năm vẫn hoạt động đúng SLA.
         readmeRelated:
           anchorList: []
   - groupID: 5
@@ -74,13 +684,191 @@ caseStudy:
         situation: "Một hệ thống API phân bổ đều trên ba availability zone, mỗi vùng có mức sử dụng CPU 60% vào giờ đông khách và mục tiêu duy trì p99 latency dưới 500 ms ngay cả khi mất một vùng. Trong lần diễn tập ngắt một zone, hai vùng còn lại nhận thêm lưu lượng, CPU tiến sát 90%, hàng đợi tăng và một số tác vụ không được cấp tài nguyên kịp thời. Nhóm SRE cần xác định năng lực dự phòng khi lỗi một vùng, những tài nguyên phụ trợ có thể bão hòa và đánh đổi giữa chi phí dự phòng với SLO."
         resolve: "Tính toán lại mức dự phòng theo nguyên tắc N+1 thực thụ cho mục tiêu độ trễ: khi 3 vùng đều chạy ở 60% (tổng tải tương đương 180% công suất một vùng), việc mất một vùng ép 2 vùng còn lại gánh 90% mỗi vùng — vượt quá vùng an toàn (~70%) nên hàng đợi và p99 latency lập tức vượt ngưỡng 500 ms. Để giữ p99 dưới 500 ms khi mất 1 AZ mà không phụ thuộc hoàn toàn vào mở rộng chậm chạp lúc sự cố, cần giới hạn mức sử dụng bình thường mỗi vùng quanh 45–50% (tức có sẵn 100% dự phòng N+1 trong ngưỡng an toàn) hoặc kết hợp giảm tải có chọn lọc cho tính năng không thiết yếu để tiết kiệm phần chi phí dư thừa. Đồng thời kiểm tra các điểm nghẽn phụ trợ khi dồn tải sang 2 vùng như giới hạn IP subnet, băng thông NAT Gateway, cân bằng tải và connection pool cơ sở dữ liệu."
         knowledge: "Trong kiến trúc đa vùng khả dụng (multi-AZ), khả năng chịu lỗi N+1 chỉ đạt hiệu lực khi tổng công suất của `N - 1` vùng còn lại đủ gánh toàn bộ lưu lượng đỉnh mà vẫn nằm dưới ngưỡng bão hòa độ trễ SLO (thường ≤ 70–75% mức tối đa) chứ không phải chạm ngưỡng 90–100%. Hoạch định dự phòng vùng cũng phải đánh giá đồng thời các tài nguyên phụ trợ như dải IP mạng, giới hạn kết nối và độ trễ gọi liên vùng. Tổ chức luôn đối mặt với sự đánh đổi trực tiếp giữa chi phí duy trì công suất dự phòng tĩnh (warm headroom) với mức độ chấp nhận suy giảm độ trễ hoặc cắt giảm tải phụ (load shedding) khi mất vùng."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Tại sao chạy `60%` CPU trên 3 AZ tưởng là "dư 40% mỗi vùng" nhưng lại sập SLO `p99 < 500 ms` ngay khi mất 1 AZ?
+          - Tổng tải đỉnh của 3 AZ = $3 \times 60\% = \mathbf{180\%}$ công suất của 1 AZ.
+          - Khi mất 1 AZ, toàn bộ `180%` dồn sang `2` AZ còn lại -> mỗi AZ phải gánh:
+            $$\frac{180\%}{2} = \mathbf{90\%\text{ CPU!}}$$
+          - Ở `90%` CPU (vượt xa điểm đầu gối bão hòa `~70–75%`), hàng đợi yêu cầu tăng bùng nổ khiến `p99` vượt `500 ms`; đồng thời các tài nguyên phụ trợ ở 2 AZ sống sót (**Subnet IP cho Pod mới, NAT Gateway SNAT ports, DB Read Replica ở AZ đó, Load Balancer LCU**) cũng chịu tải gấp **1,5 lần** bình thường!
+
+          **Phản ví dụ (chia tải 3 AZ ở 60–65% CPU và kỳ vọng Auto Scaling thêm node trong 5 phút đủ cứu mất AZ):**
+          ```text
+          # SAI: Mất AZ -> 2 AZ còn lại nhảy vọt 90% ngay lập tức trong khi Cluster Autoscaler mất 3-5 phút để cấp node mới!
+          # Ngoài ra thiếu TopologySpreadConstraints -> HPA scale-up lại dồn Pod lệch về 1 AZ hoặc thiếu IP!
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Bảng tính Công suất N+1 Multi-AZ thực thụ & Đánh đổi Chi phí vs SLO:**
+
+          | Chiến lược dự phòng (3 AZ) | Mức dùng CPU giờ cao điểm / AZ (3 AZ) | Mức dùng khi mất 1 AZ (2 AZ còn lại) | Trạng thái `p99 < 500 ms` | Đánh đổi chi phí |
+          | --- | --- | --- | --- | --- |
+          | **Hiện tại (Under-provisioned)** | `60%` | `90%` (Bão hòa!) | **VỠ SLO** | Thấp nhất (`1,0x`) |
+          | **Phương án 1: Static Warm N+1** | **`<= 47%`** | **`70.5%`** (Dưới ngưỡng 75%) | **ĐẠT tức thì** (`0s` trễ) | Chi phí tính toán tăng `+28%` (`~1,28x`) |
+          | **Phương án 2: Hybrid + Load Shedding** | `55%` (với ~15% tải phụ) | Cắt 15% tải phụ -> tải cốt lõi `70%` | **ĐẠT cho API cốt lõi** | Tối ưu nhất (`~1,09x`) |
+
+          **B. Manifest Kubernetes cân bằng đều 3 AZ + Ngăn thiếu tài nguyên khi mất 1 AZ (`multi-az-resilient.yaml`):**
+          ```yaml
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: core-checkout-api
+            namespace: prod
+          spec:
+            replicas: 18 # Tối thiểu chia hết cho 3 AZ (6 Pod/AZ) -> tổng mức dùng bình thường <= 47% mỗi AZ
+            template:
+              spec:
+                # Bắt buộc phân bổ đều qua 3 AZ để không dồn tải lệch trước khi sự cố xảy ra
+                topologySpreadConstraints:
+                  - maxSkew: 1
+                    topologyKey: topology.kubernetes.io/zone
+                    whenUnsatisfiable: DoNotSchedule
+                    labelSelector:
+                      matchLabels:
+                        app: core-checkout-api
+                containers:
+                  - name: api
+                    image: registry.example.com/checkout-api:v3.2.0
+                    env:
+                      # Cơ chế Load Shedding: tự từ chối nhanh (429/503) các API không thiết yếu (recommendations/analytics)
+                      # khi độ trễ hàng đợi hoặc concurrency chạm ngưỡng 75% trong lúc mất AZ
+                      - name: NON_CRITICAL_SHED_CONCURRENCY_PCT
+                        value: "75"
+                    resources:
+                      requests:
+                        cpu: "1000m"
+                        memory: "1Gi"
+          ---
+          apiVersion: policy/v1
+          kind: PodDisruptionBudget
+          metadata:
+            name: core-checkout-pdb
+            namespace: prod
+          spec:
+            minAvailable: "70%" # Chặn bảo trì tự nguyện làm giảm thêm capacity trong lúc đã mất 1 AZ!
+            selector:
+              matchLabels:
+                app: core-checkout-api
+          ```
+
+          **C. Checklist kiểm tra Tài nguyên phụ trợ cho kịch bản dồn tải 1,5x vào 2 AZ còn lại:**
+          - **Subnet IP (`vSwitch` / CIDR):** Mỗi AZ sống sót phải dư tối thiểu `>= 50%` số IP tự do để nhận các Pod mới tạo lại từ AZ bị mất.
+          - **NAT Gateway / Egress:** Kiểm tra số lượng EIP & SNAT ephemeral ports (`65.535` ports/IP) trên NAT Gateway của 2 AZ còn lại chịu được `1,5x` kết nối ra ngoài.
+          - **Cross-AZ Traffic & DB:** Đảm bảo tầng ứng dụng ưu tiên gọi Read Replica cùng AZ (Topology Aware Routing) khi bình thường, và Read Replica ở 2 AZ còn lại đủ chịu tải khi AZ thứ 3 mất.
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Kiểm tra tĩnh manifest & diễn tập Chaos GameDay ngắt 1 AZ:**
+            ```bash
+            kubectl apply --dry-run=client -f multi-az-resilient.yaml
+            # Kiểm tra phân bố Pod hiện tại trên từng AZ:
+            kubectl -n prod get pods -l app=core-checkout-api -o wide
+            # Kiểm tra IP trống còn lại trong subnet của từng AZ (AWS/Alibaba CLI) để chắc chắn đủ chỗ nhận +50% Pod!
+            ```
+          - **Nghiệm thu khi diễn tập cắt 1 AZ ở giờ cao điểm mô phỏng:** `CPU` của 2 AZ còn lại không vượt `75%`, `p99` duy trì `< 500 ms`, và tổng thời gian khôi phục lưu lượng không tạo lỗi 5xx cho giao dịch cốt lõi.
+          - **Case biên cần tự thử:** Nếu **chính AZ chứa Primary Database** bị ngắt cùng lúc với mất AZ ứng dụng: cộng thêm thời gian failover DB (`15–45 giây`) và đảm bảo connection pool của app ở 2 AZ còn lại tự làm mới DNS nhanh (`networkaddress.cache.ttl=5`) để không giữ kết nối treo vào AZ chết!
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một dịch vụ báo cáo trên cloud có nhu cầu nền 20 máy ảo nhưng chỉ tăng tới khoảng 100 máy trong 45 phút mỗi ngày; doanh nghiệp hiện duy trì 100 máy suốt tháng để tránh trễ khi mở rộng, khiến chi phí cao gấp nhiều lần ngân sách. Nhóm đề xuất kết hợp capacity đặt trước, máy theo nhu cầu và spot instance, nhưng workload có các job kéo dài một giờ, hạn mức tài khoản chưa được kiểm chứng và mục tiêu khả dụng là 99,95%. Nhóm cần đánh giá hồ sơ tải, thời gian khởi tạo, nguy cơ gián đoạn và phương pháp theo dõi chi phí trên mỗi đơn vị công việc."
         resolve: "Thiết kế cơ cấu tài nguyên hỗn hợp bám sát hồ sơ tải: khóa gói đặt trước (Reserved/Savings Plan) cho phần tải nền ổn định 20 máy chạy liên tục, còn 80 máy đỉnh trong 45 phút mỗi ngày chuyển sang mở rộng theo lịch định sẵn (scheduled pre-warming sớm trước 10–15 phút để loại bỏ độ trễ khởi động VM và image) thay vì nuôi sẵn 100 máy 24/7. Do job chạy 1 giờ và cam kết khả dụng 99,95%, chỉ đưa phần tải sang Spot Instance khi đã bổ sung cơ chế lưu điểm dừng (checkpointing) và tự động chuyển dự phòng sang On-Demand khi bị thu hồi; đồng thời xác minh nâng hạn mức vCPU tài khoản cloud cho cả 100 máy tại vùng triển khai. Đo lường hiệu quả tối ưu bằng chỉ số đơn vị chi phí trên mỗi báo cáo hoàn thành (cost per job) song song với tỷ lệ hoàn thành đúng hạn."
         knowledge: "Chiến lược tối ưu chi phí cloud (Cloud FinOps) dựa trên sự tương thích giữa mô hình định giá với đặc tính thời gian và khả năng chịu gián đoạn của tải: Reserved capacity tối ưu cho nhu cầu nền 24/7, Scheduled/On-Demand scaling phù hợp cho các đỉnh ngắn có tính chu kỳ để loại bỏ lãng phí nhàn rỗi, còn Spot Instance chỉ an toàn cho workload có tính lũy đẳng (idempotent), lưu trạng thái trung gian (checkpointing) và có phương án fallback bảo vệ SLA 99,95%. Theo dõi kinh tế đơn vị (unit economics như chi phí trên mỗi job) kết hợp kiểm chứng quota giúp tránh tối ưu hóa hóa đơn nhưng làm đổ vỡ độ tin cậy."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Tính toán mức lãng phí hiện tại (`100` VM chạy 24/7) so với nhu cầu thực tế (`20` VM nền + `80` VM trong `45 phút + 15 phút pre-warm = 1 giờ/ngày`):
+          - **Chi phí hiện tại (100 VM × 24h):** `2.400 VM-hours / ngày` (`72.000 VM-hours / tháng`).
+          - **Nhu cầu thực tế:** `20 × 24 + 80 × 1 = 480 + 80 = 560 VM-hours / ngày`! Tức doanh nghiệp đang trả tiền cho **`76,7%` tài nguyên nhàn rỗi hoàn toàn**!
+          - **Rủi ro khi chuyển mù quáng 80 máy đỉnh sang Spot Instance:** Job chạy kéo dài **60 phút** — nếu Spot VM bị thu hồi ở phút thứ 52 mà job không có **checkpointing** (phải chạy lại từ phút 0) hoặc không có **On-Demand fallback** và chưa kiểm tra **vCPU Quota cho 100 VM**, tỷ lệ hoàn thành sẽ rớt dưới SLA `99,95%`.
+
+          **Phản ví dụ (Before — nuôi 100 VM 24/7 hoặc đẩy toàn bộ job 1 giờ không checkpointing lên Spot):**
+          ```hcl
+          # SAI: Hoặc giữ min_size = 100 suốt tháng (lãng phí 76.7%), hoặc bật 100% Spot cho job 1h không lưu trạng thái!
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Bảng phân bổ Tải hỗn hợp (FinOps Capacity Mix) & Ước tính Tiết kiệm:**
+
+          | Tầng tải | Số lượng VM | Mô hình định giá | Thời lượng chạy/ngày | Bảo vệ SLA `99,95%` & Rủi ro |
+          | --- | --- | --- | --- | --- |
+          | **Tải nền 24/7** | `20` VM | **Reserved Instance / Savings Plan (1–3 năm)** | `24 giờ` (`480 VM-h`) | Giảm ~35–45% so với On-Demand; luôn sẵn sàng `0s` trễ |
+          | **Đỉnh an toàn (Critical SLA)** | `30` VM | **Scheduled On-Demand** (pre-warm `-15 phút`) | `1,25 giờ` (`37,5 VM-h`) | Chạy các báo cáo VIP không chấp nhận gián đoạn |
+          | **Đỉnh co giãn (Batch Checkpointable)** | `50` VM | **Spot Instance (đa family)** + Auto Fallback On-Demand | `1,25 giờ` (`62,5 VM-h`) | Giảm ~60–75% chi phí giờ chạy đỉnh; chia job thành chunk `5–10 phút` + checkpoint S3/OSS |
+          | **Tổng kết** | Đỉnh `100` VM | **Mix (RI + Scheduled On-Demand + Spot)** | `580 VM-h/ngày` | **Tiết kiệm ~78–82% chi phí tháng**, bảo toàn SLA `99,95%` |
+
+          **B. Mẫu Terraform / Auto Scaling Scheduled Pre-Warming + Mixed Instances + Spot Interruption Fallback (`finops-report-asg.tf`):**
+          ```hcl
+          resource "aws_autoscaling_group" "report_workers" {
+            name                = "asg-report-workers"
+            min_size            = 20
+            max_size            = 100
+            desired_capacity    = 20
+            vpc_zone_identifier = ["<SUBNET_AZ_A>", "<SUBNET_AZ_B>", "<SUBNET_AZ_C>"]
+
+            mixed_instances_policy {
+              instances_distribution {
+                on_demand_base_capacity                  = 20 # 20 nền (khớp Reserved/Savings Plan)
+                on_demand_percentage_above_base_capacity = 35 # ~30 VM On-Demand, ~50 VM Spot khi lên 100 VM
+                spot_allocation_strategy                 = "price-capacity-optimized"
+              }
+              launch_template {
+                launch_template_specification {
+                  launch_template_id = "<PREBAKED_REPORT_LT_ID>"
+                  version            = "$Latest"
+                }
+                override { instance_type = "c6i.xlarge" }
+                override { instance_type = "c6a.xlarge" }
+                override { instance_type = "c5.xlarge" } # Đa dạng hóa 3 family để giảm xác suất Spot bị thu hồi đồng loạt
+              }
+            }
+          }
+
+          # Pre-warming chủ động: Mở rộng lên 100 VM TRƯỚC giờ báo cáo 15 phút (ví dụ 06:45 UTC cho đỉnh 07:00 UTC)
+          resource "aws_autoscaling_schedule" "scale_out_prewarm" {
+            scheduled_action_name  = "prewarm-before-daily-report"
+            min_size               = 20
+            max_size               = 100
+            desired_capacity       = 100
+            recurrence             = "45 6 * * *"
+            autoscaling_group_name = aws_autoscaling_group.report_workers.name
+          }
+
+          # Thu hồi về 20 VM nền sau khi hết cửa sổ báo cáo (ví dụ 08:15 UTC; dùng Scale-in protection cho VM đang chạy dở job!)
+          resource "aws_autoscaling_schedule" "scale_in_after_report" {
+            scheduled_action_name  = "scale-in-after-daily-report"
+            min_size               = 20
+            max_size               = 100
+            desired_capacity       = 20
+            recurrence             = "15 8 * * *"
+            autoscaling_group_name = aws_autoscaling_group.report_workers.name
+          }
+          ```
+
+          **C. Công thức Unit Economics & PromQL theo dõi Chi phí trên mỗi Đơn vị Công việc (Cost per Completed Report):**
+          ```promql
+          # Chi phí hạ tầng trung bình cho 1 báo cáo hoàn thành thành công (USD / job)
+          sum(increase(cloud_compute_cost_usd_total{service="report-workers"}[24h]))
+          /
+          clamp_min(sum(increase(report_jobs_completed_total{status="success"}[24h])), 1)
+
+          # Tỷ lệ hoàn thành đúng hạn SLA (phải >= 0.9995)
+          sum(increase(report_jobs_completed_total{status="success",within_sla="true"}[7d]))
+          /
+          clamp_min(sum(increase(report_jobs_submitted_total[7d])), 1)
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Kiểm tra tĩnh cấu hình, Cloud vCPU Quota & Diễn tập Spot Interruption:**
+            ```bash
+            terraform validate
+            # Xác nhận vCPU quota của tài khoản (ví dụ 100 VM × 4 vCPU = 400 vCPU + 20% headroom = >= 480 vCPU):
+            aws service-quotas get-service-quota --service-code ec2 --quota-code L-1216C47A
+            ```
+          - **Diễn tập Spot Termination Notice (2-minute warning):** Kích hoạt Spot Interruption notice giả lập (AWS FIS) vào 1 VM đang chạy ở phút thứ 35 của job: kiểm tra worker bắt tín hiệu metadata `termination-time`, lưu checkpoint đoạn đã xong lên S3/OSS rồi giải phóng message về queue để máy On-Demand/Spot khác tiếp tục từ phút thứ 35 mà không mất dữ liệu hay trễ SLA `99,95%`.
+          - **Case biên cần tự thử:** Khi lệnh `scale_in_after_report` chạy lúc 08:15 nhưng một vài báo cáo lớn vẫn còn chạy thêm 10 phút, hãy bật **Instance Scale-In Protection** khi worker nhận job và tắt protection trong khối `finally` khi job xong — nếu không Auto Scaling sẽ giết nhầm VM đang xuất dở báo cáo!
         readmeRelated:
           anchorList: []

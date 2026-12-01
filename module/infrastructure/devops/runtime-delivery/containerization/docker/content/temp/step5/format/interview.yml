@@ -5,13 +5,63 @@ interviewQuestion:
       - index: 0
         question: "Bạn sẽ giải thích luồng từ Docker CLI qua Docker Engine đến runtime khi khởi tạo container như thế nào, và namespace cùng cgroup đóng vai trò gì trong việc cô lập tiến trình và tài nguyên?"
         knowledge: "Cần nắm kiến trúc phân tầng của Docker: Docker CLI gửi REST API tới `dockerd` (Docker Engine), `dockerd` ủy quyền quản lý vòng đời cho `containerd` và `containerd-shim` gọi OCI runtime (`runc`) tạo tiến trình container trên nhân Linux. Phải hiểu vai trò của Linux namespaces (cô lập tầm nhìn PID, NET, MNT, UTS, IPC, USER) và cgroups (giới hạn và đo đếm CPU, bộ nhớ, I/O) trong việc cô lập tiến trình mà vẫn dùng chung kernel."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Container không phải máy ảo có hệ điều hành riêng, mà là **một tiến trình Linux thông thường được cô lập tầm nhìn bằng Namespaces và giới hạn tài nguyên bằng Cgroups trên cùng nhân Linux**. Khi chạy `docker run`, yêu cầu đi qua chuỗi phân tầng chuẩn OCI: **Docker CLI → `dockerd` → `containerd` → `containerd-shim` → `runc` (tạo tiến trình trên Kernel)**.
+
+          **2. Luồng khởi tạo & Vai trò Namespaces vs Cgroups**
+          - **Chuỗi khởi tạo 5 chặng khi gõ `docker run`:**
+            1. **`docker` CLI:** Parse tham số lệnh và gửi HTTP REST API request tới Docker socket (`/var/run/docker.sock`).
+            2. **`dockerd` (Docker Engine):** Quản lý network, volume, image build/pull rồi gọi gRPC tới `containerd`.
+            3. **`containerd`:** Kéo/giải nén image layer và tạo quy trình quản lý vòng đời container, tách một tiến trình **`containerd-shim`** cho mỗi container.
+            4. **`containerd-shim`:** Đứng làm tiến trình cha giữ stdio/exit code cho container, nhờ vậy `dockerd` hoặc `containerd` khởi động lại/nâng cấp cũng **không làm chết container đang chạy**.
+            5. **`runc` (OCI Runtime):** Giao tiếp trực tiếp Linux Kernel (tạo namespace, thiết lập cgroup, pivot_root), sinh tiến trình ứng dụng làm PID 1 bên trong container rồi **thoát ngay** (nhường `containerd-shim` giám sát).
+          - **Bảng phân biệt Linux Namespaces vs Cgroups:**
+            | Cơ chế Linux Kernel | Câu hỏi trả lời | Thành phần cô lập / kiểm soát tiêu biểu |
+            |---|---|---|
+            | **Namespaces** (*Tầm nhìn*) | "Tiến trình **nhìn thấy** những gì?" | `PID` (cây tiến trình riêng), `NET` (eth0/port/route riêng), `MNT` (rootfs riêng), `UTS` (hostname riêng), `IPC`, `USER` (ánh xạ UID) |
+            | **Cgroups v1/v2** (*Hạn mức*) | "Tiến trình được **dùng bao nhiêu**?" | CPU quota/shares, RAM + Swap limit (OOM killer nếu vượt), Block I/O, số lượng PID (`--pids-limit`) |
+
+          **3. Ví dụ minh họa (Quan sát tiến trình thực tế trên Linux Host)**
+          Khi chạy `docker run -d --name api --memory=512m nginx`:
+          - Bên trong container (`docker exec api ps aux`), `nginx` thấy mình là **`PID 1`** vì có `PID namespace` riêng.
+          - Ngoài máy chủ Linux (`ps -ef | grep nginx`), kỹ sư vẫn thấy tiến trình `nginx` chạy như tiến trình host bình thường với PID thật (ví dụ `18432`) nằm dưới tiến trình cha `containerd-shim-runc-v2` và thuộc cgroup giới hạn 512 MB.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy "Container dùng kernel riêng như VM":** Không — mọi container trên cùng 1 host **chia sẻ chung một Linux Kernel**; do đó không thể chạy binary Windows native trên Linux Docker Engine (trừ khi dùng VM trung gian như WSL2/Hyper-V trên Docker Desktop) và lỗ hổng leo thang kernel có thể ảnh hưởng nhiều container.
+          - **Bẫy Docker Desktop (macOS/Windows) vs Linux:** Trên macOS/Windows, Docker phải chạy ẩn **một Linux VM nhẹ** bên dưới để cung cấp Linux namespaces/cgroups, còn trên server Linux thật thì chạy trực tiếp native không qua VM.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Docker image và container khác nhau ra sao về lớp dữ liệu và vòng đời, và bạn sẽ dùng tag cùng image digest như thế nào để bảo đảm hai môi trường chạy đúng cùng một bản ứng dụng?"
         knowledge: "Cần phân biệt Docker image (tập hợp các layer chỉ đọc bất biến xếp chồng qua UnionFS/OverlayFS) với container (thực thể thực thi gắn thêm lớp ghi mỏng writable layer trên đỉnh image, bị mất khi xóa container). Đồng thời hiểu vì sao `tag` là tham chiếu có thể bị ghi đè còn `image digest` (`sha256:...`) là định danh bất biến theo nội dung, giúp bảo đảm hai môi trường chạy chính xác cùng một bản dựng."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          **Docker Image** là khuôn mẫu tĩnh gồm các layer **chỉ đọc bất biến (read-only)** xếp chồng lên nhau, còn **Container** là một thực thể đang chạy được gắn thêm một **lớp ghi mỏng (writable container layer)** lên đỉnh image đó (mất sạch khi xóa container). Để hai môi trường chạy chính xác cùng một mã thực thi đến từng byte, ta phải triển khai theo **Image Digest (`@sha256:...`) bất biến** chứ không tin cậy vào **Mutable Tag** như `:latest` hay `:v1.2`.
+
+          **2. So sánh Image vs Container & Tag vs Image Digest**
+          - **Image vs Container (OverlayFS Copy-on-Write):**
+            | Tiêu chí | Docker Image | Docker Container |
+            |---|---|---|
+            | **Cấu trúc lớp (UnionFS/OverlayFS)** | Chồng các layer **read-only** chia sẻ chung giữa nhiều container trên cùng host | Gồm toàn bộ layer image + **1 thin writable layer (upperdir)** ở trên cùng |
+            | **Cơ chế sửa tệp** | Không bao giờ sửa trực tiếp layer cũ khi chạy | **Copy-on-Write (CoW):** sửa tệp trong image sẽ copy file đó lên writable layer rồi mới sửa |
+            | **Vòng đời** | Tồn tại cho đến khi `docker rmi` | Dữ liệu ở writable layer bị hủy vĩnh viễn ngay khi `docker rm` |
+          - **Tag vs Image Digest:**
+            - **`Tag` (ví dụ `orders-api:prod` hoặc `:1.4.0`):** Chỉ là một **nhãn con trỏ có thể bị push đè bất kỳ lúc nào**. Hai server kéo `:1.4.0` ở hai thời điểm khác nhau hoàn toàn có thể nhận hai image khác nhau.
+            - **`Image Digest` (`orders-api@sha256:9f86d0...`):** Mã băm mật mã của manifest/nội dung image. Nếu sửa dù chỉ 1 byte trong image, digest sẽ đổi hoàn toàn → bảo đảm tính bất biến tuyệt đối giữa Staging và Production.
+
+          **3. Ví dụ minh họa (So sánh & ghim Digest khi triển khai)**
+          ```bash
+          # Xem digest bất biến thực sự của image vừa push/pull
+          docker inspect --format='{{index .RepoDigests 0}}' registry.example.com/orders-api:1.4.0
+
+          # Chạy ở cả Staging & Production bằng digest thay vì tag khả biến
+          docker run -d registry.example.com/orders-api@sha256:9d4e8b7a6c5f4e3d2c1b0a9f8e7d6c5b4a3f2e1d0c9b8a7f6e5d4c3b2a1f0e9d
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy dùng `:latest` hoặc `:release` trong file Compose/Kubernetes:** Ngoài rủi ro hai node kéo 2 bản lệch nhau, chính sách `imagePullPolicy: IfNotPresent` khiến node cũ giữ bản `:latest` tuần trước trong khi node mới kéo bản `:latest` hôm nay — gây lỗi "cùng version nhưng một pod chạy, một pod crash".
+          - **Bẫy hiệu năng Copy-on-Write:** Ghi/sửa file lớn (DB, log) trực tiếp vào writable layer của container vừa chậm (do CoW + OverlayFS lookup) vừa mất dữ liệu khi thay container → mọi dữ liệu bền vững hoặc ghi nhiều phải đưa ra **Docker Volume**.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -20,19 +70,108 @@ interviewQuestion:
       - index: 0
         question: "Khi xây dựng Dockerfile cho ứng dụng Java, bạn sẽ tổ chức thứ tự các lớp, ngữ cảnh build, tệp loại trừ và multi-stage build như thế nào để tối ưu kích thước image mà vẫn tận dụng cache hiệu quả?"
         knowledge: "Cần nắm cơ chế layer caching của Dockerfile (đặt lớp ít thay đổi và bước tải dependency trước khi `COPY` mã nguồn Java), kết hợp `.dockerignore` để thu nhỏ build context và tránh làm hỏng cache ngoài ý muốn. Đồng thời vận dụng multi-stage build tách stage biên dịch (chứa JDK và công cụ build) khỏi stage runtime tối giản (chỉ chứa JRE/distroless và artifact) để giảm mạnh kích thước image và bề mặt tấn công."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để image Java vừa **nhẹ & an toàn** vừa **build lại cực nhanh khi sửa code**, ta áp dụng 3 kỹ thuật kết hợp: dùng **`.dockerignore`** cắt bỏ `.git`/`target` khỏi build context, sắp xếp **thứ tự layer từ ít đổi nhất tới hay đổi nhất** (tải Maven/Gradle dependencies trước khi `COPY src`), và dùng **Multi-stage Build** chỉ chép file `.jar` (hoặc layered JAR) sang base runtime tối giản (JRE Alpine hoặc Distroless).
+
+          **2. Cơ chế tối ưu Build Context, Layer Cache & Multi-stage**
+          | Kỹ thuật tối ưu | Cơ chế hoạt động | Tác động thực tế |
+          |---|---|---|
+          | **1. `.dockerignore`** | Loại `.git/`, `target/`, `build/`, `.env`, `*.log` trước khi gửi context sang `dockerd` | Rút ngắn thời gian gửi build context và ngăn sửa file README/log làm vô hiệu hóa cache lệnh `COPY . .` |
+          | **2. Tách lớp Dependency trước Source** | `COPY pom.xml .` → chạy `mvn dependency:go-offline` → mới `COPY src ./src` → `mvn package` | Khi sửa code Java, Docker **tái sử dụng cache toàn bộ thư viện Maven**, không tải lại từ đầu |
+          | **3. Multi-stage Build + JRE/Distroless** | Stage 1 dùng JDK + Maven để compile; Stage 2 dùng `eclipse-temurin:21-jre` hoặc `distroless/java21` chỉ copy artifact `.jar` | Image giảm từ ~800 MB (JDK + Maven + ~/.m2 cache) xuống ~120–220 MB, loại bỏ `curl`/shell/compiler khỏi runtime |
+
+          **3. Ví dụ minh họa (Dockerfile Multi-stage chuẩn cache cho Spring Boot/Java)**
+          ```dockerfile
+          FROM maven:3.9-eclipse-temurin-21 AS builder
+          WORKDIR /app
+          COPY pom.xml .
+          RUN mvn -B dependency:go-offline
+          COPY src ./src
+          RUN mvn -B package -DskipTests
+
+          FROM gcr.io/distroless/java21-debian12
+          WORKDIR /app
+          COPY --from=builder /app/target/app.jar app.jar
+          ENTRYPOINT ["java", "-jar", "/app/app.jar"]
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy `COPY . .` ngay trên đầu Dockerfile:** Mọi thay đổi dù nhỏ nhất ở file bất kỳ đều làm hỏng cache của tất cả các bước `RUN` bên dưới (khiến `mvn package` tải lại toàn bộ internet mỗi lần sửa 1 dòng code).
+          - **Bẫy đặt `.jar` béo (Fat JAR) trên một lớp cuối cùng với ứng dụng lớn:** Nếu app Spring Boot có 80 MB thư viện bên trong fat JAR, mỗi lần sửa 1 class vẫn phải đẩy layer 80 MB mới lên registry — giải pháp nâng cao là dùng **Spring Boot Layered JAR (`jarmode=tools extract --layers`)** tách riêng `dependencies/` trước `application/`.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Bạn sẽ sử dụng các khả năng của BuildKit để tăng tốc build và cấp secret tạm thời như thế nào, đồng thời kiểm chứng rằng thông tin nhạy cảm không tồn tại trong image hoặc lịch sử các lớp?"
         knowledge: "Cần hiểu các tính năng của BuildKit như thực thi song song theo DAG, `--mount=type=cache` lưu cache dependency qua các lần build và `--mount=type=secret` cấp bí mật tạm thời trong lệnh `RUN` mà không lưu vào layer. Phải biết vì sao `ARG`/`ENV` dễ để lại dấu vết trong metadata/layer image và cách hậu kiểm bằng `docker history` cùng việc kiểm tra nội dung các lớp image."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          **BuildKit** (mặc định từ Docker ≥ 23.0) tăng tốc build bằng cách thực thi các stage độc lập **song song theo DAG**, giữ cache thư viện qua **`RUN --mount=type=cache`** và bảo vệ thông tin nhạy cảm bằng **`RUN --mount=type=secret`** (mount tạm vào `/run/secrets/` chỉ tồn tại trong duy nhất lệnh `RUN` đó, tuyệt đối không lưu lại vào layer hay metadata image).
+
+          **2. Cơ chế tăng tốc & bảo mật Secret của BuildKit**
+          - **Tăng tốc build:**
+            - **DAG Parallel Execution:** Hai stage không phụ thuộc nhau (vd build frontend và build backend trong multi-stage) được chạy đồng thời.
+            - **`--mount=type=cache,target=/root/.m2`:** Lưu thư mục cache Maven/Gradle/npm ở cache host ngoài image layer; dù `pom.xml` đổi một dòng khiến lớp cache bị miss, bước tải lại không cần fetch lại 99% thư viện cũ và **không làm phình kích thước image**.
+          - **So sánh cấp Secret lúc build (`ARG`/`ENV` vs `--mount=type=secret`):**
+            | Phương pháp | Dấu vết trong Image / `docker history` | Rủi ro bảo mật |
+            |---|---|---|
+            | **`ENV TOKEN=...`** | Lưu vĩnh viễn trong config metadata + tất cả layer + env container | **Lộ hoàn toàn** qua `docker inspect` và trong mọi tiến trình container |
+            | **`ARG TOKEN=...`** + `RUN rm ...` | Vẫn lưu lộ liễu trong chuỗi lệnh của **`docker history`** (vì `ARG` chèn vào env lúc build layer) | **Lộ toàn bộ** qua `docker history <image>` dù đã xóa ở bước sau |
+            | **`--mount=type=secret,id=...`** | Mount đọc tạm dưới `/run/secrets/<id>` trong **đúng 1 bước `RUN`**, biến mất ngay sau đó | **Không để lại bất kỳ byte nào** trong image layer hay `docker history` |
+
+          **3. Ví dụ minh họa (BuildKit cache + secret mount & lệnh hậu kiểm)**
+          ```dockerfile
+          # syntax=docker/dockerfile:1
+          FROM maven:3.9-eclipse-temurin-21 AS build
+          WORKDIR /app
+          COPY . .
+          RUN --mount=type=cache,target=/root/.m2 \
+              --mount=type=secret,id=mvn_settings,target=/root/.m2/settings.xml \
+              mvn -B package -DskipTests
+          ```
+          ```bash
+          # Build cấp secret từ file hoặc biến môi trường (không đưa vào ARG):
+          docker build --secret id=mvn_settings,src=./ci-settings.xml -t my-app:1.0 .
+          # Hậu kiểm chứng minh không lộ secret trong lịch sử lớp & filesystem image:
+          docker history --no-trunc my-app:1.0 && docker run --rm --entrypoint sh my-app:1.0 -c 'ls -la /root/.m2 || true'
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy "Tạo file secret bằng `COPY` rồi xóa bằng `RUN rm` ở dòng sau":** Trong hệ thống layer bất biến, dòng `COPY secret.key` đã đóng băng tệp đó vào Layer N; lệnh `RUN rm secret.key` ở Layer N+1 chỉ tạo *whiteout file* che nó đi — bất kỳ ai dùng `docker save`/truy xuất layer N vẫn đọc được nguyên vẹn file mật!
+          - **Bẫy `trivy image` / `docker history` trên CI:** Luôn gắn bước quét image (như `trivy image --scanners secret`) sau khi build để chặn ngay nếu bất kỳ layer nào chứa token/API key lọt vào.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Một ứng dụng trong container không dừng đúng cách khi nhận yêu cầu kết thúc, bạn sẽ kiểm tra vai trò tiến trình PID 1, ENTRYPOINT, CMD, xử lý tín hiệu và healthcheck như thế nào?"
         knowledge: "Cần nắm cơ chế dừng container (`docker stop` gửi `SIGTERM` rồi `SIGKILL` sau thời gian chờ tới PID 1). Phải phân biệt exec form (truyền trực tiếp tín hiệu tới tiến trình ứng dụng làm PID 1) với shell form (chạy qua `/bin/sh -c` làm chặn chuyển tiếp tín hiệu hoặc thiếu xử lý zombie process), cách phối hợp `ENTRYPOINT` với `CMD`, và vai trò chỉ báo trạng thái của `HEALTHCHECK`."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Khi `docker stop` (hoặc Kubernetes xóa Pod) gửi tín hiệu kết thúc, Docker chỉ gửi **`SIGTERM` tới đúng tiến trình `PID 1`** trong container rồi chờ 10 giây (mặc định) trước khi tung **`SIGKILL` cưỡng bức**. Lý do phổ biến nhất khiến ứng dụng không graceful shutdown là Dockerfile dùng **shell form** (khiến `/bin/sh -c` làm PID 1 và nuốt mất `SIGTERM`) hoặc app không bắt tín hiệu `SIGTERM` để dọn dẹp kết nối.
+
+          **2. Phân tích Exec Form vs Shell Form, `ENTRYPOINT`/`CMD` & `HEALTHCHECK`**
+          - **Exec Form vs Shell Form (Nguyên nhân gốc của lỗi `SIGTERM`):**
+            | Dạng khai báo | Tiến trình giữ `PID 1` | Khi nhận `SIGTERM` (`docker stop`) |
+            |---|---|---|
+            | **Exec Form:** `ENTRYPOINT ["java", "-jar", "app.jar"]` | Tiến trình **`java`** trực tiếp giữ `PID 1` | `java` nhận thẳng `SIGTERM`, thực thi Shutdown Hook đóng pool DB/HTTP trong ~1s và exit 0 |
+            | **Shell Form:** `ENTRYPOINT java -jar app.jar` | **`/bin/sh -c`** giữ `PID 1` (app là tiến trình con) | `/bin/sh` thường **không chuyển tiếp `SIGTERM`** xuống `java`; app chạy bình thản đến giây thứ 10 thì bị `SIGKILL` (Exit 137) cắt ngang giao dịch |
+          - **Phối hợp `ENTRYPOINT` & `CMD` + `tini`:**
+            - `ENTRYPOINT` đặt lệnh gốc cố định (exec form); `CMD` cung cấp tham số mặc định có thể ghi đè lúc `docker run` (nếu dùng chung phải cả 2 là exec form, nếu không sẽ tạo shell wrapper).
+            - Với ứng dụng Node.js/Python hoặc script sinh tiến trình con, dùng `--init` (hoặc gói **`tini`**) làm PID 1 để vừa **forward signal** xuống app vừa **dọn zombie processes** (`SIGCHLD`).
+          - **Vai trò của `HEALTHCHECK`:** Không dùng để khởi động lại container trực tiếp trong `docker run` (Compose/Swarm/K8s đọc trạng thái này để quyết định luân chuyển traffic hoặc restart), nhưng cần tránh dùng `HEALTHCHECK` sai cổng/timeout quá ngắn khiến orchestrator tưởng app chết và giết liên tục.
+
+          **3. Ví dụ minh họa (Chẩn đoán bằng `ps` trong container & cách sửa với `exec`)**
+          Kiểm tra ai đang là PID 1 trong container đang lỗi:
+          `docker exec <container> ps -ef` → nếu thấy `PID 1: /bin/sh -c ./start.sh`, app của bạn không nhận được `SIGTERM`.
+          Nếu bắt buộc cần script `entrypoint.sh` chuẩn bị môi trường trước khi chạy app, cuối script **bắt buộc dùng `exec`**:
+          ```sh
+          #!/bin/sh
+          # Chuẩn bị biến môi trường...
+          exec java -jar /app/app.jar "$@"   # Thay thế shell hiện tại để java lên giữ PID 1!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy "Script entrypoint chạy bình thường nhưng thiếu từ khóa `exec` ở dòng cuối":** Dù Dockerfile đã viết `ENTRYPOINT ["/entrypoint.sh"]` dạng exec form, nhưng bên trong script lại chạy `java -jar app.jar` không có `exec` → shell vẫn kẹt ở PID 1 và nuốt `SIGTERM`.
+          - **Bẫy thời gian timeout Graceful Shutdown:** Nếu app cần 25 giây để rút hết hàng đợi Kafka/HTTP nhưng `docker stop` mặc định đợi 10s (`stop_grace_period` trong Compose hoặc `terminationGracePeriodSeconds` trong K8s mặc định 30s), app vẫn bị `SIGKILL` (Exit Code 137) giữa chừng nếu không tăng grace period tương ứng.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -41,19 +180,109 @@ interviewQuestion:
       - index: 0
         question: "Khi hai container giao tiếp qua mạng bridge nhưng một dịch vụ không truy cập được dịch vụ còn lại, bạn sẽ phân biệt DNS nội bộ, port publish ra host và ranh giới các Docker network để chẩn đoán ra sao?"
         knowledge: "Cần phân biệt default `bridge` network (không hỗ trợ phân giải tên container qua DNS nội bộ) với user-defined bridge network (có embedded DNS phân giải theo tên container/service và cô lập giữa các network). Đồng thời phân biệt cổng lắng nghe nội bộ (`0.0.0.0` so với `127.0.0.1` trong container) với port publish ra host (`-p`) để khoanh vùng đúng lỗi định tuyến, DNS hay bind địa chỉ."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Khi hai container trên mạng bridge không gọi được nhau, 90% nguyên nhân rơi vào **3 nhóm lỗi mạng Docker kinh điển**: dùng nhầm **default `bridge` network** (không có DNS phân giải theo tên container), hai container nằm ở **hai network khác nhau**, hoặc dịch vụ đích đang bind ở **`127.0.0.1` thay vì `0.0.0.0`** (hoặc gọi nhầm host port thay vì container port).
+
+          **2. Phân biệt cơ chế & checklist chẩn đoán 4 điểm**
+          | Yếu tố chẩn đoán | Default `bridge` (`docker0`) | User-defined Bridge (`app-net`) | Nguyên nhân lỗi thường gặp |
+          |---|---|---|---|
+          | **1. Embedded DNS (`127.0.0.11`)** | **Không hỗ trợ** phân giải tên container (chỉ giao tiếp qua IP tĩnh hoặc `--link` lỗi thời) | **Hỗ trợ đầy đủ** phân giải theo `container_name` hoặc Compose `service` name | Dùng `curl http://db:5432` trên default `bridge` bị `Could not resolve host` |
+          | **2. Ranh giới Network** | Tất cả container không chỉ định `--network` rơi chung vào đây | **Cô lập hoàn toàn** giữa `net-a` và `net-b` nếu không nối chung 1 network | `api` chạy ở `frontend-net`, `db` chạy ở `backend-net` nhưng quên gắn chung network giao tiếp |
+          | **3. Container Port vs Host Port (`-p 8081:8080`)** | Container-to-container dùng **container port (`8080`)**, không phụ thuộc `-p` | Tương tự: giao tiếp nội mạng luôn đi thẳng cổng **container (`8080`)**, không cần `-p` ra host | App trong container lại gọi `http://api:8081` (cổng host map) gây `Connection refused` |
+          | **4. Địa chỉ Bind (`0.0.0.0` vs `127.0.0.1`)** | Chỉ nhận traffic từ network namespace bên ngoài nếu process lắng nghe trên **`0.0.0.0`** | Tương tự | App dev server (Vite/Flask/Spring bound to `localhost`) nghe trên `127.0.0.1` nên mọi container khác đều bị từ chối |
+
+          **3. Ví dụ minh họa (Lệnh kiểm tra nhanh qua `docker inspect` & DNS/Socket)**
+          ```bash
+          # 1. Xác minh 2 container có cùng nằm trong 1 user-defined network không
+          docker inspect -f '{{json .NetworkSettings.Networks}}' api db
+
+          # 2. Test phân giải DNS nội bộ & kết nối cổng thực từ container gọi (api) sang đích (db)
+          docker exec api sh -c 'getent hosts db && nc -zv db 5432'
+          ```
+          Nếu `getent hosts` thất bại → lỗi sai network/default bridge; nếu DNS ra đúng IP `172.18.0.x` nhưng `nc` báo `Connection refused` → kiểm tra process đích có bind `0.0.0.0:5432` không!
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy "Nhầm lẫn giữa `expose` trong Dockerfile với `-p` và DNS":** `EXPOSE 8080` trong Dockerfile **chỉ mang tính tài liệu** (không tự mở port ra host, cũng không cần thiết để hai container cùng bridge gọi nhau); ngược lại mở `-p 8080:8080` thiếu `127.0.0.1:` mặc định mở cổng ra mọi interface host (dễ phơi lộ DB/Redis nếu firewall host lỏng lẻo).
+          - **Bẫy gọi `localhost` từ container A để nối container B:** Mỗi container có **network namespace riêng**, nên `localhost` bên trong container A chính là container A, không phải host hay container B!
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Bạn sẽ lựa chọn volume, bind mount hay lớp ghi của container cho các loại dữ liệu khác nhau như thế nào, và tổ chức quyền truy cập, sao lưu cùng khôi phục để tránh mất dữ liệu khi thay container?"
         knowledge: "Cần phân biệt ba phương án lưu trữ: named volume (do Docker quản lý độc lập vòng đời container, phù hợp dữ liệu bền vững), bind mount (ánh xạ đường dẫn host, tiện cho phát triển hoặc nạp cấu hình) và writable layer của container (tạm thời, mất khi xóa container). Phải nắm cách xử lý quyền UID/GID cho user non-root và nguyên tắc sao lưu/khôi phục nhất quán dữ liệu khi thay thế container."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phân loại lưu trữ dựa trên **tuổi thọ và tính chia sẻ của dữ liệu**: dữ liệu bền vững của DB/stateful app dùng **Named Volume** (do Docker quản lý độc lập vòng đời container), nạp config tĩnh từ host hoặc hot-reload code dev dùng **Bind Mount** (nên kèm `:ro` trên prod), còn file tạm/cache ngắn hạn đặt vào **`tmpfs` hoặc Container Writable Layer**. Đồng thời phải đồng nhất **UID/GID** cho user non-root và chạy backup theo cơ chế nhất quán dữ liệu trước khi thay container.
+
+          **2. Bảng lựa chọn phương án lưu trữ Docker**
+          | Loại lưu trữ | Vị trí & Quản lý | Khi nào chọn? | Nhược điểm / Lưu ý bảo mật |
+          |---|---|---|---|
+          | **Named Volume** (`pg_data:/var/lib/postgresql/data`) | Nằm trong `/var/lib/docker/volumes/` (Docker quản lý driver & metadata) | Dữ liệu bền vững trên Production (**PostgreSQL, Redis AOF, MinIO**) | Phải bảo vệ không chạy `docker volume prune -a` hay `docker compose down -v` nhầm! |
+          | **Bind Mount** (`./nginx.conf:/etc/nginx/nginx.conf:ro`) | Ánh xạ thẳng đường dẫn host vào container | Dev hot-reload code; nạp cấu hình tĩnh read-only trên host | Phụ thuộc cấu trúc thư mục host, dễ gặp **lỗi quyền UID/GID** và rò rỉ file host nếu mount nhầm |
+          | **Writable Layer / `tmpfs`** | Lớp trên cùng OverlayFS (hoặc RAM với `--tmpfs`) | File log tạm, PID socket, scratch files cần ghi nhanh | Bị **xóa vĩnh viễn** khi `docker rm`; ghi nặng vào OverlayFS rất chậm |
+
+          - **Xử lý quyền UID/GID & Sao lưu/Khôi phục nhất quán:**
+            - Nếu container chạy non-root (ví dụ `UID 1001`) gắn **Bind Mount** tới thư mục host do `root` sở hữu, app sẽ báo `Permission denied` → phải `chown 1001:1001` trên host (hoặc chạy container khớp `--user $(id -u):$(id -g)` ở dev). Với **Named Volume** rỗng ban đầu, Docker tự copy cấu trúc file và ownership từ thư mục ảnh vào volume khi khởi chạy lần đầu.
+            - **Backup nhất quán:** Với DB đang ghi nhiều, không nên copy nóng file nhị phân khi tiến trình vẫn đang ghi dở; phải dừng ghi / snapshot filesystem hoặc dùng công cụ dump chuẩn (`pg_dump`, `mysqldump`), hoặc tạm ngưng container rồi dùng container phụ mount volume nén thành `.tar.gz`.
+
+          **3. Ví dụ minh họa (Sao lưu Named Volume an toàn sang file nén ở host)**
+          ```bash
+          # Dừng container DB ngắn hạn để đóng băng file nhất quán (hoặc dùng pg_dump khi online)
+          docker stop postgres_db
+          docker run --rm -v pg_data:/data:ro -v "$(pwd)/backups":/backup alpine \
+            tar czf /backup/pg_data-$(date +%F).tar.gz -C /data .
+          docker start postgres_db
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy "Đặt `VOLUME` trong Dockerfile nhưng vẫn nghĩ ảnh chứa dữ liệu sửa đổi về sau":** Một khi lệnh `VOLUME /data` đã khai báo, mọi lệnh `RUN` thay đổi `/data` ở phía dưới trong Dockerfile sẽ bị hủy bỏ hoặc không còn giữ trong layer mới, và khi chạy container quên gắn named volume thì Docker tự tạo **anonymous volume** mồ côi khó quản lý.
+          - **Bẫy lệnh `docker compose down -v`:** Cờ `-v` xóa sạch toàn bộ Named Volume khai báo trong file Compose — tuyệt đối cấm gõ `-v` trên môi trường chứa dữ liệu thật!
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Với một ứng dụng nhiều dịch vụ chạy bằng Docker Compose, bạn sẽ mô hình hóa network, cấu hình theo môi trường và thứ tự khởi động như thế nào để phân biệt container đã chạy với dịch vụ thực sự sẵn sàng nhận yêu cầu?"
         knowledge: "Cần nắm cách tổ chức `compose.yaml`: phân tách network nội bộ và biên ngoài, quản lý cấu hình theo môi trường qua biến môi trường/`.env` hoặc override file, và cấu hình `depends_on`. Quan trọng là phân biệt container mới khởi chạy (`service_started`) với dịch vụ sẵn sàng phục vụ (`condition: service_healthy` gắn `healthcheck`), kết hợp cơ chế retry kết nối ở tầng ứng dụng."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Trong Docker Compose, `depends_on: [db]` mặc định chỉ đợi container `db` vừa **khởi động tiến trình (`service_started`)**, hoàn toàn **không đợi PostgreSQL/Redis sẵn sàng nhận kết nối** → ứng dụng vừa bật lên sẽ sập ngay vì `Connection refused`. Giải pháp chuẩn là **tách network nội bộ (`internal: true`)**, **tách cấu hình bằng `.env` + override files**, kết hợp **`healthcheck` + `depends_on: condition: service_healthy`** và **cơ chế retry kết nối ở tầng ứng dụng**.
+
+          **2. Mô hình hóa Network, Môi trường & Startup Readiness trong Compose**
+          - **Phân tách Network (Edge vs Backend):**
+            - Tạo network `frontend` (chứa reverse proxy + API) và network `backend` đánh dấu **`internal: true`** (chứa API + DB + Redis — không có đường ra Internet). Nhờ đó reverse proxy không thể chạm trực tiếp vào database.
+          - **Quản lý cấu hình theo môi trường:**
+            - Giữ file gốc `compose.yaml` chuẩn chung; dùng `.env` (không commit secret thật vào Git) + biến mặc định `${VAR:?err}` để fail-fast nếu thiếu biến, và phân tầng `compose.override.yml` (dev mount hot-reload) vs `compose.prod.yml` (`restart: unless-stopped`, memory limit).
+          - **Phân biệt `service_started` vs `service_healthy`:**
+            | Điều kiện `depends_on` | Ý nghĩa thực tế | Hệ quả khi DB mất 8 giây để khởi động |
+            |---|---|---|
+            | Mặc định (`service_started`) | Process PID 1 vừa spawn trong container | App chạy sau 1s, gọi vào DB đang init và **crash ngay** |
+            | **`condition: service_healthy`** | Chờ lệnh `healthcheck` (vd `pg_isready`) trả exit code `0` | Compose **giữ chưa start `app`** cho đến khi DB thực sự sẵn sàng nhận query |
+
+          **3. Ví dụ minh họa (`compose.yaml` kết hợp `internal` network & `service_healthy`)**
+          ```yaml
+          services:
+            api:
+              image: registry.example.com/api:1.4.2
+              networks: [edge, internal_net]
+              depends_on:
+                postgres:
+                  condition: service_healthy
+            postgres:
+              image: postgres:16-alpine
+              networks: [internal_net]
+              healthcheck:
+                test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+                interval: 5s
+                timeout: 3s
+                retries: 10
+          networks:
+            edge:
+            internal_net:
+              internal: true
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy "Phụ thuộc hoàn toàn vào `depends_on` mà bỏ qua Retry trong ứng dụng":** `depends_on` chỉ có tác dụng tại thời điểm khởi chạy ban đầu trên cùng một host Docker Compose; nếu giữa lúc vận hành DB bị restart nhẹ 3 giây hoặc chạy lên Kubernetes (nơi không có `depends_on` kiểu Compose), ứng dụng không có **connection retry + exponential backoff** vẫn sẽ sập!
+          - **Bẫy `healthcheck` tốn tài nguyên hoặc sai biến:** Trong `compose.yaml`, biến môi trường dùng cho shell trong container phải escape `$$` (như `$${POSTGRES_USER}`) để Compose không tự thay trước bằng biến trên host.
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -62,24 +291,129 @@ interviewQuestion:
       - index: 0
         question: "Nếu ứng dụng Java chạy trong container bị OOMKilled hoặc chậm bất thường dù máy chủ còn tài nguyên, bạn sẽ kiểm tra giới hạn CPU, bộ nhớ, hành vi JVM và số liệu runtime như thế nào để tìm nguyên nhân?"
         knowledge: "Cần hiểu cơ chế giới hạn cgroups (`--memory`, `--cpus`, CPU throttling) và lý do container bị OOMKilled (Exit Code 137) dù host còn RAM. Với ứng dụng Java, cần nắm cách JVM nhận diện giới hạn container (`UseContainerSupport`, `MaxRAMPercentage`), chi phí bộ nhớ ngoài heap (metaspace, direct buffer, thread stack) và cách đối chiếu số liệu từ `docker stats`, `docker inspect` cùng thống kê GC/cgroup."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Container Java bị **`OOMKilled` (Exit Code 137)** hoặc **chậm đột ngột dù host vẫn dư RAM/CPU** là do **kernel cgroup ép trần riêng của container chứ không phải trần của máy host**: tổng RAM của tiến trình (Heap + Metaspace + Direct Memory + Thread Stacks + Native code) đã chạm ngưỡng `--memory`, hoặc CPU bị **cgroup throttling** (dùng cạn quota mỗi chu kỳ 100ms) cùng với JVM cấu hình pool/GC dựa trên thông số sai hoặc quá sát ngưỡng.
+
+          **2. Cơ chế chẩn đoán OOM & CPU Throttling cho JVM trong Container**
+          - **Tại sao Java bị OOMKilled dù `-Xmx` đặt vừa đủ?**
+            | Vùng bộ nhớ của JVM trong Container | Công thức / Tỉ lệ cần dự phòng |
+            |---|---|
+            | **Heap (`-XX:MaxRAMPercentage=75.0`)** | Mặc định hiện đại trên JDK 11+/17+/21 (`UseContainerSupport` bật sẵn) chiếm tối đa **25% RAM container** nếu không chỉnh; hoặc nếu gán `-Xmx` cứng bằng 95% RAM container sẽ hết chỗ cho phần Off-Heap |
+            | **Off-Heap / Native Memory** | Metaspace + Direct ByteBuffer (Netty/gRPC) + CodeCache + `(số Thread × 1 MB stack)` + GC overhead (**luôn chừa tối thiểu 20–30% RAM container!**) |
+          - **Tại sao CPU chậm dù `docker stats` thấy CPU trung bình thấp?**
+            - Khi đặt `--cpus=1.0`, Linux CFS cấp `100ms` CPU time trong mỗi `100ms` period. Nếu một JVM đa luồng (ví dụ tạo quá nhiều GC threads hoặc ForkJoinPool do nhìn nhầm số core host hoặc burst trong 30ms đầu) tiêu hết `100ms` quota trên 4 thread song song chỉ trong 25ms, **cả container bị treo đóng băng (throttled) suốt 75ms còn lại** → API latency tăng vọt!
+          - **Quy trình kiểm tra 3 nguồn số liệu:**
+            1. `docker inspect <cid> --format '{{.State.OOMKilled}} Exit={{.State.ExitCode}}'` (xác nhận Kernel Cgroup OOM Killer).
+            2. `docker stats --no-stream` và đọc trực tiếp cgroup (`/sys/fs/cgroup/memory.current`, `cpu.stat` xem `nr_throttled` và `throttled_usec`).
+            3. Bật `-XX:+PrintFlagsFinal` / `jcmd VM.native_memory summary` và GC logs để xem Heap vs Native Memory.
+
+          **3. Ví dụ minh họa (Cấu hình JVM chuẩn Container & kiểm tra `OOMKilled`)**
+          ```bash
+          # Chẩn đoán ngay sau khi container crash
+          docker inspect orders-api --format 'OOM={{.State.OOMKilled}} Exit={{.State.ExitCode}} Msg={{.State.Error}}'
+
+          # Chạy container 1GB RAM: dành ~70% cho Heap, chừa ~300MB an toàn cho Metaspace/Direct/Threads
+          docker run -d --memory=1g --memory-swap=1g --cpus=2 \
+            -e JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=70.0 -XX:+ExitOnOutOfMemoryError" orders-api:1.4.2
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy "Tưởng `docker run --memory=1g` chỉ giới hạn 1 GB RAM vật lý":** Nếu không kèm `--memory-swap=1g`, Docker mặc định cấp thêm **1 GB Swap (= 2 GB tổng)** khiến ứng dụng chậm lê lết do swap thrashing thay vì fail rõ ràng (hoặc trái lại ở K8s tắt swap hoàn toàn nên OOMKilled ngay lập tức).
+          - **Bẫy đặt `-Xmx` bằng đúng `--memory` hoặc dựa vào JDK 8 bản cũ:** JDK 8 bản quá cũ (< 8u191) không hỗ trợ `UseContainerSupport`, nhìn thấy 64 GB RAM của host nên xin Heap vượt trần container và chết ngay khi tải tăng; luôn giữ dư 25–30% RAM cho non-heap.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Bạn sẽ đánh giá và áp dụng các biện pháp hardening khi chạy Docker container như thế nào, xét đến người dùng không có quyền root, Linux capabilities, seccomp, filesystem chỉ đọc và đặc quyền của daemon?"
         knowledge: "Cần nắm nguyên tắc phòng thủ nhiều lớp khi chạy container: thực thi bằng user non-root (`USER`), loại bỏ toàn bộ Linux capabilities (`--cap-drop=ALL`) và chỉ cấp lại tối thiểu, bật `no-new-privileges`, dùng profile seccomp/AppArmor, gắn root filesystem chỉ đọc (`--read-only` kèm `tmpfs` cho thư mục tạm) và tránh chạy `--privileged` hay mount `docker.sock` do tương đương quyền root trên host."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để ngăn container bị tấn công rồi leo thang thoát ra chiếm máy chủ host, ta phải áp dụng **phòng thủ nhiều lớp lúc runtime (Defense-in-Depth)** giảm tối đa đặc quyền mặc định của Docker: chạy bằng **user non-root (`USER`)**, tước bỏ toàn bộ **`--cap-drop=ALL`**, chặn nâng quyền bằng **`no-new-privileges`**, khóa **`--read-only` root filesystem**, giữ bật **Seccomp/AppArmor** và **tuyệt đối cấm `--privileged` hay mount `/var/run/docker.sock`**.
+
+          **2. Bảng 5 lớp Hardening khi chạy Docker Container**
+          | Lớp Hardening | Cấu hình mặc định rủi ro | Biện pháp Hardening chuẩn | Tác dụng phòng thủ |
+          |---|---|---|---|
+          | **1. Non-root User** | Chạy mặc định bằng `root` (`UID 0`) | Khai báo `USER 10001:10001` trong Dockerfile hoặc `--user 10001:10001` lúc run | Nếu lộ RCE, kẻ tấn công không phải root trên namespace; kết hợp giới hạn file sở hữu trên host |
+          | **2. Linux Capabilities** | Docker mặc định giữ ~14 capabilities (như `NET_RAW`, `CHOWN`, `SETUID`) | `--cap-drop=ALL` rồi chỉ `--cap-add` đúng thứ bắt buộc (ví dụ `NET_BIND_SERVICE` nếu bind cổng 80) | Chặn tấn công spoof gói tin RAW, lạm dụng capability để thoát container |
+          | **3. Chống nâng quyền & Syscall** | Cho phép binary `setuid`/`setgid` leo quyền | `--security-opt=no-new-privileges:true` + giữ profile **Seccomp default** (chặn >40 syscall nguy hiểm như `kexec_load`, `ptrace`) hoặc AppArmor | Vô hiệu hóa lỗ hổng SUID binary và khóa các lời gọi nhân nguy hiểm |
+          | **4. Read-only RootFS** | Ghi thoải mái vào container layer | `--read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m` | Chặn attacker tải/ghi malware vào `/usr/bin` hay sửa file cấu hình đang chạy |
+          | **5. Bảo vệ Daemon & Socket** | Chạy `--privileged` hoặc `-v /var/run/docker.sock:/var/run/docker.sock` | Cấm hoàn toàn trên workload thường; dùng Rootless Docker hoặc Docker Socket Proxy read-only cho agent giám sát | Tránh kịch bản 1 lệnh tạo container mới mount `/` của host để chiếm toàn quyền máy chủ |
+
+          **3. Ví dụ minh họa (Lệnh `docker run` Hardened hoàn chỉnh)**
+          ```bash
+          docker run -d --name payment-api \
+            --user 10001:10001 \
+            --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m \
+            --pids-limit=256 --memory=512m \
+            registry.example.com/payment-api:1.4.2
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy "Mount `/var/run/docker.sock` vào container tiện lợi cho Jenkins/Portainer nhưng quên rằng nó bằng quyền `root` trên Host":** Ai chiếm được container mount `docker.sock` chỉ cần gọi Docker API tạo một container mới `--privileged -v /:/host` là đọc/sửa toàn bộ máy chủ, bất chấp container đó đang chạy non-root!
+          - **Bẫy `--read-only` làm gãy ứng dụng ghi log ra file hoặc tạo thư mục `/tmp`:** Luôn kiểm thử với `--read-only`, xuất log ra `stdout`/`stderr` thay vì file đĩa và cấp `--tmpfs` có cờ **`noexec,nosuid`** để chống chạy mã độc tải về `/tmp`.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Bạn sẽ thiết kế quy trình build và phát hành Docker image như thế nào để liên kết image digest với mã nguồn, SBOM, kết quả quét lỗ hổng và chữ ký, đồng thời xác minh đúng image trước khi triển khai?"
         knowledge: "Cần hiểu chuỗi bảo mật chuỗi cung ứng container: gắn kết bất biến giữa `image digest` với commit nguồn qua provenance attestation, xuất SBOM theo bản dựng, quét lỗ hổng CVE trước phát hành, ký số image theo digest (như Cosign/Notation) và kiểm tra chữ ký cùng chứng thực tại bước triển khai nhằm bảo đảm chỉ image đã xác minh mới được chạy."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để bảo vệ chuỗi cung ứng container từ mã nguồn đến lúc chạy thật (SLSA-aligned), mọi Docker image phát hành phải lấy **`image digest` (`@sha256:...`) làm neo trung tâm bất biến**, gắn chặt **3 bằng chứng mật mã**: **Provenance Attestation** (liên kết commit + pipeline CI nào đã build), **SBOM + kết quả quét CVE đạt chuẩn**, và **Chữ ký số (Cosign/Notation)** rồi kiểm chứng tự động ở cổng triển khai trước khi cho phép container khởi chạy.
+
+          **2. Chuỗi liên kết 4 bước: Build → Attest/Scan → Sign → Verify**
+          | Giai đoạn | Hiện vật gắn lên `image@sha256:...` | Công cụ tiêu chuẩn & Mục đích |
+          |---|---|---|
+          | **1. Build & Xuất SBOM + Provenance** | Lưu tệp **SPDX/CycloneDX SBOM** và **SLSA Provenance** gắn trực tiếp trong OCI manifest | Docker Buildx (`--sbom=true --provenance=mode=max`) hoặc `syft`; chứng minh image tạo từ đúng commit SHA, Dockerfile và CI job sạch |
+          | **2. Quét lỗ hổng (CVE Gate)** | Báo cáo quét OS packages & app dependencies (JAR/npm/pip) theo mức severity | `trivy image --exit-code 1 --severity CRITICAL,HIGH`: chặn push/promote nếu dính CVE nghiêm trọng có bản vá |
+          | **3. Ký số bất biến theo Digest** | Chữ ký OCI artifact lưu ngay trên registry cạnh image (`cosign sign` OIDC keyless hoặc KMS key) | Đảm bảo chỉ image do CI chính thức xuất bản mới mang chữ ký hợp lệ (chống kẻ xâm nhập push đè image vào registry) |
+          | **4. Xác minh trước khi triển khai** | Kiểm tra chữ ký + chứng thực provenance trước `docker run`/deploy | `cosign verify` (hoặc Policy Controller / Kyverno trong K8s) chặn mọi image trôi nổi không ký hoặc sai repo nguồn |
+
+          **3. Ví dụ minh họa (Ký image theo Digest & Xác minh trước deploy với Cosign)**
+          ```bash
+          DIGEST="registry.example.com/orders-api@sha256:9d4e8b7a6c5f4e3d2c1b0a9f8e7d6c5b4a3f2e1d0c9b8a7f6e5d4c3b2a1f0e9d"
+          # Tại bước CI Release: sinh SBOM, scan CVE rồi ký số chính xác lên digest (gắn chú thích commit)
+          trivy image --exit-code 1 --severity CRITICAL "${DIGEST}"
+          cosign sign --key env://COSIGN_PRIVATE_KEY -a git_commit="${GIT_COMMIT}" "${DIGEST}"
+
+          # Tại cổng CD trước khi chạy container: xác minh đúng chữ ký tổ chức mới deploy
+          cosign verify --key cosign.pub -a git_commit="${EXPECTED_COMMIT}" "${DIGEST}"
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy "Ký lên `:tag` thay vì `@sha256:digest`":** Nếu chỉ ký theo tên tag `:1.4.2`, tag đó có thể bị đổi trỏ sang digest khác; luôn truyền **full digest** vào lệnh ký và xác minh.
+          - **Bẫy "Chỉ quét lỗ hổng một lần lúc build rồi quên luôn":** Một image sạch hoàn toàn hôm nay có thể xuất hiện CVE `CRITICAL` mới vào tuần sau (Zero-day mới công bố) → cần lưu **SBOM** đã gắn theo từng digest đang chạy trên Production để truy vấn tức thì trong 10 giây xem dịch vụ nào bị ảnh hưởng khi nổ ra CVE mới (như Log4Shell).
         readmeRelated:
           anchorList: []
       - index: 3
         question: "Một container hoạt động bình thường trên máy lập trình viên nhưng liên tục khởi động lại sau khi triển khai, bạn sẽ thu thập và đối chiếu những bằng chứng nào về log, trạng thái thoát, cấu hình, network, mount và tài nguyên trước khi quyết định rollback?"
         knowledge: "Cần nắm quy trình chẩn đoán có hệ thống cho container crash-loop: kiểm tra exit code và `State.OOMKilled` bằng `docker inspect`, phân tích `docker logs` (kể cả log trước khi restart), đối chiếu biến môi trường, tệp cấu hình, quyền và đường dẫn mount/volume trên môi trường đích, kiểm tra DNS/network và giới hạn tài nguyên để phân biệt lỗi môi trường với lỗi ứng dụng trước khi quyết định rollback."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Khi container chạy tốt ở máy dev nhưng crash-loop trên server triển khai, **không nên bấm rollback mù quáng trước khi lấy bằng chứng**, vì nếu lỗi do thiếu biến môi trường, sai mount permission hay DNS trên server mới thì rollback cũng không chạy (hoặc đánh mất dấu vết chẩn đoán). Ta cần thu thập có thứ tự **5 nhóm bằng chứng**: Trạng thái thoát & `OOMKilled`, Logs tiến trình trước khi chết, Cấu hình/Env, Mount & Quyền UID, và Mạng/Tài nguyên.
+
+          **2. Ma trận thu thập & đối chiếu bằng chứng Crash-Loop**
+          | Nhóm bằng chứng | Lệnh / Nguồn kiểm tra | Dấu hiệu phân biệt "Lỗi App" vs "Lỗi Môi trường" |
+          |---|---|---|
+          | **1. Exit Code & State** | `docker inspect <c> --format 'Exit={{.State.ExitCode}} OOM={{.State.OOMKilled}} Err={{.State.Error}}'` | `137` + `OOM=true`: thiếu RAM cgroup; `126`/`127`: sai quyền execute / thiếu binary entrypoint; `1`/`2`: lỗi app config |
+          | **2. Container Logs** | `docker logs --tail 200 --timestamps <c>` (hoặc check log driver trước lúc restart) | Bắt stack trace `Missing env var`, `Connection refused to db:5432`, `Permission denied: /data` |
+          | **3. Config & Env thực tế** | So sánh `docker inspect <c> --format '{{json .Config.Env}}'` với máy dev | Phát hiện thiếu secret, sai URL DB hoặc ký tự CRLF (`\r\n`) trong script/env |
+          | **4. Mounts & UID/GID** | Kiểm tra `{{json .Mounts}}` + `docker run --rm --entrypoint id <image>` | Đường dẫn file config trên host không tồn tại (Docker tạo nhầm thành thư mục rỗng!) hoặc host dir thuộc `root` trong khi container chạy non-root |
+          | **5. Network & Arch** | Kiểm tra platform `linux/amd64` vs `linux/arm64` (Mac M-series!) và DNS/port bằng container debug cùng network | Crash ngay `exec format error` → dev build image `arm64` trên Mac M1/M2/M3 rồi đẩy lên server `amd64`! |
+
+          **3. Ví dụ minh họa (Bộ lệnh gom toàn bộ bằng chứng trong 30 giây trước khi quyết định rollback)**
+          ```bash
+          docker ps -a --filter "name=orders-api"
+          docker inspect orders-api --format 'Arch={{.Architecture}} Exit={{.State.ExitCode}} OOM={{.State.OOMKilled}} Restarts={{.RestartCount}}'
+          docker logs --tail 100 orders-api
+          ```
+          Dựa vào bằng chứng:
+          - Nếu `Exit=1` do **thiếu env var/sai firewall/host mount path**: sửa cấu hình hạ tầng môi trường (không cần rollback code).
+          - Nếu `Exit=1` do **bug logic, lỗi DB migration mới hoặc regression** trong bản build mới: **rollback ngay** về image digest ổn định trước đó kèm snapshot bằng chứng log để dev tái hiện.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy "Build trên Mac Apple Silicon (`arm64`) chạy ổn nhưng lên Linux `amd64` crash ngay (`exec format error`)"**: Khi `docker build` không dùng `--platform linux/amd64` hoặc `buildx` multi-arch, image chỉ chứa binary ARM64.
+          - **Bẫy "Quên mất Docker tạo thư mục rỗng nếu Bind Mount trỏ vào file không tồn tại trên Host":** Khi triển khai lên server mới mà chưa chép `config.yml` sẵn lên host, `-v /srv/config.yml:/app/config.yml` khiến Docker tự tạo một **thư mục** tên `config.yml`, làm app crash ngay với lỗi *Is a directory*!
         readmeRelated:
           anchorList: []

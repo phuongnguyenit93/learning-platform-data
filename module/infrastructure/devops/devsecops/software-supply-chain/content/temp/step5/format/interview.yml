@@ -5,31 +5,166 @@ interviewQuestion:
       - index: 0
         question: "Khi một nhóm phát hành ứng dụng từ Git lên môi trường production qua CI/CD, bạn sẽ lập mô hình đe dọa chuỗi cung ứng như thế nào để xác định ranh giới tin cậy và điểm có thể bị can thiệp từ mã nguồn đến artifact triển khai?"
         knowledge: "Cần nắm các vectơ tấn công dọc toàn chuỗi cung ứng phần mềm (theo khung SLSA): rủi ro từ kho mã nguồn (tài khoản đóng góp bị chiếm, vượt qua review), phụ thuộc ngoài (typosquatting, dependency confusion, thư viện bị tiêm mã độc), môi trường build (runner bị nhiễm, script/action bên thứ ba thay đổi đầu ra) và kênh phân phối/registry (đổi tráo artifact giữa build và deploy). Từ đó xác định ranh giới tin cậy và điểm kiểm soát xác thực ở mỗi bước chuyển giao."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi lập mô hình đe dọa theo **4 chặng chuyển giao của khung SLSA** (`Source → Dependencies → Build → Distribution/Deploy`), xác định ranh giới tin cậy ở từng cổng bàn giao và đặt **bằng chứng xác thực mật mã** (signed commits, checksum/lockfile, SLSA provenance, admission verification) để không phải tin tưởng ngầm bất kỳ mắt xích trung gian nào.
+
+          #### 2. Bản đồ điểm tấn công và chốt kiểm soát theo từng ranh giới tin cậy
+
+          | Chặng / Ranh giới tin cậy | Điểm có thể bị can thiệp (Threats theo SLSA) | Biện pháp kiểm soát chuyển giao |
+          | --- | --- | --- |
+          | **1. Source (Developer → Git)** | Chiếm tài khoản dev, đẩy thẳng mã lên `main` bỏ qua review, PR giả mạo lịch sử | Two-Person Review + CODEOWNERS, Branch Protection, ký commit GPG/SSH |
+          | **2. Dependencies (Registry ngoài → Build)** | **Dependency confusion**, typosquatting, thư viện upstream bị chiếm tài khoản đẩy bản độc hại | Proxy/Artifact Firewall nội bộ, lockfile có hash, ghim phiên bản + SBOM/CVE check |
+          | **3. Build (Git + Deps → CI Runner)** | **Runner dùng chung bị nhiễm** giữ mã độc giữa 2 job, action bên thứ 3 bị tráo tag, script injection qua PR | Ephemeral isolated runner, ghim action theo **commit SHA**, OIDC ngắn hạn, sinh **Provenance độc lập với user script** |
+          | **4. Distribution → Production** | **Tráo artifact (tampering)** trên registry hoặc dùng mutable tag `:latest` đánh lừa Kubernetes (`TOCTOU`) | Ký số artifact (**Cosign/Sigstore**) + xác minh **@sha256 digest & provenance** tại Admission Controller |
+
+          #### 3. Ví dụ chuỗi xác minh qua các ranh giới tin cậy
+
+          ```text
+          [Git Main (2-review + signed)]
+            ──> [Ephemeral CI Builder + Locked Deps] ──> xuất Image@sha256 + SLSA Provenance + SBOM
+            ──> [Registry Immutable]
+            ──> [K8s Admission Gate: verify Cosign signature + builder.id + @sha256] ──> Production
+          ```
+
+          #### 4. Lưu ý thực tế / Bẫy phỏng vấn
+          - **Bẫy "Chỉ quét CVE lỗ hổng là đủ bảo mật chuỗi cung ứng":** Quét CVE chỉ tìm lỗi *vô tình đã được công bố*, không ngăn được **tấn công có chủ đích** như SolarWinds/Codecov (kẻ tấn công chèn mã độc thẳng vào môi trường build hoặc package mới chưa có CVE). Phải kết hợp **cô lập build + provenance + chữ ký số**.
+          - **Điểm mù phổ biến ở kênh phân phối (last-mile gap):** Nhiều team bảo vệ Git và CI rất kỹ nhưng cuối cùng vẫn triển khai bằng tag `:v1.2` có thể ghi đè trên registry mà không xác minh digest tại cluster.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Một kho mã nguồn có nhiều người đóng góp và cho phép chạy pipeline trên pull request từ bên ngoài; bạn sẽ thiết kế quyền ghi, quy trình review, bảo vệ nhánh và kiểm soát thực thi workflow ra sao để hạn chế mã độc lọt vào bản phát hành?"
         knowledge: "Cần hiểu các cơ chế bảo vệ kho mã nguồn: nguyên tắc Two-Person Review (bắt buộc CODEOWNERS phê duyệt, không cho tác giả tự duyệt), nhánh bảo vệ (chặn force-push, bắt buộc ký commit GPG/SSH và status checks xanh trước khi merge), giới hạn quyền mặc định tối thiểu cho tài khoản đóng góp, và tách biệt quy trình chạy CI cho PR từ fork (chạy trong sandbox không có secret, không cấp quyền ghi và yêu cầu maintainer duyệt trước khi kích hoạt workflow)."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi áp dụng nguyên tắc **Two-Person Review** kèm **Branch Protection** chặt cho nhánh phát hành, cấp quyền kho mã nguồn theo mặc định tối thiểu, và **cô lập hoàn toàn pipeline chạy trên Pull Request từ fork bên ngoài** vào chế độ *read-only sandbox không có secret*, bắt buộc maintainer duyệt trước khi thực thi workflow.
+
+          #### 2. Thiết kế 4 lớp bảo vệ Repo & PR Workflow
+
+          - **1. Quyền ghi & Bảo vệ nhánh (Branch Protection / Rulesets):**
+            - Cấp quyền `Read` / `Triage` mặc định; chỉ Maintainer mới có quyền `Write/Merge` lên nhánh chính.
+            - Trên `main` và `release/*`: chặn `force-push`, chặn xóa nhánh, bắt buộc **status checks xanh**, bắt buộc **chữ ký commit (GPG/SSH)** và tắt nút *bypass* kể cả với admin trong luồng thường ngày.
+          - **2. Quy trình Review (Two-Person Control):** Yêu cầu tối thiểu **1–2 reviewer độc lập**, **cấm tác giả tự duyệt** (hoặc tự đẩy thêm commit xóa review cũ: *dismiss stale reviews on new pushes*), và bật **`CODEOWNERS`** bắt buộc nhóm Security/Platform duyệt khi PR chạm vào `.github/workflows/`, `Dockerfile`, `pom.xml` hay script deploy.
+          - **3. Kiểm soát Workflow cho PR từ Fork bên ngoài:**
+            - Chạy sự kiện `pull_request` (token mặc định chỉ đọc `permissions: read-all`, không mount secret, không ghi cache của nhánh `main`).
+            - Bật chế độ **"Require approval for all external contributors"** trên GitHub/GitLab để ngăn kẻ lạ mở PR spam/đào coin trên CI runner ngay khi vừa tạo PR.
+            - **Tránh tuyệt đối pattern nguy hiểm `pull_request_target` + checkout mã nguồn của PR**.
+
+          #### 3. Ví dụ file `CODEOWNERS` bảo vệ tệp nhạy cảm chuỗi cung ứng
+
+          ```text
+          # Mọi thay đổi CI/CD, dependency hoặc cấu hình đóng gói đều cần Platform & Security duyệt
+          /.github/workflows/    @org/platform-sec
+          /pom.xml               @org/appsec-reviewers
+          /Dockerfile            @org/platform-sec
+          ```
+
+          #### 4. Lưu ý thực tế / Bẫy phỏng vấn
+          - **Bẫy "Pwn Request" với `pull_request_target`:** Nhiều team muốn comment kết quả scan lên fork PR nên chuyển sang `pull_request_target`, nhưng lại `actions/checkout` với `ref: ${{ github.event.pull_request.head.sha }}` rồi chạy `npm test` / `mvn test`. Hành động đó chạy mã không tin cậy ngay trong ngữ cảnh có secret ghi của base repo — kẻ tấn công đánh cắp toàn bộ token trong 1 PR!
+          - **Không bật `Dismiss stale pull request approvals`:** Nếu không hủy phê duyệt cũ khi có commit mới đẩy thêm vào PR, kẻ xấu có thể nộp PR sạch để lấy approve, rồi push thêm 1 commit chèn backdoor ngay trước lúc bấm Merge.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Một dự án Java dùng nhiều thư viện Maven, gồm phụ thuộc bắc cầu và thư viện nội bộ; bạn sẽ phòng ngừa dependency confusion, gói giả mạo và thay đổi phiên bản ngoài ý muốn như thế nào mà vẫn duy trì cập nhật bảo mật?"
         knowledge: "Cần nắm cơ chế phân giải phụ thuộc của Maven/Gradle và lỗ hổng dependency confusion (trình quản lý gói ưu tiên phiên bản cao hơn từ public repository nếu không định tuyến chặt). Cần hiểu cách cấu hình proxy/repository manager nội bộ cô lập namespace nội bộ (routing/blocking rules), ghim phiên bản và xác minh checksum/PGP chữ ký thư viện, tắt HTTP không mã hóa, kết hợp công cụ cập nhật tự động (Dependabot/Renovate) có kiểm thử hồi quy."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi chặn **dependency confusion** bằng cách định tuyến toàn bộ Maven build đi qua **Repository Manager nội bộ** (Nexus/Artifactory) có quy tắc **khóa cứng `groupId` nội bộ (`com.company.*`) không bao giờ fallback ra Maven Central**, kết hợp **ghim phiên bản xác định + kiểm tra checksum/PGP** và tự động tạo PR nâng cấp bảo mật qua **Dependabot/Renovate**.
+
+          #### 2. Cách xử lý 3 rủi ro phụ thuộc Maven mà vẫn cập nhật bảo mật đều đặn
+
+          - **1. Chống Dependency Confusion (Namespace Isolation):** Kẻ tấn công đăng một gói trùng tên `groupId:artifactId` nội bộ lên Maven Central với số phiên bản rất cao (ví dụ `99.0.0`). Để chặn triệt để:
+            - Tắt kết nối trực tiếp từ `pom.xml`/`settings.xml` ra public repo (`<mirrorOf>*</mirrorOf>` trỏ duy nhất về registry nội bộ qua HTTPS).
+            - Trên Repository Manager nội bộ, cấu hình **Routing Rules / Repository Content Selector**: các `groupId` nội bộ **chỉ phân giải từ `maven-hosted-internal`**, tuyệt đối **chặn truy vấn sang `maven-central-proxy`**.
+          - **2. Chống gói giả mạo & sửa đổi ngoài ý muốn:**
+            - Không dùng phiên bản động (`LATEST`, `RELEASE`, version range `[1.0,2.0)`) hay `SNAPSHOT` trong bản release.
+            - Bật xác minh **Checksum (strict)** trong Maven (`-C` / `checksumPolicy=fail`) và sử dụng plugin kiểm tra chữ ký **PGP** hoặc **Maven Dependency Lock / Gradle Dependency Verification (`verification-metadata.xml`)** để chặn nếu checksum của thư viện bắc cầu thay đổi bất thường.
+          - **3. Duy trì cập nhật bảo mật an toàn:** Dùng **Renovate / Dependabot** tự động quét bản vá định kỳ, tạo PR riêng cho từng bản nâng cấp đi kèm **chạy đủ CI Test + SBOM diff** rồi mới gộp — giữ thư viện luôn mới mà không làm trượt phiên bản bất ngờ giữa các lần build.
+
+          #### 3. Ví dụ `<mirror>` + `checksumPolicy` ép buộc trong `settings.xml` Maven
+
+          ```xml
+          <settings>
+            <mirrors>
+              <mirror>
+                <id>internal-maven-group</id>
+                <mirrorOf>*</mirrorOf>
+                <url>https://artifacts.example.test/repository/maven-public-secure/</url>
+              </mirror>
+            </mirrors>
+          </settings>
+          ```
+
+          *(Kết hợp với `<checksumPolicy>fail</checksumPolicy>` trên profile/repository để build gãy ngay khi checksum sai lệch).*
+
+          #### 4. Lưu ý thực tế / Bẫy phỏng vấn
+          - **Bẫy "Để `<repository>` tới Maven Central hoặc URL HTTP trong `pom.xml` gốc":** Khai báo thêm `<repository>` công khai trong `pom.xml` của dự án con có thể khiến Maven phân giải phụ thuộc vòng qua chính sách ưu tiên nội bộ hoặc rò tên package nội bộ ra log public.
+          - **Phụ thuộc bắc cầu (Transitive dependencies):** Maven mặc định chọn theo cơ chế *nearest definition*; nếu một thư viện mới kéo theo transitive version khác biệt, dùng **`<dependencyManagement>` (BOM)** và **Maven Enforcer Plugin (`requireUpperBoundDeps`, `banDuplicateClasses`)** để kiểm soát chặt xung đột.
         readmeRelated:
           anchorList: []
       - index: 3
         question: "Pipeline build sử dụng runner, action hoặc plugin của bên thứ ba và cần lấy thông tin xác thực để xuất bản artifact; bạn sẽ cách ly môi trường build, giới hạn quyền truy cập secret và kiểm soát mã thực thi trong CI như thế nào?"
         knowledge: "Cần hiểu mô hình môi trường build cô lập và ngắn hạn (ephemeral runner xóa sạch sau mỗi job để tránh nhiễm chéo giữa các build), nguyên tắc ghim action/plugin bên thứ ba theo commit SHA bất biến thay vì branch/tag dễ bị đổi trỏ, hạn chế quyền token CI mặc định theo đặc quyền tối thiểu, thay khóa tĩnh bằng liên kết danh tính OIDC ngắn hạn, và kiểm soát chặt bước nào trong pipeline được phép giải mã secret xuất bản."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi chạy mọi build trên **ephemeral isolated runner** (xóa trắng VM/container sau mỗi job), **ghim mọi action/plugin bên thứ ba theo full commit SHA 40 ký tự**, cấp quyền tối thiểu qua **OIDC token ngắn hạn**, và **tách bước build/test chạy mã không tin cậy khỏi bước ký/xuất bản artifact có secret**.
+
+          #### 2. Bốn cơ chế khóa chặt môi trường build và secret CI
+
+          - **1. Cách ly môi trường build (Ephemeral Isolation):** Không dùng shared self-hosted runner giữ state trên ổ đĩa qua nhiều job (vì một build PR hoặc thư viện nhiễm độc có thể cài listener/cron/backdoor lây sang build release tiếp theo). Mỗi job chạy trong một container hoặc microVM (như Firecracker/ARC ephemeral pod) tạo mới và hủy ngay sau khi xong. Kết hợp **network egress filtering** chặn runner gọi ra IP/domain lạ ngoài whitelist registry/package proxy.
+          - **2. Kiểm soát mã bên thứ ba (Third-party Action/Plugin Pinning):** Tag `@v4` trên GitHub Action hoàn toàn có thể bị tác giả (hoặc kẻ chiếm repo action) force-push trỏ sang mã độc mới. Bắt buộc ghim theo **commit SHA** (kèm comment version dễ đọc và để Dependabot cập nhật SHA tự động) + giới hạn allowlist các organization được phép dùng ở cấp GitHub Org.
+          - **3. Giới hạn quyền & Secret:** Đặt `permissions: read-all` ở mức mặc định tổ chức, chỉ mở quyền ghi ở đúng job cần thiết; thay API key dài hạn bằng **OIDC federation** sinh token sống 5–15 phút gắn chặt với repo + branch + environment đích.
+          - **4. Tách pha Build và Publish (Privilege Separation):** Job `test` hoặc `build` chạy mã nguồn và các plugin Maven/npm phức tạp **không được phép tiếp cận token xuất bản**; chỉ job `publish/sign` cô lập mới dùng OIDC đẩy artifact đã build sẵn lên registry.
+
+          #### 3. Ví dụ ghim Action theo Commit SHA & hạ quyền mặc định
+
+          ```yaml
+          permissions:
+            contents: read
+          jobs:
+            publish:
+              permissions:
+                id-token: write   # Chỉ job này được xin OIDC token
+                packages: write
+              steps:
+                - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+          ```
+
+          #### 4. Lưu ý thực tế / Bẫy phỏng vấn
+          - **Bẫy "Tưởng chạy `trivy`/`cosign` trước hay sau trong cùng 1 job là an toàn":** Nếu bước `mvn test` chứa mã độc chạy chung container và chung memory/env với bước lấy token publish trong **cùng 1 job**, script test độc hại có thể đọc biến môi trường, `/proc` hoặc sửa luôn nhị phân ngay trước khi bước ký chạy! Phải **tách thành các job/runner riêng biệt**.
+          - **Bẫy dùng tag rút gọn (`@v4`) cho action:** Sự kiện supply chain thực tế (như *tj-actions/changed-files*) chứng minh việc đổi trỏ tag `@v*` có thể làm lộ secret hàng loạt repo chỉ trong vài giờ; ghim **commit SHA** là bắt buộc với hệ thống đạt chuẩn SLSA.
         readmeRelated:
           anchorList: []
       - index: 4
         question: "Hai lần build từ cùng một commit tạo ra artifact có mã băm khác nhau; bạn sẽ điều tra các yếu tố làm kết quả build không tái lập được và thiết kế quy trình kiểm chứng tính nhất quán của nguồn, công cụ và dependency ra sao?"
         knowledge: "Cần nắm khái niệm Reproducible Builds và các nguồn gây sai khác nhị phân phổ biến trên JVM/container: dấu thời gian (timestamps trong tệp JAR/ZIP/layer container), thứ tự sắp xếp tệp không xác định, đường dẫn tuyệt đối của máy build, phiên bản trình biên dịch/JDK hoặc phụ thuộc trôi nổi không được khóa. Cần hiểu cách cố định `project.build.outputTimestamp`, khóa công cụ/toolchain và đối chiếu độc lập mã băm giữa các môi trường build."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Khi cùng 1 commit cho ra 2 mã băm khác nhau, nguyên nhân hầu như nằm ở **dữ liệu không xác định (non-determinism)** như timestamp đóng gói, thứ tự file ZIP/tar, đường dẫn máy build hoặc phiên bản tool/dependency trôi nổi; tôi điều tra bằng cách **giải nén/diff 2 artifact (`diffoscope`)**, khóa chặt các yếu tố biến thiên và chạy **so sánh chéo (rebuild verification)** trên môi trường build sạch độc lập.
+
+          #### 2. Bảng truy tìm nguồn gây sai khác nhị phân & cách khắc phục (Java / Container)
+
+          | Nguồn sai khác nhị phân | Nguyên nhân cụ thể trên JVM / Container | Cách cố định (Deterministic Fix) |
+          | --- | --- | --- |
+          | **1. Dấu thời gian (Timestamps)** | Thời điểm tạo entry trong `.jar`/`.zip`, `Build-Time` trong `MANIFEST.MF`, `CREATED` timestamp của Docker image layer | Maven đặt `<project.build.outputTimestamp>` (theo epoch của Git commit); Gradle bật `isPreserveFileTimestamps = false`; BuildKit đặt `SOURCE_DATE_EPOCH` |
+          | **2. Thứ tự tệp & Quyền tệp** | Hệ thống tệp đọc danh sách file theo thứ tự inode khác nhau hoặc khác `umask` (`0644` vs `0755`) | Bật `isReproducibleFileOrder = true` (Gradle) / Maven JAR plugin mới; chuẩn hóa quyền tệp trong archive |
+          | **3. Đường dẫn & Metadata máy build** | Nhúng path tuyệt đối (`/home/runner1/...`), hostname, Git user, hoặc thứ tự class annotation processor ngẫu nhiên | Chuẩn hóa đường dẫn tương đối (`-ffile-prefix-map` với native), không nhúng hostname/clock ngẫu nhiên vào code/manifest |
+          | **4. Công cụ & Dependency trôi nổi** | Khác bản vá JDK (`21.0.2` vs `21.0.4`), khác base image `:21-jre` chưa ghim digest, dependency range lỏng | Khóa builder container & base image bằng `@sha256:...`, khóa toàn bộ library qua lockfile |
+
+          #### 3. Ví dụ cấu hình Reproducible Build chuẩn trên Maven (`pom.xml`)
+
+          ```xml
+          <properties>
+            <!-- Mọi file trong JAR/ZIP sẽ lấy mốc thời gian cố định này thay vì clock hệ thống -->
+            <project.build.outputTimestamp>2026-01-01T00:00:00Z</project.build.outputTimestamp>
+          </properties>
+          ```
+
+          *(Trên CI có thể truyền động `-Dproject.build.outputTimestamp=$(git show -s --format=%ct HEAD)` theo đúng timestamp của Git commit).*
+
+          #### 4. Lưu ý thực tế / Bẫy phỏng vấn
+          - **Cách kiểm chứng nhanh bằng công cụ `diffoscope`:** Đừng ngồi đoán mò — chạy `diffoscope build1.jar build2.jar` (hoặc trên 2 image OCI) sẽ chỉ chính xác byte nào, entry `META-INF/...` nào hoặc layer nào đang lệch giữa hai lần dựng.
+          - **Lưu ý về độ khó thực tế của bit-for-bit reproducibility:** Trên container, chỉ cần một `apt-get update && apt-get install` không chốt snapshot apt repo hoặc lệnh `jlink`/tạo cache OS ở thời điểm khác nhau là image digest đã đổi; do đó cần vừa khóa input (pinned base image + snapshot repo), vừa dùng **attestation provenance** chứng minh quy trình dựng nếu không đạt 100% bit-for-bit ở tầng OS.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -38,13 +173,64 @@ interviewQuestion:
       - index: 0
         question: "Khi phát hành một ứng dụng Java đóng gói trong container, bạn sẽ tạo và kiểm tra SBOM theo SPDX hoặc CycloneDX ở giai đoạn nào để phản ánh đúng thư viện bắc cầu, thành phần hệ điều hành và artifact thực tế được phân phối?"
         knowledge: "Cần phân biệt hai nguồn thông tin khi lập SBOM: SBOM từ cây build (Maven/Gradle plugin nắm rõ toàn bộ phụ thuộc biên dịch và bắc cầu ở mức tọa độ GAV) và SBOM sinh từ việc quét image container hoàn chỉnh (như Syft nắm thêm lớp hệ điều hành, thư viện C/C++ và gói thực tế đóng gói bên trong). Cần hiểu chuẩn cấu trúc SPDX/CycloneDX, gắn SBOM trực tiếp với digest của artifact và ký số kèm theo bản phát hành."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi tạo SBOM ở **hai giai đoạn bổ trợ nhau** rồi gắn chặt với **`@sha256` digest của artifact cuối cùng**: sinh **SBOM mức ứng dụng** ngay trong bước build Maven/Gradle (lấy chuẩn xác cây phụ thuộc bắc cầu GAV và loại trừ gói `test`), và sinh **SBOM mức container image** sau bước đóng gói (như Syft) để bao phủ thêm OS packages/JRE/native libs thực sự có mặt trong image phát hành.
+
+          #### 2. So sánh hai thời điểm sinh SBOM và chuẩn định dạng
+
+          | Khía cạnh | **Build-time SBOM (Maven/Gradle plugin)** | **Image-level SBOM (Syft / Trivy trên OCI Image)** |
+          | --- | --- | --- |
+          | **Độ phủ thành phần** | Rất chính xác cho **thư viện Java (GAV)**, phân biệt đúng scope `compile`/`runtime` vs `test` | Bao phủ **toàn bộ container thực tế**: Linux OS packages (`deb`/`apk`), OpenJDK, thư viện C/C++ (`openssl`, `glibc`) và JAR bên trong |
+          | **Điểm mù nếu dùng đơn lẻ** | Không biết trong Docker image đang cài JDK hay gói OS lỗ hổng nào | Đôi khi khó đọc chính xác metadata Maven nếu JAR đã bị làm rối (shaded/fat-jar stripped POM) |
+          | **Chuẩn định dạng** | **CycloneDX** (mạnh cho AppSec, hỗ trợ sẵn VEX/dependency graph) hoặc **SPDX** (chuẩn ISO, mạnh cho kiểm tra bản quyền/license compliance) | Tương tự (hỗ trợ xuất cả CycloneDX JSON và SPDX JSON) |
+
+          #### 3. Ví dụ quy trình xuất, kiểm tra và đính kèm SBOM bất biến lên Registry
+
+          ```bash
+          # 1. Sinh SBOM cho phần ứng dụng Java ở pha package (CycloneDX) -> target/bom.json
+          mvn org.cyclonedx:cyclonedx-maven-plugin:makeAggregateBom
+          # 2. Sau khi push image bất biến, quét chính digest đó lấy full container SBOM và ký đính kèm OCI
+          syft packages registry.example.test/app@sha256:<DIGEST> -o cyclonedx-json > image-sbom.cdx.json
+          cosign attest --predicate image-sbom.cdx.json --type cyclonedx registry.example.test/app@sha256:<DIGEST>
+          ```
+
+          #### 4. Lưu ý thực tế / Bẫy phỏng vấn
+          - **Bẫy "Sinh SBOM từ source repo khi chưa đóng gói rồi gọi là SBOM của bản phát hành":** Khi tạo fat-JAR hoặc multi-stage Dockerfile, thành phần cuối cùng nằm trong production container mới là thứ bị kẻ tấn công khai thác; sinh SBOM từ **chính `@sha256` digest được phân phối** bảo đảm không lệch giữa SBOM và thực tế chạy.
+          - **Không gửi SBOM trơn thiếu chữ ký (unsigned SBOM):** Một kẻ tấn công can thiệp registry có thể sửa luôn file SBOM để che giấu thư viện độc hại vừa chèn. Cần gắn SBOM làm **signed attestation** liên kết mật mã tới `subject` digest của image.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Một SBOM cho thấy hàng chục dependency có CVE nhưng không phải lỗ hổng nào cũng ảnh hưởng đến dịch vụ đang chạy; bạn sẽ kết hợp mức độ khai thác được, phạm vi sử dụng, bản vá và ngoại lệ có thời hạn để quyết định chặn hay cho phép phát hành như thế nào?"
         knowledge: "Cần hiểu cách vượt qua việc đếm CVE thô bằng phân tích ngữ cảnh thực tế và chuẩn VEX (Vulnerability Exploitability eXchange): đánh giá khả năng tiếp cận mã lỗi (reachability analysis: hàm dễ bị tổn thương có thực sự được gọi, gói đó là `test`/`provided` hay `runtime`), xác suất khai thác thực tế (EPSS/KEV) và cấu hình giảm thiểu hiện có. Từ đó phân loại rõ lỗ hổng phải vá chặn phát hành so với trường hợp không bị ảnh hưởng hoặc cấp ngoại lệ có thời hạn."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Thay vì chặn mù quáng theo số lượng CVE hoặc điểm CVSS đơn thuần, tôi kết hợp **phân tích ngữ cảnh (Reachability + Runtime Scope)**, **xác suất khai thác thực tế (CISA KEV / EPSS)** và tài liệu **VEX (Vulnerability Exploitability eXchange)** để chia rạch ròi 3 nhóm quyết định: **Chặn vá ngay**, **Không bị ảnh hưởng (Not Affected)** và **Ngoại lệ có thời hạn (Time-bound Waiver)**.
+
+          #### 2. Ma trận đánh giá bối cảnh CVE từ SBOM
+
+          | Yếu tố đánh giá | Câu hỏi sàng lọc thực tế | Quyết định cổng phát hành |
+          | --- | --- | --- |
+          | **1. Phạm vi & Khả năng chạm tới (Reachability)** | Thư viện thuộc scope `test`/build-only không nằm trong artifact runtime? Hàm/class mang CVE có bao giờ được call graph gọi tới không? | Nếu không có mặt ở runtime hoặc unreachable -> gắn trạng thái **VEX `not_affected`** (không chặn deploy) |
+          | **2. Nguy cơ thực tế (KEV / EPSS + Fixable)** | CVE có nằm trong danh mục đang bị khai thác ngoài thực tế (**CISA KEV**) hoặc **EPSS cao**, và **đã có bản vá** hay chưa? | **Fixable Critical/High + Reachable hoặc thuộc KEV** -> **Chặn cứng (Hard Fail)**, bắt buộc nâng cấp bản vá |
+          | **3. Chưa có bản vá / Khác biệt môi trường** | Upstream chưa có patch hoặc đang bật biện pháp giảm thiểu (ví dụ tắt tính năng/chặn qua WAF/NetworkPolicy)? | Phát hành **Ngoại lệ có thời hạn (Time-bound Waiver)** kèm ngày hết hạn review và người phê duyệt (AppSec/Owner) |
+
+          #### 3. Ví dụ khai báo VEX trạng thái `not_affected` có lý do kỹ thuật
+
+          ```json
+          {
+            "vulnerability": { "name": "CVE-2025-12345" },
+            "analysis": {
+              "state": "not_affected",
+              "justification": "code_not_reachable",
+              "detail": "Module XML parser chứa lỗ hổng không được khởi tạo hay gọi trong call graph của service."
+            }
+          }
+          ```
+
+          #### 4. Lưu ý thực tế / Bẫy phỏng vấn
+          - **Bẫy "Tất cả CVE điểm CVSS >= 9.0 đều phải sửa ngay lập tức, bỏ qua ngữ cảnh":** Một lỗi RCE trên thư viện chỉ dùng trong lúc chạy test hoặc nằm trong tiện ích CLI không bao giờ được gọi ở production nếu ép vá vội dễ gây hỏng tính tương thích, trong khi một lỗi CVSS 7.5 nằm trong **CISA KEV** ở endpoint nhận input từ Internet lại cực kỳ khẩn cấp.
+          - **Bẫy "Miễn trừ vĩnh viễn":** Không bao giờ đưa CVE vào file ignore vô thời hạn (`skip forever`). Mọi ngoại lệ đều phải gắn **ngày hết hạn (`expires`)** để pipeline tự động nhắc và ép đánh giá lại ngay khi có bản vá mới hoặc quá hạn.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -53,19 +239,88 @@ interviewQuestion:
       - index: 0
         question: "Đội phát triển muốn nâng mức bảo đảm chuỗi cung ứng theo SLSA; bạn sẽ đánh giá các bằng chứng về nguồn mã, môi trường build, cách tạo provenance và khả năng chống sửa đổi để xác định ưu tiên cải thiện như thế nào?"
         knowledge: "Cần nắm mô hình các cấp độ của SLSA Build Track (từ Level 1 yêu cầu provenance mô tả quá trình build, Level 2 đòi hỏi dịch vụ build lưu trữ có ký xác thực provenance chống giả mạo cơ bản, đến Level 3 đòi hỏi môi trường build cô lập, ngắn hạn và ngăn mã nguồn/người dùng can thiệp vào tiến trình sinh provenance hay khóa ký). Từ đánh giá hiện trạng từng trụ cột để lập lộ trình nâng cấp từng bước theo rủi ro."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi đánh giá hiện trạng theo **SLSA Build Track (Level 1 → Level 3)** dựa trên 3 nhóm bằng chứng: **cách sinh provenance**, **tính xác thực mật mã của provenance**, và **mức cô lập của build platform**, từ đó ưu tiên cải thiện điểm có rủi ro bị giả mạo cao nhất (thường là khóa ký nằm chung ngữ cảnh với mã build và runner dùng chung qua nhiều job).
+
+          #### 2. Đối chiếu các cấp độ SLSA Build Track & Lộ trình ưu tiên cải thiện
+
+          | Cấp độ SLSA | Bằng chứng yêu cầu | Chống được mối đe dọa nào | Việc cần làm khi đánh giá chưa đạt |
+          | --- | --- | --- | --- |
+          | **Build L1** | Quy trình build tự động nhất quán và xuất **Provenance** mô tả nguồn, tham số, đầu ra | Sai sót thủ công ("build trên laptop dev") | Chuẩn hóa script CI và sinh In-toto provenance attestation cho mọi bản build |
+          | **Build L2** | Dùng **Hosted/Managed Build Service**; provenance **được ký xác thực (authenticated)** bởi builder, không thể sửa bởi bên thứ 3 trên kênh phân phối | Tráo đổi artifact trên registry hoặc sửa provenance sau build | Chuyển từ script tự ký trong repo sang trusted builder có OIDC/key riêng để ký provenance |
+          | **Build L3** | **Ephemeral isolated build** (không chia sẻ đĩa/memory giữa các lần chạy); khóa ký và trình tạo provenance **nằm ngoài tầm với của mã người dùng đang chạy trong bước build** | **Build-time tampering** (build PR độc hại đánh cắp khóa ký hoặc đầu độc build tiếp theo) | Tách **Control Plane tạo Provenance/Ký** khỏi **User Build Container** (ví dụ `slsa-github-generator` dùng reusable trusted workflow) và dùng ephemeral runner |
+
+          #### 3. Ví dụ xác định ưu tiên nâng cấp từ L1 lên L3 cho một dự án thực tế
+          - **Ưu tiên 1 (L1 → L2 ngay):** Chuyển build ra GitHub Hosted / ephemeral CI, kích hoạt sinh signed provenance (`slsa-framework/slsa-github-generator` hoặc Cosign + OIDC) và bắt buộc registry giữ nguyên attestation.
+          - **Ưu tiên 2 (L2 → L3 quyết định):** Ngừng chạy bước ký bằng key lưu trong repo/job build chung; tách bước tạo & ký provenance sang **reusable trusted workflow** cô lập, chuyển toàn bộ runner sang **ephemeral VM/Pod xóa sạch sau mỗi job**.
+
+          #### 4. Lưu ý thực tế / Bẫy phỏng vấn
+          - **Bẫy "Nhầm lẫn giữa ký bằng Cosign trong cùng job build là đã đạt SLSA L3":** Nếu bạn gọi `cosign attest` ngay trong chính script CI của repo cùng chỗ chạy `mvn test`, kẻ tấn công sửa `pom.xml`/test trong repo vẫn đọc được OIDC token hoặc giả mạo payload gửi cho Cosign — điều này mới dừng ở L1/L2 chứ **chưa đạt SLSA L3 (Non-falsifiable provenance)**.
+          - **SLSA Build vs SLSA Source:** SLSA Build Track tập trung bảo vệ *tính toàn vẹn từ lúc build đến artifact*, không tự động chứng minh mã nguồn trong Git sạch — vẫn cần kết hợp **Two-Person Review** và **Branch Protection** ở tầng Source.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Một registry lưu container image kèm provenance attestation do pipeline sinh ra; bạn sẽ xác minh danh tính builder, commit nguồn, subject digest và tính toàn vẹn của attestation như thế nào trước khi tin rằng artifact xuất phát từ quy trình được phép?"
         knowledge: "Cần hiểu cấu trúc In-toto Attestation và SLSA Provenance predicate: phần `subject` gắn chặt với `sha256` digest của image, phần `predicate` ghi rõ `builder.id`, kho mã nguồn, commit SHA và tham số build. Quá trình xác minh cần kiểm tra chữ ký mật mã của attestation không bị sửa đổi, đối chiếu chữ ký khớp đúng artifact digest đang chuẩn bị chạy, đồng thời kiểm chứng `builder.id` và repository nguồn thuộc danh sách tin cậy."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi xác minh provenance qua **4 kiểm tra tuần tự bằng công cụ chuẩn** (`cosign verify-attestation` hoặc `slsa-verifier`): **(1)** tính toàn vẹn chữ ký mật mã của In-toto envelope, **(2)** trường `subject[].digest.sha256` khớp tuyệt đối với image sắp chạy, **(3)** `builder.id` là trusted builder được phép, và **(4)** `sourceRepository` + nhánh/tag + commit SHA nằm trong danh sách tin cậy.
+
+          #### 2. Bốn lớp kiểm chứng nội dung In-toto / SLSA Provenance
+
+          | Trường trong In-toto Attestation | Ý nghĩa bảo mật | Quy tắc xác minh trước khi tin cậy |
+          | --- | --- | --- |
+          | **Chữ ký Envelope (DSSE) + Rekor Log** | Chứng minh file JSON provenance không bị ai chỉnh sửa từ lúc builder phát hành | Xác thực chữ ký bằng OIDC public cert/Fulcio + Rekor transparency log |
+          | **`subject[].digest.sha256`** | Liên kết chặt chẽ provenance này với **đúng bản nhị phân/image** đang deploy | Digest của image chuẩn bị deploy **phải khớp chính xác** với giá trị trong `subject` |
+          | **`predicate.runDetails.builder.id`** | Danh tính nền tảng build đã tạo artifact | Chỉ chấp nhận URI builder tin cậy (ví dụ reusable workflow SLSA L3 hoặc official CI builder) |
+          | **`predicate.buildDefinition.externalParameters` (source URI, ref, commit)** | Nguồn gốc kho mã nguồn, nhánh/tag và commit SHA đầu vào | Khớp `https://github.com/org/app`, đúng nhánh `refs/heads/main` hoặc tag `refs/tags/v*` — **từ chối build sinh ra từ nhánh feature hay repo fork** |
+
+          #### 3. Ví dụ xác minh bằng `slsa-verifier` / `cosign` trước khi triển khai
+
+          ```bash
+          # Xác minh chữ ký provenance, subject digest, source repo và tag phát hành trên OCI registry
+          slsa-verifier verify-image registry.example.test/orders/order-api@sha256:<DIGEST> \
+            --source-uri github.com/example-org/order-api \
+            --source-tag v1.4.2
+          ```
+
+          #### 4. Lưu ý thực tế / Bẫy phỏng vấn
+          - **Bẫy "Chỉ kiểm tra chữ ký hợp lệ (`verify == PASS`) mà không kiểm tra nội dung bên trong (`builder.id`, `source`, `branch`)":** Nếu chỉ xác minh image "có được ký bởi GitHub Actions OIDC", kẻ tấn công tạo một repo công khai khác trên GitHub hoặc chạy từ nhánh `feature-test` cũng có chữ ký Fulcio hợp lệ! Bắt buộc phải đối chiếu **`--certificate-identity` / `--source-uri` / `ref`** khớp đúng quy trình phát hành của tổ chức.
+          - **Không xác minh theo tag có thể thay đổi (`:v1.4.2`):** Luôn phân giải hoặc truyền thẳng **`@sha256:<DIGEST>`** vào trình xác minh để bảo đảm artifact kiểm tra và artifact kéo về chạy là một.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Khi ký artifact phát hành bằng chữ ký số, bạn sẽ lựa chọn quản lý khóa dài hạn hay ký dựa trên danh tính ngắn hạn kiểu Sigstore và thiết kế quy trình xác minh chữ ký, danh tính người ký, nhật ký minh bạch ra sao?"
         knowledge: "Cần phân biệt mô hình ký truyền thống dùng khóa bất đối xứng dài hạn (rủi ro lộ hoặc xoay vòng private key) với mô hình keyless signing của Sigstore: dùng OIDC token xác thực danh tính tức thời để Fulcio cấp chứng chỉ ngắn hạn gắn định danh người/workflow, Cosign ký artifact và ghi dấu thời gian bất biến lên nhật ký minh bạch Rekor. Bên xác minh phải kiểm tra đồng thời chữ ký, chuỗi chứng chỉ, danh tính OIDC kỳ vọng và bằng chứng Rekor."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Với hệ thống cloud-native CI/CD hiện đại, tôi ưu tiên **mô hình keyless signing theo danh tính ngắn hạn (Sigstore: OIDC + Fulcio + Cosign + Rekor)** để triệt tiêu gánh nặng lưu trữ và xoay vòng khóa dài hạn; chỉ dùng **khóa KMS/HSM dài hạn** cho môi trường air-gapped không kết nối tới OIDC/Rekor bên ngoài (hoặc tự host Sigstore nội bộ).
+
+          #### 2. Bảng so sánh Quản lý khóa dài hạn vs Keyless Signing (Sigstore)
+
+          | Tiêu chí | **Khóa bất đối xứng dài hạn (GPG / KMS Key)** | **Keyless Signing theo danh tính (Sigstore)** |
+          | --- | --- | --- |
+          | **Quản lý Private Key** | Phải tự tạo, cất trong KMS/HSM, kiểm soát secret và **lập lịch xoay khóa / thu hồi (CRL)** | **Không lưu private key**: CI sinh cặp khóa ephemeral trong RAM, dùng OIDC xin chứng chỉ **Fulcio sống ~10 phút** rồi hủy khóa ngay |
+          | **Danh tính người ký** | Khó biết đích xác workflow hay nhánh nào đã dùng key đó (nhất là key chia sẻ giữa các pipeline) | Chứng chỉ X.509 nhúng trực tiếp **SAN identity + OIDC Issuer** (đến tận repo, workflow path, `ref`, environment) |
+          | **Bằng chứng thời điểm ký** | Nếu khóa hết hạn hoặc bị thu hồi sau này, chữ ký cũ có nguy cơ mất hiệu lực nếu thiếu TSA timestamp | Mọi chữ ký được ghi công khai/bất biến vào **nhật ký minh bạch Rekor** (Merkle tree kèm signed timestamp) |
+          | **Yêu cầu mạng** | Hoạt động tốt cả trong mạng cô lập (air-gapped) | Cần kết nối Fulcio/Rekor (public `sigstore.dev` hoặc **private Sigstore stack** trong nội bộ doanh nghiệp) |
+
+          #### 3. Ví dụ lệnh Ký và Xác minh đầy đủ 3 thành phần (Chữ ký + Danh tính OIDC + Rekor)
+
+          ```bash
+          # Ký keyless trên CI (tự lấy OIDC token của runner)
+          cosign sign --yes registry.example.test/orders/order-api@sha256:<DIGEST>
+
+          # Xác minh: bắt buộc khớp đúng OIDC issuer và danh tính workflow phát hành + kiểm tra Rekor inclusion proof
+          cosign verify registry.example.test/orders/order-api@sha256:<DIGEST> \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity-regexp "^https://github\.com/example-org/order-api/\.github/workflows/release\.yml@refs/tags/v.*$"
+          ```
+
+          #### 4. Lưu ý thực tế / Bẫy phỏng vấn
+          - **Bẫy "Hiểu nhầm Keyless nghĩa là không dùng mật mã khóa":** Keyless thực chất *vẫn dùng cặp khóa bất đối xứng*, chỉ là cặp khóa đó tồn tại tạm thời vài giây trong bộ nhớ và gắn với **chứng chỉ ngắn hạn do Fulcio ký** dựa trên bằng chứng OIDC.
+          - **Rủi ro rò rỉ thông tin trên Rekor công khai (`rekor.sigstore.dev`):** Metadata trong Rekor public (tên repo nội bộ, email người ký, URI artifact) có thể bị người ngoài tra cứu; với dự án closed-source nội bộ nhạy cảm về tên dịch vụ, doanh nghiệp thường triển khai **Sigstore nội bộ** hoặc ký bằng KMS riêng không đẩy metadata nội bộ ra Rekor public.
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -74,12 +329,74 @@ interviewQuestion:
       - index: 0
         question: "Một cụm Kubernetes chỉ được triển khai image từ pipeline đã phê duyệt; bạn sẽ xây dựng admission policy để kiểm tra digest, chữ ký và provenance như thế nào, đồng thời xử lý trường hợp thiếu bằng chứng hoặc bị thay thế image sau khi kiểm tra ra sao?"
         knowledge: "Cần hiểu vai trò của Policy Enforcement Point tại Kubernetes Admission Controller (như Kyverno hoặc Sigstore Policy Controller): bắt buộc tham chiếu image bằng immutable `@sha256:...` digest (hoặc tự động phân giải tag sang digest trước khi kiểm tra để tránh tấn công TOCTOU — thay đổi tag sau bước xác minh), xác thực chữ ký Cosign và nội dung SLSA provenance khớp nguồn cho phép, và từ chối mọi pod thiếu attestation hợp lệ."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi triển khai **Admission Controller (Kyverno hoặc Sigstore Policy Controller)** làm chốt chặn bắt buộc tại Kubernetes API Server ở chế độ `Enforce`: mọi Pod tạo mới phải **phân giải/ghim chặt sang immutable `@sha256` digest** (chặn tấn công **TOCTOU**), **xác minh chữ ký Cosign + SLSA provenance** khớp đúng repo/workflow được phép, và **từ chối ngay (`fail-closed`)** mọi image thiếu bằng chứng.
+
+          #### 2. Thiết kế Admission Policy & Chống thiếu bằng chứng / Thay thế Image (TOCTOU)
+
+          - **1. Chống thay thế image sau kiểm tra (TOCTOU - Time-of-Check to Time-of-Use):** Nếu deploy bằng tag `:v1.4.2`, Admission Controller vừa verify tag xong thì kẻ tấn công (hoặc một job khác) có thể trỏ tag `:v1.4.2` sang image độc hại trước khi kubelet trên worker node kéo image về. Giải pháp:
+            - Bật `mutateDigest: true` (MutatingWebhook) để Admission tự động ghi đè trường `image:` trong Pod thành **`image:tag@sha256:<verified_digest>`** (kèm `verifyDigest: true` và `required: true`) — bảo đảm kubelet chỉ kéo đúng digest đã qua xác minh.
+          - **2. Kiểm tra đồng thời Signature & Provenance Attestation:** Policy phải kiểm chứng 2 điều kiện:
+            1. Image có chữ ký Cosign khớp `--certificate-oidc-issuer` & `--certificate-identity` của pipeline release chính thức.
+            2. Attestation kiểu `slsaprovenance` có chữ ký hợp lệ và chứa `builder.id` + `sourceRepository` thuộc allowlist tổ chức.
+          - **3. Xử lý khi thiếu bằng chứng & Khởi động an toàn (Break-glass & System Exemptions):** Bật chế độ **`failurePolicy: Fail`** cho webhook trên các namespace workload (không bỏ qua khi không xác minh được); tách ngoại lệ hẹp cho các thành phần hệ thống lõi (`kube-system`, chính Pod của Policy Controller) để tránh deadlock khi cluster restart, và đặt quy trình Audit trước rồi mới bật Enforce dần theo từng namespace.
+
+          #### 3. Ví dụ Kyverno `ClusterPolicy` kiểm tra Signature + Digest
+
+          ```yaml
+          apiVersion: kyverno.io/v1
+          kind: ClusterPolicy
+          metadata:
+            name: verify-approved-images
+          spec:
+            validationFailureAction: Enforce
+            rules:
+              - name: verify-cosign-keyless-and-digest
+                match:
+                  any: [{ resources: { kinds: ["Pod"] }, namespaces: ["prod-*"] }]
+                verifyImages:
+                  - imageReferences: ["registry.example.test/*"]
+                    mutateDigest: true
+                    verifyDigest: true
+                    required: true
+                    attestors:
+                      - entries:
+                          - keyless:
+                              subject: "https://github.com/example-org/*/.github/workflows/release.yml@refs/tags/v*"
+                              issuer: "https://token.actions.githubusercontent.com"
+          ```
+
+          #### 4. Lưu ý thực tế / Bẫy phỏng vấn
+          - **Bẫy "Quên bật `verifyImages` trên Pod trực tiếp hoặc bật nhưng quên `required: true`":** Nếu chỉ viết rule match `Deployment` mà bỏ qua `Pod`, kẻ tấn công tạo trực tiếp một `Pod` hoặc `Job`/`CronJob` sẽ lọt lưới (với Kyverno nên bật auto-gen rules hoặc match ở cấp `Pod`). Nếu thiếu `required: true` / `mutateDigest: true`, một image chưa ký từ registry khác ngoài `imageReferences` vẫn chạy lọt!
+          - **Bẫy `failurePolicy: Fail` áp lên cả namespace chứa Policy Controller:** Nếu Policy Controller Pod bị evict và khởi động lại trong khi webhook chặn cả chính namespace của nó, cluster sẽ rơi vào **deadlock** không thể tạo lại webhook Pod. Luôn loại trừ (`exclude`) namespace hệ thống quản trị khỏi webhook chính nó.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Nếu phát hiện runner CI bị chiếm quyền và một số bản phát hành có thể đã bị thay artifact, bạn sẽ truy vết phạm vi ảnh hưởng bằng SBOM và provenance, cô lập bản phát hành, thay thông tin xác thực và tổ chức xây dựng lại artifact đáng tin cậy như thế nào?"
         knowledge: "Cần nắm quy trình ứng phó sự cố xâm nhập chuỗi cung ứng build: khoanh vùng toàn bộ bản phát hành tạo bởi runner hoặc khoảng thời gian bị nhiễm thông qua `builder.id`/metadata trong provenance attestation và đối chiếu SBOM của các dịch vụ đang chạy ở production để tìm phạm vi lan truyền; vô hiệu hóa/thu hồi ngay bí mật và khóa ký có thể bị lộ, cô lập/gỡ bỏ artifact nghi ngờ, dựng lại runner sạch và tái build từ commit đã kiểm chứng."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi triển khai ứng phó theo 4 bước ưu tiên chặn thiệt hại tức thì: **(1) Khoanh vùng phạm vi** bằng truy vấn **`builder.id`/thời điểm build trong Provenance** và **đối chiếu SBOM** toàn bộ workload đang chạy, **(2) Cô lập bản phát hành nghi nhiễm + thu hồi khẩn mọi secret/token**, **(3) Tiêu hủy và dựng mới hoàn toàn hạ tầng build sạch**, và **(4) Tái build từ commit nguồn đã kiểm chứng** bằng runner mới trước khi đẩy đè lại production.
+
+          #### 2. Quy trình 4 bước ứng phó xâm nhập CI Runner
+
+          | Giai đoạn | Hành động kỹ thuật trọng tâm | Dữ liệu / Bằng chứng sử dụng |
+          | --- | --- | --- |
+          | **1. Truy vết phạm vi (Scope Assessment)** | Lọc tất cả image/package tạo từ **`builder.id` / `runner` bị nhiễm** trong cửa sổ thời gian nghi vấn qua **SLSA Provenance & Rekor Log**; quét **SBOM** của mọi dịch vụ khác xem có dịch vụ nào dùng lại artifact/library do runner đó xuất bản (lây nhiễm chéo) | `predicate.runDetails.builder.id`, `metadata.buildStartedOn`, Rekor index, SBOM inventory trên cụm K8s |
+          | **2. Ngăn chặn & Xoay bí mật (Contain & Rotate)** | **Đánh dấu cách ly / thu hồi chữ ký / chặn tại Admission Controller** mọi digest nghi ngờ; rollback production về digest build trước mốc thời gian bị nhiễm; **thu hồi & xoay ngay 100%** secret, deploy key, OIDC trust policy và signing key mà runner có thể tiếp cận | Registry quarantine tag, Cosign revoke/deny policy, IAM key rotation audit |
+          | **3. Làm sạch hạ tầng (Eradicate & Harden)** | **Xóa bỏ vĩnh viễn** toàn bộ nhóm runner/VM cũ (không cố "dọn dẹp" trên máy đã nhiễm); dựng lại từ Golden Image sạch ở chế độ **ephemeral**, siết `CODEOWNERS` và egress firewall | Clean ephemeral runner pool, audit log Git để bảo đảm không có commit/workflow độc hại bị cài cắm lại |
+          | **4. Tái dựng sạch (Trusted Rebuild)** | Rà soát `git log` xác minh nguyên vẹn mã nguồn, chạy **clean rebuild** trên runner mới để sinh **`@sha256` digest mới + Provenance mới + SBOM mới**, xác minh chéo (hoặc so sánh hash nếu deterministic) rồi rollout thay thế bản cũ | Fresh signed `@sha256` digest, verified clean commit SHA |
+
+          #### 3. Ví dụ truy vấn nhanh danh sách digest nghi ngờ đang chạy trên Production
+
+          ```bash
+          # Liệt kê toàn bộ image@sha256 đang chạy trên Kubernetes để đối chiếu với danh sách digest từ builder/khoảng thời gian bị nhiễm
+          kubectl get pods --all-namespaces -o jsonpath='{range .items[*]}{.metadata.namespace}{"\t"}{.metadata.name}{"\t"}{range .status.containerStatuses[*]}{.imageID}{" "}{end}{"\n"}{end}'
+          ```
+
+          #### 4. Lưu ý thực tế / Bẫy phỏng vấn
+          - **Bẫy "Chỉ rebuild lại đúng artifact nghi bị sửa mà quên kiểm tra dịch vụ tiêu thụ nó qua SBOM":** Nếu runner bị nhiễm đã đẩy một thư viện Java nội bộ (`.jar`) lên Nexus, hàng chục microservice khác chạy trên runner sạch vẫn kéo thư viện nhiễm độc đó vào lúc build! **SBOM inventory** là chìa khóa bắt buộc để tìm hết *downstream blast radius*.
+          - **Bẫy "Chỉ đổi password/token mà quên kiểm tra persistence trong Git repo hoặc Cloud IAM":** Kẻ chiếm được CI runner thường tranh thủ tạo thêm deploy key, sửa `.github/workflows/`, hoặc gắn thêm OIDC federated identity / IAM user dự phòng. Cần kiểm toán cả **Git Audit Log** lẫn **Cloud IAM changes** trong suốt cửa sổ xâm nhập.
         readmeRelated:
           anchorList: []

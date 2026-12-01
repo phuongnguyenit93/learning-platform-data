@@ -5,19 +5,111 @@ interviewQuestion:
       - index: 0
         question: "Trong kiến trúc Jenkins controller–agent, mỗi thành phần đảm nhận nhiệm vụ gì và bạn sẽ phân bổ executor, label và tài nguyên agent như thế nào để nhiều nhóm build không ảnh hưởng lẫn nhau?"
         knowledge: "Phân tách trách nhiệm giữa Jenkins Controller (lưu cấu hình, điều phối pipeline, giao diện web, quản lý credential/plugin và không nên chạy build workload trực tiếp) với Build Agents (thực thi các bước build trên executor riêng); cơ chế dùng labels để định tuyến job tới đúng môi trường, giới hạn số executor phù hợp CPU/RAM và mô hình ephemeral agent (Docker/Kubernetes) để cô lập workspace và tài nguyên giữa các nhóm."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Trong kiến trúc Jenkins, **Controller** chỉ nên làm nhiệm vụ điều phối, quản lý cấu hình và bảo mật, còn toàn bộ tác vụ biên dịch/kiểm thử phải đẩy xuống **Build Agents** được phân tách bằng `label`, giới hạn `executor` hợp lý hoặc chạy bằng **ephemeral agent** (Docker/Kubernetes) để các nhóm không tranh chấp tài nguyên hay đè workspace của nhau.
+
+          **2. Cơ chế phân công & cô lập tài nguyên**
+
+          | Thành phần | Trách nhiệm chính | Thiết kế tránh ảnh hưởng chéo giữa các nhóm |
+          | :--- | :--- | :--- |
+          | **Jenkins Controller** | Web UI, webhook, lập lịch build, lưu `JENKINS_HOME`, quản lý plugin & Credentials | Đặt số executor trên Controller về **0** (`# of executors = 0`) để không chạy build code trực tiếp lên não điều khiển |
+          | **Build Agents (Static / Cloud)** | Nhận lệnh qua Remoting/SSH/WebSocket, checkout mã, chạy Maven/Gradle/Docker | Gắn **Labels** theo năng lực (`java21-linux`, `docker-heavy`), giới hạn `executors` theo CPU/RAM thực tế (tránh nghẽn I/O/OOM) |
+          | **Ephemeral Agents (K8s/Docker)** | Khởi tạo container sạch riêng cho từng build và hủy ngay khi xong | Cô lập hoàn toàn filesystem, cache mạng và quota CPU/RAM giữa các nhóm |
+
+          **3. Ví dụ minh họa ngắn**
+          Đặt `executors = 0` trên Controller và gán agent chuyên biệt theo `label` trong `Jenkinsfile`:
+          ```groovy
+          pipeline {
+              agent { label 'team-payments && jdk21' } // Không bao giờ chạy trên built-in Controller
+              stages {
+                  stage('Build') {
+                      steps { sh './mvnw -B test' }
+                  }
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn kinh điển:** Chạy job trực tiếp trên Controller (`agent any` khi Controller còn executor > 0). Ngoài rủi ro OOM làm sập toàn bộ Jenkins UI, script build của 1 nhóm có thể đọc trộm `JENKINS_HOME` chứa khóa mã hóa và credentials của mọi nhóm khác.
+          - **Trade-off Static Agent vs Ephemeral Agent:** Static VM agent có lợi thế giữ ấm cache `~/.m2` nên build nhanh hơn nhưng dễ bị "bẩn" môi trường do job trước để lại; Ephemeral container sạch 100% và tự scale theo tải nhưng cần mount PVC/remote build cache để không tải lại dependency từ đầu.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Bạn sẽ tổ chức một Jenkinsfile theo Declarative Pipeline ra sao để thể hiện rõ các stage, bước thực thi, agent, biến môi trường và hành động sau khi pipeline kết thúc?"
         knowledge: "Cấu trúc chuẩn của Declarative Pipeline trong Jenkinsfile (Pipeline as Code lưu cùng mã nguồn): khối gốc pipeline, chỉ thị agent (cấp toàn cục hoặc theo từng stage), khối environment, options (như timeout, buildDiscarder, disableConcurrentBuilds), chuỗi stages/steps có cấu trúc rõ ràng và khối post (always, success, failure, unstable, cleanup) để thu thập báo cáo, gửi thông báo và dọn dẹp tài nguyên."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Một `Jenkinsfile` chuẩn theo **Declarative Pipeline** được lưu ngay trong kho mã nguồn (*Pipeline as Code*) và tổ chức rõ ràng theo 5 khối chính: `agent`, `options`, `environment`, `stages` tuần tự (hoặc song song) và `post` để xử lý hậu kỳ ở mọi kịch bản kết quả.
+
+          **2. Giải thích vai trò các khối cấu trúc trong Declarative Pipeline**
+          - **`agent`:** Khai báo ở cấp toàn cục (`agent any` hoặc `agent { label '...' }`), hoặc đặt `agent none` ở đỉnh và chỉ định riêng từng `agent` theo nhu cầu của từng `stage` (ví dụ stage Build dùng `maven`, stage Deploy dùng `kubectl`).
+          - **`options`:** Thiết lập chính sách an toàn cho job như `timeout(time: 30, unit: 'MINUTES')` tránh treo executor, `buildDiscarder(logRotator(numToKeepStr: '30'))` chống đầy đĩa, `disableConcurrentBuilds()` khi deploy cùng môi trường.
+          - **`environment`:** Khai báo biến cấu hình chung hoặc nạp bí mật an toàn qua hàm `credentials('cred-id')`.
+          - **`stages` / `stage` / `steps`:** Mô tả mạch lạc từng pha nghiệp vụ (Checkout/Lint -> Unit Test -> Package -> Deploy) kèm điều kiện `when` nếu cần.
+          - **`post`:** Chia nhỏ hành động hậu kỳ theo trạng thái: `always` (thu thập JUnit report), `failure` (bắn cảnh báo), `success` (gửi thông báo phát hành) và `cleanup` (dọn workspace `cleanWs()`).
+
+          **3. Ví dụ minh họa ngắn**
+          ```groovy
+          pipeline {
+              agent { label 'jdk21-agent' }
+              options { timeout(time: 20, unit: 'MINUTES'); disableConcurrentBuilds(abortPrevious: true) }
+              environment { APP_ENV = 'ci' }
+              stages {
+                  stage('Test & Package') {
+                      steps { sh './mvnw -B verify' }
+                  }
+              }
+              post {
+                  always { junit allowEmptyResults: true, testResults: '**/target/surefire-reports/*.xml' }
+                  failure { echo 'Notify team channel on build failure' }
+                  cleanup { cleanWs() }
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Phân biệt `always` vs `cleanup` trong `post`:** `always` chạy trước `success`/`failure`/`cleanup` nên là chỗ gom JUnit/artifact; còn `cleanup` luôn chạy **sau cùng nhất** nên thích hợp để gọi `cleanWs()` mà không vô tình xóa mất file báo cáo trước khi archive.
+          - **Trade-off Declarative vs Scripted Pipeline:** Declarative có cú pháp chặt, dễ kiểm tra lỗi cú pháp trước khi chạy và hỗ trợ Restart from Stage; chỉ nên mở khối `script { ... }` lồng bên trong khi thực sự cần vòng lặp hoặc logic động phức tạp.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Với dự án Java có nhiều nhánh và pull request, bạn sẽ cấu hình Multibranch Pipeline cùng webhook như thế nào để tự động kiểm thử đúng thay đổi và tránh các lần build trùng lặp không cần thiết?"
         knowledge: "Cơ chế tự động phát hiện nhánh và Pull/Merge Request trong Multibranch Pipeline thông qua Branch Sources và Scan Triggers; cách cấu hình webhook push/PR từ Git server thay cho polling định kỳ, kết hợp chiến lược lọc nhánh (wildcard/regex), hành vi khám phá PR (merge with target vs. head revision) và các tùy chọn loại trừ commit (skip ci, path filter hoặc hủy build cũ cùng nhánh khi có commit mới)."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Với dự án Java đa nhánh, mình dùng **Multibranch Pipeline** kết hợp **Git Webhook** (thay cho SCM Polling tốn tài nguyên), bật chiến lược **Discover pull requests (merging với target branch)** và cấu hình lọc nhánh + tự động hủy build cũ khi nhánh đó có commit mới để tránh chạy thừa.
+
+          **2. Cơ chế cấu hình tối ưu cho Multibranch & Webhook**
+          - **Trigger bằng Webhook thay vì Polling:** Kết nối webhook push/PR từ GitHub/GitLab/Bitbucket tới Jenkins (`multibranch-scan-webhook-trigger` hoặc plugin Branch Source chuẩn) để Jenkins phản hồi tức thì trong vài giây thay vì quét định kỳ hàng trăm repo.
+          - **Chiến lược khám phá nhánh & PR (Behaviors):**
+            - *Filter by name (wildcard/regex):* Chỉ cho phép xây dựng `main`, `release/*`, `PR-*`, bỏ qua các nhánh nháp không cần CI.
+            - *PR Merge Strategy:* Chọn **"Merging the pull request with the current target branch revision"** để kiểm thử kết quả thực tế sau khi gộp vào `main`, tránh trường hợp PR xanh trên nhánh cũ nhưng gãy ngay khi merge.
+          - **Chống build trùng lặp & lãng phí:**
+            - Không kích hoạt cả job nhánh thường lẫn job `PR-*` cho cùng một feature branch khi đã mở PR (chọn *Exclude branches that are also filed as PRs*).
+            - Bật `disableConcurrentBuilds(abortPrevious: true)` trên nhánh PR/feature để nếu dev push liên tiếp 3 commit, build cũ bị hủy ngay nhường executor cho commit mới nhất.
+            - Hỗ trợ ignore commit tài liệu (`[skip ci]` hoặc path filter nếu chỉ sửa `*.md`).
+
+          **3. Ví dụ minh họa ngắn**
+          Cấu hình trong `Jenkinsfile` hủy build cũ trên PR và bỏ qua bước nặng khi chỉ đổi tài liệu:
+          ```groovy
+          pipeline {
+              agent any
+              options {
+                  disableConcurrentBuilds(abortPrevious: true) // Có commit mới trên cùng PR -> hủy build cũ
+              }
+              stages {
+                  stage('Java Verify') {
+                      when { not { changelog '.*\\[skip ci\\].*' } }
+                      steps { sh './mvnw -B verify' }
+                  }
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn kinh điển:** Chọn chế độ discover PR là *"the current pull request revision"* thay vì *"merging with target branch"* — khi `main` vừa có thay đổi breaking ở một class dùng chung, PR vẫn báo XANH giả tạo và làm đỏ `main` ngay sau khi bấm Merge.
+          - **Lưu ý bảo mật:** Luôn bật kiểm tra **Webhook Secret / HMAC signature** và không tự động chạy build với secrets nhạy cảm cho PR đến từ repository fork bên ngoài chưa được tin cậy.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -26,19 +118,108 @@ interviewQuestion:
       - index: 0
         question: "Bạn sẽ thiết kế các stage cho dự án Java dùng Maven hoặc Gradle như thế nào để kiểm tra mã nguồn, chạy kiểm thử, đóng gói và chỉ tạo bản phát hành khi các bước bắt buộc đều đạt?"
         knowledge: "Luồng CI chuẩn cho dự án Java với Maven/Gradle Wrapper (./mvnw, ./gradlew) bảo đảm đồng nhất phiên bản công cụ build; tách rõ trình tự stage (build/compile, static analysis & unit test, integration test, đóng gói artifact); cơ chế phản hồi nhanh (fail-fast), xuất báo cáo JUnit/coverage và dùng điều kiện when (như theo nhánh chính hoặc tag phát hành) gắn với kết quả stage trước để kiểm soát bước tạo và công bố bản phát hành."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Mình dùng **Maven/Gradle Wrapper (`./mvnw`, `./gradlew`)** để khóa chặt phiên bản build tool và sắp xếp các stage theo nguyên tắc **fail-fast** (từ kiểm tra nhanh đến nặng): Compile & Lint -> Unit Test -> Integration Test -> Package -> chỉ chạy Release khi các bước trước đều đạt và thỏa điều kiện `when` (nhánh `main` hoặc Git tag).
+
+          **2. Cơ chế thiết kế chuỗi Stage chuẩn cho Java**
+          - **Dùng Wrapper thay cho bản cài sẵn trên agent:** `./mvnw -B` (batch mode, giảm log thanh tiến trình) hoặc `./gradlew --no-daemon` giúp mọi máy chạy cùng một phiên bản Maven/Gradle ghi trong repo.
+          - **Thứ tự stage tối ưu phản hồi nhanh:**
+            1. *Compile & Static Analysis (Checkstyle/SpotBugs/Sonar):* Chạy trong vài chục giây, chặn sớm lỗi cú pháp và rule code.
+            2. *Unit Tests (`mvn test` / `gradle test`):* Chạy nhanh, xuất báo cáo JUnit XML và JaCoCo coverage.
+            3. *Integration Tests (`mvn verify -DskipUnitTests` / Testcontainers):* Chỉ chạy khi Unit Test đạt.
+            4. *Package & Release Gate:* Đóng gói JAR/Docker image bất biến; bước `Publish Release` chỉ kích hoạt với `when { buildingTag() }` hoặc `when { branch 'main' }`.
+          - **Chốt chặn chất lượng (Quality Gate):** Trong Declarative Pipeline, mặc định nếu bất kỳ `stage` nào fail (exit code != 0) hoặc Quality Gate trả `UNSTABLE`/`FAILURE`, các stage sau (nhất là Publish/Deploy) tự động bị bỏ qua.
+
+          **3. Ví dụ minh họa ngắn**
+          ```groovy
+          stages {
+              stage('Lint & Unit Test') {
+                  steps { sh './mvnw -B checkstyle:check test' }
+              }
+              stage('Package & Integration Test') {
+                  steps { sh './mvnw -B verify -DskipUnitTests' }
+              }
+              stage('Publish Artifact') {
+                  when { anyOf { branch 'main'; buildingTag() } }
+                  steps { sh './mvnw -B deploy -DskipTests' }
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn thường gặp:** Chạy `./mvnw -B deploy -DskipTests` ở stage cuối nhưng quên rằng `mvn deploy` mặc định chạy lại các pha lifecycle từ đầu; dùng `-DskipTests` (chỉ bỏ chạy test lại, vẫn giữ các pha trước nếu cần) chứ tuyệt đối không dùng `-Dmaven.test.skip=true` nếu có module `test-jar` phụ thuộc biên dịch test class.
+          - **Trade-off với Gradle Daemon:** Trên ephemeral CI container dùng một lần, nên bật `--no-daemon` để tránh tốn RAM giữ tiến trình daemon vô ích rồi bị kill khi container tắt.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Khi một dự án phải chạy trên nhiều phiên bản JDK, bạn sẽ lựa chọn công cụ cài đặt, môi trường agent và cách chạy song song trong Jenkins Pipeline như thế nào để kết quả có thể tái lập?"
         knowledge: "Các phương pháp cung cấp JDK nhất quán trong Jenkins Pipeline: dùng Jenkins Global Tool Configuration (tools block), agent container/Docker image gắn tag cố định cho từng phiên bản JDK hoặc SDKMAN trong môi trường bất biến; cách dùng khối parallel hoặc matrix trong Declarative Pipeline để kiểm thử đồng thời nhiều JDK mà vẫn cô lập workspace/cache (.m2, .gradle) và ghi rõ phiên bản JDK để bảo đảm tính tái lập."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để kiểm thử tái lập trên nhiều phiên bản JDK (ví dụ JDK 17 và 21), cách sạch và đáng tin cậy nhất là dùng **Docker/Kubernetes agent container với tag image bất biến** (hoặc khối `tools` đã ghim bản trong Global Tool Configuration) kết hợp khối **`matrix` hoặc `parallel`** có **cô lập thư mục workspace và cache build**.
+
+          **2. Cơ chế lựa chọn công cụ & song song hóa an toàn**
+
+          | Yếu tố | Cách cấu hình khuyến nghị | Lý do bảo đảm tính tái lập |
+          | :--- | :--- | :--- |
+          | **Cung cấp JDK** | Ưu tiên **Container Agent** (`eclipse-temurin:17-jdk`, `21-jdk` ghim tag cụ thể) hoặc Jenkins `tools { jdk 'temurin-21.0.5' }` | Tránh phụ thuộc JDK cài tay trôi nổi trên host agent; bản build chạy lại 6 tháng sau vẫn y hệt |
+          | **Chạy song song** | Dùng `matrix` (Declarative) hoặc `parallel` | Rút ngắn thời gian phản hồi thay vì chạy nối tiếp JDK 17 -> 21 |
+          | **Cô lập workspace & cache** | Mỗi nhánh matrix/parallel chạy trên container riêng hoặc workspace riêng kèm `-Dmaven.repo.local=.m2/${JDK_VER}` | Ngăn xung đột file khóa `.lck` hoặc đè artifact bytecode khác target JDK trong `~/.m2` / `~/.gradle` |
+          | **Xác minh phiên bản** | Chạy `java -version` đầu stage và ghi vào build log | Kiểm chứng toolchain đang dùng khớp tuyệt đối cấu hình |
+
+          **3. Ví dụ minh họa ngắn**
+          Khối `matrix` chạy song song JDK 17 và JDK 21 trên container Docker riêng biệt:
+          ```groovy
+          stage('Test Matrix') {
+              matrix {
+                  axes { axis { name 'JDK_IMG'; values 'eclipse-temurin:17-jdk', 'eclipse-temurin:21-jdk' } }
+                  agent { docker { image "${JDK_IMG}" } }
+                  steps {
+                      sh 'java -version && ./mvnw -B test -Dmaven.repo.local=.m2-cache'
+                  }
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn kinh điển:** Chạy `parallel` nhiều phiên bản JDK trên cùng một static agent mà chia sẻ chung `~/.m2/repository` hoặc `GRADLE_USER_HOME` không có khóa đa tiến trình — dễ gây hỏng file `.jar` tải dở hoặc lỗi lock cache rất khó tái hiện.
+          - **Lưu ý thực tế:** Khi chỉ định Docker image làm `agent`, tránh dùng tag động như `:latest` hoặc `:21`; hãy gắn cụ thể bản minor/patch hoặc image digest để cập nhật ngầm của registry không làm gãy build đột ngột.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Trong trường hợp build thành công trên một agent nhưng thất bại trên agent khác, bạn sẽ kiểm tra workspace, biến môi trường, phiên bản JDK và dependency theo trình tự nào để tìm nguyên nhân?"
         knowledge: "Các nguyên nhân gây bất đồng nhất giữa các agent (non-reproducible build): phần dư trong workspace hoặc cache thư viện cục bộ (~/.m2, ~/.gradle) chưa được làm sạch giữa các build; sai khác biến môi trường (PATH, JAVA_HOME, locale, proxy); lệch phiên bản JDK/build tool cài sẵn trên host; và quyền truy cập mạng/tài khoản hệ điều hành khi kéo dependency. Trình tự cô lập bằng cleanWs, in thông số môi trường đầu stage và đối chiếu cấu hình agent."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Khi build "xanh trên agent A nhưng đỏ trên agent B", mình kiểm tra theo trình tự cô lập từ lớp thay đổi nhanh nhất đến lớp hạ tầng: **Workspace & Local Cache -> Biến môi trường & Locale -> Phiên bản JDK / Toolchain -> Quyền mạng / Proxy tải Dependency**.
+
+          **2. Trình tự điều tra 4 bước & nguyên nhân thường gặp**
+          1. **Kiểm tra Workspace & Cache cục bộ (`~/.m2`, `~/.gradle`):**
+             - Agent A có thể còn sót file tạm từ job trước hoặc đang giữ sẵn một dependency đã bị xóa khỏi Nexus nên build trót lọt, trong khi Agent B chạy sạch bị lỗi `Could not resolve artifact`.
+             - *Cách kiểm chứng:* Chạy thử build trên cả hai agent sau `cleanWs()` và với thư mục cache riêng (`-Dmaven.repo.local=tmp-m2`) để tách biệt lỗi code với lỗi "cache bẩn".
+          2. **Đối chiếu Biến môi trường & Locale/Timezone:**
+             - So sánh `env` giữa hai node: `JAVA_HOME`, `PATH`, `LANG`/`LC_ALL` (lệch encoding UTF-8 khiến test đọc tiếng Việt/JSON fail), `TZ` (test so sánh ngày giờ không chỉ định UTC bị lệch theo múi giờ máy agent), `HTTP_PROXY`/`NO_PROXY`.
+          3. **Kiểm tra Phiên bản JDK, OS & Kiến trúc CPU:**
+             - Chạy `java -version`, `uname -a`, `./mvnw --version`: một agent đang dùng JDK 17.0.2 còn agent kia dùng 21 hoặc `arm64` vs `amd64` (khiến Testcontainers hoặc native library bị lỗi).
+          4. **Kiểm tra Mạng, Chứng chỉ TLS & Quyền hệ điều hành:**
+             - Agent B có thể thiếu root CA nội bộ trong `cacerts` (lỗi `PKIX path building failed` khi tải Maven repo), hết dung lượng `/tmp`, hoặc user `jenkins` không có quyền chạy `docker.sock`.
+
+          **3. Ví dụ minh họa ngắn**
+          Đoạn script chẩn đoán đặt tạm ở đầu stage để chụp nhanh dấu vân tay môi trường của cả hai agent:
+          ```groovy
+          steps {
+              sh '''
+                echo "Node: ${NODE_NAME} | Arch: $(uname -m) | TZ: $(date +%Z) | Locale: ${LANG:-unset}"
+                java -version
+                ./mvnw --version
+              '''
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn hay gặp:** Chỉ đổ lỗi cho agent B bị hỏng rồi xóa node B đi mà không biết thực ra **agent A mới là máy "may mắn" nhờ giữ cache cũ/artifact bẩn** — một khi tạo container mới tinh, code sẽ chết đồng loạt.
+          - **Phòng ngừa triệt để:** Chuẩn hóa toàn bộ agent bằng **Docker container / Packer AMI** do code quản lý và bật `cleanWs()` mặc định thay vì SSH vào từng VM cài tay.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -47,19 +228,110 @@ interviewQuestion:
       - index: 0
         question: "Bạn sẽ phân biệt archive artifact, fingerprint và stash/unstash trong Jenkins như thế nào, và chọn cách nào để lưu bản JAR phát hành cũng như chuyển dữ liệu giữa các stage chạy trên agent khác nhau?"
         knowledge: "Phân biệt ba cơ chế xử lý tệp trong Jenkins: archiveArtifacts (lưu kết quả build gắn với lịch sử job trên controller để tải về ngắn hạn, không thay thế kho artifact chuyên dụng như Nexus/Artifactory cho phát hành lâu dài), fingerprint (tính hàm băm MD5 để truy vết artifact đó đã đi qua job/build nào) và stash/unstash (truyền tệp tạm thời giữa các stage/node trong cùng một lần chạy pipeline rồi tự dọn sau khi kết thúc)."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Trong Jenkins, **`stash`/`unstash`** dùng để chuyền tệp tạm giữa các stage chạy trên **agent khác nhau trong cùng một lần chạy**, **`archiveArtifacts`** lưu bản dựng ngắn hạn gắn với build trên Controller để xem/tải nhanh, **`fingerprint`** tạo mã băm MD5 để truy vết artifact đó đã đi qua những job nào — còn bản **JAR phát hành lâu dài** phải đẩy lên **kho artifact chuyên dụng (Nexus/Artifactory/Registry)** chứ không giữ trên Jenkins Controller.
+
+          **2. Bảng so sánh 3 cơ chế trong Jenkins + Kho Artifact ngoài**
+
+          | Cơ chế | Mục đích & Phạm vi sống | Nơi lưu & Lưu ý hiệu năng |
+          | :--- | :--- | :--- |
+          | **`stash` / `unstash`** | Truyền tệp tạm giữa các stage/agent **trong cùng 1 pipeline run**; tự xóa khi build kết thúc | Lưu tạm trên Controller -> **chỉ stash tệp cần thiết** (`target/*.jar`), tránh stash cả thư mục `.git` hay `node_modules` |
+          | **`archiveArtifacts`** | Gắn file kết quả (JAR mẫu, báo cáo) vào trang Build History để dev tải hoặc kiểm tra nhanh | Lưu trong `JENKINS_HOME` trên Controller -> dễ làm phình đĩa Controller nếu lạm dụng cho binary lớn |
+          | **`fingerprint`** | Tính hash MD5 ghi nhận artifact A được tạo ở Job 1 và được dùng bởi Job Deploy 2 | Giúp truy vết *"bản JAR đang chạy prod thực chất build từ commit/job nào"* |
+          | **Nexus / Artifactory / Harbor** | Kho lưu trữ phát hành dài hạn theo SemVer, phân quyền, bất biến | Nơi duy nhất dùng để lưu bản JAR/OCI image phát hành chính thức |
+
+          **3. Ví dụ minh họa ngắn**
+          Build JAR trên agent Maven, truyền tạm bằng `stash` sang agent Deploy khác, đồng thời lưu ngắn hạn và đánh dấu truy vết:
+          ```groovy
+          stage('Build') {
+              agent { label 'maven-agent' }
+              steps {
+                  sh './mvnw -B package -DskipTests'
+                  stash name: 'app-jar', includes: 'target/order-service-*.jar'
+                  archiveArtifacts artifacts: 'target/order-service-*.jar', fingerprint: true
+              }
+          }
+          stage('Verify on Deploy Agent') {
+              agent { label 'deploy-agent' }
+              steps {
+                  unstash 'app-jar'
+                  sh 'ls -lh target/order-service-*.jar'
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn kinh điển:** Dùng `archiveArtifacts` làm kho phát hành production rồi trỏ script deploy tải thẳng file từ URL Jenkins về server prod. Làm vậy vừa làm Jenkins Controller thành nút thắt băng thông/đĩa, vừa không có chính sách giữ bản bất biến hay quét lỗ hổng như Artifact Registry chuyên dụng.
+          - **Lưu ý đường dẫn `unstash`:** `unstash` giải nén file đúng theo cấu trúc thư mục tương đối lúc `stash`, và quá trình `stash -> unstash` đều đi trung chuyển qua Controller nên kích thước lớn sẽ gây chậm mạng controller-agent.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Bạn sẽ quản lý credentials dùng để truy cập kho mã nguồn, artifact repository và máy chủ triển khai như thế nào để pipeline có đủ quyền cần thiết mà không làm lộ bí mật trong log hoặc Jenkinsfile?"
         knowledge: "Hệ thống Jenkins Credentials Store với phân loại Secret text, Username with password, SSH key và Certificate cùng phạm vi giới hạn (Folder/Domain scoping) để không chia sẻ khóa nhạy cảm cho toàn bộ job; nguyên tắc dùng khối credentials() hoặc withCredentials trong pipeline để nạp biến môi trường an toàn (kèm cơ chế tự động che dấu giá trị bí mật trong console log) thay vì hardcode trong Jenkinsfile, và kết hợp kho bí mật ngoài khi cần luân chuyển khóa."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Không bao giờ hardcode bí mật trong `Jenkinsfile`; mình lưu toàn bộ khóa trong **Jenkins Credentials Store** (hoặc kho bí mật ngoài như **HashiCorp Vault**) với **phân tách phạm vi theo Folder/Domain**, rồi nạp động vào pipeline qua `credentials()` hoặc `withCredentials` để Jenkins tự động che (`****`) trong console log.
+
+          **2. Cơ chế quản trị & bảo vệ bí mật trong pipeline**
+          - **Chọn đúng loại Credential & Phân vùng Scope:**
+            - Dùng đúng kiểu: *SSH Username with private key* (Git/SSH server), *Username with password* (Nexus/Registry token), *Secret text* (API token), *Secret file* (kubeconfig).
+            - Đặt credential trong **Folder** của từng nhóm/dự án (hoặc giới hạn **Domain** theo hostname như `artifacts.example.internal`) thay vì đặt ở *Global (Unrestricted)* để job của nhóm khác không đọc trộm được credential triển khai production.
+          - **Nạp an toàn lúc chạy (`credentials()` / `withCredentials`):**
+            - Jenkins giải mã bí mật, truyền qua biến môi trường chỉ trong khối lệnh đang chạy và tự động đăng ký masking filter che chuỗi bí mật nếu bị in ra stdout/stderr.
+          - **Tránh nội suy chuỗi Groovy (String Interpolation Leak):**
+            - Luôn dùng **dấu nháy đơn `'...'`** trong `sh '...'` để shell đọc biến môi trường `$TOKEN`, **không dùng nháy kép `sh "... ${TOKEN}"`** vì Groovy nội suy giá trị thật thành command string dễ lộ trong log debug hoặc tiến trình `ps aux`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```groovy
+          stage('Publish to Registry') {
+              steps {
+                  withCredentials([usernamePassword(
+                      credentialsId: 'nexus-ci-deployer',
+                      usernameVariable: 'NEXUS_USER',
+                      passwordVariable: 'NEXUS_PASS'
+                  )]) {
+                      // DÙNG NHÁY ĐƠN để shell tự đọc biến môi trường, tránh Groovy string interpolation
+                      sh 'curl -u "$NEXUS_USER:$NEXUS_PASS" --upload-file target/app.jar https://repo.example.internal/releases/'
+                  }
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn kinh điển:** Viết `sh "curl -u ${MY_USER}:${MY_PASS} ..."` trong Groovy — bản thân Jenkins sẽ cảnh báo *"Insecure interpolation of sensitive variable"* và kẻ gian/dev xem console hoặc `set -x` vẫn có thể làm rò rỉ hoặc phá vỡ masking nếu secret có ký tự đặc biệt.
+          - **Giới hạn & nâng cao:** Cơ chế masking chỉ che chính xác chuỗi nguyên bản (nếu script `base64` hoặc in từng ký tự tách rời thì log vẫn lộ); kết hợp với Vault/OIDC cấp token ngắn hạn giúp giảm thiểu thiệt hại nếu lỡ lộ.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Khi cần cài mới hoặc nâng cấp plugin Jenkins phục vụ CI/CD, bạn sẽ đánh giá tính tương thích, phụ thuộc, quyền truy cập và phương án khôi phục như thế nào để hạn chế gián đoạn hệ thống?"
         knowledge: "Quy trình quản trị plugin Jenkins an toàn: kiểm tra ma trận tương thích với phiên bản Jenkins Core, cây phụ thuộc plugin kéo theo, thông báo bảo mật (Security Advisories) và thay đổi phá vỡ (breaking changes) trong changelog; nguyên tắc thử nghiệm trên Jenkins staging dùng Configuration as Code (JCasC) trước khi áp dụng lên production, sao lưu thư mục JENKINS_HOME (đặc biệt plugins/ và cấu hình) và chuẩn bị kế hoạch hạ cấp plugin nếu phát sinh lỗi."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Plugin Jenkins chạy chung không gian bộ nhớ với Controller nên một plugin lỗi có thể làm sập cả hệ thống hoặc mở lỗ hổng bảo mật; vì vậy mình chỉ cài/nâng cấp theo quy trình: **đánh giá tương thích & Security Advisory -> thử nghiệm trên Staging dùng JCasC -> backup `JENKINS_HOME` (trọng tâm `plugins/` & XML) trước bảo trì -> triển khai và sẵn sàng rollback bản `.jpi` cũ**.
+
+          **2. Cơ chế đánh giá & quy trình nâng cấp an toàn**
+          - **1. Đánh giá kỹ thuật & bảo mật trước khi cài:**
+            - Kiểm tra phiên bản **Jenkins Core tối thiểu** và cây plugin phụ thuộc kéo theo (tránh nâng 1 plugin nhỏ mà kéo theo nâng cấp hàng loạt plugin cốt lõi như `workflow-cps`).
+            - Đọc *Changelog* tìm **breaking changes** (đặc biệt thay đổi Script Security / cú pháp Pipeline) và kiểm tra *Jenkins Security Advisories* để loại trừ plugin không còn bảo trì hoặc đang dính CVE chưa vá.
+            - Kiểm tra quyền truy cập mới mà plugin yêu cầu (ví dụ plugin có mở endpoint webhook hoặc cấp quyền mới cho user thường không).
+          - **2. Thử nghiệm trên môi trường Staging dùng Configuration as Code (JCasC):**
+            - Khai báo danh sách plugin + version cụ thể trong `plugins.txt` và cấu hình qua `jenkins.yaml` (JCasC), chạy thử nghiệm pipeline đại diện trên Jenkins staging trước khi đụng vào production.
+          - **3. Chuẩn bị khôi phục & bảo trì có kiểm soát:**
+            - Đặt Jenkins ở chế độ *"Prepare for Shutdown"* để chờ các build đang chạy kết thúc tự nhiên.
+            - Sao lưu toàn bộ `JENKINS_HOME` (nhất là thư mục `plugins/`, `config.xml`, `credentials.xml`), lưu giữ file `.jpi`/`.hpi` phiên bản cũ để có thể hạ cấp thủ công và khởi động lại Controller ngay nếu plugin mới gây lỗi.
+
+          **3. Ví dụ minh họa ngắn**
+          Khóa phiên bản plugin rõ ràng bằng tệp `plugins.txt` khi dựng image Controller bất biến (không bấm nâng cấp tùy tiện trực tiếp trên Production UI):
+          ```text
+          workflow-aggregator:600.vb_57cdd26fdd7
+          configuration-as-code:1850.va_a_8c31d3158b_
+          credentials-binding:681.vf91669a_32e45
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn thường gặp:** Bấm nút *"Upgrade All"* trực tiếp trên Production UI rồi khởi động lại giữa giờ làm việc — nhiều plugin sau khi nâng tự động chuyển đổi định dạng tệp cấu hình XML trên đĩa, nếu không backup trước thì khi hạ cấp file `.jpi` xuống bản cũ, Jenkins vẫn có thể lỗi không đọc được cấu hình XML mới.
+          - **Nguyên tắc tinh gọn:** Cài càng ít plugin càng tốt; nhiều tác vụ (như gửi thông báo, gọi API deploy, quét bảo mật) nên gọi CLI trong `sh` bên trong container agent thay vì cài thêm plugin vào Controller.
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -68,18 +340,94 @@ interviewQuestion:
       - index: 0
         question: "Bạn sẽ thiết kế stage triển khai ứng dụng từ Jenkins sang môi trường staging và production như thế nào để kiểm soát điều kiện phát hành, phê duyệt, phiên bản artifact và khả năng rollback?"
         knowledge: "Thiết kế CD pipeline nhiều môi trường với điều kiện nhánh/tag (when branch/tag) và tách biệt bước build một lần – triển khai nhiều lần cùng artifact bất biến; cơ chế cổng phê duyệt thủ công qua bước input (giới hạn người phê duyệt và đặt ngoài khối agent/node để không chiếm dụng executor khi chờ); cơ chế khóa triển khai đồng thời (lock/milestone) và lưu trữ tham chiếu phiên bản ổn định trước đó để rollback nhanh."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Mình áp dụng nguyên tắc **Build Once, Deploy Many** trên cùng một artifact bất biến (JAR/Docker digest đã qua CI), phân tách stage Staging và Production bằng điều kiện `when`, đặt cổng phê duyệt **`input` nằm ngoài khối `agent`** để không giữ executor, dùng **`milestone`/`lock`** chống ghi đè thứ tự và lưu sẵn phiên bản ổn định trước đó để rollback tức thì.
+
+          **2. Cơ chế kiểm soát 4 yếu tố khi triển khai**
+          - **Điều kiện phát hành & Artifact bất biến:** Build và gắn tag/digest duy nhất một lần ở stage đầu (`1.4.0-<short-sha>`). Stage `Deploy Staging` chỉ chạy ở nhánh `main`/tag; stage `Deploy Production` chỉ chạy với release tag hoặc nhánh phát hành (`when { buildingTag() }`), **tuyệt đối không compile lại mã nguồn** giữa staging và production.
+          - **Phê duyệt thủ công an toàn (`input` không chiếm executor):** Đặt bước `input` với `submitter: 'release-managers'` và `timeout(time: 24, unit: 'HOURS')` trong stage có `agent none` để trong lúc chờ người duyệt bấm nút, Jenkins không bị giam mất một build agent.
+          - **Chống race condition & deploy ngược phiên bản:** Kết hợp `lock(resource: 'deploy-prod-payment')` (chỉ 1 tiến trình deploy prod tại 1 thời điểm) và `milestone()` (nếu bản build #102 vừa qua cổng vào deploy thì build #101 còn kẹt ở bước phê duyệt trước đó tự động bị hủy).
+          - **Khả năng Rollback nhanh:** Lưu bản artifact đang chạy trước đó (LKG — *Last Known Good*) hoặc chỉ định tham số `DEPLOY_VERSION` cho job Rollback gọi lại đúng tag/digest bất biến cũ mà không phải rebuild từ Git commit cũ.
+
+          **3. Ví dụ minh họa ngắn**
+          Đặt `input` ở stage `agent none` để tiết kiệm executor và chặn chồng chéo bằng `milestone`/`lock`:
+          ```groovy
+          stage('Approve Production') {
+              when { branch 'main' }
+              agent none // Không chiếm dụng agent trong lúc chờ người duyệt
+              steps {
+                  timeout(time: 12, unit: 'HOURS') {
+                      input message: 'Deploy artifact to Production?', submitter: 'team-leads'
+                  }
+              }
+          }
+          stage('Deploy Production') {
+              agent { label 'deploy-agent' }
+              options { lock(resource: 'prod-orders-env') }
+              steps { sh 'helm upgrade --install orders ./chart --set image.tag=$IMAGE_DIGEST' }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn kinh điển:** Đặt `input` **bên trong khối `agent any` toàn cục**. Nếu 10 PR hoặc release đang chờ sếp bấm duyệt trong 2 ngày, cả 10 executor của Jenkins bị khóa cứng không chạy được bất kỳ build CI nào khác cho cả công ty.
+          - **Lưu ý thực tế:** Rollback ứng dụng rất nhanh qua digest cũ, nhưng nếu bản phát hành có kèm migration database xóa cột, chỉ rollback code ở Jenkins sẽ lỗi — cần thiết kế migration tương thích ngược (*expand-and-contract*) độc lập.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Nếu pipeline Java thường xuyên có kiểm thử thất bại không ổn định, bạn sẽ sử dụng kết quả test, log, thời gian thực thi và lịch sử build trong Jenkins để phân biệt lỗi sản phẩm với lỗi hạ tầng ra sao?"
         knowledge: "Phương pháp chẩn đoán flaky tests và lỗi hạ tầng trong Jenkins: đối chiếu Test Results Trend (xu hướng tỷ lệ pass/fail qua các lần build không có thay đổi mã nguồn liên quan), kiểm tra thời gian thực thi bất thường theo từng stage/test case, phân tích console log để phân biệt AssertionError/lỗi nghiệp vụ với lỗi mạng/timeout/OOM/hết dung lượng đĩa của agent, và dùng nhãn theo dõi hoặc cô lập test không ổn định."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để phân biệt **lỗi sản phẩm (hoặc flaky test trong code)** với **lỗi hạ tầng Jenkins**, mình đối chiếu chéo 4 tín hiệu trong lịch sử build: **Test Results Trend (bài test chết lặp lại trên các commit vô can)**, **biểu đồ Stage/Test Duration**, **dấu hiệu lỗi trong Console Log** và **Node/Agent gắn với lần chạy đỏ**.
+
+          **2. Bảng đối chiếu dấu hiệu nhận biết**
+
+          | Tín hiệu quan sát | Nghiêng về Lỗi Hạ tầng / Agent | Nghiêng về Lỗi Sản phẩm / Flaky Test |
+          | :--- | :--- | :--- |
+          | **Lịch sử Build & Node** | Nhiều job/nhánh khác nhau bỗng cùng fail vào **cùng khung giờ** hoặc tập trung trên **cùng 1 agent** | Chỉ fail ngắt quãng ở 1–2 test case cố định qua nhiều agent khác nhau, dù code không đổi |
+          | **Console Log & Stacktrace** | `OutOfMemoryError`, `Exit code 137` (OOM killer), `No space left on device`, `Connection timed out`, `Agent went offline` | `AssertionError: expected <200> but was <500>`, `ConcurrentModificationException`, lệch race condition |
+          | **Thời gian thực thi (Duration)** | Thời gian tăng vọt đều ở mọi stage (ví dụ compile tăng từ 1m lên 12m do nghẽn CPU/I/O host hoặc GC pause) | Chỉ 1 test case cụ thể bị treo đúng ngưỡng timeout do chờ lock/port xung đột trong code test |
+          | **Test Results Trend** | Không sinh được file JUnit XML vì tiến trình JVM chết giữa chừng trước khi kết thúc test | Xuất hiện đầy đủ báo cáo JUnit XML với tỷ lệ pass/fail dao động ở đúng vài lớp test (*Flaky Tests plugin*) |
+
+          **3. Ví dụ minh họa ngắn**
+          Hai log lỗi điển hình giúp kết luận ngay trong 10 giây khi đọc Jenkins Console:
+          ```text
+          - Hạ tầng: "FATAL: command execution failed ... java.io.IOException: No space left on device" -> Kiểm tra /tmp & workspace trên agent.
+          - Flaky Test: "OrderTimeoutTest.shouldExpireIn100ms AssertionError: expected <EXPIRED> but was <ACTIVE>" -> Lỗi dùng Thread.sleep cứng trong test khi CPU máy CI bận.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn thường gặp:** Bật `retry(3)` bừa bãi cho cả stage test để làm build "trông có vẻ xanh". Việc lạm dụng retry che giấu lỗi race condition thật của sản phẩm và tốn gấp 3 lần tài nguyên CI; chỉ nên dùng retry có kiểm soát cho lỗi mạng nhất thời ở bước tải artifact, còn flaky test phải gắn ticket cô lập và sửa tận gốc (dùng Awaitility, Testcontainers port động).
+          - **Thao tác thực tế:** Nhớ xuất `junit '**/target/surefire-reports/*.xml'` ngay cả khi build fail (đặt trong `post { always { ... } }`) để giữ lịch sử xu hướng test cho các lần chạy đỏ.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Khi các job Jenkins đột nhiên phải xếp hàng lâu hoặc bị mất kết nối agent giữa chừng, bạn sẽ điều tra trạng thái controller, executor, tài nguyên và log như thế nào trước khi quyết định biện pháp xử lý?"
         knowledge: "Trình tự điều tra sự cố vận hành Jenkins: kiểm tra Build Queue và lý do chờ (thiếu agent khớp label, hết executor, job bị chặn bởi lock/throttle); kiểm tra trạng thái kết nối và tài nguyên hệ thống trên node (CPU, RAM, GC pause của JVM controller/agent, dung lượng đĩa workspace và I/O); đối chiếu Jenkins system log và agent remoting/JNLP/SSH log để tìm nguyên nhân rớt mạng, OOM killer hoặc timeout trước khi mở rộng agent hay tinh chỉnh JVM."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Khi job xếp hàng dài hoặc agent đứt kết nối giữa chừng, mình không vội tăng bừa số executor hay reboot mù quáng, mà điều tra lần lượt 4 điểm: **lý do kẹt trên Build Queue -> sức khỏe JVM & Thread của Controller -> tài nguyên CPU/RAM/Disk trên Agent -> Remoting/SSH/Kernel log (`dmesg`)**.
+
+          **2. Trình tự điều tra chi tiết trước khi can thiệp**
+          1. **Kiểm tra Build Queue & Trạng thái Nodes (UI / Script Console):**
+             - Xem tooltip lý do chờ trong *Build Queue*: đang chờ *"Waiting for next available executor"* (hết năng lực), *"No node matches label..."* (agent vừa offline hoặc đổi label), hay *"Blocked by lock/upstream"*?
+             - Kiểm tra trong *Manage Nodes*: có agent bị đánh dấu đỏ do **Free Disk Space / Temp Space** tụt dưới ngưỡng bảo vệ của Jenkins không (Jenkins tự động đưa node offline nếu thiếu đĩa!).
+          2. **Kiểm tra sức khỏe Controller (Não điều phối):**
+             - Soi *System Log* và metrics JVM (Heap usage, thời gian **GC pause**, số lượng HTTP/agent threads): nếu Controller bị Full GC kéo dài hoặc quá tải ghi log console/XML vào ổ đĩa chậm, mọi agent sẽ tưởng mất ping và ngắt kết nối hàng loạt.
+          3. **Kiểm tra tài nguyên & log ở phía Agent (`Remoting` / `dmesg`):**
+             - Xem Console Log thời điểm đứt: thông báo `Agent has been terminated` hoặc `ChannelClosedException` thường do **Linux OOM Killer (`dmesg -T | grep -i oom`)** giết tiến trình Java/Gradle/Maven khi cấp quá nhiều executor trên 1 máy RAM nhỏ, hoặc do firewall/NAT idle timeout cắt kết nối SSH/WebSocket.
+
+          **3. Ví dụ minh họa ngắn**
+          Xác minh nhanh hai nguyên nhân phổ biến nhất gây rớt agent trước khi tăng tài nguyên:
+          ```bash
+          # Trên máy Agent bị rớt kết nối giữa chừng:
+          df -h /var/lib/jenkins /tmp          # Kiểm tra có bị đầy đĩa khiến Jenkins tự đánh dấu node offline không
+          dmesg -T | grep -Ei "oom|killed"     # Kiểm tra kernel có kill container/Java agent do thiếu RAM không
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn kinh điển:** Thấy job xếp hàng lâu liền tăng số executor từ 2 lên 8 trên cùng một static VM. Hệ quả là 8 job Maven/Gradle cùng ngốn RAM khiến máy **swap liên tục và kích hoạt OOM killer**, làm đứt kết nối agent hàng loạt và mọi job chạy lại càng chậm hơn!
+          - **Giải pháp đúng:** Chỉ tăng executor tương xứng số core/RAM thực tế (chừa headroom tối thiểu 20–30%); khi tải tăng đột biến ở giờ cao điểm, mở rộng theo chiều ngang bằng **ephemeral Kubernetes/cloud agents** và chuyển sang **WebSocket Remoting** nếu kết nối agent thường bị proxy/firewall ngắt.
         readmeRelated:
           anchorList: []

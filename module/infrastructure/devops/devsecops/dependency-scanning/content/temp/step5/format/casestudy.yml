@@ -6,21 +6,255 @@ caseStudy:
         situation: "Một nhóm phát triển API Java khai báo thư viện xử lý JSON ở phiên bản mới trong Maven POM, nhưng công cụ SCA vẫn báo lỗ hổng nghiêm trọng ở phiên bản cũ nằm trong dependency tree của bản build production. Cùng thư viện được đưa vào qua một SDK thanh toán, trong khi dự án sử dụng dependencyManagement và nhiều module với cấu hình khác nhau; báo cáo CI chỉ liệt kê GAV bị ảnh hưởng mà không ghi đường phụ thuộc. Nhóm cần điều tra phiên bản thực sự được phân giải, nguồn đưa thư viện vào và tác động của một thay đổi phụ thuộc tới các module."
         resolve: "Chạy lệnh phân giải cây phụ thuộc đầy đủ trên từng module (như `mvn dependency:tree -Dverbose -Dincludes=<groupId>:<artifactId>` hoặc `mvn dependency:resolve`) để nhìn thấy chính xác module nào đang giữ bản cũ, đường dẫn bắc cầu từ SDK thanh toán và nguyên nhân bị ghi đè (ví dụ một BOM nhập vào `<dependencyManagement>` ở POM cha hoặc POM con khai báo trước làm chốt phiên bản cũ, hoặc artifact có `groupId`/`artifactId` đổi tên nên song song tồn tại cả bản cũ và bản mới). Đặt phiên bản đã vá lỗi của thư viện JSON trực tiếp vào `<dependencyManagement>` của POM gốc (hoặc cập nhật BOM/SDK thanh toán nếu có thay đổi API không tương thích), cấu hình `maven-enforcer-plugin` quy tắc `requireUpperBoundDeps` để chặn chọn ngầm bản cũ hơn, và thiết lập công cụ SCA xuất báo cáo dạng cây kèm đường phụ thuộc (`dependency path`) cho mọi module."
         knowledge: "Maven phân giải xung đột phiên bản theo chiến lược đường dẫn gần nhất (nearest definition) và thứ tự xuất hiện trong POM chứ không tự chọn phiên bản cao nhất; ngoài ra khối `<dependencyManagement>` trong BOM hoặc POM cha có quyền áp đặt phiên bản cho cả phụ thuộc trực tiếp lẫn gián tiếp (transitive). Nếu một thư viện đổi tọa độ GAV giữa các đời lớn (relocation không đầy đủ), cả bản cũ lẫn bản mới có thể cùng có mặt trong cây phụ thuộc; chỉ báo cáo danh sách GAV phẳng sẽ che khuất đường truyền dẫn nguồn."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ (Before - Vulnerable)
+          - **Nguyên nhân gốc:** Khác với Gradle (mặc định chọn phiên bản cao nhất), Maven chọn phiên bản theo **nearest definition** (độ sâu ngắn nhất trong cây) và bị áp đặt toàn cục bởi `<dependencyManagement>` trong BOM/Parent POM. Do đó xảy ra 3 kịch bản khiến bản cũ vẫn lọt vào production:
+            1. Một BOM nhập trong `<dependencyManagement>` ở POM cha ghim bản JSON cũ (ví dụ `2.12.1`) cho phụ thuộc gián tiếp, hoặc một module con không thừa kế đúng POM.
+            2. Module A khai báo SDK thanh toán (kéo JSON cũ ở độ sâu 2) đứng trước, còn khai báo JSON mới nằm ở profile/module khác.
+            3. Thư viện đổi `groupId`/`artifactId` giữa các major version (ví dụ `org.codehaus.jackson` vs `com.fasterxml.jackson.core`), khiến cả 2 bản cùng tồn tại song song!
+          - **Phản ví dụ (Before - Vulnerable `pom.xml` thiếu `dependencyManagement` chốt bản vá và thiếu Enforcer):**
+            ```xml
+            <!-- VULNERABLE: Tin vào phiên bản khai báo rời rạc ở module con, không có maven-enforcer-plugin -->
+            <dependencies>
+              <dependency>
+                <groupId>com.payments</groupId>
+                <artifactId>payment-sdk</artifactId>
+                <version>3.4.0</version> <!-- Kéo transitive jackson-databind 2.12.1 (CVE) -->
+              </dependency>
+            </dependencies>
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After - Fixed)
+          **1) Lệnh điều tra đường dẫn phụ thuộc chính xác trên mọi module:**
+          ```bash
+          # Hiện cả các nhánh bị omit/conflict và lý do phiên bản nào thắng trong multi-module Maven:
+          mvn dependency:tree -Dverbose -Dincludes=com.fasterxml.jackson.core:jackson-databind,org.codehaus.jackson:*
+          ```
+
+          **2) Khóa phiên bản đã vá ở `<dependencyManagement>` gốc + Bật `maven-enforcer-plugin` (`requireUpperBoundDeps`) trong `pom.xml`:**
+          ```xml
+          <!-- Root pom.xml (After - Fixed) -->
+          <properties>
+            <jackson.version>2.17.2</jackson.version>
+          </properties>
+
+          <dependencyManagement>
+            <dependencies>
+              <!-- BOM hoặc tọa độ trực tiếp ở Root POM luôn thắng BOM import đứng sau -->
+              <dependency>
+                <groupId>com.fasterxml.jackson.core</groupId>
+                <artifactId>jackson-bom</artifactId>
+                <version>${jackson.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+              </dependency>
+              <!-- Nếu payment-sdk kéo bản cũ, explicit override ở dependencyManagement sẽ áp lên toàn bộ module con -->
+            </dependencies>
+          </dependencyManagement>
+
+          <build>
+            <plugins>
+              <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-enforcer-plugin</artifactId>
+                <version>3.5.0</version>
+                <executions>
+                  <execution>
+                    <id>enforce-upper-bound-deps</id>
+                    <goals><goal>enforce</goal></goals>
+                    <configuration>
+                      <rules>
+                        <!-- Chặn build ngay nếu bất kỳ module nào chọn phiên bản thấp hơn một nhánh phụ thuộc khác -->
+                        <requireUpperBoundDeps />
+                        <bannedDependencies>
+                          <excludes>
+                            <exclude>org.codehaus.jackson:*</exclude>
+                          </excludes>
+                        </bannedDependencies>
+                      </rules>
+                    </configuration>
+                  </execution>
+                </executions>
+              </plugin>
+            </plugins>
+          </build>
+          ```
+
+          **3) Cấu hình SCA xuất cây phụ thuộc (CycloneDX SBOM + Trivy hiển thị đường truyền dẫn):**
+          ```bash
+          mvn -B org.cyclonedx:cyclonedx-maven-plugin:2.8.2:makeAggregateBom -DoutputName=bom
+          trivy sbom target/bom.json --format table
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng trên từng module và xác nhận tương thích ABI sau khi nâng phiên bản gián tiếp:**
+            ```bash
+            # 1. Xác nhận toàn bộ module phân giải về 2.17.2 và không còn nhánh cũ nào
+            mvn dependency:tree -Dincludes=com.fasterxml.jackson.core:jackson-databind
+            # 2. Chạy Enforcer + test tích hợp với payment-sdk để chắc chắn không lỗi NoSuchMethodError
+            mvn -B clean verify
+            ```
+          - **Case biên thực hành:**
+            1. Thử đặt `jackson-bom` **sau** một BOM khác (như `spring-boot-dependencies` cũ) trong `<dependencyManagement>`: trong Maven, BOM khai báo **trước** trong `<dependencyManagement>` mới là người chiến thắng — vì vậy override bản vá phải đặt ở trên cùng!
+            2. Nếu có module con khai báo `<version>` trực tiếp khác phiên bản vá, `requireUpperBoundDeps` sẽ báo lỗi ngay ở CI thay vì âm thầm giữ bản dễ tổn thương.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một ứng dụng Kotlin chạy kiểm thử Gradle thành công và báo cáo SCA của job compile không phát hiện vấn đề, nhưng image triển khai lại chứa một thư viện mạng có lỗ hổng do plugin và runtime dependency kéo vào. Các build variant của ứng dụng sử dụng cấu hình phụ thuộc khác nhau, một số thư viện chỉ xuất hiện trong runtimeClasspath và file khóa phiên bản chưa được cập nhật trên CI; đội DevSecOps cần xác định tập phụ thuộc phải quét và cách đối chiếu kết quả quét với thành phần thực sự có trong bản phát hành."
         resolve: "Chuyển phạm vi quét SCA trong Gradle từ `compileClasspath` sang quét đầy đủ `runtimeClasspath` của đúng build variant được đóng gói phát hành (ví dụ `prodReleaseRuntimeClasspath`), đồng thời quét cả container image sau bước đóng gói để bắt các thư viện do plugin đóng gói hoặc lớp nền thêm vào. Bật Gradle Dependency Locking (`gradle.lockfile`) cho mọi cấu hình production và bắt buộc CI chạy với cờ kiểm tra khóa (`--locked-dependencies` hoặc cập nhật lockfile có kiểm duyệt qua PR) để không bị sai lệch phiên bản giữa máy lập trình và CI. Cuối cùng, đối chiếu danh sách JAR/GAV từ báo cáo Gradle SCA với bảng kê thực tế trích từ artifact/container phát hành trước khi phát hành."
         knowledge: "Trong Gradle, `compileClasspath` chỉ chứa các thư viện khai báo dạng `implementation` hoặc `api` cần lúc biên dịch, trong khi những phụ thuộc khai báo bằng `runtimeOnly` hoặc được kéo vào lúc chạy chỉ hiện diện trong `runtimeClasspath`. Hơn nữa, Gradle phân giải theo từng build variant và cấu hình riêng, nên quét thiếu phạm vi `runtimeClasspath` hoặc thiếu lockfile sẽ bỏ lọt đúng các thư viện thực tế được đóng gói vào ứng dụng sản xuất."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ (Before - Vulnerable)
+          - **Nguyên nhân gốc (Incomplete Scan Scope & Unlocked Variants):**
+            1. Job SCA chỉ quét `compileClasspath` (hoặc chạy với variant debug/dev) nên bỏ sót 100% thư viện khai báo `runtimeOnly` (như Netty native transport, JDBC driver, SDK mạng chỉ nạp lúc chạy) chỉ xuất hiện trong `runtimeClasspath` của variant `prodRelease`.
+            2. Không khóa `gradle.lockfile` nên CI có thể phân giải version khác máy dev khi có phiên bản động (`+` hoặc transitive range).
+            3. Không quét lại container image sau khi plugin đóng gói (Shadow/Jib/Spring Boot plugin) thêm lớp hoặc kéo runtime agent.
+          - **Phản ví dụ (Before - Vulnerable CI chỉ quét `compileClasspath` không lockfile):**
+            ```yaml
+            # VULNERABLE: Chỉ quét compileClasspath -> bỏ lọt toàn bộ runtimeOnly dependencies!
+            - run: ./gradlew dependencies --configuration compileClasspath > deps.txt
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After - Fixed)
+          **1) Bật Dependency Locking cho toàn bộ `runtimeClasspath` của các variant production trong `build.gradle.kts` + Plugin CycloneDX quét đúng cấu hình production:**
+          ```kotlin
+          // build.gradle.kts (After - Fixed)
+          plugins {
+              kotlin("jvm") version "2.0.20"
+              id("org.cyclonedx.bom") version "1.10.0"
+          }
+
+          dependencyLocking {
+              // Khóa toàn bộ các configuration phục vụ runtime/production (tránh sai lệch CI vs Local)
+              lockMode.set(LockMode.STRICT)
+          }
+
+          configurations.matching {
+              it.name.endsWith("RuntimeClasspath", ignoreCase = true) && !it.name.contains("test", ignoreCase = true)
+          }.configureEach {
+              resolutionStrategy.activateDependencyLocking()
+          }
+
+          tasks.cyclonedxBom {
+              setIncludeConfigs(listOf("runtimeClasspath")) // Với Android/multi-flavor: listOf("prodReleaseRuntimeClasspath")
+              setSkipConfigs(listOf("testCompileClasspath", "testRuntimeClasspath"))
+              setOutputFormat("json")
+              setOutputName("gradle-runtime-bom")
+          }
+          ```
+
+          **2) Pipeline CI/CD thực thi kiểm tra lockfile nghiêm ngặt + Quét cả `gradle.lockfile` lẫn Container Image cuối cùng:**
+          ```yaml
+          # .github/workflows/gradle-sca.yml
+          jobs:
+            sca-runtime-and-image:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - uses: gradle/actions/setup-gradle@v4
+
+                - name: Build & Enforce Strict Dependency Lockfile
+                  run: |
+                    # Bắt buộc khớp chính xác gradle.lockfile đã review trên Git (thất bại nếu có sai lệch!)
+                    ./gradlew clean build cyclonedxBom --locked-dependencies
+
+                - name: Scan Gradle Runtime SBOM (FAIL-CLOSED)
+                  run: |
+                    trivy sbom build/reports/gradle-runtime-bom.json \
+                      --severity HIGH,CRITICAL --exit-code 1
+
+                - name: Scan Final Container Image & Reconcile JARs
+                  run: |
+                    # Bắt thêm thư viện do Docker base image / Jib / plugin thêm vào lúc đóng gói
+                    trivy image "${IMAGE_REF}" --severity HIGH,CRITICAL --exit-code 1
+                    # Đối chiếu danh sách JAR thực tế bên trong container với báo cáo Gradle runtimeClasspath
+                    syft "${IMAGE_REF}" -o json | jq -r '.artifacts[] | select(.type=="java-archive") | "\(.name):\(.version)"' | sort -u > /tmp/image_jars.txt
+                    ./gradlew dependencies --configuration runtimeClasspath | grep -E "^\+---|^\\\\---" | sort -u > /tmp/gradle_deps.txt
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng lockfile và sự khác biệt giữa `compileClasspath` vs `runtimeClasspath`:**
+            ```bash
+            # 1. Tạo/cập nhật lockfile có kiểm soát qua PR khi nâng cấp dependency
+            ./gradlew dependencies --write-locks
+            # 2. So sánh danh sách thư viện mạng chỉ có ở runtimeClasspath mà không có ở compileClasspath
+            comm -13 <(./gradlew dependencies --configuration compileClasspath | sort) <(./gradlew dependencies --configuration runtimeClasspath | sort)
+            ```
+          - **Case biên thực hành:**
+            1. Trong dự án multi-variant (Android hoặc Kotlin Multiplatform), thay `runtimeClasspath` bằng tên chính xác như `prodReleaseRuntimeClasspath`, nếu không `cyclonedxBom` có thể bỏ qua flavor `prod`.
+            2. Với Gradle `LockMode.STRICT`, nếu xóa hoặc sửa tay thiếu `gradle.lockfile`, build sẽ fail ngay — đảm bảo mọi thay đổi dependency gián tiếp đều hiện rõ diff trên `gradle.lockfile` trong PR review!
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Một scanner gắn cảnh báo mức nghiêm trọng cao cho gói mã hóa được nhà cung cấp Linux phân phối trong môi trường chạy Java, dù phiên bản hiển thị có số thấp hơn bản upstream được advisory ghi là đã sửa. Nhà cung cấp tuyên bố đã backport bản vá mà không đổi số phiên bản upstream, còn scanner ghép gói qua tên CPE tương tự; nhóm bảo mật cần đánh giá độ chính xác của ánh xạ package, bằng chứng bản vá và cách xử lý khác biệt giữa thông tin advisory với gói thực tế."
         resolve: "Không dùng nguồn advisory upstream chung chung (NVD/CPE matching) để kết luận lỗ hổng cho gói hệ điều hành của bản phân phối Linux; thay vào đó cấu hình máy quét sử dụng đúng nguồn dữ liệu OVAL / Security Advisory của chính nhà cung cấp bản phân phối (Red Hat, Debian, Ubuntu, Alpine SecDB) và đối chiếu bằng định danh chuẩn PURL (Package URL) bao gồm đầy đủ epoch, vendor release suffix (như `-1ubuntu2.3` hoặc `.el9_2`) thay vì chỉ so sánh số phiên bản upstream qua CPE. Yêu cầu kiểm chứng bằng chứng backport qua changelog của gói (`rpm -q --changelog` hoặc metadata gói Debian) và đối chiếu mã CVE cụ thể trong OVAL feed; nếu chứng minh được bản vá đã được backport, tạo tài liệu VEX (Vulnerability Exploitability eXchange) trạng thái `not_affected` kèm lý do và liên kết advisory của vendor để ghi nhận miễn trừ có kiểm toán."
         knowledge: "Các nhà phân phối Linux doanh nghiệp thường giữ nguyên số phiên bản gốc (upstream version) để bảo đảm ổn định ABI và ghép ngược (backport) bản vá bảo mật vào các hậu tố phát hành riêng. Công cụ SCA chỉ dựa vào khớp tên CPE (Common Platform Enumeration) với cơ sở dữ liệu NVD rất dễ phát sinh dương tính giả (false positive) vì không hiểu cơ chế backport của distro; khắc phục đòi hỏi đối chiếu qua distro-specific OVAL/advisory feed và định danh chính xác theo PURL."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ (Before - False Positive CPE Matching)
+          - **Nguyên nhân gốc:** Khi dùng bản phân phối Linux (RHEL, Ubuntu, Debian, Alpine), nhà cung cấp giữ nguyên phiên bản upstream (ví dụ `openssl 3.0.2`) để giữ ABI ổn định, và vá CVE bằng cách **backport** bản vá vào phần hậu tố phát hành (`3.0.2-0ubuntu1.18` hoặc `3.0.7-24.el9_4`). Scanner cũ đối chiếu tên gói bằng **CPE (`cpe:2.3:a:openssl:openssl:3.0.2:...`)** với NVD -> thấy `3.0.2 < 3.0.15` (bản sửa upstream) nên báo lỗi giả (False Positive)!
+          - **Phản ví dụ (Before - Dùng NVD CPE thô cho gói OS hoặc bỏ qua OVAL feed):**
+            ```bash
+            # SAI: Chạy công cụ chỉ tra NVD CPE mà bỏ qua Ubuntu/RHEL OVAL feed -> ngập false positive!
+            dependency-check.sh --scan /usr/lib/x86_64-linux-gnu/libssl* # Tra CPE NVD cho thư viện OS!
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After - Fixed: Distro OVAL Feed + PURL + OpenVEX Audit)
+          **1) Quét bằng công cụ hỗ trợ Distro OVAL / SecDB + PURL đầy đủ (Trivy / Grype) thay cho CPE:**
+          ```bash
+          # Trivy tự động đọc /etc/os-release + /var/lib/dpkg/status (hoặc rpmdb) và đối chiếu Ubuntu USN / RedHat OVAL / Alpine SecDB!
+          trivy image --scanners vuln --pkg-types os,library \
+            --format json -o trivy-report.json \
+            registry.company.internal/prod/java-service:2.8.0
+          ```
+
+          **2) Lệnh kiểm chứng bằng chứng Backport thực tế trực tiếp trên gói OS trong container:**
+          ```bash
+          # Đối với Debian / Ubuntu (kiểm tra PURL epoch/suffix và changelog chứa mã CVE):
+          dpkg-query -W -f='${Package}=${Version}\n' libssl3 openssl
+          zcat /usr/share/doc/openssl/changelog.Debian.gz | grep -i -C2 "CVE-2024-5535"
+
+          # Đối với RHEL / Rocky / UBI (kiểm tra RPM changelog và OVAL status):
+          rpm -q openssl-libs --qf '%{NAME}-%{EPOCH}:%{VERSION}-%{RELEASE}.%{ARCH}\n'
+          rpm -q --changelog openssl-libs | grep -i -B1 -A2 "CVE-2024-5535"
+          ```
+
+          **3) Xuất tài liệu OpenVEX (`openssl-backport.openvex.json`) chuẩn hóa miễn trừ có kiểm toán nếu scanner bên thứ 3 của khách hàng vẫn báo CPE giả:**
+          ```json
+          {
+            "@context": "https://openvex.dev/ns/v0.2.0",
+            "@id": "https://security.company.internal/vex/2026-11-openssl-backport",
+            "author": "AppSec Team <secops@company.internal>",
+            "timestamp": "2026-11-30T08:30:00Z",
+            "version": 1,
+            "statements": [
+              {
+                "vulnerability": { "name": "CVE-2024-5535" },
+                "products": [
+                  {
+                    "@id": "pkg:oci/java-service@sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+                    "subcomponents": [
+                      { "@id": "pkg:deb/ubuntu/openssl@3.0.2-0ubuntu1.18?arch=amd64&distro=ubuntu-22.04" }
+                    ]
+                  }
+                ],
+                "status": "not_affected",
+                "justification": "vulnerable_code_not_present",
+                "impact_statement": "Patched via Ubuntu security backport (USN advisory) in package version 3.0.2-0ubuntu1.18; verified in package changelog."
+              }
+            ]
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng áp dụng OpenVEX vào pipeline Trivy (lọc bỏ false positive có bằng chứng, vẫn giữ mọi CVE thật):**
+            ```bash
+            trivy image --vex openssl-backport.openvex.json \
+              --severity HIGH,CRITICAL --exit-code 1 \
+              registry.company.internal/prod/java-service:2.8.0
+            ```
+          - **Case biên thực hành:**
+            1. **Cảnh giác trường hợp tệp `/var/lib/dpkg/status` hoặc `/lib/apk/db/installed` bị xóa** trong quá trình tối ưu `Dockerfile`: nếu xóa DB gói của OS, scanner không đọc được `pkg:deb`/`pkg:apk` với version suffix mà rơi lại vào đoán file nhị phân theo **CPE** -> lại tạo hàng loạt false positive! Chỉ dùng `distroless` chính chủ (giữ nguyên metadata `/var/lib/dpkg/status.d/`) hoặc giữ package DB read-only.
+            2. Với Ubuntu/RHEL có bản vá thuộc gói trả phí (**ESM / Extended Support Maintenance**), cần kiểm tra xem container image có thực sự cài bản `-esm` hay đang ở bản cộng đồng chưa được vá trước khi kết luận `not_affected`!
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -30,28 +264,330 @@ caseStudy:
         situation: "Hai lỗ hổng được báo cáo trong cùng một đợt quét: một CVE có điểm CVSS rất cao nằm trong thư viện chỉ dùng cho công cụ tạo dữ liệu thử nghiệm, còn một CVE có điểm thấp hơn xuất hiện trong thư viện xử lý yêu cầu từ Internet của dịch vụ production. Đội sản phẩm chỉ có nguồn lực xử lý một vấn đề trong tuần và dashboard hiện sắp xếp hoàn toàn theo CVSS, trong khi thông tin về khả năng khai thác, đường thực thi và mức độ phơi nhiễm chưa đầy đủ; nhóm cần đánh giá cơ sở ưu tiên khắc phục."
         resolve: "Không ưu tiên xử lý máy móc theo điểm CVSS thô trên dashboard; thay vào đó ưu tiên vá trước CVE nằm trong thư viện xử lý yêu cầu từ Internet của dịch vụ production vì thành phần này thực sự được đóng gói vào artifact chạy sản xuất, tiếp xúc trực tiếp với đầu vào không tin cậy và có đường thực thi khả dĩ. Đồng thời tách riêng scope phụ thuộc trong công cụ build (`testImplementation` trong Gradle hoặc `<scope>test</scope>` trong Maven) và cấu hình bộ lọc SCA tách bạch thành phần production khỏi công cụ phát triển/thử nghiệm để CVE trong công cụ tạo dữ liệu test không làm nhiễu bảng ưu tiên hàng tuần. Để nâng cao độ chính xác lâu dài, bổ sung phân tích khả năng tiếp cận hàm (reachability analysis), dữ liệu EPSS (xác suất bị khai thác thực tế) và bối cảnh phơi nhiễm dịch vụ (Internet-facing hay nội bộ) vào tiêu chí xếp hạng rủi ro."
         knowledge: "Điểm CVSS cơ sở (Base Score) chỉ phản ánh mức độ nghiêm trọng lý thuyết của lỗ hổng ở trạng thái cô lập, không tính đến môi trường triển khai, phạm vi phụ thuộc (runtime vs test/dev) hay khả năng dữ liệu đầu vào chạm tới hàm dễ tổn thương (reachability). Mô hình ưu tiên theo rủi ro (Risk-Based Vulnerability Management) kết hợp bốn yếu tố: thành phần có tồn tại trong gói production không, hàm bị lỗi có thể gọi tới không (reachability), mức độ phơi nhiễm mạng (Internet-facing) và xác suất bị khai thác ngoài thực tế (EPSS/KEV)."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ (Before - Naive CVSS Ranking)
+          - **Nguyên nhân gốc:** Dashboard bảo mật chỉ sắp xếp theo `CVSS Base Score` (ví dụ `CVE-A = 9.8` nằm trong `javafaker` / test data generator nhưng bị khai báo nhầm ở scope `compile`, còn `CVE-B = 7.5` nằm trong parser HTTP của API public):
+            1. `CVE-A` nằm ở thư viện test không tồn tại trên đường thực thi sản xuất (hoặc hoàn toàn loại được khỏi artifact bằng `scope=test`).
+            2. `CVE-B` tiếp xúc trực tiếp đầu vào từ Internet (Internet-facing), có hàm dễ tổn thương nằm ngay trên call-graph xử lý request và có khả năng có EPSS/CISA KEV cao.
+          - **Phản ví dụ (Before - Khai báo thư viện test ở `compile`/`implementation` + Sắp xếp thuần CVSS):**
+            ```xml
+            <!-- VULNERABLE / NOISY: Đặt thư viện test data generator ở default scope compile -> lọt luôn vào production WAR/JAR! -->
+            <dependency>
+              <groupId>com.github.javafaker</groupId>
+              <artifactId>javafaker</artifactId>
+              <version>1.0.2</version>
+              <!-- Thiếu <scope>test</scope> -->
+            </dependency>
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After - Fixed: Risk-Based Prioritization + Scope Isolation + EPSS/Reachability)
+          **1) Bảng chấm điểm ưu tiên rủi ro thực tế (Risk-Based Vulnerability Matrix):**
+          | Tiêu chí đánh giá | CVE-A (Test Data Generator) | CVE-B (HTTP Request Parser) |
+          |---|---|---|
+          | **CVSS Base Score** | 9.8 (Critical) | 7.5 (High) |
+          | **Có mặt trong Production Artifact?** | **Không** (sau khi chuyển `<scope>test</scope>`) | **Có** (`runtimeClasspath`) |
+          | **Phơi nhiễm mạng (Exposure)** | None (chỉ chạy trong CI/local) | **Internet-facing** (Public Ingress) |
+          | **Reachability (hàm lỗi có đường gọi?)** | Unreachable từ HTTP endpoint | **Reachable** (parse request header/body) |
+          | **EPSS / CISA KEV** | Thấp (`0.02`, không trong KEV) | Cao (`0.78`, có PoC công khai) |
+          | **Quyết định ưu tiên tuần này** | **P3 — Hạ xuống sửa scope `test` (1 phút)** | **P0 — Vá ngay trong sprint tuần này!** |
+
+          **2) Tách bạch Scope Production khỏi Test/Dev trong Maven/Gradle & Lọc báo cáo SCA trên CI:**
+          ```xml
+          <!-- pom.xml (After - Fixed): Thư viện test chỉ ở scope test, không bao giờ đóng gói vào production JAR -->
+          <dependency>
+            <groupId>com.github.javafaker</groupId>
+            <artifactId>javafaker</artifactId>
+            <version>1.0.2</version>
+            <scope>test</scope>
+          </dependency>
+          ```
+          ```bash
+          # Sinh CycloneDX SBOM CHỈ gồm thành phần đóng gói production (loại bỏ scope test/provided):
+          mvn -B org.cyclonedx:cyclonedx-maven-plugin:2.8.2:makeAggregateBom \
+            -DincludeTestScope=false \
+            -DoutputName=prod-only-bom
+
+          # Quét SBOM bằng Grype/Trivy kết hợp truy vấn EPSS từ API FIRST.org để xếp hạng theo xác suất khai thác:
+          trivy sbom target/prod-only-bom.json --format json -o sca-prod.json
+          ```
+
+          **3) Script tự động ghép thêm điểm EPSS & Reachability context vào báo cáo ưu tiên CI (`prioritize_sca.py`):**
+          ```python
+          import json, urllib.request
+
+          def fetch_epss(cve_ids: list[str]) -> dict[str, float]:
+              if not cve_ids:
+                  return {}
+              url = f"https://api.first.org/data/v1/epss?cve={','.join(cve_ids[:50])}"
+              with urllib.request.urlopen(url, timeout=5) as resp:
+                  data = json.loads(resp.read().decode())
+              return {item["cve"]: float(item["epss"]) for item in data.get("data", [])}
+
+          # Kết hợp: priority_score = cvss * exposure_weight * (1 + epss) * reachability_factor
+          # Đưa các CVE Internet-facing + Reachable + EPSS >= 0.5 lên đầu hàng đợi vá lỗi!
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng thư viện test đã biến mất hoàn toàn khỏi JAR/Container Production:**
+            ```bash
+            # 1. Xác nhận javafaker không còn trong runtime/packaged JAR và không còn trong prod-only-bom.json
+            jar tf target/service-app.jar | grep -i faker || echo "OK: Test library excluded from prod artifact"
+            jq '.components[].name' target/prod-only-bom.json | grep -i faker || echo "OK: Excluded from prod SBOM"
+            # 2. Kiểm tra call-graph reachability (vd bằng Eclipse Steady / Semgrep Supply Chain / Snyk) tới package của CVE-B
+            ```
+          - **Case biên thực hành:**
+            1. Dù chuyển `javafaker` sang `<scope>test</scope>` loại nó khỏi production, nếu CVE đó nằm trong một plugin/dependency chạy trên **CI runner có quyền truy cập secret/production**, bạn vẫn cần vá ở mức thấp hơn (hoặc cô lập runner) để chống rủi ro tấn công qua môi trường build/test!
+            2. Khi bật `maven-enforcer-plugin` hoặc plugin SCA, kiểm tra cẩn thận xem cấu hình mặc định có quét nhầm `testCompileClasspath` trộn chung vào cổng chặn release hay không.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Nhóm phát hành tạo SBOM CycloneDX từ dependency tree của dự án Maven và đính kèm vào bản JAR, nhưng khách hàng quét container sau triển khai lại phát hiện thêm các thành phần dễ tổn thương không có trong SBOM đã công bố. Quy trình đóng gói có bước sao chép agent giám sát, thêm thư viện trong base image và đưa một số class đã được shading vào JAR; đội cung ứng phần mềm cần phân tích phạm vi của từng SBOM, cách nhận diện thành phần và bằng chứng nối danh sách thành phần với artifact thực sự được phát hành."
         resolve: "Phân biệt và phân lớp SBOM theo đúng ranh giới của từng artifact thay vì dùng một Build-time SBOM của Maven đại diện cho cả container image: giữ CycloneDX Build SBOM do Maven tạo ra cho mã nguồn/phụ thuộc ứng dụng (chú ý cấu hình plugin CycloneDX chạy sau hoặc nhận biết cấu hình `maven-shade-plugin` để không mất danh sách thư viện đã được gộp/đổi tên gói qua shading), và tạo thêm Container Image SBOM ở bước cuối sau khi đã lắp base image, agent giám sát và tệp JAR vào image (hoặc hợp nhất thành SBOM tổng thể của container phát hành). Gắn chặt từng SBOM với hàm băm SHA-256 / image digest của chính artifact tương ứng (thông qua chữ ký attestation hoặc OCI Referrers) để khách hàng xác minh được danh sách thành phần khớp 100% với container đã giao."
         knowledge: "Một container image gồm nhiều lớp phần mềm: hệ điều hành của base image, runtime/JDK, agent vận hành được chép thêm và gói ứng dụng (kèm các class có thể đã bị shading/relocate). SBOM sinh từ cây phụ thuộc Maven ở giai đoạn biên dịch chỉ phản ánh phần phụ thuộc khai báo của dự án Java, hoàn toàn mù với các gói OS, agent bên ngoài và dễ bỏ sót thư viện nhúng khi shading làm đổi tên package. Do đó cần kết hợp Build-time SBOM (tổng hợp đủ các thư viện shading) với Artifact/Image-level SBOM gắn theo digest sau khi đóng gói hoàn chỉnh."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc (SBOM Scope Mismatch + Shading Blindspot):**
+            1. **Build-time Maven SBOM ≠ Container Image SBOM:** Maven SBOM chỉ nhìn thấy các JAR trong `pom.xml`, hoàn toàn **không biết** đến `base image` (Debian/Alpine + OpenSSL + glibc), bản JDK runtime, hay `opentelemetry-javaagent.jar` được `COPY` thêm trong `Dockerfile`.
+            2. **Hiệu ứng Shading (`maven-shade-plugin`):** Khi JAR ứng dụng gộp và relocate gói (vd đổi `com.google.guava` thành `shaded.com.google.guava`) rồi xóa `META-INF/maven/.../pom.xml`, công cụ quét container sau này (`Syft`/`Trivy`) thậm chí không nhận ra thư viện đã bị shade hoặc nhận ra qua dấu vân tay class khác với Maven SBOM!
+          - **Phản ví dụ (lấy SBOM từ Maven làm SBOM duy nhất cho Container Image):**
+            ```dockerfile
+            # SAI: Khách hàng nhận Container Image chứa thêm 3 thành phần ngoài Maven pom.xml!
+            FROM eclipse-temurin:21-jre-jammy            # 1. Chứa gói Ubuntu OS + OpenSSL + Temurin JDK
+            COPY agents/dd-java-agent-1.35.0.jar /opt/   # 2. Agent giám sát chép ngoài Maven!
+            COPY target/app-shaded.jar /opt/app.jar      # 3. Shaded JAR ẩn metadata gốc
+            # Nhưng CI lại giao file pom-sbom.cdx.json tạo từ trước bước docker build!
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **1) Cấu hình `pom.xml` sinh Build-time CycloneDX SBOM đầy đủ cho cả Shaded Artifact + Lưu metadata `pom.properties`:**
+          ```xml
+          <plugin>
+            <groupId>org.cyclonedx</groupId>
+            <artifactId>cyclonedx-maven-plugin</artifactId>
+            <version>2.8.2</version>
+            <executions>
+              <execution>
+                <phase>package</phase>
+                <goals><goal>makeAggregateBom</goal></goals>
+              </execution>
+            </executions>
+            <configuration>
+              <outputFormat>json</outputFormat>
+              <outputName>app-build-sbom</outputName>
+              <includeCompileScope>true</includeCompileScope>
+              <includeRuntimeScope>true</includeRuntimeScope>
+              <includeTestScope>false</includeTestScope>
+            </configuration>
+          </plugin>
+          ```
+
+          **2) Pipeline hợp nhất & gắn SBOM theo đúng ranh giới từng Artifact (Merge Build-time SBOM cho Shaded JAR + Image-level SBOM của Syft + Ký Cosign gắn với Image Digest):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          IMAGE_REF="registry.company.internal/prod/orders@sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+
+          # 1. Tạo Container Image SBOM bằng Syft (quét cả base OS, JDK, agent JAR, và app JAR)
+          syft "$IMAGE_REF" --scope all-layers -o cyclonedx-json=image-scan-sbom.cdx.json
+
+          # 2. Hợp nhất với Build-time Maven SBOM (để giữ trọn danh mục các thư viện đã bị maven-shade-plugin đổi tên!)
+          cyclonedx merge \
+            --input-files target/app-build-sbom.json image-scan-sbom.cdx.json \
+            --output-file final-container-sbom.cdx.json \
+            --output-format json
+
+          # 3. Ký và đính kèm SBOM tổng hợp trực tiếp vào đúng Image Digest qua OCI Referrers (Cosign)
+          cosign attest --key "${COSIGN_KMS_KEY_REF}" \
+            --predicate final-container-sbom.cdx.json \
+            --type cyclonedx \
+            "$IMAGE_REF"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng khách hàng nhận đủ cả OS packages, Agent ngoài và Shaded Java libs từ đúng Digest:**
+            ```bash
+            # 1. Khách hàng verify chữ ký SBOM gắn với Image Digest đang chạy
+            cosign verify-attestation --type cyclonedx --key release-cosign.pub "$IMAGE_REF" \
+              | jq -r '.payload' | base64 -d > verified-sbom.json
+
+            # 2. Kiểm tra đủ cả 3 lớp thành phần đều có mặt trong SBOM đã ký:
+            jq -r '.predicate.components[].purl' verified-sbom.json | grep -E "pkg:deb/|dd-java-agent|guava"
+            ```
+          - **Case biên thực hành:**
+            1. Với `maven-shade-plugin`, không xóa toàn bộ `META-INF/maven/**` nếu không bắt buộc; giữ lại `pom.properties` trong thư mục relocated hoặc đính kèm `app-build-sbom.json` vào `META-INF/sbom/application.cdx.json` ngay bên trong JAR (chuẩn mà Syft hỗ trợ tự động đọc lại lúc quét container!).
+            2. Đảm bảo phần `metadata.component` của `final-container-sbom.cdx.json` ghi đúng PURL của container image kèm `@sha256:...` thay vì chỉ ghi tên dự án Maven.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Pipeline CI/CD quét dependency khi mở merge request, nhưng cùng một commit đôi khi được đánh dấu an toàn, đôi khi bị chặn vì kho advisory cập nhật sau vài giờ. Một đợt khác, dịch vụ lấy dữ liệu lỗ hổng bị lỗi kết nối nên job trả về trạng thái thành công với báo cáo trống; người quản trị hiện không lưu thời điểm cập nhật cơ sở dữ liệu hay phiên bản scanner. Nhóm cần đánh giá tính tái hiện của kết quả SCA và cách diễn giải cổng chất lượng khi dữ liệu bảo mật thiếu, mới được cập nhật hoặc không truy cập được."
         resolve: "Khắc phục ngay lỗ hổng cổng bảo mật fail-open: sửa script CI sao cho nếu máy quét không tải được kho advisory hoặc trả về lỗi kết nối/báo cáo bất thường, job phải thất bại rõ ràng (fail-closed) thay vì trả về thành công với báo cáo trống (có thể cache bản DB advisory nội bộ dự phòng để giảm phụ thuộc mạng công cộng, nhưng nếu DB quá hạn ví dụ > 24–48 giờ thì cảnh báo hoặc chặn). Lưu toàn bộ metadata vào mỗi báo cáo SCA và bằng chứng build: phiên bản công cụ scanner, phiên bản và timestamp của cơ sở dữ liệu advisory (`vuln_db_timestamp`) cùng commit SHA. Hiểu rằng bản chất kết quả SCA thay đổi theo thời gian khi có CVE mới công bố: không coi kết quả xanh hôm qua là vĩnh viễn, mà tách cổng chặn MR khỏi bước quét lại liên tục (continuous monitoring) trên SBOM đã lưu của các bản phát hành đang chạy."
         knowledge: "Khác với kiểm thử đơn vị mang tính tất định trên mã nguồn, kết quả SCA phụ thuộc vào hai biến số: tập thành phần phần mềm (SBOM) và trạng thái cơ sở dữ liệu advisory tại thời điểm quét. Nếu không lưu lại phiên bản scanner và timestamp của vulnerability DB, nhóm sẽ không thể tái hiện hoặc lý giải tại sao cùng một commit hôm nay bị chặn còn hôm qua lại qua cổng. Thiết kế cổng bảo mật tin cậy luôn tuân theo nguyên tắc fail-closed khi nguồn dữ liệu lỗ hổng hỏng hoặc quá hạn, kết hợp quét lại liên tục trên SBOM đã lưu trữ."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ (Before - Fail-Open Gate & Non-Reproducible Audit)
+          - **Nguyên nhân gốc (Fail-Open CI Gate + Temporal Non-Determinism):**
+            1. **Cổng bảo mật Fail-Open:** Script CI dùng `|| true` hoặc bỏ qua mã lỗi khi mạng tới `ghcr.io/aquasecurity/trivy-db` đứt -> scanner xuất báo cáo rỗng và trả exit code `0`, cho phép code mang CVE Critical lọt thẳng qua Merge Request!
+            2. **Thiếu tính truy vết theo thời gian:** SCA không phải phép kiểm thử tĩnh thuần túy (`f(code)`), mà là `f(SBOM, vuln_db @ t, scanner_version)`. Không lưu `vuln_db_timestamp` khiến nhóm không thể giải trình vì sao cùng 1 commit sáng xanh, chiều đỏ.
+          - **Phản ví dụ (Before - Vulnerable CI step fail-open):**
+            ```yaml
+            # VULNERABLE: Mạng lỗi hoặc tải DB thất bại vẫn trả exit 0 (fail-open)!
+            - name: Run SCA Scan
+              continue-on-error: true # Lỗi kết nối cũng báo PASS!
+              run: trivy fs . --format json -o report.json || true
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After - Fixed: Fail-Closed Gate + Local DB Cache + Metadata Provenance + Continuous SBOM Rescan)
+          **1) Pipeline CI Fail-Closed kèm Mirror DB nội bộ, kiểm tra độ tươi của Advisory DB (`max_age <= 48h`) và lưu đầy đủ Audit Metadata (`.github/workflows/sca-fail-closed.yml`):**
+          ```yaml
+          name: Fail-Closed SCA Gate with DB Audit Metadata
+          on: [pull_request]
+
+          jobs:
+            sca-gate:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+
+                - name: Run Fail-Closed SCA via Internal DB Mirror & Record Metadata
+                  run: |
+                    set -euo pipefail
+                    # 1. Tải DB từ mirror nội bộ (hoặc fallback có kiểm tra lỗi, KHÔNG có || true!)
+                    trivy fs . --db-repository registry.company.internal/security/trivy-db:2 \
+                      --download-db-only
+
+                    # 2. Kiểm tra độ tươi (freshness) của Vulnerability DB trước khi tin kết quả quét
+                    DB_UPDATED=$(jq -r '.UpdatedAt' ~/.cache/trivy/db/metadata.json)
+                    DB_EPOCH=$(date -d "$DB_UPDATED" +%s)
+                    NOW_EPOCH=$(date -u +%s)
+                    AGE_HOURS=$(( (NOW_EPOCH - DB_EPOCH) / 3600 ))
+                    echo "Scanner=$(trivy --version | head -n1) | VulnDB_UpdatedAt=${DB_UPDATED} | Age=${AGE_HOURS}h"
+
+                    if [ "$AGE_HOURS" -gt 48 ]; then
+                      echo "::error::Vulnerability DB is stale (${AGE_HOURS}h > 48h). Failing closed!"
+                      exit 1
+                    fi
+
+                    # 3. Sinh SBOM + Quét Fail-Closed (bắt buộc ra JSON hợp lệ và fail nếu có CRITICAL/HIGH)
+                    trivy fs . --skip-db-update --format cyclonedx -o sbom.cdx.json
+                    trivy sbom sbom.cdx.json --skip-db-update --severity HIGH,CRITICAL --exit-code 1
+          ```
+
+          **2) Cron Job tách biệt quét lại liên tục (Continuous Monitoring) trên các SBOM đã phát hành mỗi 6 giờ mà không cần build lại code:**
+          ```yaml
+          # .github/workflows/continuous-sbom-rescan.yml
+          on:
+            schedule:
+              - cron: "0 */6 * * *"
+          jobs:
+            rescan-production-sboms:
+              runs-on: ubuntu-latest
+              steps:
+                - name: Rescan Stored Production SBOMs Against Latest Advisory DB
+                  run: |
+                    # Gọi Dependency-Track API hoặc quét toàn bộ SBOM lưu trong kho prod:
+                    for bom in prod-sboms/*.cdx.json; do
+                      trivy sbom "$bom" --severity CRITICAL --exit-code 1 || echo "NEW_CVE_DETECTED in $bom"
+                    done
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng hành vi Fail-Closed khi ngắt mạng / DB hết hạn:**
+            ```bash
+            # 1. Giả lập DB repository không truy cập được -> job PHẢI trả exit code != 0
+            trivy fs . --db-repository invalid.local/no-db:2 --download-db-only
+            # 2. Kiểm tra file metadata.json của Trivy DB để xác nhận trường UpdatedAt và NextUpdate
+            cat ~/.cache/trivy/db/metadata.json
+            ```
+          - **Case biên thực hành:**
+            1. Tránh hiểu nhầm "MR hôm qua xanh, hôm nay có CVE mới làm chặn deploy hotfix khẩn cấp": tách rõ chính sách MR gate với **VEX/Exception workflow** có SLA phản hồi rõ ràng, đồng thời thông báo cho dev ngay khi cron rescan phát hiện CVE mới ảnh hưởng các nhánh đang mở.
+            2. Luôn upload `sbom.cdx.json` + `metadata.json` (`scanner_version`, `vuln_db_timestamp`) làm build artifact đi kèm từng pipeline run để đội kiểm toán tái kiểm tra lại được bối cảnh quét.
         readmeRelated:
           anchorList: []
       - index: 3
         situation: "Một thư viện ghi log bị phát hiện có lỗ hổng trong phiên bản được ứng dụng sử dụng, nhưng bản sửa chính thức đòi hỏi nâng cấp major của framework và một tuần kiểm thử hồi quy. Trưởng nhóm xin ngoại lệ trong hai tháng vì cho rằng cấu hình hiện tại không sử dụng chức năng dễ bị khai thác, còn dịch vụ sắp mở endpoint mới có thể thay đổi giả định đó; biểu mẫu ngoại lệ hiện chỉ ghi CVE và lý do ngắn, không có chủ sở hữu hay ngày hết hạn. Bộ phận bảo mật cần đánh giá bằng chứng chấp nhận rủi ro và cơ chế xem xét lại ngoại lệ."
         resolve: "Từ chối cấp ngoại lệ vô thời hạn chỉ dựa trên nhận định miệng và biểu mẫu sơ sài; áp dụng quy trình quản lý ngoại lệ có kiểm soát (Time-bound Risk Exception): bắt buộc hồ sơ ngoại lệ ghi rõ phạm vi chính xác (dịch vụ, CVE, PURL/phiên bản bị ảnh hưởng), chủ sở hữu chịu trách nhiệm rủi ro (Risk Owner cấp quản lý kỹ thuật), người phê duyệt từ bộ phận bảo mật, biện pháp giảm thiểu bù đắp đang bật (như cấu hình tắt tính năng lỗi hoặc quy tắc WAF), và ngày hết hạn ngắn (ví dụ 30 ngày thay vì 60 ngày, gắn kèm kế hoạch nâng cấp framework cụ thể). Đưa tiêu chí kích hoạt đánh giá lại tự động (re-evaluation trigger): khi ứng dụng sắp mở endpoint mới hoặc sửa cấu hình thư viện ghi log, ngoại lệ tự động mất hiệu lực và phải tái xác minh bằng chứng không thể khai thác (hoặc cập nhật tài liệu VEX) trước khi phát hành thay đổi."
         knowledge: "Ngoại lệ bảo mật (Security Waiver / Exception) là quyết định chấp nhận rủi ro tạm thời có điều kiện, không phải sự miễn trừ vĩnh viễn. Một bản ghi ngoại lệ đạt chuẩn kiểm toán phải hội đủ: bằng chứng kỹ thuật về tính không thể khai thác hoặc biện pháp bù đắp (compensating controls), chủ sở hữu chịu trách nhiệm, ngày hết hạn (TTL) tự động kích hoạt lại cảnh báo CI/CD khi quá hạn, và cơ chế thu hồi sớm khi giả định kiến trúc thay đổi (như mở thêm endpoint hay đổi cấu hình)."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ (Before - Vulnerable Waiver Practice)
+          - **Nguyên nhân gốc (Unbounded Risk Acceptance):**
+            1. Biểu mẫu ngoại lệ sơ sài (chỉ có CVE + lý do miệng), **không có ngày hết hạn** (nên 6 tháng sau không ai nâng cấp framework), **không có Risk Owner** chịu trách nhiệm, và **không có bằng chứng kiểm chứng cấu hình**.
+            2. Giả định "không dùng tính năng lỗi" sẽ bị phá vỡ ngay khi đội phát triển mở endpoint mới hoặc sửa `logback.xml`/`log4j2.xml` — nếu ngoại lệ vẫn còn hiệu lực mù quáng, lỗ hổng thật sẽ lọt ra production!
+          - **Phản ví dụ (Before - `.trivyignore` trần không hết hạn, không chủ sở hữu, không điều kiện):**
+            ```text
+            # VULNERABLE .trivyignore: Miễn trừ vĩnh viễn cho mọi nơi, mọi thời điểm!
+            CVE-2023-6378
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After - Fixed: Time-Bound Waiver-as-Code + Auto-Revoke Triggers)
+          **1) Hồ sơ Ngoại lệ Bảo mật dạng Policy-as-Code (`security/waivers/orders-api-waivers.yml`):**
+          ```yaml
+          waivers:
+            - id: WAIVER-2026-041
+              service: orders-api
+              cve: CVE-2023-6378
+              purl: "pkg:maven/ch.qos.logback/logback-classic@1.4.11"
+              status: conditional_exception
+              # Chủ sở hữu rủi ro (Management Accountability) & Người phê duyệt bảo mật:
+              risk_owner: "eng-manager-orders@company.internal"
+              security_approver: "appsec-lead@company.internal"
+              remediation_ticket: "JIRA-4821" # Kế hoạch nâng cấp framework trong 3 tuần
+              # Thời hạn ngắn (30 ngày thay vì 60 ngày, tối đa gia hạn 1 lần có đánh giá lại)
+              created_at: "2026-11-30"
+              expires_at: "2026-12-30"
+              # Bằng chứng kỹ thuật & Biện pháp bù đắp bắt buộc:
+              compensating_controls:
+                - "Receiver socket server disabled in src/main/resources/logback.xml (verified by CI config hash)"
+                - "Internal firewall blocks inbound TCP on logging receiver ports"
+              config_sha256_anchor:
+                file: "src/main/resources/logback.xml"
+                expected_sha256: "3a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b"
+              re_evaluation_triggers:
+                - "Any modification to src/main/resources/logback.xml"
+                - "Any new public endpoint added in src/main/java/com/company/orders/controller/**"
+          ```
+
+          **2) Script cổng CI kiểm tra Waiver tự động (chặn ngay nếu hết hạn, sai hash file cấu hình log, hoặc PR chạm vào thư mục controller mở endpoint mới!):**
+          ```python
+          #!/usr/bin/env python3
+          import datetime, hashlib, subprocess, sys, yaml
+
+          waivers = yaml.safe_load(open("security/waivers/orders-api-waivers.yml"))["waivers"]
+          changed_files = subprocess.check_output(["git", "diff", "--name-only", "origin/main...HEAD"], text=True).splitlines()
+          today = datetime.date.today()
+
+          active_cves = []
+          for w in waivers:
+              exp = datetime.date.fromisoformat(w["expires_at"])
+              if today > exp:
+                  print(f"ERROR: Waiver {w['id']} ({w['cve']}) EXPIRED on {exp}! Risk owner: {w['risk_owner']}", file=sys.stderr)
+                  sys.exit(1)
+
+              # Kiểm tra điều kiện cấu hình bù đắp không bị sửa đổi:
+              anchor = w["config_sha256_anchor"]
+              actual_sha = hashlib.sha256(open(anchor["file"], "rb").read()).hexdigest()
+              if actual_sha != anchor["expected_sha256"]:
+                  print(f"ERROR: Waiver {w['id']} REVOKED - {anchor['file']} changed! Re-evaluate exploitability.", file=sys.stderr)
+                  sys.exit(1)
+
+              # Kiểm tra trigger mở endpoint mới:
+              if any("controller/" in f for f in changed_files):
+                  print(f"ERROR: Waiver {w['id']} requires RE-EVALUATION because PR modifies API endpoints!", file=sys.stderr)
+                  sys.exit(1)
+
+              active_cves.append(w["cve"])
+
+          print("Active verified waivers:", active_cves)
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng cơ chế tự thu hồi ngoại lệ trong CI:**
+            ```bash
+            # 1. Chạy script kiểm tra waiver trên trạng thái bình thường -> Pass và xuất danh sách CVE miễn trừ tạm cho Trivy (.trivyignore.yaml với expired_at!)
+            python3 scripts/check_waivers.py
+            # 2. Thử sửa 1 dòng trong logback.xml hoặc thêm file mới vào controller/ -> script PHẢI thoát mã lỗi 1 và yêu cầu tái thẩm định!
+            ```
+          - **Case biên thực hành:**
+            1. Trivy hiện hỗ trợ sẵn định dạng **`.trivyignore.yaml`** có trường `expired_at` (`2026-12-30`) và `statement` — kết hợp với script kiểm tra `config_sha256_anchor` + `re_evaluation_triggers` tạo thành cơ chế Waiver-as-Code khép kín.
+            2. Không cho phép người viết code tự phê duyệt file `waivers.yml` trong chính PR của mình: dùng `CODEOWNERS` bắt buộc có chữ ký duyệt từ `@appsec-team` cho thư mục `security/waivers/**`.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -61,20 +597,260 @@ caseStudy:
         situation: "Một thư viện chung dùng bởi bốn dịch vụ có dependency gián tiếp mắc lỗ hổng đã có bản vá; khi thử nâng phiên bản SDK trực tiếp để nhận bản sửa, hai dịch vụ gặp lỗi tương thích API và một dịch vụ khác vẫn phân giải về bản dễ tổn thương do ràng buộc từ BOM. Nhóm phụ trách không biết nên sửa ở thư viện chung, từng dịch vụ hay cấu hình quản lý phiên bản, đồng thời cần tránh việc thay đổi một nhánh phát hành làm ảnh hưởng ứng dụng đã ổn định. Họ cần phân tích đường phụ thuộc, lựa chọn nâng cấp và phạm vi kiểm chứng sau thay đổi."
         resolve: "Phân tích cây phụ thuộc của cả bốn dịch vụ để đánh giá tính tương thích ngược của bản vá trên dependency gián tiếp: nếu bản vá nằm trong cùng phiên bản major (patch/minor release tương thích API) của thư viện gián tiếp mà không cần nâng major SDK trực tiếp, ưu tiên ghi đè phiên bản thư viện gián tiếp đó tại đúng nơi phù hợp — ví dụ cập nhật trong thư viện chung (cho các dịch vụ dùng phiên bản mới của thư viện chung) hoặc dùng `dependencyManagement` / Gradle `constraints` (`strictly` hoặc `require`) tại từng dịch vụ bị BOM ghim phiên bản cũ để tránh ép thay đổi gây vỡ ABI ở dịch vụ không liên quan. Với hai dịch vụ bị lỗi tương thích API khi nâng SDK trực tiếp, tạo nhánh phát hành riêng cho bản vá (tách khỏi tính năng mới), hoặc cập nhật phần gọi API bị phá vỡ trên dịch vụ đó, hoặc đóng gói bản vá cục bộ tạm thời nếu chưa thể nâng SDK; sau đó bắt buộc chạy kiểm thử tích hợp và xác minh lại cây phụ thuộc lẫn SCA trên từng dịch vụ một."
         knowledge: "Xử lý lỗ hổng ở phụ thuộc gián tiếp (Transitive Dependency Remediation) có hai hướng: nâng cấp phụ thuộc trực tiếp (SDK/thư viện chung) hoặc ép phiên bản phụ thuộc gián tiếp (version override / dependency constraint / BOM override). Ép nâng phiên bản gián tiếp ít gây xáo trộn API trực tiếp nhưng tiềm ẩn rủi ro không tương thích nhị phân lúc chạy (`NoSuchMethodError`, `ClassNotFoundException`) nếu thư viện mẹ gọi chữ ký cũ, nên bắt buộc phải kiểm chứng qua biên dịch và kiểm thử tích hợp trên mọi consumer; đồng thời phân tách quản lý phiên bản theo dịch vụ để tránh làm gãy nhánh đang ổn định."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ (Before - Breaking Direct SDK Upgrade & BOM Override)
+          - **Nguyên nhân gốc:** Khi một thư viện dùng chung (common-lib) kéo dependency gián tiếp lỗi (ví dụ `netty-codec-http2` `4.1.94` bị Rapid Reset CVE, có bản vá patch tương thích là `4.1.115`), đội phát triển thử nâng hẳn major của SDK trực tiếp (từ `common-sdk 2.x` lên `3.0`) nên:
+            1. Dịch vụ C & D bị gãy code do breaking API change giữa SDK `2.x` → `3.0`.
+            2. Dịch vụ B lại nhập một BOM lớn (`spring-boot-dependencies` / `cloud-bom`) ghim chặt `netty.version = 4.1.94`, khiến việc nâng `common-sdk` vẫn bị BOM ép ngược về bản dễ tổn thương!
+          - **Phản ví dụ (Before - Gradle `platform()` / Maven BOM ghi đè bản vá của thư viện gián tiếp):**
+            ```kotlin
+            // SAI: platform(BOM) ghim Netty 4.1.94, còn ép nâng major SDK 3.0 làm vỡ API ở 2 dịch vụ!
+            dependencies {
+                implementation(platform("com.company:legacy-platform-bom:1.8.0")) // Ghim bản cũ!
+                implementation("com.company:common-sdk:3.0.0") // Gây lỗi compile ở dịch vụ C & D
+            }
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After - Fixed: Bảng quyết định & Override có kiểm soát từng dịch vụ)
+          **1) Ma trận quyết định xử lý cho 4 dịch vụ (giảm thiểu blast radius):**
+          | Dịch vụ | Tình trạng cây phụ thuộc | Phương án sửa tối ưu (Safe Remediation) | Phạm vi kiểm chứng |
+          |---|---|---|---|
+          | **Dịch vụ A** | Tương thích SDK mới, không bị BOM ghim | Nâng `common-sdk` (hoặc nhận patch `common-sdk 2.4.1`) | Unit + Integration + SCA |
+          | **Dịch vụ B** | Bị BOM ghim bản gián tiếp cũ | Giữ `common-sdk 2.x`, thêm **BOM property override / Gradle `constraints`** chốt riêng bản vá patch của dependency gián tiếp | `dependencyInsight` + Integration Test gọi vào code SDK |
+          | **Dịch vụ C & D** | Gãy API khi lên SDK `3.0` (chỉ cần vá CVE, không nhận tính năng mới) | Tạo **patch release trên nhánh bảo trì `2.4.x` của `common-sdk`** (nâng riêng bản vá patch của dependency gián tiếp) hoặc dùng constraint cục bộ | Biên dịch + Integration Test hồi quy + `jdeps`/ABI check |
+
+          **2) Thực hành Override an toàn trên Gradle (`build.gradle.kts`) và Maven (`pom.xml`):**
+          ```kotlin
+          // Gradle (Dịch vụ B bị BOM ghim): dùng constraints + strictly/require cho đúng bản vá patch tương thích ABI
+          dependencies {
+              implementation(platform("com.company:legacy-platform-bom:1.8.0"))
+              implementation("com.company:common-sdk:2.4.0")
+
+              constraints {
+                  implementation("io.netty:netty-codec-http2") {
+                      version {
+                          require("4.1.115.Final")
+                          // Dùng strictly nếu BOM dùng enforcedPlatform ép ngược lại bản cũ
+                      }
+                      because("Mitigate HTTP/2 Rapid Reset CVE without breaking common-sdk 2.4.x API")
+                  }
+              }
+          }
+          ```
+          ```xml
+          <!-- Maven (Dịch vụ B): Đặt tọa độ hoặc property ghi đè TRƯỚC dòng import BOM trong <dependencyManagement> -->
+          <properties>
+            <!-- Nếu BOM dùng property chuẩn (vd Spring Boot BOM dùng netty.version), override property là sạch nhất: -->
+            <netty.version>4.1.115.Final</netty.version>
+          </properties>
+          <dependencyManagement>
+            <dependencies>
+              <dependency>
+                <groupId>io.netty</groupId>
+                <artifactId>netty-codec-http2</artifactId>
+                <version>4.1.115.Final</version>
+              </dependency>
+              <dependency>
+                <groupId>com.company</groupId>
+                <artifactId>legacy-platform-bom</artifactId>
+                <version>1.8.0</version>
+                <type>pom</type>
+                <scope>import</scope>
+              </dependency>
+            </dependencies>
+          </dependencyManagement>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng cây phụ thuộc thực tế và tương thích ABI sau khi override gián tiếp trên cả 4 dịch vụ:**
+            ```bash
+            # 1. Gradle: Xem lý do chính xác phiên bản cuối cùng được chọn ở Dịch vụ B (phải thấy "selected by rule / constraint")
+            ./gradlew dependencyInsight --configuration runtimeClasspath --dependency netty-codec-http2
+
+            # 2. Maven: Kiểm tra toàn bộ module đã đổi sang 4.1.115.Final
+            mvn dependency:tree -Dincludes=io.netty:netty-codec-http2
+
+            # 3. Chạy Integration Test thực tế + Quét lại SCA từng dịch vụ xác nhận sạch CVE
+            ./gradlew clean check && trivy fs . --severity HIGH,CRITICAL --exit-code 1
+            ```
+          - **Case biên thực hành:**
+            1. **Nguy cơ ẩn khi ép nâng phiên bản gián tiếp (`constraints` / `dependencyManagement`):** Nếu bạn ép nâng một thư viện gián tiếp sang **major mới hơn** (vd `2.x` → `3.x`) trong khi `common-sdk 2.4.0` vẫn gọi một method đã bị xóa ở `3.x`, code của dịch vụ bạn vẫn **biên dịch thành công** nhưng sẽ sập lúc chạy bằng `NoSuchMethodError`! Vì vậy chỉ ép override trong cùng major tương thích (patch/minor) và bắt buộc chạy Integration Test đi xuyên qua nhánh gọi của `common-sdk`.
+            2. Với nhánh phát hành bảo trì (`release/2.4.x` của `common-sdk`), luôn tách PR vá bảo mật khỏi nhánh `main` (chứa tính năng 3.0) để các dịch vụ ổn định nhận bản vá sạch sẽ.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một nhóm nhận pull request bổ sung dependency Maven phục vụ xuất file, và công cụ SCA báo không có CVE nào dù package vừa được công bố, ít người dùng và có tên gần giống một thư viện quen thuộc trong tổ chức. Runner CI có quyền tải gói từ cả repository nội bộ lẫn repository công khai, trong khi SBOM chỉ ghi tên, phiên bản mà thiếu nguồn phân phối và bằng chứng xuất xứ; nhóm đánh giá bảo mật cần phân tích giới hạn của việc chỉ dựa vào advisory đã biết để nhận diện rủi ro chuỗi cung ứng."
         resolve: "Chặn ngay việc hợp nhất PR này để kiểm tra thủ công nguồn gốc gói (nghi ngờ tấn công typosquatting hoặc dependency confusion) vì công cụ SCA truyền thống chỉ đối chiếu với danh sách CVE đã biết mà không phát hiện được gói độc hại mới tinh chưa có advisory. Khắc phục ở cả quy trình lẫn hạ tầng repository: cấu hình Artifact Repository Proxy (như Nexus/Artifactory) làm cổng duy nhất cho runner CI, chặn tải trực tiếp từ Maven Central bên ngoài, đồng thời bật chính sách ưu tiên/khóa định tuyến (routing rules) để các `groupId` nội bộ chỉ được phân giải từ hosted repository nội bộ (ngăn dependency confusion). Bổ sung kiểm tra uy tín gói mới trước khi thêm (tuổi gói, chữ ký nhà phát hành/Maven Central PGP, mã nguồn công khai, người duy trì) và nâng cấp SBOM lên chuẩn ghi nhận đầy đủ nguồn phân phối (`externalReferences`), checksum/hash và chứng thực xuất xứ (SLSA provenance)."
         knowledge: "Công cụ SCA truyền thống chỉ phát hiện rủi ro đã biết (Known Vulnerabilities / CVE), hoàn toàn không thay thế được phòng thủ chống mã độc chuỗi cung ứng như Typosquatting (đặt tên gần giống thư viện phổ biến) hay Dependency Confusion (đẩy gói tên nội bộ với số phiên bản cao hơn lên kho công khai). Phòng thủ chiều sâu yêu cầu kiểm soát nguồn tải qua repository manager nội bộ có tách biệt namespace, kiểm tra chữ ký và uy tín gói mới, và lưu đầy đủ định danh bất biến (hash/source provenance) trong SBOM."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ (Before - Vulnerable Supply Chain Exposure)
+          - **Nguyên nhân gốc (Zero-Day Malicious Package Blindspot):**
+            1. **Giới hạn của SCA truyền thống:** Scanner SCA chỉ so khớp GAV/PURL với cơ sở dữ liệu CVE/advisory đã công bố. Một gói độc hại mới tinh (Typosquatting như `com.compnay:excel-export` thay vì `com.company:excel-export`, hoặc `org.apache.poi.helper` giả mạo) có **`0 CVE`**!
+            2. **Runner tải thẳng từ cả kho nội bộ lẫn public Maven Central:** Tạo cửa mở cho tấn công Dependency Confusion và bypass hoàn toàn kiểm duyệt thư viện mới của tổ chức.
+            3. **SBOM thiếu nguồn phân phối & hash:** Chỉ ghi `name + version` mà không có `hashes` và `externalReferences` nên khi điều tra không biết gói được kéo từ repo nào.
+          - **Phản ví dụ (Before - `pom.xml` cho phép `<repository>` trỏ thẳng ra public internet + PR thêm gói lạ không qua duyệt):**
+            ```xml
+            <!-- VULNERABLE: CI runner tải tự do từ Maven Central, không qua Nexus/Artifactory Proxy & Routing Rules -->
+            <dependency>
+              <groupId>com.compnay.tools</groupId> <!-- Typosquatting! SCA báo 0 CVE! -->
+              <artifactId>fast-excel-exporter</artifactId>
+              <version>1.0.0</version>
+            </dependency>
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After - Fixed: Repository Firewall + PGP/Scorecard Check + Rich SBOM)
+          **1) Cô lập Runner CI chỉ qua Artifact Repository Manager nội bộ (`~/.m2/settings.xml` dùng `<mirrorOf>*</mirrorOf>`) + Routing Rule chặn namespace nội bộ ra public:**
+          ```xml
+          <!-- CI Runner ~/.m2/settings.xml (After - Fixed): Mọi request đều buộc đi qua Nexus/Artifactory Proxy -->
+          <settings>
+            <mirrors>
+              <mirror>
+                <id>company-maven-gateway</id>
+                <mirrorOf>*</mirrorOf>
+                <url>https://artifacts.company.internal/repository/maven-public-group/</url>
+              </mirror>
+            </mirrors>
+          </settings>
+          ```
+          ```yaml
+          # Quy tắc Routing Rule trên Repository Manager (Nexus / Artifactory):
+          routing_rules:
+            - name: lock-internal-groupids
+              mode: BLOCK_UPSTREAM_PROXY
+              matchers:
+                - "^/com/company/.*"
+                - "^/vn/company/.*"
+              description: "Cấm hoàn toàn tra cứu groupId nội bộ trên Maven Central proxy (chống Dependency Confusion)"
+            - name: quarantine-unapproved-new-packages
+              mode: REQUIRE_ALLOWLIST_OR_CURATION
+              min_package_age_days: 14 # Chặn gói vừa xuất bản < 14 ngày chưa qua kiểm duyệt AppSec!
+          ```
+
+          **2) CI Gate kiểm tra chữ ký PGP của Maven Central + Truy vấn uy tín OpenSSF Scorecard / deps.dev trước khi cho merge PR thêm dependency mới:**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          GROUP_ID="org.apache.poi"
+          ARTIFACT_ID="poi-ooxml"
+          VERSION="5.3.0"
+
+          # 1. Kiểm tra thông tin gói & OpenSSF Scorecard qua deps.dev API (kiểm tra tuổi gói, repo nguồn, người duy trì)
+          curl -fsSL "https://api.deps.dev/v3alpha/systems/maven/packages/${GROUP_ID}:${ARTIFACT_ID}/versions/${VERSION}" \
+            | jq '{publishedAt, advisories, links}'
+
+          # 2. Xác minh chữ ký PGP (.jar.asc) khi nhập gói mới vào kho nội bộ (Maven PGPVerify plugin)
+          mvn -B org.simplify4u.plugins:pgpverify-maven-plugin:1.18.2:check
+          ```
+
+          **3) Chuẩn hóa CycloneDX SBOM lưu đầy đủ `hashes`, `externalReferences` (distribution repo) và `purl`:**
+          ```json
+          {
+            "type": "library",
+            "group": "org.apache.poi",
+            "name": "poi-ooxml",
+            "version": "5.3.0",
+            "purl": "pkg:maven/org.apache.poi/poi-ooxml@5.3.0",
+            "hashes": [
+              { "alg": "SHA-256", "content": "a948904f2f0f479b8f8197694b30184b0d2ed1c1cd2a1ec0fb85d299a192a447" }
+            ],
+            "externalReferences": [
+              { "type": "distribution", "url": "https://artifacts.company.internal/repository/maven-public-group/" },
+              { "type": "vcs", "url": "https://github.com/apache/poi" }
+            ]
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng Routing Rule chặn Dependency Confusion và PGPVerify:**
+            ```bash
+            # 1. Thử request một gói giả mạo thuộc namespace nội bộ qua proxy -> phải trả 404 từ hosted nội bộ, KHÔNG proxy ra Maven Central!
+            curl -I "https://artifacts.company.internal/repository/maven-public-group/com/company/fake-confuse/99.0.0/fake-confuse-99.0.0.pom"
+            # 2. Chạy pgpverify trên project có dependency chưa xác minh khóa ký
+            mvn -B pgpverify:check
+            ```
+          - **Case biên thực hành:**
+            1. Cẩn thận với tính năng `<repositories>` nhúng bên trong file `pom.xml` của một thư viện bên thứ ba: nếu `settings.xml` không dùng `<mirrorOf>*</mirrorOf>`, Maven có thể âm thầm kết nối thẳng tới HTTP/HTTPS repo lạ khai báo trong POM transitive đó!
+            2. Thiết lập quy tắc `CODEOWNERS` yêu cầu `@appsec-team` duyệt bất kỳ PR nào thêm GAV mới chưa nằm trong danh sách allowlist của tổ chức (đặc biệt các gói mới < 14–30 ngày tuổi).
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Sau khi đóng một CVE trong backlog, nhóm phát hành thư viện JVM tuyên bố bản `2.5.1` đã an toàn vì file build.gradle khai báo dependency được nâng cấp; tuy nhiên khách hàng tải JAR từ repository vẫn phát hiện class thuộc phiên bản cũ trong gói fat JAR. CI đã dùng cache build và plugin đóng gói có quy tắc chọn dependency riêng, còn báo cáo SCA chỉ được tạo từ mã nguồn trước bước publish. Đội phát hành cần xác minh nội dung artifact đã phân phối, đối chiếu SBOM với kết quả quét và xác định bằng chứng cần có để khẳng định bản vá thực sự đến tay người dùng."
         resolve: "Tải trực tiếp gói `2.5.1` từ repository phân phối (chứ không nhìn vào `build.gradle` hay báo cáo trước lúc đóng gói) để giải nén kiểm tra cấu trúc class, `META-INF/maven/.../pom.properties` hoặc chữ ký hash bên trong fat JAR nhằm tìm nguyên nhân phiên bản cũ vẫn còn tồn tại (thường do cache build cũ chưa vô hiệu hóa, plugin đóng gói Shadow/Assembly gộp từ cấu hình cũ hoặc chọn class đầu tiên khi đụng độ classpath / duplicate classes, hoặc xuất bản nhầm artifact chưa build sạch). Sửa pipeline CI để thực hiện build sạch (clean build hoặc tách khóa cache chuẩn xác), kiểm tra quy tắc loại trừ/chọn lớp của plugin fat JAR (như Gradle Shadow plugin), sinh SBOM trực tiếp từ artifact đã đóng gói và chạy SCA ngay trên chính tệp JAR/container cuối cùng sau bước đóng gói (post-packaging scan). Chỉ cho phép đóng CVE trong backlog khi có đủ bằng chứng: artifact digest đã publish, báo cáo quét sạch từ chính artifact cuối cùng đó và kết quả kiểm chứng SBOM khớp nội dung bên trong."
         knowledge: "Khai báo phiên bản mới trong `build.gradle` hoặc `pom.xml` chưa bảo đảm sản phẩm phát hành (fat JAR / uber-JAR / container) đã thực sự loại bỏ mã nguồn cũ, vì bước đóng gói có thể kéo nhầm dependency từ cấu hình khác, lưu giữ class trùng lặp từ bản cache cũ hoặc thực hiện shading/relocation che khuất tọa độ GAV gốc. Do đó bằng chứng khắc phục lỗ hổng đáng tin cậy phải lấy từ kiểm chứng sau đóng gói (post-build / post-publish artifact scanning) đối chiếu trực tiếp trên sản phẩm cuối cùng giao cho khách hàng."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ (Before - Source-Only Scan & Stale Fat JAR)
+          - **Nguyên nhân gốc (Source Declaration ≠ Published Binary):**
+            1. **Cache build hoặc incremental packaging bẩn:** CI tái sử dụng thư mục `build/` (hoặc Docker/Gradle cache không có `clean`) khiến Shadow plugin gộp tiếp các `.class` cũ còn nằm sẵn trong `build/classes` hoặc archive tạm.
+            2. **Xung đột cấu hình / Duplicate Classes trong Shadow/Fat JAR:** Khi một thư viện đổi tọa độ GAV hoặc được đưa qua một dependency khác ở cấu hình custom (`shadow` configuration), Shadow plugin giữ lại file `.class` đầu tiên gặp trên classpath (hoặc thiếu `DuplicatesStrategy.FAIL`), dù `build.gradle` đã nâng version ở `implementation`!
+            3. **Đóng CVE quá sớm:** Pipeline chỉ quét `build.gradle`/`gradle.lockfile` trước lúc đóng gói, chưa bao giờ quét lại chính tệp fat JAR `2.5.1` vừa đẩy lên repository.
+          - **Phản ví dụ (Before - `shadowJar` bỏ qua trùng lớp + CI quét trước đóng gói):**
+            ```kotlin
+            // VULNERABLE build.gradle.kts: Không clean, không chặn duplicate class khi merge fat JAR!
+            tasks.shadowJar {
+                duplicatesStrategy = DuplicatesStrategy.INCLUDE // Âm thầm giữ lẫn class cũ và mới!
+            }
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After - Fixed: Clean Fat-JAR Build + Post-Publish Artifact Verification Gate)
+          **1) Khóa chặt `build.gradle.kts` chống trùng lớp / lệch cấu hình khi đóng gói Shadow JAR:**
+          ```kotlin
+          // build.gradle.kts (After - Fixed)
+          tasks.shadowJar {
+              archiveClassifier.set("all")
+              // Chỉ đóng gói đúng runtimeClasspath đã qua dependency locking, phát hiện ngay class trùng lặp!
+              configurations = listOf(project.configurations.runtimeClasspath.get())
+              duplicatesStrategy = DuplicatesStrategy.WARN
+          }
+          ```
+
+          **2) Pipeline CI ép Clean Build + Quét SCA và sinh SBOM trực tiếp trên chính tệp Fat JAR tải lại từ Repository sau bước Publish (Post-Publish Verification):**
+          ```yaml
+          # .github/workflows/publish-and-verify-fatjar.yml
+          jobs:
+            publish-and-verify:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - uses: gradle/actions/setup-gradle@v4
+
+                - name: Clean Build & Publish Fat JAR 2.5.1
+                  run: |
+                    # Luôn chạy clean trước shadowJar release để loại bỏ 100% lớp tàn dư từ cache cũ
+                    ./gradlew --no-build-cache clean shadowJar publish --locked-dependencies
+
+                - name: Post-Publish Verification Directly on Distributed Artifact
+                  run: |
+                    REPO_URL="https://artifacts.company.internal/repository/maven-releases/com/company/sdk/2.5.1/sdk-2.5.1-all.jar"
+                    curl -fsSL -o published-sdk.jar "$REPO_URL"
+                    sha256sum published-sdk.jar | tee published-sdk.sha256
+
+                    # 1. Sinh SBOM thực tế từ chính file fat JAR đã phân phối cho khách hàng
+                    syft file:./published-sdk.jar -o cyclonedx-json=published-sbom.cdx.json
+
+                    # 2. Chạy SCA Fail-Closed trên chính fat JAR đã publish (bắt cả metadata bên trong JAR!)
+                    trivy rootfs --scanners vuln --severity HIGH,CRITICAL --exit-code 1 ./published-sdk.jar
+          ```
+
+          **3) Lệnh điều tra tức thì nội dung bên trong Fat JAR đang nằm trên Repository:**
+          ```bash
+          # Kiểm tra toàn bộ pom.properties nhúng bên trong fat JAR xem có sót version cũ của thư viện lỗi không:
+          for p in $(jar tf published-sdk.jar | grep "pom.properties"); do
+            echo "=== $p ==="
+            unzip -p published-sdk.jar "$p" | grep -E "groupId|artifactId|version"
+          done
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng đủ bộ 3 bằng chứng trước khi được phép chuyển trạng thái CVE sang `Closed` trong backlog:**
+            ```bash
+            # 1. Digest SHA-256 thực tế của file trên repository khớp với published-sdk.sha256
+            # 2. Kết quả kiểm tra class/bytecode bên trong JAR không còn dấu vết bản cũ:
+            unzip -p published-sdk.jar META-INF/maven/com.vulnerable/lib/pom.properties
+            # 3. Kết quả quét Trivy/Grype trực tiếp trên file published-sdk.jar báo 0 CVE mở:
+            grype ./published-sdk.jar --fail-on high
+            ```
+          - **Case biên thực hành:**
+            1. Trường hợp plugin đóng gói (hoặc thư viện bên thứ ba) đã **xóa** thư mục `META-INF/maven/**` khiến scanner dựa vào `pom.properties` bị mù: lúc này kiểm tra trực tiếp chữ ký lớp/method bằng `javap -c` trên `.class` nghi ngờ trong fat JAR (so sánh method mới/bản vá với bytecode thực tế) hoặc dùng công cụ nhận diện dấu vân tay binary/hash class.
+            2. Đảm bảo thiết lập chính sách trên Jira/Backlog: chỉ đóng ticket CVE khi link đính kèm trỏ tới job **Post-Publish Artifact Scan** thành công với `SHA-256` khớp bản khách hàng tải về!
         readmeRelated:
           anchorList: []

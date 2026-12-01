@@ -5,19 +5,84 @@ interviewQuestion:
       - index: 0
         question: "Khi nhiều nhóm sản phẩm dùng chung Bitbucket Cloud, bạn sẽ tổ chức workspace, project và repository như thế nào để tách quyền sở hữu mã nguồn, thuận tiện tìm kiếm và vẫn chia sẻ được các thư viện dùng chung?"
         knowledge: "Cần nắm mô hình phân cấp tổ chức của Bitbucket Cloud (`Workspace` -> `Project` -> `Repository`): dùng Workspace làm ranh giới tổ chức/thanh toán và danh tính chung, dùng Project để nhóm các repository theo miền nghiệp vụ hoặc nhóm sở hữu (thừa kế quyền mặc định và đặt tên chuẩn hóa), đồng thời tách các thư viện dùng chung vào project riêng với quyền đọc mở rộng cho nội bộ nhưng giới hạn quyền ghi/duyệt cho maintainer."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Trong Bitbucket Cloud, ta dùng **một Workspace duy nhất** cho toàn tổ chức để quản trị danh tính, thanh toán và chính sách bảo mật tập trung, rồi chia nhỏ theo **Project** tương ứng với từng miền sản phẩm (và một Project riêng cho thư viện dùng chung) để **thừa kế phân quyền mặc định** xuống các **Repository**. Nhờ đó vừa cô lập được quyền sửa/merge của từng đội, vừa cho phép đọc chéo mã nguồn nội bộ thuận tiện và chuẩn hóa đặt tên để dễ tìm kiếm.
+
+          **2. Mô hình phân cấp Workspace → Project → Repository**
+          | Tầng tổ chức | Vai trò chính | Cách thiết kế phân quyền & đặt tên |
+          | :--- | :--- | :--- |
+          | **Workspace** | Ranh giới cao nhất của công ty (SSO, IP allowlist, billing, Workspace runners) | Khóa quyền `Workspace Admin` ở một nhóm nhỏ Platform; không đặt mọi dev làm Admin |
+          | **Project** | Gom nhóm các repository theo domain/sản phẩm (`PAY` – Payments, `COR` – Core Shared Libs) | Thiết lập quyền mặc định ở cấp Project để mọi repo mới tự kế thừa; tách Project `Shared Platform/Libs` riêng |
+          | **Repository** | Đơn vị chứa mã nguồn từng dịch vụ/module (đặt tên có tiền tố đồng nhất, gắn topic/key rõ ràng) | Tắt chế độ private mặc định nếu muốn inner-source nội bộ ở mức `Read`, còn quyền `Write/Admin` chỉ cấp cho nhóm sở hữu |
+          - **Chia sẻ thư viện dùng chung (Inner-source):** Đưa các repo thư viện lõi vào Project `Shared-Libs`, cấp quyền `Read` cho nhóm `all-engineers` để mọi đội tự xem mã và mở Pull Request đóng góp, nhưng **giới hạn quyền `Write` và `Merge` (Default Reviewers)** cho nhóm Maintainer của thư viện đó, đồng thời xuất bản gói đóng gói qua Artifact Registry (Nexus/npm/Maven) thay vì copy mã trực tiếp.
+
+          **3. Ví dụ sơ đồ phân cấp & phân quyền nhóm**
+          ```text
+          Workspace: acme-corp
+          ├── Project: PAY (Payments)      -> Team Payments: Write/Merge | All Engineers: Read
+          ├── Project: ORD (Orders)        -> Team Orders: Write/Merge   | All Engineers: Read
+          └── Project: LIB (Shared Libs)   -> Lib Maintainers: Write/Approve | All Engineers: Read (tạo PR từ branch/fork)
+          ```
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Phân tách nhiều Workspace cho từng team là sai lầm phổ biến:** Chia mỗi nhóm thành một Workspace riêng khiến việc chia sẻ SSO/2FA, tái sử dụng Workspace runners, biến chung và quản lý giấy phép trở nên rời rạc, khó chuyển repo giữa các đội.
+          - **Bẫy phỏng vấn:** Cấp quyền ở cấp **từng người dùng (individual user)** cho từng repository thay vì **nhóm người dùng (User Groups) ở cấp Project** — khi dự án phình lên 50 repo và nhân sự luân chuyển, quản trị viên rất dễ bỏ sót người cũ còn quyền ẩn ở một repo lẻ.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Nếu nhân viên nội bộ, đối tác ngắn hạn và tài khoản tự động cùng cần truy cập repository, bạn sẽ thiết kế phân quyền, vòng đời cấp thu hồi quyền và phương thức xác thực Git như thế nào để tuân thủ nguyên tắc đặc quyền tối thiểu?"
         knowledge: "Cần hiểu hệ thống phân quyền theo nhóm người dùng (`User groups` với quyền Read/Write/Admin ở mức Project hoặc Repository) kết hợp quy trình cấp/thu hồi truy cập gắn với vòng đời nhân sự (SSO/SCIM cho nội bộ, thời hạn hết hạn cho đối tác). Trọng tâm là tách riêng danh tính cho tự động hóa qua Repository/Project/Workspace Access Tokens thay vì dùng tài khoản cá nhân, và áp dụng SSH keys hoặc API tokens có phạm vi quyền giới hạn cùng chính sách IP allowlisting/2FA."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để tuân thủ **Least Privilege** cho cả ba nhóm đối tượng, nguyên tắc cốt lõi là **tách biệt danh tính con người khỏi danh tính máy** và **quản lý quyền thông qua User Groups gắn với vòng đời**. Nhân viên nội bộ đi qua **SSO/SCIM**; đối tác ngắn hạn được gán nhóm riêng ở cấp repository tối thiểu có **ngày hết hạn rà soát**; còn tài khoản tự động dùng **Access Tokens** theo phạm vi hẹp thay vì mượn tài khoản cá nhân.
+
+          **2. Bảng thiết kế phân quyền, xác thực và vòng đời theo 3 nhóm**
+          | Đối tượng | Phân quyền tối thiểu | Phương thức xác thực Git | Vòng đời cấp & thu hồi quyền |
+          | :--- | :--- | :--- | :--- |
+          | **Nhân viên nội bộ** | Gán qua **User Groups** theo vai trò (`Read`/`Write`, hạn chế `Admin`) ở cấp Project | **SSH Key** (hoặc **API Token** phạm vi hẹp cho HTTPS) + bắt buộc **2FA/SSO** | Đồng bộ tự động qua **Atlassian Access / SAML SSO + SCIM**: nghỉ việc/đổi nhóm tự động mất quyền |
+          | **Đối tác ngắn hạn** | Nhóm `contractors-*` chỉ cấp ở **từng Repository** liên quan (tránh cấp ở Project/Workspace), **không cấp Admin** | SSO riêng hoặc tài khoản bắt buộc **2FA + IP Allowlist** (Premium) | Yêu cầu ticket phê duyệt có **ngày hết hạn hợp đồng**; nhắc rà soát/thu hồi tự động khi hết hạn |
+          | **Tài khoản tự động (CI/Bot)** | Dùng **Repository / Project / Workspace Access Token** chỉ đủ scope cần thiết (ví dụ `repository:read` hoặc `pullrequest:write`) | **Access Token** truyền qua Secret Manager; SSH deploy key chỉ đọc nếu chỉ cần `git clone` | Tách từng token cho từng tích hợp để cô lập bán kính ảnh hưởng và xoay vòng định kỳ |
+
+          **3. Ví dụ phân tách Access Token cho Bot & SSH cho Dev**
+          ```text
+          - Dev nội bộ:    git clone git@bitbucket.org:acme/orders.git (SSH Key cá nhân + SSO/2FA + User Group `orders-devs`)
+          - Đối tác A:     Chỉ vào nhóm `partner-repo-x` có quyền `Write` (không Admin) trên đúng 1 repo, hết hạn 30/06
+          - Bot Sonar/CI:  Repository Access Token chỉ có scope `repository:read` + `pullrequest:write` (không dùng nick cá nhân)
+          ```
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Rủi ro khi dùng tài khoản cá nhân cho Script/CI:** Nếu lập trình viên dùng API token/SSH key cá nhân gắn vào Jenkins hoặc script đồng bộ, khi người đó nghỉ việc toàn bộ hệ thống CI sập theo; ngược lại khi họ đổi nhóm, bot vẫn mang quyền cá nhân rộng quá mức.
+          - **Bẫy phỏng vấn:** Cấp **Workspace Access Token** có quyền ghi toàn cục cho một bot chỉ phục vụ một repository, hoặc cấp **SSH key cấp Project/Repo có quyền Write** (trong Bitbucket, Access Keys của repo truyền thống thường chỉ là read-only; cần ghi phải dùng **Repository Access Token** phạm vi hẹp hoặc OAuth/App thích hợp).
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Với nhóm phát hành phần mềm hằng ngày nhưng vẫn phải duy trì phiên bản hỗ trợ dài hạn, bạn sẽ lựa chọn quy ước branch, pull request và tag Git trên Bitbucket như thế nào để giảm xung đột và truy vết được các bản vá?"
         knowledge: "Cần phân biệt các mô hình phân nhánh Git (Trunk-based development kết hợp release branches vs Gitflow) để chọn chiến lược phù hợp cho vừa phát hành liên tục vừa bảo trì LTS: giữ nhánh chính luôn sạch cho tích hợp hằng ngày, tách nhánh `release/*` cho các phiên bản hỗ trợ dài hạn, gắn Git annotated tags bất biến theo Semantic Versioning cho từng bản phát hành và áp dụng quy trình backport (cherry-pick qua pull request) để truy vết bản vá."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Với nhịp phát hành hằng ngày kết hợp bảo trì bản hỗ trợ dài hạn (LTS), **Trunk-Based Development kết hợp Release Branches** phù hợp hơn Gitflow truyền thống: toàn đội tích hợp liên tục qua **short-lived feature branches** vào nhánh chính **`main`** để giảm merge conflict, còn các mốc LTS được tách thành nhánh bảo trì lâu dài **`release/<major.minor>`**. Mọi bản phát hành đều gắn **Annotated Tag bất biến theo SemVer** và mọi bản vá cho LTS được **fix-on-main trước rồi backport via Pull Request** để truy vết đầy đủ.
+
+          **2. Quy ước phân nhánh, Pull Request và Tag trên Bitbucket**
+          - **Cấu trúc nhánh tối giản:**
+            - `main`: Luôn ở trạng thái sẵn sàng phát hành (*deployable*), nơi mọi thay đổi tính năng đi vào qua PR ngắn ngày (`feature/*`, `fix/*`, tuổi thọ 1–3 ngày) để phát hành hằng ngày.
+            - `release/v2.x`: Cắt ra từ `main` khi đóng băng một nhánh LTS; chỉ nhận commit sửa lỗi (bugfix/security patch), **không phát triển tính năng mới trực tiếp trên đây**.
+          - **Quy trình Backport & Truy vết bản vá (`Fix-forward first`):**
+            - Khi phát hiện lỗi tồn tại ở cả hiện tại và bản LTS `v2.x`: sửa trên `main` qua PR trước (để bản mới không tái diễn lỗi), sau đó chạy `git cherry-pick -x <commit-sha>` tạo PR riêng nhắm vào `release/v2.x` (cờ `-x` tự ghi chú `(cherry picked from commit <sha>)` và gắn Jira key vào tiêu đề PR để truy vết 2 chiều).
+          - **Tag bất biến & Cấu hình Bitbucket:**
+            - Mọi bản build phát hành từ `main` hoặc `release/v2.x` đều gắn **Annotated Git Tag** chuẩn SemVer (`v2.4.1`) và dùng **Branch Restrictions chặn xóa/di chuyển tag** (`refs/tags/v*`).
+            - Bật **Delete source branch on merge** cho `feature/*` / `fix/*` để kho luôn gọn, và dùng **Squash merge** cho PR vào `main` giúp lịch sử commit sạch và `cherry-pick` dễ dàng.
+
+          **3. Ví dụ luồng phát hành & vá lỗi cho bản LTS**
+          ```text
+          main:         ──A──B──C──(PR #101 fix lỗi X)──D──> tag v3.1.0 (deploy hằng ngày)
+                              \
+          release/v2.x:        └──E──(PR #102 cherry-pick -x fix lỗi X)──> tag v2.4.1 (bản vá LTS)
+          ```
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Vì sao tránh Gitflow (`develop` + `master` + `release` + `hotfix`) khi phát hành hằng ngày:** Việc duy trì song song hai nhánh chính `develop` và `main` cùng nhiều nhánh tồn tại lâu làm tăng mạnh chi phí đồng bộ chéo (*merge hell*) và dễ bỏ sót bản vá khi merge ngược từ `hotfix` về cả `main` lẫn `develop`.
+          - **Bẫy phỏng vấn:** Vá lỗi trực tiếp trên nhánh `release/v2.x` trước mà quên đưa vào `main` — hậu quả là ở bản phát hành tiếp theo từ `main`, lỗi cũ bất ngờ quay trở lại (*regression*), hoặc quên khóa sửa/xóa tag khiến tag `v2.4.1` bị đẩy lại trỏ vào commit khác.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -26,19 +91,97 @@ interviewQuestion:
       - index: 0
         question: "Khi một pull request thay đổi logic thanh toán và cấu hình triển khai, bạn sẽ tổ chức code review, phân công người đánh giá, xử lý nhận xét và xác nhận các vấn đề đã được giải quyết như thế nào trước khi merge?"
         knowledge: "Cần nắm quy trình đánh giá pull request đa chuyên môn trên Bitbucket: áp dụng cơ chế phân công người review mặc định (`Default reviewers`) theo nhóm sở hữu logic nghiệp vụ và hạ tầng/bảo mật, sử dụng Tasks gắn với comment để theo dõi các điểm bắt buộc phải sửa (thay vì chỉ bình luận rời rạc), và kiểm tra quy tắc tự động hủy phê duyệt khi có commit mới được đẩy lên sau lần approve trước."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Với Pull Request chạm tới vùng rủi ro cao như **logic thanh toán và cấu hình triển khai**, ta phải tổ chức **review đa chuyên môn tự động** qua **Default Reviewers / Code Owners** (đảm bảo cả đại diện Backend Payments lẫn Platform/DevOps cùng duyệt), phân biệt rạch ròi góp ý tham khảo với **PR Tasks bắt buộc phải giải quyết**, và bật **tự động thu hồi approval khi có commit mới** để đảm bảo chữ ký duyệt luôn khớp với phiên bản mã cuối cùng.
+
+          **2. Quy trình 4 bước kiểm soát Code Review chặt chẽ**
+          - **Phân công người đánh giá đúng chuyên môn:**
+            - Cấu hình **Default Reviewers** trên Bitbucket cho nhánh đích (`main`), hoặc kết hợp **Code Owners** (trên Data Center/app/pipeline check) sao cho file trong `payments/**` tự gán nhóm Tech Lead Payments, còn file trong `deploy/**` / `bitbucket-pipelines.yml` tự gán đại diện DevOps/Security.
+            - Nếu PR quá lớn trộn lẫn logic thanh toán và refactor hạ tầng không liên quan, yêu cầu **tách PR nhỏ** để reviewer đọc sâu được từng thay đổi thay vì duyệt lướt (*LGTM syndrome*).
+          - **Chuẩn hóa nhận xét & theo dõi sửa lỗi bằng Bitbucket Tasks:**
+            - Dùng nhãn rõ ràng trong comment (như `[Blocking]` / `[Nit]`): mọi điểm bắt buộc phải sửa (sai idempotency thanh toán, thiếu rollback/timeout, mở cổng mạng thừa) đều phải tạo thành **Bitbucket Task** gắn ngay tại dòng comment đó.
+          - **Xác nhận giải quyết & Chống "approve xong mới sửa":**
+            - Tác giả chỉ nhấn *Resolve Task* sau khi đã đẩy commit sửa và trả lời rõ đã xử lý thế nào (hoặc tạo ticket theo dõi nếu thống nhất hoãn).
+            - Kích hoạt rule **Reset approvals when the source branch is modified**: bất kỳ commit mới nào được push lên PR sau khi đã có approval đều sẽ **tự động xóa dấu Approve cũ**, buộc reviewer xác nhận lại phần thay đổi mới.
+
+          **3. Ví dụ cấu hình cổng kiểm duyệt cho PR đa chuyên môn**
+          ```text
+          PR sửa `src/payments/charge.java` + `deploy/helm/values-prod.yaml`:
+            - Auto-assigned Reviewers: @payments-leads (min 1) + @platform-devops (min 1)
+            - Review Feedback: 2 comment [Blocking] -> chuyển thành 2 Open Tasks
+            - Tác giả push commit sửa -> Bitbucket tự reset approval cũ -> Reviewer kiểm tra diff mới & Approve lại
+            - Khi Open Tasks = 0, Approvals đủ & Build xanh -> Nút Merge mới mở.
+          ```
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Cân bằng tốc độ với quy tắc Reset Approvals:** Trên PR bình thường, bật *reset approvals on new commit* đôi khi làm chậm tiến độ nếu chỉ sửa lỗi chính tả comment; nhưng với nhánh `main`/vùng nhạy cảm như thanh toán và hạ tầng, **bắt buộc phải bật** để chặn rủi ro cố ý hoặc vô tình đẩy code lỗi sau khi đồng nghiệp đã bấm Approve.
+          - **Bẫy phỏng vấn:** Chỉ dùng bình luận chat thông thường cho lỗi nghiêm trọng mà không chuyển thành **Bitbucket Task** kèm merge check `No unresolved tasks` — kết quả là tác giả bỏ sót nhận xét ở giữa hàng chục comment và vẫn bấm Merge được ngay khi có đủ số lượt approve.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Bạn sẽ kết hợp branch restrictions và merge checks trong Bitbucket như thế nào để hạn chế push trực tiếp vào nhánh chính, yêu cầu kiểm thử và phê duyệt phù hợp, đồng thời kiểm soát trường hợp người có quyền cao muốn bỏ qua quy trình?"
         knowledge: "Cần phân biệt hai lớp kiểm soát nhánh trên Bitbucket: `Branch restrictions` (chặn push trực tiếp, chặn force-push/xóa nhánh và giới hạn ai được merge vào nhánh đích) và `Merge checks` (ràng buộc điều kiện trước khi bấm merge như số lượng approval tối thiểu, số build thành công, không còn task chưa giải quyết). Cần lưu ý phân cấp quyền ngoại lệ: chỉ cấp quyền merge trực tiếp hoặc bỏ qua merge checks ở mức ngoại lệ có kiểm toán thay vì mở rộng cho toàn bộ Admin."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Trên Bitbucket, **Branch Restrictions** và **Merge Checks** là hai lớp bảo vệ bổ trợ cho nhau: **Branch Restrictions** quy định *ai được phép đẩy/xóa/merge* vào nhánh (chặn hoàn toàn push trực tiếp, force-push và xóa nhánh chính), còn **Merge Checks** quy định *những điều kiện chất lượng nào phải đạt* (approval, build xanh, task đã đóng) mới được bấm Merge. Để kiểm soát ngoại lệ từ người có quyền cao, ta **áp dụng rule đồng đều cho cả Admin mặc định**, chỉ cho phép một danh sách ngoại lệ cực hẹp (*exempted group/break-glass*) và kích hoạt chế độ **báo động kiểm toán** mỗi khi có hành vi vượt rào.
+
+          **2. Phối hợp cụ thể 2 lớp kiểm soát & quản trị ngoại lệ**
+          - **Lớp 1 — Branch Restrictions (Kiểm soát thao tác Git trên `main` & `release/*`):**
+            - **Write access (Push trực tiếp):** Đặt thành `None` (cấm toàn bộ kể cả Admin push thẳng `git push origin main`).
+            - **Merge access (Merge via Pull Request):** Chỉ cho phép nhóm lập trình viên/maintainer hợp lệ mở và merge qua PR.
+            - **Chặn phá hoại lịch sử:** Bật *Prevent deletion* và *Prevent rewriting branch history* (cấm `git push --force`) trên `main`, `release/*` và tag phát hành.
+          - **Lớp 2 — Merge Checks (Điều kiện bắt buộc trước khi Merge PR):**
+            - `Minimum number of approvals`: Tối thiểu **1–2 approvals** (và `Minimum approvals from default reviewers` cho repo nhạy cảm).
+            - `Check the last commit for at least 1 successful build and no failed builds`: Cấm merge khi CI fail hoặc chưa chạy.
+            - `No unresolved pull request tasks`: Ép mọi task từ code review phải được đóng sạch.
+            - `Reset approvals when source branch changes`: Ngăn đẩy thêm commit lén sau khi đã duyệt (tùy gói Bitbucket/cấu hình merge check).
+          - **Kiểm soát trường hợp quyền cao bỏ qua quy trình:**
+            - Trong Bitbucket Premium, tách rõ danh sách *Exempted users* (người được bypass merge check khi khẩn cấp) hoặc yêu cầu quy trình PR khẩn cấp có 1 reviewer trực tiếp thay vì cho tất cả `Repo Admin` mặc định được bỏ qua gate.
+            - Ghi nhận mọi lần bypass qua **Bitbucket Audit Logs** / webhook bắn cảnh báo về kênh `#security-ops` để yêu cầu giải trình Postmortem.
+
+          **3. Ví dụ bộ cấu hình bảo vệ nhánh `main`**
+          ```text
+          Branch Pattern: main
+          ├── Branch Restrictions:
+          │     Write access: None (cấm push trực tiếp) | Merge via PR: Group `developers`
+          │     Delete branch: Disabled | Force push: Disabled
+          └── Merge Checks (Enforced for all except `emergency-breakglass`):
+                - >= 2 approvals (gồm >= 1 Default Reviewer)
+                - Last commit: >= 1 successful build & 0 failed builds
+                - All tasks resolved = true | Reset approvals on push = true
+          ```
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Bị kẹt khi Pipeline chính thức gặp sự cố toàn hệ thống hoặc thiếu người duyệt lúc nửa đêm:** Nếu thiết kế cổng 100% cứng mà không có tài khoản/nhóm *break-glass* được kiểm soát chặt, đến lúc cần hotfix Sev-1 lúc 3 giờ sáng đội trực có thể bị chặn hoàn toàn hoặc quay sang xin quyền Admin vĩnh viễn.
+          - **Bẫy phỏng vấn:** Chỉ cấu hình **Branch Restrictions** cấm push trực tiếp nhưng quên bật **Enforce Merge Checks** (trên một số gói/cấu hình Bitbucket, nếu không chọn chặn cứng hoặc để các merge check ở mức *warning*, lập trình viên vẫn bấm nút Merge xanh dù build đang đỏ hoặc chưa đủ approval).
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Nếu hai pull request đều vượt qua CI nhưng pull request được merge sau lại xung đột về hành vi với thay đổi vừa được nhập vào nhánh chính, bạn sẽ thiết kế cách cập nhật nhánh, kiểm tra lại commit cần merge và bảo vệ tính hợp lệ của kết quả build ra sao?"
         knowledge: "Cần hiểu hạn chế của kết quả CI chạy trên trạng thái nhánh cũ (stale build / semantic conflict dù Git không báo merge conflict văn bản). Trọng tâm là thiết kế cơ chế kiểm thử trên kết quả hòa trộn với nhánh đích mới nhất (cập nhật/rebase nhánh nguồn trước khi merge hoặc chạy pipeline trên merge ref/merge queue), kết hợp merge check yêu cầu build mới nhất từ commit đầu cuối (HEAD) phải xanh trước khi hợp nhất."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Đây là hiện tượng **Semantic Conflict (xung đột ngữ nghĩa / stale green build)**: cả PR-1 và PR-2 đều chạy CI xanh trên **nền commit cũ của `main`** nên khi merge nối tiếp, Git không báo conflict văn bản nhưng mã gộp lại bị lỗi biên dịch hoặc sai logic nghiệp vụ (ví dụ PR-1 đổi chữ ký hàm, PR-2 vẫn gọi chữ ký cũ). Để ngăn chặn, ta phải **chạy CI trên trạng thái hợp nhất giả lập với `main` mới nhất**, yêu cầu **cập nhật/rebase nhánh nguồn** khi `main` tiến lên và khóa merge check chỉ nhận kết quả build của **commit `HEAD` mới nhất**.
+
+          **2. Cơ chế phòng ngừa & bảo vệ tính hợp lệ kết quả Build**
+          - **Tại sao CI trên commit nhánh PR thôi là chưa đủ:** Nếu pipeline `pull-requests` chỉ checkout đơn thuần commit của nhánh `feature`, nó không nhìn thấy thay đổi mà PR-1 vừa merge vào `main` cách đó 5 phút.
+          - **Các giải pháp kỹ thuật theo mức độ chặt chẽ:**
+            1. **Kiểm thử trên Merge-preview (Test against merged state):** Trong step đầu của `pull-requests` pipeline, thiết lập merge tạm nhánh đích mới nhất (`origin/main`) vào workspace của CI trước khi chạy compile/unit test (một số nền tảng hỗ trợ tự động ref merge; trong Bitbucket Pipelines do pipeline chạy trên source commit nên cần kiểm tra/merge `main` rõ ràng hoặc dùng Merge Check bên dưới).
+            2. **Cập nhật nhánh nguồn & Merge Check ở `HEAD` mới nhất:** Yêu cầu tác giả chạy `Update` (`merge main` hoặc `rebase main`) lên nhánh PR khi nhánh `main` vừa có thay đổi ở các file liên quan; ngay khi có commit mới, Merge Check `Check last commit for successful build` + `Reset approvals` ép CI phải **chạy lại trên nền mới** trước khi cho merge.
+            3. **Dùng Merge Queue / Pipeline Gate (với repo tần suất merge cao):** Xếp hàng các PR sẵn sàng để build tuần tự trên trạng thái tích lũy (PR-1 → PR-1+PR-2) trước khi đẩy vào `main`; nếu PR-2 gãy khi ghép với PR-1 thì bị đá ra khỏi hàng đợi mà `main` vẫn sạch 100%.
+            4. **CI trên nhánh `main` sau khi merge:** Luôn chạy full test suite trên `branches: main` làm lưới an toàn cuối cùng để phát hiện ngay giây phút có xung đột lọt qua và cảnh báo/tự động revert sớm.
+
+          **3. Ví dụ tình huống & cách chặn Semantic Conflict**
+          ```text
+          T0: main ở C0. PR-1 (xóa tham số `taxRate` ở calculateTotal) và PR-2 (gọi mới calculateTotal(a, taxRate)) cùng tách từ C0.
+          T1: PR-1 merge vào main (C1). Nếu PR-2 bấm Merge ngay bằng kết quả CI cũ trên C0 -> main C2 GÃY BIÊN DỊCH!
+          Biện pháp: Pipeline PR thực hiện kiểm tra trên trạng thái mới nhất (merge origin/main trước test) HOẶC bắt buộc cập nhật PR-2 từ main (tạo commit mới trên PR-2 -> trigger CI chạy lại và FAIL ngay trên PR-2 trước khi kịp merge).
+          ```
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Đánh đổi giữa "bắt mọi PR phải up-to-date với `main`" và tốc độ nhóm lớn:** Nếu một repo có 50 lập trình viên merge 30 PR mỗi ngày, việc ép cứng 100% PR phải luôn ở mũi `main` mới nhất (Strict Up-to-date) sẽ tạo hiệu ứng *"rebase loop"* (PR A vừa build xanh xong thì PR B merge làm PR A bị cũ lại phải rebase và chờ build lại 15 phút). Giải pháp cân bằng là dùng **Merge Queue** (chỉ xếp hàng ở bước cuối sau khi đã approve) hoặc chạy tích hợp theo lô nhỏ kết hợp test trên `main`.
+          - **Bẫy phỏng vấn:** Nghĩ rằng "Git báo không có Merge Conflict (Clean merge)" đồng nghĩa với việc code sau khi merge sẽ biên dịch và chạy đúng — bỏ qua hoàn toàn xung đột về chữ ký hàm, biến cấu hình hoặc hành vi logic giữa hai nhánh sửa hai file khác nhau.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -47,25 +190,151 @@ interviewQuestion:
       - index: 0
         question: "Khi cấu hình Bitbucket Pipelines cho repository có nhiều dịch vụ, bạn sẽ phân biệt pipeline chạy theo branch, pull request và tác vụ kích hoạt thủ công như thế nào để chọn đúng bước kiểm thử, đóng gói và phát hành theo từng sự kiện?"
         knowledge: "Cần nắm mô hình định tuyến sự kiện trong tệp `bitbucket-pipelines.yml`: phân tách luồng `pull-requests` (chạy kiểm thử nhanh, lint, quét bảo mật trên thay đổi tích hợp), `branches` (đóng gói artifact và triển khai tự động theo từng nhánh môi trường như main/release), `tags` và `custom` (kích hoạt thủ công kèm biến đầu vào cho tác vụ đặc biệt hoặc rollback). Với monorepo nhiều dịch vụ, cần kết hợp điều kiện `condition/changesets` để chỉ kích hoạt step cho dịch vụ bị thay đổi."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Trong tệp `bitbucket-pipelines.yml`, ta phân tách rạch ròi ba nhóm kích hoạt theo ngữ cảnh rủi ro: **`pull-requests`** chạy nhanh các bước kiểm chứng chất lượng (lint, test, scan) mà không xuất bản ra ngoài; **`branches` / `tags`** chịu trách nhiệm đóng gói chính thức và triển khai theo từng môi trường; còn **`custom`** phục vụ tác vụ chạy tay có tham số đầu vào (như rollback, chạy lại kiểm thử nặng hay đồng bộ dữ liệu). Với repo chứa nhiều dịch vụ (monorepo), kết hợp thêm **`condition: changesets`** để chỉ kích hoạt step cho dịch vụ thực sự có file thay đổi.
+
+          **2. Phân biệt luồng kích hoạt trong `bitbucket-pipelines.yml`**
+          | Khối kích hoạt | Sự kiện kích hoạt | Nhiệm vụ phù hợp | Có deploy production không? |
+          | :--- | :--- | :--- | :--- |
+          | **`pull-requests`** | Tạo hoặc cập nhật commit trên PR | Lint, unit test, SAST/SCA scan, build thử (`dry-run`) | **Không** (nhánh chưa qua code review) |
+          | **`branches`** (`main`, `release/*`) | Push hoặc merge PR vào nhánh mục tiêu | Build artifact chính thức, push image, deploy Staging (`trigger: manual` cho Prod) | Có thể auto lên Staging; qua **manual gate** lên Prod |
+          | **`tags`** (`v*`) | Tạo Git tag phát hành | Đóng gói bản phát hành bất biến, gắn changelog, deploy LTS | Có (theo quy trình tag release) |
+          | **`custom`** | Người dùng nhấn chạy thủ công trên UI/API kèm `variables` | Rollback theo phiên bản truyền vào, re-index, benchmark | Chỉ cho phép trên môi trường được phân quyền |
+          - **Lưu ý thứ tự ưu tiên kích hoạt của Bitbucket:** Nếu đồng thời cấu hình `pull-requests` và `branches` (hoặc `default`), một commit đẩy lên nhánh vừa có rule branch vừa đang mở PR sẽ chạy theo cấu hình phù hợp — cần thiết kế tránh chạy trùng 2 pipeline tốn phút build (*build minutes*).
+
+          **3. Ví dụ `bitbucket-pipelines.yml` phân luồng PR, Main & Monorepo Changesets**
+          ```yaml
+          pipelines:
+            pull-requests:
+              '**':
+                - step:
+                    name: Test Billing Service
+                    condition: { changesets: { includePaths: ["services/billing/**"] } }
+                    script: ["./gradlew :services:billing:test"]
+            branches:
+              main:
+                - step: { name: Build & Package, script: ["./gradlew build"], artifacts: ["**/build/libs/*.jar"] }
+                - step: { name: Deploy Staging, deployment: staging, script: ["./deploy.sh staging"] }
+                - step: { name: Deploy Prod, deployment: production, trigger: manual, script: ["./deploy.sh prod"] }
+            custom:
+              rollback-prod:
+                - variables: [{ name: TARGET_VERSION }]
+                - step: { deployment: production, script: ["./deploy.sh prod $TARGET_VERSION"] }
+          ```
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Cẩn thận với `condition: changesets` ở luồng `branches` / `custom` hoặc khi sửa file dùng chung:** Nếu chỉ lọc `services/billing/**` mà một PR lại sửa thư mục gốc `shared-libs/**` hoặc `Dockerfile` dùng chung, dịch vụ `billing` sẽ bị bỏ qua không test — luôn phải đưa đường dẫn `shared/**` vào `includePaths` của mọi service phụ thuộc nó.
+          - **Bẫy phỏng vấn:** Đặt bước `deploy` hoặc `publish` ở trong khối `default:` hoặc `pull-requests:` — bất kỳ lập trình viên nào mở nhánh nháp đẩy commit đầu tiên cũng có thể vô tình kích hoạt triển khai hoặc ghi đè artifact lên môi trường dùng chung.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Bạn sẽ tổ chức các step, cache, artifact và bước chạy song song trong Bitbucket Pipelines như thế nào để rút ngắn thời gian CI mà vẫn bảo đảm artifact đưa sang giai đoạn triển khai chính là sản phẩm đã qua kiểm thử?"
         knowledge: "Cần phân biệt ranh giới giữa `caches` (lưu các dependency bên ngoài tái sử dụng giữa các lần chạy pipeline khác nhau để tăng tốc nhưng không đảm bảo tính bất biến theo commit) với `artifacts` (truyền đầu ra trung gian từ step build/test sang step deploy trong cùng một lần chạy pipeline). Trọng tâm là tận dụng khối `parallel` cho các bộ kiểm thử độc lập và thiết kế chuỗi build-once sao cho step triển khai chỉ tiêu thụ đúng artifact đã vượt qua toàn bộ bước kiểm thử."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để pipeline vừa chạy nhanh vừa đảm bảo tính toàn vẹn **"deploy đúng thứ đã test"**, ta phải tách rạch ròi vai trò của **`caches`** (dùng lại thư viện bên ngoài qua nhiều lần chạy để tăng tốc) với **`artifacts`** (truyền sản phẩm đóng gói giữa các step trong *cùng một lần chạy*), gom các kiểm tra độc lập vào khối **`parallel`**, và thiết kế chuỗi **Build Once** sao cho bước đóng gói nằm *trước* bước deploy hoặc bước đẩy chính thức chỉ chạy sau khi mọi step kiểm thử đều xanh.
+
+          **2. Phân biệt `caches` vs `artifacts` & tối ưu luồng thực thi**
+          | Cơ chế | Phạm vi tồn tại | Mục đích & Giới hạn quan trọng |
+          | :--- | :--- | :--- |
+          | **`caches`** (ví dụ `gradle`, `maven`, `node`, `docker`) | Chia sẻ giữa **nhiều lần chạy pipeline khác nhau** trên nhánh (TTL ~7 ngày) | Chỉ dùng để tải nhanh dependency ngoài (`~/.m2`, `node_modules`). **Không tuyệt đối tin cậy về tính bất biến**, tuyệt đối **không dùng `caches` để truyền file JAR/build output sang bước deploy** |
+          | **`artifacts`** | Chỉ tồn tại trong **một lần chạy pipeline duy nhất** từ step sinh ra tới các step sau (tối đa vài ngày) | Dùng để truyền đúng sản phẩm đã build/đóng gói (`.jar`, `dist/`, `sbom.json`) sang các bước test tích hợp và **step Deploy** |
+          - **Chạy song song (`parallel`) hợp lý:**
+            - Chạy `Build` tạo artifact trước (hoặc chạy `Lint`, `Unit Test`, `SAST/SCA Scan` song song trong cùng cụm `parallel` vì chúng không phụ thuộc kết quả của nhau — thời gian chờ chỉ bằng nhánh chậm nhất thay vì cộng dồn).
+            - Chỉ khi toàn bộ cụm `parallel` đạt **100% xanh**, pipeline mới đi tiếp vào step `Publish` / `Deploy Staging` nhận `artifacts` vừa kiểm chứng.
+
+          **3. Ví dụ chuỗi Build-Once kết hợp `caches`, `parallel` và `artifacts`**
+          ```yaml
+          pipelines:
+            branches:
+              main:
+                - step:
+                    name: Build & Package
+                    caches: [gradle]
+                    script: ["./gradlew clean assemble"]
+                    artifacts: ["build/libs/app-*.jar"]
+                - parallel:
+                    - step: { name: Unit & Integration Tests, caches: [gradle], script: ["./gradlew test"] }
+                    - step: { name: Security & SBOM Scan, script: ["trivy fs --exit-code 1 ."] }
+                - step:
+                    name: Deploy Staging # Chỉ chạy khi cả cụm parallel phía trên đạt, tiêu thụ đúng JAR từ artifacts
+                    deployment: staging
+                    script: ["./scripts/deploy.sh build/libs/app-*.jar"]
+          ```
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Lưu ý bước `Build` trước `parallel` vs `Deploy` dùng lại artifact:** Nếu bước `parallel` chỉnh sửa code hoặc step `Deploy` lại chạy lệnh `./gradlew build` hoặc `docker build` thêm lần nữa thay vì dùng `artifacts` (hoặc image digest đã build từ step đầu), bạn đã phá vỡ quy tắc *Build Once* — sản phẩm triển khai không còn chắc chắn là bản đã test.
+          - **Bẫy phỏng vấn:** Lưu khóa bí mật hay file cấu hình nhạy cảm vào `caches`, hoặc dùng `caches` chứa thư mục `build/`/`target/` rồi đẩy thẳng ra ngoài (vì cache có thể mang rác từ lần build thất bại trước hoặc bị lẫn giữa các lần chạy PR/branch).
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Khi pipeline cần triển khai lên cloud mà không được lưu khóa truy cập dài hạn trong repository, bạn sẽ quản lý deployment variables, secrets, quyền môi trường và cơ chế cấp thông tin xác thực tạm thời như thế nào để hạn chế nguy cơ lộ bí mật?"
         knowledge: "Cần nắm cấu trúc phân tầng biến môi trường trên Bitbucket Pipelines (Repository variables, Secured variables tự che trong log, và `Deployment environments` tách biệt Test/Staging/Production kèm phân quyền nhánh/admin được phép kích hoạt triển khai). Thay vì lưu static cloud keys, cần vận dụng cơ chế `OIDC` (OpenID Connect) của Bitbucket Pipelines để trao đổi token ngắn hạn lấy quyền tạm thời từ cloud provider (AWS/GCP/Azure) theo đúng môi trường và nhánh thực thi."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Ta loại bỏ hoàn toàn static cloud key bằng cách bật **`oidc: true`** trên step triển khai để Bitbucket Pipelines phát hành **OIDC JWT token** cho từng bước chạy và đổi lấy **thông tin xác thực tạm thời (STS credentials)** từ AWS/GCP/Azure chỉ sống trong vài phút. Đồng thời, phân tầng cấu hình qua **`Deployment Environments`** (Test / Staging / Production) với **Branch Restrictions trên môi trường**, đánh dấu mọi giá trị nhạy cảm là **`Secured` variable** và kiểm soát chặt ai được bấm triển khai Production.
+
+          **2. Bốn lớp kiểm soát bí mật & phân quyền triển khai**
+          - **Cơ chế xác thực không mật khẩu với Cloud (OIDC Federation):**
+            - Khai báo `oidc: true` trong step của Bitbucket Pipelines; Bitbucket tự tiêm biến `BITBUCKET_STEP_OIDC_TOKEN`.
+            - Trên Cloud (như AWS IAM Role Trust Policy), kiểm tra điều kiện `sub` (chứa chính xác `Workspace UUID`, `Repository UUID`, **`Deployment Environment UUID`**) và `aud` sao cho **chỉ pipeline chạy trên đúng repo và đúng environment `production`** mới được giả lập Role Production; một PR ở nhánh feature hoàn toàn không đổi được token vào Role này.
+          - **Phân tầng Biến & Môi trường triển khai (`Deployment Environments`):**
+            - Không dùng một bộ Repository Variable dùng chung cho cả Dev lẫn Prod. Khai báo biến cấu hình riêng bên trong từng `Deployment Environment` (`test`, `staging`, `production`).
+            - Bật **Environment Restrictions**: khóa môi trường `production` chỉ nhận triển khai từ nhánh `main` (hoặc `release/*`) và cấu hình **Admin-only / Group-only** nếu cần giới hạn người bấm nút deploy thủ công.
+          - **Quản lý Secrets còn lại (`Secured Variables`):** Với các secret bắt buộc khác (ví dụ webhook token đối tác chưa hỗ trợ OIDC), luôn tick chọn **Secured** để Bitbucket mã hóa lưu trữ, tự che giá trị (`$VAR`) trên log console và **không lộ cho pipeline chạy từ Pull Request của repo fork bên ngoài**.
+
+          **3. Ví dụ cấu hình OIDC & Deployment Environment trên Bitbucket**
+          ```yaml
+          pipelines:
+            branches:
+              main:
+                - step:
+                    name: Deploy Production via OIDC
+                    deployment: production
+                    oidc: true
+                    trigger: manual
+                    script:
+                      - export AWS_WEB_IDENTITY_TOKEN_FILE=$(pwd)/oidc-token
+                      - echo "$BITBUCKET_STEP_OIDC_TOKEN" > "$AWS_WEB_IDENTITY_TOKEN_FILE"
+                      - aws sts assume-role-with-web-identity --role-arn "$AWS_PROD_ROLE_ARN" --role-session-name bb-prod
+          ```
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Rủi ro khi quên ràng buộc `Deployment Environment UUID` trong IAM Trust Policy:** Nếu AWS IAM Trust Policy chỉ kiểm tra `Repository UUID` mà không kiểm tra `Environment UUID` (hoặc điều kiện nhánh), thì bước chạy trên nhánh `dev` hoặc Pull Request (nếu được bật `oidc: true`) cũng có thể lấy được quyền truy cập Role Production.
+          - **Bẫy phỏng vấn:** Nghĩ rằng đánh dấu `Secured` variable là đủ chống rò rỉ 100% — thực ra nếu một script độc hại (hoặc lệnh `base64`/`rev` trong step) cố tình biến đổi chuỗi rồi `echo` ra stdout, bộ lọc che log đơn giản vẫn có thể bị qua mặt; vì vậy **khóa quyền môi trường chỉ chạy trên nhánh đã qua code review** kết hợp **OIDC ngắn hạn** mới là lớp phòng thủ gốc.
         readmeRelated:
           anchorList: []
       - index: 3
         question: "Với tác vụ CI phải kết nối mạng nội bộ và sử dụng công cụ build chuyên biệt, bạn sẽ so sánh hạ tầng chạy Bitbucket Pipelines do nhà cung cấp quản lý với self-hosted runner dựa trên cách ly, quyền truy cập mạng, năng lực thực thi và trách nhiệm vá lỗi như thế nào?"
         knowledge: "Cần nắm đánh đổi giữa Bitbucket Cloud-hosted runners (quản lý trọn gói, khởi tạo container sạch cô lập từng step nhưng chạy trên mạng công cộng và bị giới hạn tài nguyên/thời gian theo gói) với Self-hosted runners (đặt trong mạng nội bộ/VPC để truy cập tài nguyên riêng tư, tùy biến CPU/RAM/công cụ build hoặc kiến trúc máy chủ). Trọng tâm là trách nhiệm tự bảo mật, cô lập phiên chạy giữa các build và tự cập nhật/vá lỗi hệ điều hành của đội vận hành khi dùng self-hosted runner."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          **Bitbucket Cloud-hosted Runners** phù hợp cho đa số tác vụ CI tiêu chuẩn vì sạch hoàn toàn sau mỗi step, không tốn công vận hành hạ tầng, nhưng bị giới hạn CPU/RAM và chạy trên Internet công cộng. Ngược lại, **Self-hosted Runners** bắt buộc khi cần **kết nối trực tiếp vào mạng nội bộ/VPC** (Nexus/DB/K8s riêng tư), cần **phần cứng/kiến trúc đặc thù** (ARM64, GPU, RAM lớn, macOS build iOS) hoặc vượt giới hạn thời gian/dung lượng, nhưng đổi lại đội vận hành phải gánh toàn bộ **bảo mật, cô lập giữa các job và vá lỗi hệ điều hành**.
+
+          **2. Bảng so sánh theo 4 tiêu chí vận hành**
+          | Tiêu chí | Bitbucket Cloud-hosted Runner | Self-hosted Runner (Linux Docker / Shell / K8s) |
+          | :--- | :--- | :--- |
+          | **Mức độ cách ly (Isolation)** | **Rất cao:** mỗi step sinh container mới tinh từ Cloud, hủy ngay sau khi chạy | Phụ thuộc cách triển khai: dùng Docker/Kubernetes Autoscaler (ephemeral pod) cách ly tốt; **Shell runner** chạy trực tiếp trên host rất dễ rò rỉ file/biến giữa các job |
+          | **Quyền truy cập mạng** | Chỉ ra từ IP công cộng của Atlassian (muốn vào nội bộ phải mở firewall allowlist IP hoặc VPN/tunnel) | **Nằm trực tiếp trong VPC / mạng nội bộ**, gọi thẳng Nexus, SonarQube, cụm K8s private không cần phơi endpoint ra Internet |
+          | **Năng lực thực thi & Công cụ** | Giới hạn theo gói (`1x`/`2x`/`4x`/`8x` size, max 120 phút/step, chỉ Linux container tiêu chuẩn) | Tự do cấp CPU/RAM lớn, ổ NVMe cache cục bộ, license tool cài sẵn, hỗ trợ Linux/Windows/macOS/ARM64 |
+          | **Trách nhiệm bảo mật & vá lỗi** | Atlassian chịu trách nhiệm patch hạ tầng host và runtime runner | **Đội ngũ tự chịu trách nhiệm** vá lỗi OS/kernel, cập nhật phiên bản runner agent, kiểm soát egress và chống lộ IAM/VPC access từ PR chưa tin cậy |
+
+          **3. Ví dụ chọn lựa kiến trúc kết hợp (Hybrid)**
+          ```yaml
+          # Build & Test dùng Cloud Runner sạch để tận dụng cô lập; bước Deploy vào K8s private mới dùng Self-hosted Runner
+          - step:
+              name: Unit Test & Build Image (Cloud-hosted)
+              script: ["./gradlew test", "docker build ..."]
+          - step:
+              name: Deploy Internal K8s (Self-hosted inside VPC)
+              runs-on: ["self.hosted", "linux", "prod-vpc"]
+              script: ["helm upgrade --install app ./chart"]
+          ```
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Nguy cơ bảo mật khi cho Pull Request chạy trên Self-hosted Runner:** Nếu cấu hình một **Self-hosted Runner có quyền vào mạng nội bộ/VPC** mà lại gắn nhãn `runs-on` cho cả các **Pull Request mở (hoặc fork ngoài)**, chỉ cần ai đó mở PR sửa `bitbucket-pipelines.yml` hoặc test script là có thể quét mạng nội bộ hay đánh cắp cloud metadata token từ chính runner đó. Giải pháp là **chỉ chạy self-hosted runner có quyền nhạy cảm trên nhánh chính hoặc dùng ephemeral runner cô lập mạng theo từng môi trường**.
+          - **Bẫy phỏng vấn:** Cài **Shell runner (non-containerized)** dùng chung cho nhiều repo rồi nghĩ nó hoạt động giống Cloud runner — thực tế thư mục `/tmp`, biến môi trường, Docker socket hay cache local lưu lại sau mỗi job có thể làm hỏng kết quả build sau hoặc rò rỉ dữ liệu giữa hai nhóm khác nhau.
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -74,12 +343,65 @@ interviewQuestion:
       - index: 0
         question: "Khi Bitbucket gửi webhook về hệ thống quản lý công việc hoặc dịch vụ triển khai nhưng đầu nhận có thể bị ngắt kết nối, bạn sẽ kiểm tra tính xác thực sự kiện, xử lý bản tin trùng lặp và thiết kế cơ chế đối soát sự kiện bị bỏ lỡ ra sao?"
         knowledge: "Cần hiểu đặc tính phân phối sự kiện bất đồng bộ của webhook (gửi qua mạng công cộng, có thể đến trễ, sai thứ tự hoặc trùng lặp khi retry): phải xác thực chữ ký HMAC (`X-Hub-Signature` với secret chia sẻ) trước khi xử lý, dùng định danh sự kiện/delivery ID để đảm bảo xử lý lũy đẳng (idempotency), và thiết kế cơ chế đối soát định kỳ qua Bitbucket REST API (polling/reconciliation) để bù đắp những sự kiện bị mất khi đầu nhận gián đoạn kéo dài."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Vì webhook đi qua mạng bất đồng bộ với cơ chế giao nhận **at-least-once**, đầu nhận bắt buộc phải **xác thực chữ ký mật mã HMAC (`X-Hub-Signature`)** trước khi tin tưởng payload, lưu trạng thái theo **định danh sự kiện duy nhất (`X-Request-UUID` / event key)** để xử lý **lũy đẳng (idempotent)** khi bị gửi trùng, trả HTTP `2xx` thật nhanh qua hàng đợi nền, và chạy thêm một tác vụ **đối soát định kỳ (Reconciliation Job) qua Bitbucket REST API** để vớt lại toàn bộ sự kiện bị rơi khi hệ thống nhận bị sập quá ngưỡng retry của Bitbucket.
+
+          **2. Thiết kế đầu nhận Webhook tin cậy qua 4 cơ chế**
+          - **Xác thực tính toàn vẹn & nguồn gốc (HMAC Verification):**
+            - Khi tạo Webhook trên Bitbucket, cấu hình một **Secret** mạnh; mọi request tới sẽ mang header `X-Hub-Signature` (dạng `sha256=...`).
+            - Đầu nhận tính lại HMAC-SHA256 trên **raw request body** bằng secret đã lưu rồi so sánh theo thời gian hằng (`hmac.compare_digest`) — sai chữ ký hoặc thiếu header thì từ chối ngay `401/403` để chặn giả mạo lệnh deploy/cập nhật ticket.
+          - **Phản hồi nhanh & Xử lý bất đồng bộ (Chống Timeout Retry Storm):**
+            - Bitbucket áp dụng timeout ngắn khi gọi webhook; đầu nhận chỉ verify chữ ký, đẩy payload vào hàng đợi (SQS/Kafka/Redis) và **trả về `202 Accepted` trong vài trăm mili-giây** rồi mới xử lý nghiệp vụ nặng.
+          - **Xử lý trùng lặp & sai thứ tự (Idempotency):**
+            - Nếu đầu nhận timeout hoặc Bitbucket retry, cùng một sự kiện có thể tới 2–3 lần. Đọc `X-Request-UUID` (hoặc tổ hợp `event_type + repo + object_id + updated_on`), chèn vào bảng Redis/DB có **Unique Constraint**; nếu đã tồn tại thì bỏ qua. Đồng thời so sánh timestamp/trạng thái mới nhất thay vì áp dụng mù sự kiện đến muộn ghi đè sự kiện mới hơn.
+          - **Đối soát sự kiện bị bỏ lỡ (Reconciliation Polling):**
+            - Nếu đầu nhận mất kết nối vượt quá số lần retry tự động của Bitbucket, các sự kiện trong cửa sổ downtime sẽ bị bỏ rơi. Do đó cần một cron job (ví dụ mỗi 5–15 phút hoặc ngay khi dịch vụ khởi động lại) gọi **Bitbucket REST API** truy vấn danh sách PR/commits/pipeline cập nhật từ mốc `last_synced_at - overlap_window` để đồng bộ bù và khép kín dữ liệu.
+
+          **3. Ví dụ luồng xử lý Webhook an toàn & đối soát**
+          ```text
+          Bitbucket Webhook POST (X-Hub-Signature + X-Request-UUID)
+            ──> Verify HMAC raw body (sai -> 401)
+            ──> Check Idempotency Store (trùng UUID -> 200 OK bỏ qua)
+            ──> Push Queue & trả 202 Accepted ngay (< 1s)
+          Song song (mỗi 10 phút / sau downtime):
+            Reconciler gọi Bitbucket REST API ?q=updated_on>... để vá các PR/Pipeline event bị mất trong lúc sập.
+          ```
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Kiểm tra HMAC trên JSON đã parse lại sẽ sai chữ ký:** Nếu framework web parse JSON rồi serialize ngược thành chuỗi để tính HMAC, khoảng trắng và thứ tự key thay đổi sẽ làm hash không khớp với `X-Hub-Signature`; luôn phải tính HMAC trên **raw byte body** nhận được từ socket/middleware.
+          - **Bẫy phỏng vấn:** Cho rằng "webhook lúc nào cũng đến đủ và đúng thứ tự" mà không xây **Reconciliation API Polling** kèm **Idempotency key**, khiến sau một lần bảo trì mạng 30 phút, hàng loạt trạng thái Pull Request hoặc ticket Jira bị kẹt vĩnh viễn ở trạng thái cũ.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Nếu một bản phát hành production gặp lỗi dù pull request đã được chấp thuận và pipeline báo thành công, bạn sẽ dùng lịch sử commit, merge, pipeline, deployment và quyền phê duyệt trên Bitbucket như thế nào để truy nguyên nguyên nhân, khôi phục phiên bản và cải tiến cổng kiểm soát phát hành?"
         knowledge: "Cần vận dụng chuỗi dấu vết kiểm toán (audit trail) trên Bitbucket để điều tra hậu sự cố: đối chiếu mã commit/merge trên nhánh chính với log chi tiết của `Pipeline` và lịch sử `Bitbucket Deployments` (xác định artifact, biến môi trường và người phê duyệt bước manual trigger), thực hiện khôi phục an toàn (revert PR qua merge check chuẩn hoặc redeploy bản ổn định trước đó), và phân tích lỗ hổng trong bộ kiểm thử hoặc điều kiện merge check để củng cố cổng kiểm soát."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Khi một bản phát hành gặp lỗi dù PR đã được approve và pipeline xanh, ưu tiên số một là **khôi phục dịch vụ nhanh nhất bằng dữ liệu đối chiếu từ lịch sử Deployments** (redeploy bản trước đó hoặc mở PR revert sạch trên Git), sau đó dùng **chuỗi dấu vết liên kết trên Bitbucket** (Commit/Merge → Pipeline Log → Deployment Environment → Audit Log phê duyệt) để tìm đúng lỗ hổng của cổng kiểm thử hoặc quy trình duyệt và bịt lại qua **Blameless Postmortem**.
+
+          **2. Quy trình 3 pha: Khôi phục → Truy nguyên dấu vết → Gia cố cổng kiểm soát**
+          - **Pha 1 — Khôi phục nhanh phiên bản ổn định (Ưu tiên MTTR):**
+            - Vào mục **Deployments → Production** trên Bitbucket để xác định bản phát hành gần nhất trước sự cố (cùng commit SHA và artifact tag sạch), kích hoạt **Redeploy** bản ổn định đó (hoặc dùng `git revert -m 1 <merge_commit_sha>` tạo Pull Request revert khẩn cấp qua pipeline chuẩn nếu cần sửa ngược trong Git).
+          - **Pha 2 — Truy nguyên toàn chuỗi dấu vết (End-to-End Audit Trail):**
+            1. **Lịch sử Commit & PR trên nhánh chính:** Kiểm tra chính xác commit nào đã vào production so với commit chạy lần deploy trước (so sánh diff giữa 2 tag/SHA — phát hiện xem có ai push thẳng, sửa `bitbucket-pipelines.yml`, hay một commit phụ vừa lọt vào không).
+            2. **Lịch sử Approvals & Merge Checks:** Kiểm tra ai đã approve PR, liệu có commit nào đẩy thêm sau lần approve, hoặc có ai dùng quyền ngoại lệ bypass merge check không.
+            3. **Chi tiết Bitbucket Pipeline Run:** Soi log của từng step (có step nào gắn `allow_failure`, skip test do `condition: changesets`, dùng biến/cache cũ, hay chạy test bằng mock không phản ánh lỗi production không?).
+            4. **Lịch sử `Bitbucket Deployments` & Variables:** Kiểm tra người đã nhấn nút manual deploy, thời điểm deploy và liệu **Deployment Environment Variables** của `production` có bị sửa tay ngay trước lần deploy mà không đi qua Git hay không.
+          - **Pha 3 — Cải tiến cổng kiểm soát phát hành (Action Items):**
+            - Bổ sung test hồi quy cho đúng ca lỗi vừa lọt lưới; sửa cấu hình `changesets`/cache/merge check nếu là lỗ hổng quy trình; hoặc đưa biến cấu hình (trừ secret) vào Git để có PR review thay vì sửa tay trong UI Deployment Variables.
+
+          **3. Ví dụ sơ đồ lần vết ngược trên Bitbucket khi có sự cố**
+          ```text
+          Incident 500 trên Prod
+            ──> Bitbucket Deployments (Prod): thấy build #412 chạy commit `a1b2c3d` lúc 10:15 (bản sạch trước đó: build #410)
+            ──> Pipeline #412 log: step Deploy xanh, nhưng step Integration Test đã bị skip do `changesets` thiếu `shared/config/**`
+            ──> PR #204 history: đã approve bởi Dev, không có Reviewer Ops cho phần config thay đổi
+            ──> Hành động: Redeploy build #410 -> mở rộng `changesets` & thêm Default Reviewer cho `shared/config/**`.
+          ```
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Sửa bằng tay trực tiếp trên Server hoặc `git reset --hard` lịch sử `main`:** Không bao giờ dùng `git push --force` lùi nhánh `main` để "xóa dấu vết" khi rollback; làm vậy phá hỏng lịch sử đồng bộ của cả team và có thể làm lần pipeline kế tiếp triển khai sai. Luôn dùng **Redeploy bản build sạch trước đó** (cho tốc độ) kết hợp **`git revert` qua PR** (để giữ tính chính xác của Git).
+          - **Bẫy phỏng vấn:** Kết luận vội sau sự cố là *"do người review duyệt ẩu"* mà không nhìn vào lỗi hệ thống — như **thay đổi Deployment Variable ngoài Git không ai review**, **cache/changesets bỏ sót test**, hoặc **môi trường Staging thiếu dữ liệu giống Production**.
         readmeRelated:
           anchorList: []

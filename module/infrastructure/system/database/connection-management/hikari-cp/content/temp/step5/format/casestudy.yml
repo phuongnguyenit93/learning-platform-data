@@ -6,28 +6,305 @@ caseStudy:
         situation: "Ứng dụng đặt lịch dùng Spring Boot và PostgreSQL có maximumPoolSize bằng 10; khi mở bán vé, số request đồng thời tăng từ 20 lên 400, HikariCP báo active luôn bằng 10, idle bằng 0 và pending tăng liên tục dù CPU ứng dụng còn thấp."
         resolve: "Trước hết kiểm tra thời gian giữ kết nối, truy vấn chậm hoặc tác vụ ngoài DB nằm trong giao dịch để rút ngắn thời gian chiếm dụng connection, vì tối ưu thời gian xử lý giúp tăng thông lượng an toàn nhất. Chỉ cân nhắc nâng maximumPoolSize từ từ khi CPU và I/O phía PostgreSQL còn dư tải, đồng thời áp dụng rate limit hoặc bulkhead ở tầng ứng dụng và đặt connectionTimeout hợp lý để fail-fast thay vì để hàng đợi pending phình to."
         knowledge: "Khi active đạt mức maximumPoolSize và idle bằng 0, mọi request đến sau đều phải xếp hàng chờ ở trạng thái pending và bị block nên không tiêu tốn CPU của ứng dụng. Theo định luật Little, kích thước hàng đợi và độ trễ chờ tỷ lệ thuận với số lượng request đồng thời nhân thời gian giữ kết nối trung bình, nên mở rộng mù quáng pool thường kém hiệu quả hơn giảm thời gian giữ kết nối."
-        answer: ""
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - Khi lượng request đồng thời vọt từ `20` lên `400` với `maximumPoolSize=10`:
+            - Toàn bộ `10` kết nối trong `HikariPool` lập tức chuyển sang trạng thái `active` (`idle=0`), khiến `390` luồng HTTP còn lại bị block ở hàm `ConcurrentBag.borrow()` -> chỉ số `pending` tăng dựng đứng.
+            - Vì phần lớn luồng web đang ngủ chờ cấp phát connection hoặc chờ I/O/lock từ DB nên **CPU ứng dụng vẫn thấp** — đây là triệu chứng điển hình của *I/O wait / pool starvation*, không phải thiếu CPU app.
+            - Theo **Định luật Little**: $L = \lambda \times W$ (trong đó $\lambda$ là tốc độ request/giây, $W$ là thời gian giữ 1 connection). Nếu mỗi transaction giữ connection trung bình $W = 500\text{ ms}$, pool `10` connection chỉ phục vụ tối đa $10 / 0.5 = 20\text{ req/s}$; `400` request đồng thời sẽ tạo hàng đợi khổng lồ và kéo dài độ trễ dây chuyền nếu tăng pool mù quáng khi DB mới là điểm nghẽn.
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Cấu hình HikariCP đặt fail-fast (`connection-timeout` ngắn + giới hạn `socketTimeout` PostgreSQL) và tách logic không cần DB ra khỏi `@Transactional`:
+
+          ```yaml
+          # application-prod.yml
+          spring:
+            datasource:
+              url: jdbc:postgresql://db-prod.internal:5432/booking?connectTimeout=3&socketTimeout=10&ApplicationName=booking-api
+              username: booking_app
+              password: ${DB_PASSWORD}
+              hikari:
+                pool-name: booking-primary-pool
+                maximum-pool-size: 16          # Chi tang tu tu khi CPU/IOPS DB con du tai
+                minimum-idle: 16
+                connection-timeout: 3000       # 3s fail-fast thay vi treo thread Tomcat 30s
+                validation-timeout: 1500
+                leak-detection-threshold: 15000
+                data-source-properties:
+                  options: "-c statement_timeout=8000" # Huy SQL chay qua 8s
+
+          resilience4j:
+            bulkhead:
+              instances:
+                bookingDbBulkhead:
+                  max-concurrent-calls: 40     # Chan bot hang doi truoc khi tran vao Tomcat/Hikari
+                  max-wait-duration: 500ms
+          ```
+
+          ```java
+          // BookingService.java - Rut ngan thoi gian giu JDBC Connection trong @Transactional
+          package com.example.booking.service;
+
+          import io.github.resilience4j.bulkhead.annotation.Bulkhead;
+          import org.springframework.stereotype.Service;
+          import org.springframework.transaction.support.TransactionTemplate;
+
+          @Service
+          public class BookingService {
+              private final TransactionTemplate txTemplate;
+              private final SeatRepository seatRepository;
+              private final ExternalNotificationClient notificationClient;
+
+              public BookingService(TransactionTemplate txTemplate,
+                                    SeatRepository seatRepository,
+                                    ExternalNotificationClient notificationClient) {
+                  this.txTemplate = txTemplate;
+                  this.seatRepository = seatRepository;
+                  this.notificationClient = notificationClient;
+              }
+
+              @Bulkhead(name = "bookingDbBulkhead")
+              public BookingReceipt reserveSeat(long eventId, long userId) {
+                  // 1. Khong giu connection khi kiem tra/chuan bi du lieu ngoai DB
+                  String traceToken = notificationClient.fetchAntiBotToken(userId);
+
+                  // 2. Chi muon Hikari connection trong dung pham vi doc/ghi DB (< 50ms)
+                  BookingReceipt receipt = txTemplate.execute(status -> {
+                      int updated = seatRepository.claimSeatAtomically(eventId, userId, traceToken);
+                      if (updated == 0) {
+                          throw new IllegalStateException("Sold out");
+                      }
+                      return new BookingReceipt(eventId, userId, "CONFIRMED");
+                  });
+
+                  // 3. Gui email/webhook sau khi da tra connection ve pool
+                  notificationClient.sendReceiptAsync(receipt);
+                  return receipt;
+              }
+          }
+          ```
+
+          ```sql
+          -- Truy van PostgreSQL kiem tra cac session giu ket noi lau trong gio cao diem
+          SELECT pid, usename, application_name, state,
+                 now() - xact_start AS tx_age,
+                 now() - query_start AS query_age,
+                 wait_event_type, wait_event, left(query, 120) AS sql_snippet
+          FROM pg_stat_activity
+          WHERE datname = 'booking' AND state <> 'idle'
+          ORDER BY tx_age DESC NULLS LAST
+          LIMIT 20;
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Bật endpoint Actuator theo dõi tỷ lệ `active / pending` dưới tải thật:
+            ```bash
+            curl -s http://localhost:8080/actuator/metrics/hikaricp.connections.active | jq '.measurements'
+            curl -s http://localhost:8080/actuator/metrics/hikaricp.connections.pending | jq '.measurements'
+            ```
+          - **Case biên tự kiểm tra:** Dùng `k6` giả lập 400 VU; so sánh khi chưa tách `notificationClient` (hàm giả lập `Thread.sleep(400)` nằm trong `@Transactional`) vs sau khi dùng `TransactionTemplate` như trên -> quan sát `hikaricp.connections.pending` giảm mạnh và request vượt quá sức chứa bị bulkhead/timeout cắt nhanh trong `<= 3s` thay vì làm treo toàn bộ thread Tomcat.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một dịch vụ thanh toán tăng maximumPoolSize từ 20 lên 100 để xử lý chậm, nhưng thời gian phản hồi lại dài hơn và cơ sở dữ liệu thường xuyên đạt mức sử dụng CPU cao trong giờ cao điểm."
         resolve: "Hạ maximumPoolSize về mức phù hợp với số lõi CPU và năng lực I/O của database (thường kiểm thử tải từ mức nhỏ, quanh công thức tham chiếu số nhân CPU nhân 2 cộng số đĩa hiệu dụng trên tổng cụm DB), chỉ mở rộng khi đo đạc cho thấy DB chưa bão hòa. Song song đó, tối ưu câu lệnh SQL, bổ sung index và tách các thao tác không cần thiết ra khỏi giao dịch để giảm áp lực tranh chấp trên DB."
         knowledge: "Database chỉ có số lượng lõi CPU và kênh I/O hữu hạn; cho quá nhiều kết nối thực thi đồng thời gây tranh chấp khóa (lock contention), đảo ngữ cảnh (context switching) và bão hòa bộ nhớ đệm trên máy chủ DB. Một pool nhỏ gọn giữ hàng đợi ở phía ứng dụng và cho phép DB xử lý tuần tự ít luồng hơn, qua đó rút ngắn thời gian phản hồi và tăng thông lượng thực tế."
-        answer: ""
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - Tăng `maximumPoolSize` từ `20` lên `100` trên một máy chủ DB chỉ có lượng CPU core và IOPS hữu hạn (ví dụ DB 8 vCPU SSD) gây ra **DB Thrashing**:
+            - Có tới `100` tiến trình backend PostgreSQL tranh giành `8` nhân CPU -> hệ điều hành DB liên tục làm **context switching**, cạn CPU cache (L1/L2) và tranh chấp `LWLock` / row lock trên cùng bảng thanh toán nóng.
+            - Kết quả là thông lượng thực (TPS) giảm, CPU DB chạm 100%, và độ trễ trung bình lẫn `p99` tăng vọt so với lúc để pool nhỏ cho ứng dụng tự xếp hàng gọn gàng phía JVM.
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Áp dụng công thức định cỡ tham chiếu $\text{pool} \approx (\text{DB\_CPU\_cores} \times 2) + \text{effective\_spindle\_count}$ làm điểm xuất phát kiểm thử tải (ví dụ với cụm DB `8 vCPU` NVMe SSD -> tổng toàn cụm khoảng `16–24` kết nối active đồng thời), đồng thời tối ưu truy vấn gây tranh chấp khóa trên PostgreSQL:
+
+          ```yaml
+          # application-prod.yml (1 instance payment-service; neu co 2 instance -> moi instance dat 10)
+          spring:
+            datasource:
+              hikari:
+                pool-name: payment-pool
+                maximum-pool-size: 20
+                minimum-idle: 20
+                connection-timeout: 2500
+                data-source-properties:
+                  options: "-c lock_timeout=2000 -c statement_timeout=5000"
+          ```
+
+          ```sql
+          -- 1. Phan vi du gay nghen: Full table / index scan lam tang thoi gian giu lock va CPU DB
+          -- EXPLAIN (ANALYZE, BUFFERS) SELECT id, status FROM payments WHERE merchant_id = 42 AND status = 'PENDING';
+
+          -- 2. Tao partial/composite index thu hep quet bang va giam lock contention
+          CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_payments_merchant_pending
+              ON payments (merchant_id, created_at)
+              WHERE status = 'PENDING';
+
+          -- 3. Kiem tra top query ngon nhieu tong thoi gian CPU nhat qua pg_stat_statements
+          SELECT queryid, calls,
+                 round(total_exec_time::numeric, 2) AS total_ms,
+                 round(mean_exec_time::numeric, 2) AS mean_ms,
+                 rows, left(query, 100) AS query_sample
+          FROM pg_stat_statements
+          ORDER BY total_exec_time DESC
+          LIMIT 10;
+          ```
+
+          ```text
+          # Ghi chu do dac Benchmark (vi du voi DB 8 vCPU khi giam pool tu 100 xuong 20 + them index):
+          # - Pool = 100: DB CPU 98-100%, context-switch > 45k/s, p99 latency = 3,400ms, TPS = 310
+          # - Pool = 20 : DB CPU 55-65%, context-switch ~ 6k/s,  p99 latency = 180ms,   TPS = 780
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy `EXPLAIN (ANALYZE, BUFFERS)` trước và sau khi tạo `idx_payments_merchant_pending` để xác nhận chuyển từ `Seq Scan` sang `Index Scan` và số `shared hit/read` giảm mạnh:
+            ```bash
+            psql "$DB_URL" -c "EXPLAIN (ANALYZE, BUFFERS) SELECT id FROM payments WHERE merchant_id = 42 AND status = 'PENDING' ORDER BY created_at LIMIT 50;"
+            ```
+          - **Case biên tự kiểm tra:** Thực hiện bước nhảy tải `10 -> 20 -> 40 -> 80` cho `maximumPoolSize` bằng bài load test cố định; tìm điểm mà tại đó TPS ngừng tăng còn `p95/p99` bắt đầu đi lên — đó chính là trần cứng cần chốt trong `application-prod.yml`.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Hệ thống chạy 12 replica, mỗi replica cấu hình pool tối đa 40 kết nối; sau khi autoscale, PostgreSQL xuất hiện lỗi quá giới hạn kết nối mặc dù từng replica đều hoạt động bình thường khi chạy riêng lẻ."
         resolve: "Hoạch định ngân sách kết nối toàn cụm theo tổng số replica tối đa nhân với maximumPoolSize cộng phần dự phòng cho kết nối quản trị và dịch vụ khác sao cho nhỏ hơn max_connections của PostgreSQL, từ đó giảm maximumPoolSize trên mỗi replica hoặc giới hạn ngưỡng autoscale tối đa. Nếu số lượng pod bắt buộc phải lớn vượt mức chịu tải kết nối trực tiếp của PostgreSQL, chèn thêm connection pooler trung gian như PgBouncer ở chế độ transaction pooling."
         knowledge: "Mỗi instance ứng dụng vận hành một HikariPool độc lập nên tổng số kết nối vật lý tới cơ sở dữ liệu tăng tuyến tính theo số replica đang chạy. PostgreSQL phân bổ một tiến trình backend và vùng nhớ riêng cho mỗi kết nối nên giới hạn max_connections áp dụng cho toàn bộ máy chủ DB; thiếu kiểm soát tổng cầu toàn cụm sẽ dẫn tới lỗi từ chối kết nối khi scale-out."
-        answer: ""
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - Công thức bùng nổ kết nối khi scale ngang:
+            $$\text{Tổng kết nối DB} = \text{Số replica} \times \text{maximumPoolSize} + \text{Dự phòng (admin, migration, monitoring)}$$
+          - Với `12` replica × `40` = `480` kết nối, cộng thêm lúc autoscale lên `15–20` replica sẽ đẩy tổng cầu lên `600–800` kết nối — vượt xa giới hạn mặc định `max_connections = 100` hoặc `300` của PostgreSQL -> DB trả về lỗi `FATAL: remaining connection slots are reserved for roles with the SUPERUSER attribute` hoặc `sorry, too many clients already`.
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Giải pháp 2 tầng: (A) Hoạch định ngân sách cứng qua HPA + HikariCP, và (B) Chèn **PgBouncer (`transaction` pooling)** nếu số lượng pod cần scale lớn vượt ngưỡng kết nối vật lý của PostgreSQL:
+
+          ```yaml
+          # k8s-deployment-hpa.yml (Phuong an A: khong dung pooler ngoai, khong vuot max_connections=300)
+          # Ngan sach: (maxReplicas 20 * maximumPoolSize 12) + 60 du phong = 300 max_connections
+          apiVersion: autoscaling/v2
+          kind: HorizontalPodAutoscaler
+          metadata:
+            name: order-api-hpa
+          spec:
+            scaleTargetRef:
+              apiVersion: apps/v1
+              kind: Deployment
+              name: order-api
+            minReplicas: 4
+            maxReplicas: 20
+            metrics:
+              - type: Resource
+                resource:
+                  name: cpu
+                  target:
+                    type: Utilization
+                    averageUtilization: 70
+          ```
+
+          ```ini
+          # pgbouncer.ini (Phuong an B: khi can > 50 pod nhung PostgreSQL chi chiu 100 ket noi vat ly)
+          [databases]
+          orders_db = host=postgres-primary.internal port=5432 dbname=orders
+
+          [pgbouncer]
+          listen_addr = 0.0.0.0
+          listen_port = 6432
+          auth_type = scram-sha-256
+          auth_file = /etc/pgbouncer/userlist.txt
+          pool_mode = transaction
+          max_client_conn = 2000          # Nhan toi da 2000 client sockets tu cac pod HikariCP
+          default_pool_size = 50          # Chi giu toi da 50 ket noi vat ly toi PostgreSQL
+          reserve_pool_size = 10
+          server_idle_timeout = 300
+          ignore_startup_parameters = extra_float_decimals
+          ```
+
+          ```yaml
+          # application-prod.yml khi tro qua PgBouncer transaction pooling
+          spring:
+            datasource:
+              url: jdbc:postgresql://pgbouncer.internal:6432/orders_db?prepareThreshold=0
+              username: orders_app
+              password: ${DB_PASSWORD}
+              hikari:
+                pool-name: orders-via-pgbouncer
+                maximum-pool-size: 10
+                minimum-idle: 2
+                max-lifetime: 1500000
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Kiểm tra ngân sách kết nối hiện tại trên PostgreSQL và trạng thái pool trên PgBouncer:
+            ```sql
+            -- Tren PostgreSQL
+            SELECT count(*) AS current_conns, current_setting('max_connections')::int AS max_conns
+            FROM pg_stat_activity;
+            ```
+            ```bash
+            # Tren PgBouncer admin console
+            psql -h pgbouncer.internal -p 6432 -U pgbouncer_admin pgbouncer -c "SHOW POOLS;"
+            ```
+          - **Case biên tự kiểm tra:** Lưu ý `prepareThreshold=0` trên JDBC URL khi qua PgBouncer `pool_mode=transaction` — nếu quên tham số này, PostgreSQL JDBC Driver tạo server-side prepared statement gắn với 1 backend connection nhưng transaction kế tiếp có thể được giao cho backend connection khác, gây lỗi `ERROR: prepared statement "S_1" does not exist`.
         readmeRelated:
           anchorList: []
       - index: 3
         situation: "Đội vận hành nâng minimumIdle lên 30 cho từng pod nhằm giảm độ trễ khởi động request; lúc triển khai đồng loạt 20 pod, ứng dụng bắt đầu bị từ chối tạo kết nối mới từ cơ sở dữ liệu."
         resolve: "Giảm minimumIdle xuống mức thấp hợp lý (chỉ để bằng maximumPoolSize khi tổng kết nối toàn cụm tối đa nằm gọn trong hạn mức DB) để pool tự mở dần theo tải thực, đồng thời cấu hình rolling deployment theo từng đợt nhỏ thay vì khởi chạy cùng lúc toàn bộ 20 pod. Ngoài ra, tinh chỉnh initializationFailTimeout để tránh các pod đồng loạt thử kết nối dồn dập khi DB đang chịu tải khởi tạo."
         knowledge: "HikariCP chủ động mở và duy trì tối thiểu minimumIdle kết nối nhàn rỗi ngay từ lúc khởi tạo hoặc qua luồng housekeeper dù chưa có lưu lượng người dùng. Khi 20 pod cùng bật với minimumIdle bằng 30, có tới 600 kết nối vật lý bị tạo đồng thời (hiệu ứng thundering herd), dễ làm chạm trần max_connections hoặc quá tải quá trình bắt tay xác thực của PostgreSQL."
-        answer: ""
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - Khi đặt `minimumIdle=30` và deploy cùng lúc `20` pod mới, luồng khởi tạo của từng `HikariPool` sẽ mở ngay `30` kết nối TCP/TLS/SCRAM-SHA-256 tới PostgreSQL:
+            $$20\text{ pods} \times 30\text{ idle} = 600\text{ kết nối đồng thời trong vài giây}$$
+          - Hiệu ứng **Thundering Herd** làm quá tải CPU xác thực PostgreSQL (mỗi handshake SCRAM-SHA-256 + fork backend process rất tốn CPU) hoặc chạm trần `max_connections` ngay cả khi chưa có request người dùng nào.
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Giảm `minimumIdle` xuống mức nền gọn nhẹ, giữ `initializationFailTimeout` hợp lý và cấu hình Kubernetes **RollingUpdate** tuần tự từng nhóm nhỏ kèm `readinessProbe`:
+
+          ```yaml
+          # application-prod.yml - Tranh mo o at minimumIdle qua lon khi pod khoi tao
+          spring:
+            datasource:
+              hikari:
+                pool-name: catalog-pool
+                minimum-idle: 4                  # Mo san it ket noi nen (20 pods * 4 = 80 conns)
+                maximum-pool-size: 15            # Tu mo rong len 15 chi khi co tai thuc
+                idle-timeout: 180000             # Thu hoi bot ket noi vuot tren minimum-idle sau 3 phut
+                initialization-fail-timeout: 15000 # Cho toi da 15s thu lai neu DB dang ban luc startup
+                connection-timeout: 3000
+          ```
+
+          ```yaml
+          # k8s-deployment.yml - Han che so pod khoi dong cung luc de tranh thundering herd
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: catalog-service
+          spec:
+            replicas: 20
+            strategy:
+              type: RollingUpdate
+              rollingUpdate:
+                maxSurge: 2          # Chi bat toi da 2 pod moi moi dot thay vi 20 pod cung luc
+                maxUnavailable: 0    # Giu du nang luc phuc vu cho den khi pod moi Ready
+            template:
+              spec:
+                containers:
+                  - name: catalog-service
+                    image: registry.internal/catalog-service:1.8.0
+                    readinessProbe:
+                      httpGet:
+                        path: /actuator/health/readiness
+                        port: 8080
+                      initialDelaySeconds: 10
+                      periodSeconds: 5
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Giám sát số kết nối mở mới theo từng giây trên PostgreSQL trong lúc rollout:
+            ```bash
+            watch -n 1 "psql \"\$DB_URL\" -tAc \"SELECT state, count(*) FROM pg_stat_activity GROUP BY state;\""
+            kubectl rollout status deployment/catalog-service --timeout=300s
+            ```
+          - **Case biên tự kiểm tra:** Đặt `initializationFailTimeout: -1` trên môi trường staging nếu DB lên chậm hơn pod, rồi kiểm tra xem Hibernate/Flyway khởi động có ném lỗi sớm hơn `HikariDataSource` không (vì Hibernate truy vấn DB metadata ngay khi tạo `EntityManagerFactory`).
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -37,21 +314,326 @@ caseStudy:
         situation: "Trong một ứng dụng Spring Boot, nhóm đặt cấu hình dung lượng pool trong application.yml nhưng sau khi phát hành vẫn thấy số kết nối HikariCP tối đa là giá trị mặc định; các môi trường dev và production còn dùng profile khác nhau."
         resolve: "Kiểm tra lại đúng khóa cấu hình spring.datasource.hikari.maximum-pool-size, xác nhận profile production đang được kích hoạt thực tế và rà soát thứ tự ghi đè giữa application.yml, application-prod.yml và biến môi trường. Đồng thời kiểm tra xem ứng dụng có tự khai báo bean DataSource thủ công khiến cơ chế auto-configuration bind thuộc tính HikariCP của Spring Boot bị vô hiệu hóa hay không."
         knowledge: "Spring Boot tự động ánh xạ cấu hình vào HikariDataSource thông qua tiền tố spring.datasource.hikari.* chỉ khi sử dụng bean DataSource do DataSourceAutoConfiguration khởi tạo. Nếu sai tên khóa, thiếu profile đang chạy hoặc có bean DataSource tùy chỉnh không bind ConfigurationProperties, HikariCP sẽ giữ nguyên giá trị mặc định là 10 kết nối."
-        answer: ""
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - Spring Boot chỉ tự động bind các thuộc tính `spring.datasource.hikari.*` khi cả 3 điều kiện đồng thời đúng:
+            1. Đúng tên khóa cấu hình (ví dụ dùng sai `spring.datasource.maximum-pool-size` thay vì `spring.datasource.hikari.maximum-pool-size`, hoặc ghi nhầm kiểu `max-pool-size`).
+            2. Profile `prod` thực sự được kích hoạt (`SPRING_PROFILES_ACTIVE=prod`) và không bị biến môi trường khác ghi đè.
+            3. Không tồn tại `@Bean DataSource` thủ công nào do dev tự khai báo bằng `new HikariDataSource()` (vì điều đó làm `DataSourceAutoConfiguration` bị tắt qua `@ConditionalOnMissingBean(DataSource.class)`). Nếu vi phạm 1 trong 3, HikariCP giữ nguyên mặc định `maximumPoolSize = 10`.
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Bộ cấu hình YAML chuẩn cho đa profile kèm `ApplicationRunner` chẩn đoán giá trị thực tế đang nạp trong `HikariDataSource`:
+
+          ```yaml
+          # application.yml (cau hinh chung, KHONG de maximum-pool-size sai namespace)
+          spring:
+            profiles:
+              active: ${SPRING_PROFILES_ACTIVE:dev}
+            datasource:
+              url: ${DB_URL:jdbc:postgresql://localhost:5432/app_dev}
+              username: ${DB_USER:dev}
+              password: ${DB_PASSWORD}
+              hikari:
+                pool-name: main-app-pool
+                connection-timeout: 3000
+
+          ---
+          # application-prod.yml (hoac multi-document YAML)
+          spring:
+            config:
+              activate:
+                on-profile: prod
+            datasource:
+              hikari:
+                maximum-pool-size: 25
+                minimum-idle: 25
+                leak-detection-threshold: 10000
+          ```
+
+          ```java
+          // HikariStartupVerifier.java - Xac minh cau hinh HikariDataSource thuc te luc khoi dong
+          package com.example.config;
+
+          import com.zaxxer.hikari.HikariDataSource;
+          import javax.sql.DataSource;
+          import org.slf4j.Logger;
+          import org.slf4j.LoggerFactory;
+          import org.springframework.boot.ApplicationArguments;
+          import org.springframework.boot.ApplicationRunner;
+          import org.springframework.core.env.Environment;
+          import org.springframework.stereotype.Component;
+
+          @Component
+          public class HikariStartupVerifier implements ApplicationRunner {
+              private static final Logger log = LoggerFactory.getLogger(HikariStartupVerifier.class);
+              private final DataSource dataSource;
+              private final Environment env;
+
+              public HikariStartupVerifier(DataSource dataSource, Environment env) {
+                  this.dataSource = dataSource;
+                  this.env = env;
+              }
+
+              @Override
+              public void run(ApplicationArguments args) {
+                  if (dataSource instanceof HikariDataSource hikari) {
+                      log.info("Active profiles={}, poolName={}, maxPoolSize={}, minIdle={}, connTimeoutMs={}",
+                              String.join(",", env.getActiveProfiles()),
+                              hikari.getPoolName(),
+                              hikari.getMaximumPoolSize(),
+                              hikari.getMinimumIdle(),
+                              hikari.getConnectionTimeout());
+                  } else {
+                      log.warn("DataSource is NOT HikariDataSource: {}", dataSource.getClass().getName());
+                  }
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy ứng dụng với profile `prod` và kiểm tra qua Spring Boot Actuator xem nguồn property nào đang thắng:
+            ```bash
+            SPRING_PROFILES_ACTIVE=prod java -jar target/app.jar
+            curl -s http://localhost:8080/actuator/configprops | jq '.contexts.application.beans | keys | map(select(contains("DataSource") or contains("hikari")))'
+            curl -s http://localhost:8080/actuator/metrics/hikaricp.connections.max | jq '.measurements'
+            ```
+          - **Case biên tự kiểm tra:** Thêm một biến môi trường `SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE=15` rồi kiểm tra lại log startup để nắm rõ thứ tự ưu tiên: Environment Variable luôn ghi đè `application-prod.yml`.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một dịch vụ có hai DataSource cho cơ sở dữ liệu giao dịch và báo cáo; thuộc tính HikariCP đã thay đổi nhưng chỉ pool báo cáo có số kết nối mới, còn các repository JPA phục vụ giao dịch tiếp tục dùng pool cũ."
         resolve: "Rà soát cấu hình @ConfigurationProperties trên từng bean DataSource và HikariConfig để bảo đảm hai nhánh dùng tiền tố cấu hình tách biệt (không phụ thuộc vào spring.datasource.hikari mặc định), đồng thời kiểm tra LocalContainerEntityManagerFactoryBean và PlatformTransactionManager của nhánh giao dịch đang tiêm đúng bean DataSource qua @Qualifier hoặc @Primary. Xác minh lại tên bean và luồng cấu hình tại package chứa repository giao dịch."
         knowledge: "Khi ứng dụng định nghĩa nhiều bean DataSource, Spring Boot tắt tự động cấu hình DataSource mặc định nên các thuộc tính dưới spring.datasource.hikari.* không còn tự động gắn vào các bean thủ công. Mỗi EntityManagerFactory JPA phải được chỉ định tường minh DataSource tương ứng; nếu liên kết nhầm bean hoặc trỏ sai tiền tố bind cấu hình, thay đổi thông số pool sẽ không áp dụng lên đúng nhánh repository."
-        answer: ""
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - Khi ứng dụng khai báo từ **2 bean `DataSource` trở lên** (cho `tx` và `reporting`), cơ chế auto-configuration mặc định `DataSourceAutoConfiguration` của Spring Boot lập tức bị vô hiệu hóa (`@ConditionalOnMissingBean`).
+          - Hai lỗi hay gặp khiến pool giao dịch vẫn giữ thông số cũ:
+            1. Branch `tx` vẫn gắn `@ConfigurationProperties("spring.datasource.hikari")` hoặc `DataSourceBuilder.create()` không bind cấu hình Hikari tách biệt, hoặc bị đặt sai tiền tố so với YAML.
+            2. `LocalContainerEntityManagerFactoryBean` / `JpaTransactionManager` của nhánh giao dịch quên chỉ định `@Primary` hoặc tiêm nhầm `@Qualifier("reportingDataSource")` thay vì `@Qualifier("txDataSource")`.
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Cấu hình đầy đủ tách bạch 2 nhánh cấu hình YAML + 2 lớp cấu hình Spring Boot JPA (`PrimaryTxDataSourceConfig` và `ReportingDataSourceConfig`):
+
+          ```yaml
+          # application.yml - Tach biet hoan toan namespace cho 2 DataSource
+          app:
+            datasource:
+              tx:
+                url: jdbc:postgresql://db-primary:5432/orders
+                username: orders_rw
+                password: ${TX_DB_PASSWORD}
+                hikari:
+                  pool-name: tx-primary-pool
+                  maximum-pool-size: 24
+                  minimum-idle: 24
+                  connection-timeout: 3000
+              reporting:
+                url: jdbc:postgresql://db-replica:5432/orders
+                username: orders_ro
+                password: ${REPORT_DB_PASSWORD}
+                hikari:
+                  pool-name: reporting-replica-pool
+                  maximum-pool-size: 8
+                  minimum-idle: 2
+                  read-only: true
+                  connection-timeout: 5000
+          ```
+
+          ```java
+          // PrimaryTxDataSourceConfig.java - Bind dung prefix va gan @Primary cho JPA giao dich
+          package com.example.config;
+
+          import com.zaxxer.hikari.HikariDataSource;
+          import jakarta.persistence.EntityManagerFactory;
+          import javax.sql.DataSource;
+          import org.springframework.beans.factory.annotation.Qualifier;
+          import org.springframework.boot.autoconfigure.jdbc.DataSourceProperties;
+          import org.springframework.boot.context.properties.ConfigurationProperties;
+          import org.springframework.boot.orm.jpa.EntityManagerFactoryBuilder;
+          import org.springframework.context.annotation.Bean;
+          import org.springframework.context.annotation.Configuration;
+          import org.springframework.context.annotation.Primary;
+          import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
+          import org.springframework.orm.jpa.JpaTransactionManager;
+          import org.springframework.orm.jpa.LocalContainerEntityManagerFactoryBean;
+          import org.springframework.transaction.PlatformTransactionManager;
+
+          @Configuration
+          @EnableJpaRepositories(
+                  basePackages = "com.example.tx.repository",
+                  entityManagerFactoryRef = "txEntityManagerFactory",
+                  transactionManagerRef = "txTransactionManager"
+          )
+          public class PrimaryTxDataSourceConfig {
+
+              @Primary
+              @Bean("txDataSourceProperties")
+              @ConfigurationProperties("app.datasource.tx")
+              public DataSourceProperties txDataSourceProperties() {
+                  return new DataSourceProperties();
+              }
+
+              @Primary
+              @Bean("txDataSource")
+              @ConfigurationProperties("app.datasource.tx.hikari")
+              public HikariDataSource txDataSource(
+                      @Qualifier("txDataSourceProperties") DataSourceProperties props) {
+                  return props.initializeDataSourceBuilder()
+                          .type(HikariDataSource.class)
+                          .build();
+              }
+
+              @Primary
+              @Bean("txEntityManagerFactory")
+              public LocalContainerEntityManagerFactoryBean txEntityManagerFactory(
+                      EntityManagerFactoryBuilder builder,
+                      @Qualifier("txDataSource") DataSource txDataSource) {
+                  return builder
+                          .dataSource(txDataSource)
+                          .packages("com.example.tx.entity")
+                          .persistenceUnit("txPU")
+                          .build();
+              }
+
+              @Primary
+              @Bean("txTransactionManager")
+              public PlatformTransactionManager txTransactionManager(
+                      @Qualifier("txEntityManagerFactory") EntityManagerFactory emf) {
+                  return new JpaTransactionManager(emf);
+              }
+          }
+          ```
+
+          ```java
+          // ReportingDataSourceConfig.java - Pool doc lap cho bao cao
+          package com.example.config;
+
+          import com.zaxxer.hikari.HikariDataSource;
+          import org.springframework.beans.factory.annotation.Qualifier;
+          import org.springframework.boot.autoconfigure.jdbc.DataSourceProperties;
+          import org.springframework.boot.context.properties.ConfigurationProperties;
+          import org.springframework.context.annotation.Bean;
+          import org.springframework.context.annotation.Configuration;
+          import org.springframework.jdbc.core.JdbcTemplate;
+
+          @Configuration
+          public class ReportingDataSourceConfig {
+
+              @Bean("reportingDataSourceProperties")
+              @ConfigurationProperties("app.datasource.reporting")
+              public DataSourceProperties reportingDataSourceProperties() {
+                  return new DataSourceProperties();
+              }
+
+              @Bean("reportingDataSource")
+              @ConfigurationProperties("app.datasource.reporting.hikari")
+              public HikariDataSource reportingDataSource(
+                      @Qualifier("reportingDataSourceProperties") DataSourceProperties props) {
+                  return props.initializeDataSourceBuilder()
+                          .type(HikariDataSource.class)
+                          .build();
+              }
+
+              @Bean("reportingJdbcTemplate")
+              public JdbcTemplate reportingJdbcTemplate(
+                      @Qualifier("reportingDataSource") HikariDataSource ds) {
+                  return new JdbcTemplate(ds);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Kiểm tra kích thước tối đa riêng cho từng pool qua Micrometer tag `pool`:
+            ```bash
+            curl -s "http://localhost:8080/actuator/metrics/hikaricp.connections.max?tag=pool:tx-primary-pool" | jq '.measurements'
+            curl -s "http://localhost:8080/actuator/metrics/hikaricp.connections.max?tag=pool:reporting-replica-pool" | jq '.measurements'
+            ```
+          - **Case biên tự kiểm tra:** Thử đổi `app.datasource.tx.hikari.maximum-pool-size` từ `24` sang `32`, restart và xác nhận metric của `tx-primary-pool` cập nhật thành `32`, trong khi `reporting-replica-pool` vẫn giữ `8` và các repository trong `com.example.tx.repository` gọi đúng sang pool `32`.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Khi nhóm thay DataSource tự cấu hình bằng DataSource mặc định của Spring Boot, số lượng kết nối vật lý được tạo mỗi phút thay đổi rõ rệt dù lưu lượng request không tăng; cần xác định đường đi từ repository/JPA tới DataSource đang sử dụng."
         resolve: "Kiểm tra loại bean DataSource đang thực sự được tiêm vào EntityManagerFactory (qua log khởi động hoặc debug SessionFactory/ConnectionProvider) để đối chiếu giữa DataSource tự cấu hình trước đó (như DriverManagerDataSource hoặc pool cấu hình khác) và HikariDataSource mặc định của Spring Boot. Sau đó rà soát các tham số maxLifetime, idleTimeout, minimumIdle trên HikariCP để xác định lý do tần suất tạo/đóng kết nối vật lý thay đổi."
         knowledge: "Trong Spring Data JPA, lời gọi repository đi qua EntityManager (Hibernate Session) rồi xuống DataSourceConnectionProviderImpl để gọi DataSource.getConnection(). Nếu DataSource cũ không có cơ chế pool (như DriverManagerDataSource) thì mỗi thao tác lại mở kết nối vật lý mới, còn HikariDataSource giữ và tái sử dụng kết nối qua lớp proxy, chỉ tạo kết nối vật lý khi khởi tạo hoặc khi luân chuyển theo maxLifetime và keepalive."
-        answer: ""
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - Khi thay một `DataSource` thủ công không có pooling (như `org.springframework.jdbc.datasource.DriverManagerDataSource` hoặc pool cũ cấu hình giữ ngắn) bằng `HikariDataSource` mặc định:
+            - Luồng gọi trong Spring Data JPA đi theo chuỗi: `JpaRepository` -> `EntityManager` (Hibernate `Session`) -> `DataSourceConnectionProviderImpl` -> `DataSource.getConnection()`.
+            - Với `DriverManagerDataSource`, mỗi lần mượn là mở mới 1 TCP socket vật lý rồi đóng ngay khi `close()`, tạo ra hàng trăm/nghìn lượt mở kết nối mỗi phút.
+            - Với `HikariDataSource`, ứng dụng nhận `HikariProxyConnection`: lệnh `close()` chỉ **trả kết nối về pool ở trạng thái `idle`**, còn kết nối vật lý chỉ mở mới lúc khởi tạo (`minimumIdle`), khi tải tăng lên tới `maximumPoolSize`, hoặc khi luân chuyển theo `maxLifetime` (`30m` mặc định) / `idleTimeout` / `keepaliveTime`.
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Bật log debug xác nhận lớp `DataSource` và `ConnectionProvider` thực tế trong Hibernate/JPA, kèm cấu hình kiểm soát tần suất luân chuyển kết nối vật lý của HikariCP:
+
+          ```yaml
+          # application-diag.yml - Theo doi vong doi tao/dong ket noi vat ly
+          spring:
+            datasource:
+              hikari:
+                pool-name: diag-pool
+                maximum-pool-size: 10
+                minimum-idle: 10
+                max-lifetime: 1800000     # 30 phut moi tao lai 1 ket noi vat ly
+                keepalive-time: 300000    # 5 phut gui heartbeat nhe neu idle
+
+          logging:
+            level:
+              com.zaxxer.hikari.HikariConfig: DEBUG
+              com.zaxxer.hikari.pool.HikariPool: DEBUG
+              org.hibernate.engine.jdbc.connections.internal.DatasourceConnectionProviderImpl: DEBUG
+          ```
+
+          ```java
+          // ConnectionPathInspector.java - Truy vet duong di tu EntityManagerFactory -> HikariDataSource
+          package com.example.diag;
+
+          import com.zaxxer.hikari.HikariDataSource;
+          import jakarta.persistence.EntityManagerFactory;
+          import java.sql.Connection;
+          import javax.sql.DataSource;
+          import org.hibernate.engine.jdbc.connections.spi.ConnectionProvider;
+          import org.hibernate.engine.spi.SessionFactoryImplementor;
+          import org.springframework.boot.CommandLineRunner;
+          import org.springframework.stereotype.Component;
+
+          @Component
+          public class ConnectionPathInspector implements CommandLineRunner {
+              private final EntityManagerFactory emf;
+
+              public ConnectionPathInspector(EntityManagerFactory emf) {
+                  this.emf = emf;
+              }
+
+              @Override
+              public void run(String... args) throws Exception {
+                  SessionFactoryImplementor sfi = emf.unwrap(SessionFactoryImplementor.class);
+                  ConnectionProvider provider = sfi.getServiceRegistry().getService(ConnectionProvider.class);
+                  DataSource ds = provider.unwrap(DataSource.class);
+
+                  System.out.println("Hibernate ConnectionProvider: " + provider.getClass().getName());
+                  System.out.println("Unwrapped DataSource: " + ds.getClass().getName());
+
+                  try (Connection c = ds.getConnection()) {
+                      // Se in ra com.zaxxer.hikari.pool.HikariProxyConnection neu dang dung HikariCP
+                      System.out.println("Borrowed Connection wrapper: " + c.getClass().getName());
+                  }
+                  if (ds instanceof HikariDataSource hikari) {
+                      System.out.println("HikariConfig maxLifetimeMs=" + hikari.getMaxLifetime()
+                              + ", idleTimeoutMs=" + hikari.getIdleTimeout());
+                  }
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Đối chiếu số lượng kết nối vật lý tạo mới phía PostgreSQL bằng cách bật `log_connections = on` trên môi trường dev/staging và chạy 100 request đọc liên tiếp:
+            ```sql
+            -- Tren PostgreSQL (moi truong test)
+            ALTER SYSTEM SET log_connections = on;
+            ALTER SYSTEM SET log_disconnections = on;
+            SELECT pg_reload_conf();
+            ```
+          - **Case biên tự kiểm tra:** Quan sát sự khác biệt trên Metric `hikaricp.connections.creation` và log PostgreSQL: `DriverManagerDataSource` sinh ra 100 dòng `connection authorized` cho 100 query, trong khi `HikariDataSource` giữ nguyên `10` kết nối đã mở từ lúc startup và chỉ xoay vòng định kỳ sau mỗi ~`maxLifetime`.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -61,35 +643,439 @@ caseStudy:
         situation: "API đặt hàng gọi dịch vụ vận chuyển bên ngoài trong cùng một giao dịch @Transactional; vào lúc phía vận chuyển phản hồi chậm, chỉ số active của HikariCP tăng hết cỡ và request khác hết thời gian chờ lấy kết nối."
         resolve: "Tách lời gọi dịch vụ vận chuyển bên ngoài ra khỏi phạm vi @Transactional (gọi trước khi vào giao dịch nếu không phụ thuộc dữ liệu DB chưa commit, hoặc chuyển sang xử lý bất đồng bộ qua sự kiện/outbox sau khi giao dịch kết thúc). Dùng TransactionTemplate hoặc chia nhỏ phương thức service để kết nối DB chỉ được mượn đúng lúc đọc/ghi dữ liệu, kết hợp đặt timeout độc lập cho HTTP client."
         knowledge: "Trong Spring, một giao dịch @Transactional mặc định giữ kết nối mượn từ HikariCP kể từ thời điểm cần truy cập DB cho đến khi phương thức kết thúc commit hoặc rollback. Việc nhúng I/O mạng bên ngoài vào cùng giao dịch làm thời gian chiếm dụng connection bị kéo dài theo độ trễ của đối tác, khiến các slot active nhanh chóng cạn kiệt và gây timeout dây chuyền."
-        answer: ""
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - Spring `@Transactional` (mặc định dùng `JpaTransactionManager` hoặc `DataSourceTransactionManager`) giữ chặt `HikariProxyConnection` từ lúc có câu SQL/flush đầu tiên **cho tới tận khi phương thức kết thúc (commit/rollback)**.
+          - Phản ví dụ gây nghẽn: đặt lời gọi HTTP tới đối tác vận chuyển (có thể chậm `5–15 giây`) ngay bên trong `@Transactional` làm 1 slot connection trong pool không làm gì cả ngoài việc ngồi chờ socket HTTP từ phía thứ ba -> chỉ vài chục request chậm lập tức vắt kiệt toàn bộ `maximumPoolSize` và gây lỗi timeout dây chuyền cho các API khác.
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Tách toàn bộ I/O mạng ra khỏi giao dịch DB bằng `TransactionTemplate` + đặt timeout tường minh cho `RestClient`, hoặc đẩy việc gọi đối tác sang **Transactional Outbox**:
+
+          ```java
+          // OrderPlacementService.java - Tach HTTP I/O ra khoi giao dich HikariCP
+          package com.example.order.service;
+
+          import java.time.Duration;
+          import org.springframework.http.client.SimpleClientHttpRequestFactory;
+          import org.springframework.stereotype.Service;
+          import org.springframework.transaction.support.TransactionTemplate;
+          import org.springframework.web.client.RestClient;
+
+          @Service
+          public class OrderPlacementService {
+              private final TransactionTemplate txTemplate;
+              private final OrderRepository orderRepository;
+              private final OutboxRepository outboxRepository;
+              private final RestClient shippingClient;
+
+              public OrderPlacementService(TransactionTemplate txTemplate,
+                                           OrderRepository orderRepository,
+                                           OutboxRepository outboxRepository,
+                                           RestClient.Builder builder) {
+                  this.txTemplate = txTemplate;
+                  this.orderRepository = orderRepository;
+                  this.outboxRepository = outboxRepository;
+
+                  SimpleClientHttpRequestFactory rf = new SimpleClientHttpRequestFactory();
+                  rf.setConnectTimeout(Duration.ofSeconds(2));
+                  rf.setReadTimeout(Duration.ofSeconds(3));
+                  this.shippingClient = builder.baseUrl("https://shipping.partner.internal")
+                          .requestFactory(rf)
+                          .build();
+              }
+
+              public OrderResult placeOrder(OrderRequest req) {
+                  // 1. Goi HTTP tinh phi van chuyen TRUOC khi muon DB connection
+                  ShippingQuote quote = shippingClient.post()
+                          .uri("/v1/quotes")
+                          .body(req.toQuotePayload())
+                          .retrieve()
+                          .body(ShippingQuote.class);
+
+                  // 2. Chi giu Hikari connection trong vài ms de ghi don hang + Outbox event
+                  OrderEntity saved = txTemplate.execute(status -> {
+                      OrderEntity order = orderRepository.save(OrderEntity.create(req, quote));
+                      outboxRepository.save(OutboxEvent.shippingDispatchRequested(order.getId()));
+                      return order;
+                  });
+
+                  // Worker rieng (khong giu connection cua luong HTTP) se doc outbox va goi API tao van don
+                  return new OrderResult(saved.getId(), "CREATED");
+              }
+          }
+          ```
+
+          ```sql
+          -- Bang Outbox toi thieu giup tach giao dich DB va I/O goi doi tac
+          CREATE TABLE IF NOT EXISTS outbox_events (
+              id            BIGSERIAL PRIMARY KEY,
+              aggregate_id  BIGINT NOT NULL,
+              event_type    VARCHAR(64) NOT NULL,
+              payload       JSONB NOT NULL,
+              status        VARCHAR(16) NOT NULL DEFAULT 'PENDING',
+              created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+          );
+          CREATE INDEX IF NOT EXISTS idx_outbox_pending ON outbox_events (status, created_at) WHERE status = 'PENDING';
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Bật thống kê thời gian giữ connection và kiểm tra trên PostgreSQL trong lúc giả lập đối tác vận chuyển delay 4s:
+            ```bash
+            curl -s http://localhost:8080/actuator/metrics/hikaricp.connections.usage | jq '.measurements'
+            psql "$DB_URL" -c "SELECT count(*), max(now() - xact_start) FROM pg_stat_activity WHERE state = 'idle in transaction';"
+            ```
+          - **Case biên tự kiểm tra:** Thử tiêm lỗi timeout của `shippingClient` (server giả lập sleep 5s > `readTimeout=3s`) và xác nhận `hikaricp.connections.active` không hề tăng trong suốt 3 giây chờ HTTP, đồng thời không tạo bản ghi orphan trong `orders`.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Endpoint đọc dữ liệu sử dụng Spring Data JPA có thời gian truy vấn SQL ngắn, nhưng khi tải hàng nghìn quan hệ lazy trong bước dựng response, số kết nối đang mượn tăng và thời gian request kéo dài bất thường."
         resolve: "Tắt spring.jpa.open-in-view (đặt bằng false) để chấm dứt việc duy trì phiên JPA sang tận bước serialize response, đồng thời dùng JOIN FETCH, @EntityGraph hoặc DTO projection ngay trong lớp service để nạp đủ dữ liệu cần thiết trong một số lượng truy vấn ít nhất. Với danh sách lớn, áp dụng phân trang để giới hạn số bản ghi và ngăn hiện tượng N+1 truy vấn."
         knowledge: "Khi Open Session in View (OSIV) bật mặc định trong Spring Boot, EntityManager được giữ mở suốt vòng đời HTTP request nên mỗi lần truy cập quan hệ lazy khi dựng JSON sẽ phát sinh hàng nghìn truy vấn nhỏ (N+1) và tiếp tục chiếm giữ hoặc mượn lại kết nối DB. Đóng giao dịch và hoàn tất nạp dữ liệu ở tầng service giúp trả kết nối về pool sớm hơn nhiều."
-        answer: ""
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - Spring Boot bật mặc định **`spring.jpa.open-in-view: true` (OSIV)** -> giữ mở Hibernate `EntityManager` và kéo dài vòng đời kết nối qua tận pha Jackson serialize HTTP JSON.
+          - Khi trả về danh sách `1,000` đối tượng `Order` mà JSON serializer chạm vào `@OneToMany List<OrderItem>` lazy:
+            - Tầng controller/view phát sinh **`1 + 1000` câu SQL nhỏ (N+1)** ngoài `@Transactional`.
+            - Dù từng câu SQL chạy dưới `1ms`, `1001` lần round-trip qua mạng + giữ connection suốt quá trình serialize response làm `hikaricp.connections.usage` kéo dài hàng giây và nhanh chóng vắt cạn pool.
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Tắt OSIV toàn cục, bắt buộc nạp đủ dữ liệu ngay trong tầng `@Service` bằng **DTO Projection + phân trang** (hoặc `@EntityGraph` cho quan hệ một-nhiều nhỏ):
+
+          ```yaml
+          # application.yml
+          spring:
+            jpa:
+              open-in-view: false   # Bat buoc tat OSIV de tra connection ngay khi ket thuc @Service
+              properties:
+                hibernate:
+                  default_batch_fetch_size: 50
+                  generate_statistics: false # Chi bat true khi debug/load-test tren staging
+          ```
+
+          ```java
+          // OrderSummaryDto.java & OrderReadRepository.java - Nap gon bang DTO Projection + Pageable
+          package com.example.order.read;
+
+          import java.math.BigDecimal;
+          import java.time.Instant;
+          import org.springframework.data.domain.Page;
+          import org.springframework.data.domain.Pageable;
+          import org.springframework.data.jpa.repository.JpaRepository;
+          import org.springframework.data.jpa.repository.Query;
+          import org.springframework.data.repository.query.Param;
+
+          public interface OrderReadRepository extends JpaRepository<OrderEntity, Long> {
+
+              record OrderSummaryDto(Long id, String customerEmail, BigDecimal totalAmount,
+                                     long itemCount, Instant createdAt) {}
+
+              @Query("SELECT new com.example.order.read.OrderReadRepository$OrderSummaryDto("
+                   + " o.id, c.email, o.totalAmount, COUNT(i.id), o.createdAt)"
+                   + " FROM OrderEntity o JOIN o.customer c LEFT JOIN o.items i"
+                   + " WHERE o.status = :status"
+                   + " GROUP BY o.id, c.email, o.totalAmount, o.createdAt")
+              Page<OrderSummaryDto> findSummariesByStatus(@Param("status") String status, Pageable pageable);
+          }
+          ```
+
+          ```java
+          // OrderQueryService.java - Read-only transaction dong ngay truoc khi serialize JSON
+          package com.example.order.read;
+
+          import org.springframework.data.domain.Page;
+          import org.springframework.data.domain.PageRequest;
+          import org.springframework.stereotype.Service;
+          import org.springframework.transaction.annotation.Transactional;
+
+          @Service
+          public class OrderQueryService {
+              private final OrderReadRepository repository;
+
+              public OrderQueryService(OrderReadRepository repository) {
+                  this.repository = repository;
+              }
+
+              @Transactional(readOnly = true)
+              public Page<OrderReadRepository.OrderSummaryDto> listOrders(String status, int page, int size) {
+                  return repository.findSummariesByStatus(status, PageRequest.of(page, Math.min(size, 100)));
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Khởi chạy trên staging với `-Dspring.jpa.properties.hibernate.generate_statistics=true` rồi gọi endpoint:
+            ```bash
+            curl -s "http://localhost:8080/api/orders?status=PAID&page=0&size=50" > /dev/null
+            ```
+            Xác nhận log `Session Metrics` chỉ ghi nhận `1–2 JDBC statements executed` (cho query dữ liệu + `COUNT`) thay vì `51+` hoặc `1001+` queries.
+          - **Case biên tự kiểm tra:** Tạm trả về entity `OrderEntity` thay vì `OrderSummaryDto` khi `open-in-view=false`; ứng dụng sẽ ném ngay `LazyInitializationException` khi Jackson chạm vào field lazy — giúp bắt tận gốc các endpoint chưa nạp đủ dữ liệu ngay từ lúc dev/test.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Một batch xuất báo cáo qua JDBC xử lý ResultSet theo luồng trong nhiều phút; khi có ba batch chạy song song, tác vụ giao dịch thời gian thực bắt đầu chờ connection dù mỗi batch phát ra rất ít truy vấn."
         resolve: "Cô lập tải bằng cách tách một DataSource/HikariPool riêng có maximumPoolSize nhỏ dành cho các tác vụ batch xuất báo cáo (hoặc trỏ batch sang read replica nếu có) để không tranh chấp slot với pool giao dịch thời gian thực. Nếu buộc phải dùng chung pool, chuyển từ duyệt ResultSet mở dài hạn sang đọc phân lô theo keyset pagination để trả connection về pool sau mỗi lô."
         knowledge: "HikariCP ghi nhận kết nối ở trạng thái active suốt từ thời điểm gọi getConnection() đến lúc gọi close(), hoàn toàn không phụ thuộc vào số lượng câu SQL hay tần suất gói tin gửi đi trong khoảng thời gian đó. Một ResultSet streaming chạy nhiều phút giữ chết một kết nối trong pool, làm giảm trực tiếp năng lực phục vụ các giao dịch ngắn hạn dùng chung pool."
-        answer: ""
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - HikariCP tính một kết nối ở trạng thái `active` từ lúc gọi `dataSource.getConnection()` tới khi gọi `connection.close()`.
+          - Một tác vụ batch xuất báo cáo mở `Connection`, giữ `PreparedStatement` + `ResultSet` stream trong `5–10 phút` để vừa đọc từng dòng vừa ghi ra CSV/S3 sẽ **giam cứng 1 slot `active` liên tục**, dù DB gần như không nhận thêm câu SQL mới. Chỉ 3 batch chạy song song trên pool `maximumPoolSize=10` đã lấy mất 30% công suất của API giao dịch thời gian thực.
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Áp dụng hai lớp bảo vệ: (1) Tách riêng pool `export-pool` giới hạn nhỏ trỏ sang replica, và (2) Đọc từng lô nhỏ theo **Keyset Pagination (`WHERE id > :lastId`)** để trả `Connection` về pool sau mỗi 500 dòng:
+
+          ```yaml
+          # application.yml - Co lap pool batch nho, tranh tranh chap voi oltp-pool
+          app:
+            datasource:
+              oltp:
+                hikari:
+                  pool-name: oltp-pool
+                  maximum-pool-size: 20
+              export:
+                url: jdbc:postgresql://db-replica.internal:5432/orders
+                hikari:
+                  pool-name: export-batch-pool
+                  maximum-pool-size: 3   # Tran cung: batch toi da chi duoc dung 3 connection tren replica
+                  connection-timeout: 10000
+                  read-only: true
+          ```
+
+          ```java
+          // KeysetReportExporter.java - Tra Connection ve pool ngay sau moi lo 500 dong
+          import java.io.IOException;
+          import java.io.Writer;
+          import java.sql.Connection;
+          import java.sql.PreparedStatement;
+          import java.sql.ResultSet;
+          import java.sql.SQLException;
+          import javax.sql.DataSource;
+
+          public class KeysetReportExporter {
+              private static final int CHUNK_SIZE = 500;
+              private static final String KEYSET_SQL =
+                      "SELECT id, order_code, total_amount FROM orders WHERE id > ? ORDER BY id ASC LIMIT ?";
+
+              public long exportCsv(DataSource exportDataSource, Writer out) throws SQLException, IOException {
+                  long lastId = 0L;
+                  long totalExported = 0L;
+
+                  while (true) {
+                      int batchCount = 0;
+                      // Muon connection chi trong vai chuc ms cho 1 lo 500 dong, xong tra ngay ve pool
+                      try (Connection conn = exportDataSource.getConnection();
+                           PreparedStatement ps = conn.prepareStatement(KEYSET_SQL)) {
+                          ps.setLong(1, lastId);
+                          ps.setInt(2, CHUNK_SIZE);
+
+                          try (ResultSet rs = ps.executeQuery()) {
+                              while (rs.next()) {
+                                  lastId = rs.getLong("id");
+                                  out.write(lastId + "," + rs.getString("order_code") + "," + rs.getBigDecimal("total_amount") + "\n");
+                                  batchCount++;
+                                  totalExported++;
+                              }
+                          }
+                      }
+                      out.flush(); // Ghi I/O dia/mang ben ngoai khoi try(Connection)
+                      if (batchCount < CHUNK_SIZE) {
+                          break;
+                      }
+                  }
+                  return totalExported;
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Kiểm tra biên dịch tĩnh class Java thuần JDK trên và theo dõi metric pool export:
+            ```bash
+            javac KeysetReportExporter.java
+            curl -s "http://localhost:8080/actuator/metrics/hikaricp.connections.active?tag=pool:oltp-pool" | jq '.measurements'
+            curl -s "http://localhost:8080/actuator/metrics/hikaricp.connections.usage?tag=pool:export-batch-pool" | jq '.measurements'
+            ```
+          - **Case biên tự kiểm tra:** Giả lập xuất `100,000` bản ghi đồng thời với `Writer` chậm (`Thread.sleep(5)` ở bước flush ngoài `try-with-resources`); quan sát `hikaricp.connections.usage` max của `export-batch-pool` chỉ ở mức vài mili-giây mỗi chunk thay vì kéo dài nhiều phút.
         readmeRelated:
           anchorList: []
       - index: 3
         situation: "Một nhánh xử lý dùng DataSource.getConnection trực tiếp rồi có thể ném ngoại lệ trước khi đóng tài nguyên; sau mỗi đợt lỗi, HikariCP ghi cảnh báo nghi rò rỉ và active không trở về mức ban đầu."
         resolve: "Bọc toàn bộ việc mượn Connection, Statement và ResultSet trong khối try-with-resources (hoặc đóng trong finally) để đảm bảo close() luôn được gọi kể cả khi ném ngoại lệ, hoặc thay thế bằng JdbcTemplate/DataSourceUtils để Spring tự quản lý đóng an toàn. Bật leakDetectionThreshold ở ngưỡng phù hợp (cao hơn truy vấn dài hợp lệ) để thu thập stack trace trong log và vá triệt để điểm rò rỉ."
         knowledge: "Khi gọi DataSource.getConnection(), HikariCP trả về một ProxyConnection; kết nối vật lý chỉ được giải phóng về trạng thái idle khi ứng dụng gọi phương thức close() trên proxy đó. Nếu luồng thực thi thoát ra do ngoại lệ trước khi đóng, kết nối rơi vào trạng thái rò rỉ (connection leak), làm chỉ số active giữ nguyên mức cao cho tới khi bị dọn hoặc cạn hoàn toàn pool."
-        answer: ""
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - `HikariDataSource.getConnection()` trả về một `HikariProxyConnection`; pool chỉ chuyển kết nối đó về trạng thái `idle` khi ứng dụng gọi `proxyConnection.close()`.
+          - Nếu code tự mở kết nối nhưng đóng thủ công ở cuối khối `try` (hoặc quên `finally`), khi nghiệp vụ ném `RuntimeException` / `SQLException` ở giữa hàm, `close()` bị bỏ qua -> slot bị kẹt mãi trong `active` (**Connection Leak**) cho tới khi pool cạn sạch.
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Bật `leak-detection-threshold` để HikariCP in chính xác stack trace dòng code làm rò rỉ, đồng thời sử dụng **program Java thuần JDK kiểm chứng phản ví dụ rò rỉ vs sửa bằng `try-with-resources`**:
+
+          ```yaml
+          # application.yml
+          spring:
+            datasource:
+              hikari:
+                pool-name: leak-guarded-pool
+                maximum-pool-size: 10
+                leak-detection-threshold: 10000  # Canh bao kem stacktrace neu giu > 10s
+          ```
+
+          ```java
+          // LeakDemoBeforeAfter.java - Tai hien va kiem chung Connection Leak bang try-with-resources
+          import java.util.concurrent.atomic.AtomicInteger;
+
+          public class LeakDemoBeforeAfter {
+
+              static class MockPooledConnection implements AutoCloseable {
+                  private final AtomicInteger activeCounter;
+                  private boolean closed = false;
+
+                  MockPooledConnection(AtomicInteger activeCounter) {
+                      this.activeCounter = activeCounter;
+                      this.activeCounter.incrementAndGet();
+                  }
+
+                  void executeUpdate(boolean failMidway) {
+                      if (failMidway) {
+                          throw new IllegalStateException("Constraint violation midway");
+                      }
+                  }
+
+                  @Override
+                  public void close() {
+                      if (!closed) {
+                          closed = true;
+                          activeCounter.decrementAndGet();
+                      }
+                  }
+              }
+
+              // PHAN VI DU LOI: Khi nem ngoai le, close() khong duoc goi -> active tang vinh vien
+              static void leakyBorrow(AtomicInteger activeCounter, boolean fail) {
+                  MockPooledConnection conn = new MockPooledConnection(activeCounter);
+                  conn.executeUpdate(fail);
+                  conn.close();
+              }
+
+              // SUA CHUAN: try-with-resources dam bao close() luon chay ke ca khi nem ngoai le
+              static void safeBorrow(AtomicInteger activeCounter, boolean fail) {
+                  try (MockPooledConnection conn = new MockPooledConnection(activeCounter)) {
+                      conn.executeUpdate(fail);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  AtomicInteger active = new AtomicInteger(0);
+
+                  for (int i = 0; i < 3; i++) {
+                      try { leakyBorrow(active, true); } catch (IllegalStateException ignored) {}
+                  }
+                  if (active.get() != 3) {
+                      throw new AssertionError("Expected 3 leaked slots, got " + active.get());
+                  }
+
+                  active.set(0);
+                  for (int i = 0; i < 10; i++) {
+                      try { safeBorrow(active, true); } catch (IllegalStateException ignored) {}
+                  }
+                  if (active.get() != 0) {
+                      throw new AssertionError("Expected 0 active slots after try-with-resources, got " + active.get());
+                  }
+                  System.out.println("PASS: Leak reproduction & try-with-resources fix verified.");
+              }
+          }
+          ```
+
+          ```text
+          # Mau log canh bao HikariCP khi leakDetectionThreshold kich hoat (chi ro file + dong code):
+          WARN c.z.h.pool.ProxyLeakTask - Connection leak detection triggered for org.postgresql.jdbc.PgConnection@4a1b2c on thread http-nio-8080-exec-4, stack trace follows
+          java.lang.Exception: Apparent connection leak detected
+              at com.zaxxer.hikari.HikariDataSource.getConnection(HikariDataSource.java:128)
+              at com.example.legacy.LegacyBalanceDao.adjustBalance(LegacyBalanceDao.java:47)
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy kiểm chứng Java thuần JDK và rà soát codebase tìm mọi lời gọi `getConnection(` chưa bọc `try (...)`:
+            ```bash
+            javac LeakDemoBeforeAfter.java && java LeakDemoBeforeAfter
+            grep -rn "\.getConnection(" src/main/java/
+            ```
+          - **Case biên tự kiểm tra:** Với code dùng JDBC thuần có `conn.setAutoCommit(false)`, nhớ luôn `rollback()` và khôi phục `autoCommit` (hoặc dùng `JdbcTemplate` / `TransactionTemplate` của Spring) bên cạnh `try-with-resources`, vì HikariCP chỉ reset trạng thái autoCommit về mặc định khi trả về nếu nhận ra sự thay đổi.
         readmeRelated:
           anchorList: []
       - index: 4
         situation: "HikariCP ghi log leakDetectionThreshold cho một thao tác cập nhật dữ liệu mất 80 giây, nhưng sau khi thao tác kết thúc thì kết nối được trả về pool; đội phát triển cần đánh giá ý nghĩa cảnh báo và triệu chứng nghẽn."
         resolve: "Xác nhận đây là tình trạng giữ kết nối quá lâu chứ không phải rò rỉ vĩnh viễn vì kết nối đã được trả lại sau 80 giây; tuy nhiên vẫn cần tối ưu câu lệnh cập nhật hoặc chia nhỏ lô xử lý để giảm thời gian giữ khóa và giải phóng connection sớm hơn. Sau khi nắm thời gian tối đa hợp lệ của các tác vụ đặc thù, điều chỉnh leakDetectionThreshold lớn hơn ngưỡng hợp lệ dài nhất nhưng đủ thấp để bắt kịp leak thật."
         knowledge: "leakDetectionThreshold không trực tiếp thu hồi hay đóng kết nối mà chỉ lên lịch một tác vụ kiểm tra nếu quá ngưỡng cấu hình mà proxy connection chưa gọi close(), từ đó in cảnh báo kèm stack trace lúc mượn kết nối. Một thao tác giữ kết nối tới 80 giây tuy không làm mất kết nối vĩnh viễn nhưng vẫn tạo triệu chứng cạn pool tạm thời và kéo dài thời gian giữ lock trên database."
-        answer: ""
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - `leakDetectionThreshold` hoạt động bằng cách đặt một tác vụ hẹn giờ (`ProxyLeakTask`) khi `getConnection()` được gọi; nếu quá ngưỡng (ví dụ `30s`) mà `close()` chưa chạy, HikariCP in log `WARN ... Apparent connection leak detected` nhưng **KHÔNG đóng, KHÔNG thu hồi hay ngắt kết nối**.
+          - Khi thấy log ở giây thứ 30 nhưng tới giây thứ 80 kết nối vẫn được trả về pool (`active` giảm về 0 sau đó), đây là **tác vụ giữ kết nối hợp lệ quá lâu (Long-Held Connection / Slow Batch)** chứ không phải rò rỉ vĩnh viễn. Tuy nhiên, giữ kết nối 80 giây vẫn gây cạn pool tạm thời và kéo dài lock trên DB.
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Cấu hình ngưỡng `leak-detection-threshold` phù hợp thực tế sau khi **chia nhỏ câu UPDATE hàng loạt theo lô 1,000 bản ghi** để mỗi transaction chỉ mất `< 1 giây` thay vì `80 giây`:
+
+          ```yaml
+          # application-prod.yml - Dat nguong cao hon tac vu hop le dai nhat (vd 20s) sau khi da toi uu batch
+          spring:
+            datasource:
+              hikari:
+                pool-name: billing-pool
+                maximum-pool-size: 20
+                leak-detection-threshold: 20000 # Bat tat ca truy van/giu ket noi > 20s ma khong tao nhieu nhieu
+                data-source-properties:
+                  options: "-c statement_timeout=15000"
+          ```
+
+          ```java
+          // ChunkedInvoiceUpdater.java - Thay the 1 UPDATE 80s bang vong lap transaction nho < 1s/lo
+          package com.example.billing;
+
+          import java.util.List;
+          import org.springframework.jdbc.core.JdbcTemplate;
+          import org.springframework.stereotype.Service;
+          import org.springframework.transaction.support.TransactionTemplate;
+
+          @Service
+          public class ChunkedInvoiceUpdater {
+              private static final int BATCH_LIMIT = 1000;
+              private final JdbcTemplate jdbcTemplate;
+              private final TransactionTemplate txTemplate;
+
+              public ChunkedInvoiceUpdater(JdbcTemplate jdbcTemplate, TransactionTemplate txTemplate) {
+                  this.jdbcTemplate = jdbcTemplate;
+                  this.txTemplate = txTemplate;
+              }
+
+              public int markOverdueInChunks() {
+                  int totalUpdated = 0;
+                  while (true) {
+                      Integer updatedInBatch = txTemplate.execute(status -> jdbcTemplate.update(
+                          "WITH target AS ("
+                          + "  SELECT id FROM invoices"
+                          + "  WHERE status = 'OPEN' AND due_date < CURRENT_DATE"
+                          + "  ORDER BY id LIMIT ? FOR UPDATE SKIP LOCKED"
+                          + ") "
+                          + "UPDATE invoices i SET status = 'OVERDUE', updated_at = now() "
+                          + "FROM target t WHERE i.id = t.id",
+                          BATCH_LIMIT));
+
+                      int count = (updatedInBatch != null) ? updatedInBatch : 0;
+                      totalUpdated += count;
+                      if (count < BATCH_LIMIT) {
+                          break;
+                      }
+                  }
+                  return totalUpdated;
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Theo dõi log thực tế để phân biệt giữa "rò rỉ thật" và "giữ kết nối chậm rồi trả lại":
+            ```bash
+            grep -E "Apparent connection leak|Previously reported leaked connection" logs/app.log
+            ```
+            Nếu thấy dòng `Previously reported leaked connection ... was returned to the pool`, nghĩa là kết nối đã được trả lại sau khi cảnh báo — không bị rò rỉ vĩnh viễn.
+          - **Case biên tự kiểm tra:** Khi đặt `leak-detection-threshold` quá thấp (vd `2000ms` — mức tối thiểu của HikariCP) trong môi trường có batch báo cáo chạy 10s, log sẽ tràn ngập cảnh báo giả (*alert fatigue*); hãy tách pool riêng cho batch hoặc dùng chunking như trên để giữ mỗi transaction `< 2s`.
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -99,42 +1085,269 @@ caseStudy:
         situation: "Dịch vụ có connectionTimeout bằng 30 giây; khi hàng đợi pending tăng, request nhận lỗi chờ lấy kết nối trong khoảng thời gian đó, trong khi một số câu SQL đã lấy được kết nối vẫn chạy hơn hai phút."
         resolve: "Thiết lập giới hạn thời gian thực thi truy vấn ở tầng cơ sở dữ liệu hoặc JDBC như statement_timeout trên PostgreSQL, @QueryHints timeout của JPA hay JDBC setQueryTimeout để chủ động hủy các câu SQL chạy quá lâu. Đồng thời cân nhắc giảm connectionTimeout xuống ngắn hơn (tương ứng SLA của API) để trả lỗi nhanh khi pool tắc nghẽn thay vì giữ thread chờ đợi tới 30 giây."
         knowledge: "Tham số connectionTimeout của HikariCP chỉ quy định thời gian tối đa một luồng được phép chờ mượn kết nối từ pool trước khi ném ngoại lệ SQLTransientConnectionException. Tham số này hoàn toàn không giám sát hay ngắt câu lệnh SQL đang chạy sau khi luồng đã nhận được kết nối."
-        answer: ""
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - `spring.datasource.hikari.connection-timeout=30000` (mặc định 30 giây) **chỉ giới hạn thời gian một luồng được xếp hàng chờ mượn kết nối** trong `ConcurrentBag.borrow()`. Khi quá 30s mà không có slot trống, HikariCP ném `SQLTransientConnectionException: Connection is not available, request timed out after 30000ms`.
+          - Ngay khi đã lấy được `Connection`, HikariCP **hoàn toàn không theo dõi hay cắt câu SQL chạy quá lâu** -> nếu 10 luồng lấy được connection và chạy báo cáo mất 150 giây, 10 slot bị ghim suốt 2.5 phút khiến hàng trăm luồng đến sau chờ 30s rồi chết hàng loạt.
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Thiết lập đầy đủ 4 tầng timeout phối hợp đồng bộ (Pool borrow -> JPA/JDBC query -> DB statement -> TCP socket):
+
+          ```yaml
+          # application-prod.yml - Da tang timeout dong bo tu pool -> JPA -> JDBC -> DB
+          spring:
+            datasource:
+              url: jdbc:postgresql://db-prod.internal:5432/core?connectTimeout=3&socketTimeout=15
+              username: app_user
+              password: ${DB_PASSWORD}
+              hikari:
+                pool-name: core-api-pool
+                maximum-pool-size: 20
+                connection-timeout: 2500   # Fail-fast sau 2.5s cho lay ket noi (nho hon SLA API)
+                validation-timeout: 1000
+                data-source-properties:
+                  options: "-c statement_timeout=10000 -c lock_timeout=2000"
+            jpa:
+              properties:
+                jakarta.persistence.query.timeout: 10000 # ms cho Query.setHint / Hibernate Statement.setQueryTimeout
+          ```
+
+          ```java
+          // OrderSearchRepository.java - Ap dung timeout rieng cho tung query nang bang @QueryHints
+          package com.example.core.repo;
+
+          import jakarta.persistence.QueryHint;
+          import java.util.List;
+          import org.springframework.data.jpa.repository.JpaRepository;
+          import org.springframework.data.jpa.repository.Query;
+          import org.springframework.data.jpa.repository.QueryHints;
+
+          public interface OrderSearchRepository extends JpaRepository<OrderEntity, Long> {
+
+              @QueryHints(@QueryHint(name = "jakarta.persistence.query.timeout", value = "4000"))
+              @Query("SELECT o FROM OrderEntity o WHERE o.customerCode = :code ORDER BY o.createdAt DESC")
+              List<OrderEntity> findRecentByCustomerCode(String code);
+          }
+          ```
+
+          ```sql
+          -- Chot chan o tang PostgreSQL role de moi ket noi khong bao gio chay qua 10s
+          ALTER ROLE app_user SET statement_timeout = '10s';
+          ALTER ROLE app_user SET lock_timeout = '2s';
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Kiểm chứng trực tiếp chốt chặn `statement_timeout` trên PostgreSQL bằng `pg_sleep`:
+            ```bash
+            psql "postgresql://app_user:${DB_PASSWORD}@db-prod.internal:5432/core" -c "SHOW statement_timeout; SELECT pg_sleep(12);"
+            # Ky vong loi sau 10s: ERROR: canceling statement due to statement timeout
+            ```
+          - **Case biên tự kiểm tra:** Lưu ý quy tắc chọn giá trị giữa các tầng: `validationTimeout (1s) < connectionTimeout (2.5s) < API SLA` và `lock_timeout (2s) < statement_timeout (10s) < socketTimeout (15s)` để lớp trong (DB) kịp hủy câu lệnh gọn gàng trước khi driver cắt cưỡng bức socket TCP.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Nhóm giảm idleTimeout với kỳ vọng pool thu nhỏ vào ban đêm, nhưng số lượng idle vẫn gần như không đổi và bằng maximumPoolSize khi hệ thống không có request."
         resolve: "Cấu hình minimumIdle nhỏ hơn rõ rệt so với maximumPoolSize nếu thực sự có nhu cầu giải phóng kết nối khi hệ thống rảnh vào ban đêm, và bảo đảm idleTimeout lớn hơn ngưỡng tối thiểu cho phép (mặc định 10 giây, không đặt 0 vì 0 mang nghĩa không bao giờ thu hồi). Ngược lại, nếu ngân sách kết nối DB cho phép, nên giữ pool kích thước cố định như khuyến nghị của HikariCP để tránh chi phí đóng mở kết nối khi tải tăng đột biến."
         knowledge: "Trong HikariCP, minimumIdle mặc định được gán bằng maximumPoolSize tạo thành mô hình pool cố định. Cơ chế idleTimeout chỉ cho phép đóng các kết nối nhàn rỗi nằm vượt trên ngưỡng minimumIdle, do đó khi minimumIdle bằng maximumPoolSize thì idleTimeout không có tác dụng thu nhỏ pool."
-        answer: ""
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - Trong HikariCP, nếu không khai báo `minimumIdle`, hệ thống **tự động gán `minimumIdle = maximumPoolSize`** (pool kích thước cố định — đây là cấu hình khuyến nghị cho hiệu năng tối ưu).
+          - Cơ chế `idleTimeout` (mặc định `600000ms` = 10 phút, tối thiểu hợp lệ `10000ms`, giá trị `0` nghĩa là không bao giờ đóng idle) **chỉ thu hồi các kết nối nhàn rỗi nằm VƯỢT TRÊN `minimumIdle`**. Do đó, nếu `minimumIdle == maximumPoolSize`, dù giảm `idleTimeout` xuống `30000ms` thì số lượng `idle` ban đêm vẫn giữ nguyên bằng `maximumPoolSize`.
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Phân biệt cấu hình sai (fixed pool ngầm) vs cấu hình cho phép co giãn ban đêm (chỉ nên dùng khi ngân sách kết nối DB bị chia sẻ chặt chẽ giữa nhiều dịch vụ theo múi giờ):
+
+          ```yaml
+          # PHAN VI DU KHONG CO TAC DUNG THU NHO:
+          # minimum-idle khong dat -> mac dinh bang maximum-pool-size = 20 -> idle luon la 20
+          # spring.datasource.hikari.maximum-pool-size: 20
+          # spring.datasource.hikari.idle-timeout: 60000
+
+          # SUA DUNG NEU THUC SU MUON THU POOL VAO BAN DEM:
+          spring:
+            datasource:
+              hikari:
+                pool-name: night-elastic-pool
+                minimum-idle: 4          # Bat buoc nho hon maximum-pool-size ro ret
+                maximum-pool-size: 20    # Mo rong toi 20 trong gio cao diem
+                idle-timeout: 120000     # Sau 2 phut ranh, dong dan ket noi thua xuong con 4
+                max-lifetime: 1500000    # 25 phut
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy một đợt tải nhẹ ban ngày (`20` luồng song song), sau đó ngừng hoàn toàn tải trong 3 phút và theo dõi số kết nối nhàn rỗi qua Actuator:
+            ```bash
+            watch -n 15 "curl -s http://localhost:8080/actuator/metrics/hikaricp.connections.idle | jq '.measurements[0].value'"
+            ```
+          - **Case biên tự kiểm tra:** Kiểm tra log startup khi thử đặt `idle-timeout: 5000` (dưới 10s) -> HikariCP sẽ ghi log cảnh báo và ép về ngưỡng/mặc định an toàn (`10000ms` hoặc `600000ms` tùy tham số); ngoài ra nếu giữ `minimumIdle < maximumPoolSize`, chú ý đợt tăng tải đột ngột sáng hôm sau sẽ chịu thêm độ trễ mở lại 16 kết nối TCP/TLS mới.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Ứng dụng qua một proxy cơ sở dữ liệu bị ngắt các phiên tồn tại quá 30 phút, trong khi HikariCP đặt maxLifetime dài hơn; một số request sau thời gian chạy ổn định gặp lỗi kết nối đã đóng ngay khi sử dụng."
         resolve: "Đặt maxLifetime của HikariCP ngắn hơn ít nhất vài phút so với ngưỡng ngắt phiên của proxy hoặc database (ví dụ đặt khoảng 25 đến 27 phút khi proxy ngắt ở 30 phút, và luôn lớn hơn mức tối thiểu 30 giây). Kết hợp giữ keepaliveTime hợp lý nếu proxy còn áp đặt cả ngưỡng idle timeout ngắn hơn tuổi thọ tối đa."
         knowledge: "maxLifetime xác định tuổi thọ tối đa của một kết nối vật lý trong pool; HikariCP chỉ đóng kết nối hết hạn khi nó đang nhàn rỗi hoặc vừa được trả lại để tránh ngắt ngang truy vấn đang chạy. Khi maxLifetime dài hơn giới hạn phiên của proxy, proxy sẽ đơn phương đóng socket trước mà pool chưa hay biết, dẫn đến lỗi khi ứng dụng lấy kết nối đó ra thực thi."
-        answer: ""
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - Proxy DB (AWS RDS Proxy, Azure DB gateway, HAProxy) hoặc chính DB server (MySQL `wait_timeout`, PostgreSQL `idle_session_timeout`) thường đóng cưỡng bức mọi kết nối sống quá `30 phút` (`1800s`).
+          - Nếu HikariCP để `maxLifetime = 1800000ms` (mặc định đúng 30 phút) hoặc dài hơn (`2400000ms`), proxy/DB sẽ chủ động gửi TCP `FIN/RST` cắt socket trước khi HikariCP kịp luân chuyển -> khi một request bỗng mượn trúng socket vừa bị proxy cắt (trong khoảng `< 500ms` kể từ lần dùng trước nên HikariCP bỏ qua bước `isValid()`), câu SQL văng lỗi `Connection has been closed` / `Unexpected EOF on client connection`.
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Đặt `maxLifetime` của HikariCP **ngắn hơn ngưỡng cắt của proxy/DB ít nhất 3–5 phút** và bật `keepaliveTime` đề phòng idle timeout ngắn hơn từ proxy:
+
+          ```yaml
+          # application-prod.yml - Dong bo maxLifetime < nguong 30 phut cua Proxy/DB
+          spring:
+            datasource:
+              hikari:
+                pool-name: proxied-prod-pool
+                maximum-pool-size: 16
+                minimum-idle: 16
+                # Proxy cat o 30 phut (1,800,000ms) -> HikariCP chu dong thay moi o 25 phut (1,500,000ms)
+                max-lifetime: 1500000
+                # Neu proxy con cat ket noi khong hoat dong sau 10 phut -> keepalive moi 3 phut
+                keepalive-time: 180000
+                validation-timeout: 1500
+          ```
+
+          ```sql
+          -- Kiem tra tuoi ket noi hien tai tren PostgreSQL xem co phien nao vuot qua 25 phut khong
+          SELECT pid, application_name, state,
+                 now() - backend_start AS session_age,
+                 now() - state_change  AS idle_for
+          FROM pg_stat_activity
+          WHERE usename = 'app_user'
+          ORDER BY session_age DESC;
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Rà soát log ứng dụng tìm thông báo đặc trưng của HikariCP khi kết nối bị phía DB/proxy đóng trước hạn `maxLifetime`:
+            ```bash
+            grep -iE "Consider using a shorter maxLifetime|Connection marked as broken" logs/app.log
+            ```
+          - **Case biên tự kiểm tra:** Không bao giờ đặt `maxLifetime` quá thấp (dưới `30000ms` sẽ bị HikariCP từ chối/đưa về mặc định; đặt ~1–2 phút sẽ gây cơn bão xoay vòng kết nối liên tục). Giữ trong khoảng `15–27 phút` là tỷ lệ vàng khi DB/proxy có trần `30 phút`.
         readmeRelated:
           anchorList: []
       - index: 3
         situation: "Sau một đêm không có lưu lượng, request đầu tiên thường gặp lỗi broken pipe, còn các request tiếp theo thành công; hệ thống đi qua firewall có chính sách hủy kết nối TCP không hoạt động trong thời gian dài."
         resolve: "Cấu hình keepaliveTime trên HikariCP nhỏ hơn thời gian ngắt kết nối TCP idle của firewall (chẳng hạn firewall ngắt sau 10 phút thì đặt keepaliveTime khoảng 3 đến 5 phút, bảo đảm nằm trong khoảng lớn hơn 30 giây và nhỏ hơn maxLifetime). Đồng thời giữ maxLifetime thấp hơn tuổi thọ kết nối tối đa của DB và firewall để kết nối luôn được làm mới chủ động."
         knowledge: "Lỗi broken pipe ở request đầu tiên xảy ra do firewall đã xóa trạng thái phiên TCP sau thời gian dài không có lưu lượng nhưng HikariCP vẫn giữ socket cũ và chỉ phát hiện đứt khi gửi dữ liệu; các request sau thành công vì kết nối hỏng đã bị loại bỏ và thay bằng kết nối mới. Cơ chế keepaliveTime giúp gửi kiểm tra định kỳ các kết nối idle, vừa duy trì lưu lượng nhẹ qua firewall vừa sớm phát hiện và thay thế kết nối chết trước khi có request thực."
-        answer: ""
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - Các Firewall doanh nghiệp, Cloud NAT Gateway (AWS NAT Gateway có idle TCP timeout `350s`, Azure Load Balancer `240s`) âm thầm xóa bản ghi trạng thái TCP (conntrack) khi kết nối im lặng qua đêm mà **không gửi gói `FIN` hay `RST`** tới JVM hoặc DB.
+          - Sáng hôm sau, `HikariPool` vẫn tưởng socket còn sống; khi request đầu tiên gửi gói query qua socket đó -> Firewall/NAT mới trả về `RST` hoặc rớt gói khiến JDBC ném `Broken pipe` / `Connection reset`. Ngay sau lỗi đầu, HikariCP đánh dấu connection hỏng và loại bỏ (`evict`), nên các request tiếp theo mở socket mới và thành công.
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Kích hoạt `keepaliveTime` trên HikariCP nhỏ hơn thời gian giữ trạng thái của Firewall/NAT (ví dụ `< 240s`), kết hợp `tcpKeepAlive=true` ở JDBC driver:
+
+          ```yaml
+          # application-prod.yml - Giu song TCP xuyen qua NAT/Firewall (vi du NAT timeout = 350s)
+          spring:
+            datasource:
+              url: jdbc:postgresql://db.remote.internal:5432/erp?tcpKeepAlive=true&socketTimeout=20
+              hikari:
+                pool-name: across-firewall-pool
+                maximum-pool-size: 12
+                minimum-idle: 12
+                keepalive-time: 120000   # 2 phut (120s < 240s Azure LB / 350s AWS NAT; >= 30s quy dinh HikariCP)
+                max-lifetime: 1500000    # 25 phut (> keepalive-time)
+                validation-timeout: 1500
+          ```
+
+          ```bash
+          # Kiem tra tham so TCP keepalive tren he dieu hanh Linux (container/VM) neu driver bat tcpKeepAlive=true
+          sysctl net.ipv4.tcp_keepalive_time net.ipv4.tcp_keepalive_intvl net.ipv4.tcp_keepalive_probes
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Bật log mức `DEBUG` cho `com.zaxxer.hikari.pool.PoolBase` trong môi trường test 5 phút không tải để xác nhận các kết nối idle đều được kiểm tra keepalive định kỳ:
+            ```bash
+            ss -tnpo state established '( dport = :5432 )'
+            ```
+          - **Case biên tự kiểm tra:** Lưu ý khác biệt quan trọng: `keepalive-time` chạy kiểm tra ở **tầng JDBC (`isValid()`)** và làm mới trạng thái phiên cả trên Proxy/Firewall/DB, trong khi `tcpKeepAlive=true` chỉ gửi gói TCP ACK rỗng tầng OS (một số proxy L7 PostgreSQL hoặc stateful firewall không gia hạn idle timer L7 chỉ với TCP keepalive trống). Vì vậy nên cấu hình **cả hai**.
         readmeRelated:
           anchorList: []
       - index: 4
         situation: "Một pool có keepaliveTime được đặt gần bằng maxLifetime nhưng các kết nối idle vẫn bị thiết bị mạng hủy trước khi tái sử dụng; nhóm cần kiểm tra vòng đời idle, keepalive và thời điểm kết nối hết hạn."
         resolve: "Giảm keepaliveTime xuống ngắn hơn rõ rệt so với ngưỡng idle timeout của thiết bị mạng (ví dụ còn một phần ba đến một nửa ngưỡng timeout mạng) và đảm bảo nhỏ hơn nhiều so với maxLifetime để kết nối trải qua nhiều chu kỳ kiểm tra trước khi hết hạn. Xác minh lại chính xác chính sách ngắt idle của thiết bị mạng (firewall/NAT) để đồng bộ cả keepaliveTime và maxLifetime."
         knowledge: "HikariCP lên lịch kiểm tra keepalive cho các kết nối đang nhàn rỗi theo chu kỳ keepaliveTime (có cộng thêm biến thiên ngẫu nhiên nhẹ) và không chạy keepalive vô ích cho kết nối sắp chạm maxLifetime. Nếu keepaliveTime đặt quá lớn, gần sát maxLifetime và vượt quá thời gian giữ trạng thái của thiết bị mạng, socket TCP đã bị hủy từ trước khi chu kỳ keepalive đầu tiên kịp kích hoạt."
-        answer: ""
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - HikariCP lên lịch keepalive cho mỗi connection dựa theo `keepaliveTime` (cộng thêm biến thiên ngẫu nhiên ~10–20%) và **chủ động bỏ qua keepalive nếu kết nối sắp chạm tới `maxLifetime`**.
+          - Phản ví dụ sai lầm: Firewall hủy TCP sau `10 phút`, nhưng cấu hình đặt `maxLifetime = 30m` và `keepaliveTime = 25m` -> tới phút thứ 10, kết nối đã bị firewall cắt sạch trạng thái trong khi tác vụ keepalive đầu tiên tận phút thứ 25 mới dự kiến chạy (hoặc bị bỏ qua vì gần `maxLifetime=30m`), khiến kết nối idle luôn chết trước khi được kiểm tra.
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Chỉnh lại tỷ lệ `keepaliveTime` nhỏ hơn **1/3 đến 1/2** ngưỡng idle của thiết bị mạng và tách xa `maxLifetime`:
+
+          ```text
+          # Dong thoi gian minh hoa su khac biet:
+          # SAI  (keepalive=25m, maxLifetime=30m, Firewall=10m):
+          #   0m [Open] -------- 10m [Firewall DROP!] -------- 25m [Quá muộn, da chet tu lau]
+          #
+          # DUNG (keepalive=3m,  maxLifetime=25m, Firewall=10m):
+          #   0m [Open] -- 3m [Keepalive OK] -- 6m [Keepalive OK] -- 9m [Keepalive OK] ... -- 25m [Retire]
+          ```
+
+          ```yaml
+          # application-prod.yml - Dong bo chuan giua keepaliveTime, Firewall timeout va maxLifetime
+          spring:
+            datasource:
+              hikari:
+                pool-name: synced-keepalive-pool
+                maximum-pool-size: 16
+                minimum-idle: 16
+                keepalive-time: 180000   # 3 phut (<= 1/3 nguong 10 phut cua Firewall)
+                max-lifetime: 1500000    # 25 phut (trai qua ~7-8 chu ky keepalive truoc khi het han)
+                validation-timeout: 1500
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Xác nhận HikariCP không tự vô hiệu hóa `keepaliveTime` lúc khởi tạo (nếu cấu hình sai khiến `keepaliveTime >= maxLifetime`, HikariCP sẽ in cảnh báo lúc boot và tắt keepalive):
+            ```bash
+            grep -i "keepaliveTime" logs/app.log
+            ```
+          - **Case biên tự kiểm tra:** Thử kiểm tra bảng quy đổi cho các hạ tầng phổ biến: Azure LB (`4m` -> đặt `keepaliveTime: 90s`), AWS NAT Gateway (`350s` -> đặt `keepaliveTime: 120s`), Firewall văn phòng (`15m` -> đặt `keepaliveTime: 300s`).
         readmeRelated:
           anchorList: []
       - index: 5
         situation: "Khi cơ sở dữ liệu phản hồi chập chờn, HikariCP mất nhiều thời gian kiểm tra tính hợp lệ của kết nối, request thỉnh thoảng vượt SLA dù active chưa đầy; các ngưỡng validationTimeout và connectionTimeout đang được cấu hình khác nhau."
         resolve: "Giảm validationTimeout xuống mức ngắn phù hợp (tối thiểu 250ms theo yêu cầu HikariCP, thường 1 đến 3 giây) và luôn nhỏ hơn rõ rệt connectionTimeout để tránh một lần kiểm tra kết nối bị kẹt làm cạn toàn bộ quỹ thời gian chờ của request. Đồng thời điều tra nguyên nhân DB hoặc đường mạng chập chờn vì chậm ở bước xác thực cho thấy độ trễ nền đang tăng cao."
         knowledge: "Mỗi khi cấp phát một kết nối đã nằm idle quá 500ms, HikariCP kiểm tra tính hợp lệ bằng JDBC isValid() (hoặc connectionTestQuery) và chờ tối đa tới validationTimeout (mặc định 5 giây). Khi DB chập chờn, bước kiểm tra này bị treo lâu làm thời gian mượn kết nối tăng vọt và đẩy request vượt SLA ngay cả khi pool vẫn còn nhiều slot idle."
-        answer: ""
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - Theo cơ chế tối ưu của HikariCP, bất kỳ kết nối nào nằm `idle` **lâu hơn `500ms`** khi được mượn lại đều phải trải qua bước `isConnectionAlive()` (gọi `Connection.isValid()` hoặc `connectionTestQuery`), và lời gọi này chờ tối đa tới **`validationTimeout`** (mặc định `5000ms`).
+          - Khi DB hoặc đường mạng bị chập chờn (packet loss / DB quá tải), `isValid()` có thể bị treo hết cả `5 giây` trên từng slot idle -> request chịu độ trễ cộng dồn vượt SLA (ví dụ SLA `2s`) ngay cả khi `active` mới dùng 3/20 và `pending = 0`.
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Cắt `validationTimeout` xuống ngắn hơn rõ rệt `connectionTimeout` (tuân thủ giới hạn tối thiểu `250ms` của HikariCP) và tách biểu đồ giám sát thời gian mượn (`acquire`) vs thời gian thực thi (`usage`):
+
+          ```yaml
+          # application-prod.yml
+          spring:
+            datasource:
+              url: jdbc:postgresql://db-prod.internal:5432/orders?connectTimeout=2&socketTimeout=10
+              hikari:
+                pool-name: latency-sensitive-pool
+                maximum-pool-size: 20
+                minimum-idle: 20
+                validation-timeout: 1000   # 1s (hop le >= 250ms va << connection-timeout 3s)
+                connection-timeout: 3000   # 3s: cho phep du thoi gian thu vai slot/ket noi moi neu 1 slot treo isValid
+          ```
+
+          ```promql
+          # PromQL tach bach thoi gian muon ket noi (gom ca validation) vs thoi gian chay SQL
+          # 1. P99 thoi gian lay ket noi tu pool (neu vot len trong khi pending == 0 -> DB/mang chap chon o isValid hoac tao connection moi)
+          histogram_quantile(0.99, sum(rate(hikaricp_connections_acquire_seconds_bucket{pool="latency-sensitive-pool"}[1m])) by (le))
+
+          # 2. P99 thoi gian su dung ket noi sau khi da muon
+          histogram_quantile(0.99, sum(rate(hikaricp_connections_usage_seconds_bucket{pool="latency-sensitive-pool"}[1m])) by (le))
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Truy vấn Prometheus hoặc Actuator để kiểm tra `hikaricp.connections.acquire`:
+            ```bash
+            curl -s "http://localhost:8080/actuator/metrics/hikaricp.connections.acquire?tag=pool:latency-sensitive-pool" | jq '.measurements'
+            ```
+          - **Case biên tự kiểm tra:** Thử tạo độ trễ mạng 1500ms bằng `tc netem` tới cổng `5432` trên môi trường staging; quan sát `validation-timeout: 1000` nhanh chóng loại kết nối chậm và báo lỗi đúng quỹ `connection-timeout: 3000` thay vì treo 5–10 giây như mặc định.
         readmeRelated:
           anchorList: []
   - groupID: 5
@@ -144,28 +1357,289 @@ caseStudy:
         situation: "PostgreSQL được khởi động lại trong thời gian bảo trì; các request đang chạy gặp lỗi, pool chứa kết nối cũ và quá trình phục hồi sau khi máy chủ trở lại diễn ra không đồng đều giữa các pod."
         resolve: "Thiết lập validationTimeout vừa phải cùng keepaliveTime hợp lý để các kết nối hỏng còn sót trong pool được phát hiện và thay mới nhanh hơn sau khi PostgreSQL chạy lại, đồng thời áp dụng cơ chế retry ngắn có backoff cho các thao tác idempotent nếu muốn giảm lỗi tức thời cho người dùng. Với bảo trì có kế hoạch, có thể kích hoạt softEvictConnections() qua JMX hoặc thực hiện rolling restart trên các pod để làm sạch kết nối đồng loạt."
         knowledge: "Khi máy chủ DB khởi động lại, các giao dịch đang mở chắc chắn bị ngắt, còn các kết nối idle cũ trong pool chỉ bị loại bỏ dần khi được luồng ứng dụng lấy ra kiểm tra hợp lệ hoặc khi chu kỳ housekeeper/keepalive chạy qua. Do mỗi pod có lưu lượng kích hoạt kiểm tra kết nối và pha chạy housekeeper (mỗi 30 giây) khác nhau, tốc độ dọn sạch kết nối cũ và phục hồi giữa các pod sẽ không đồng đều."
-        answer: ""
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - Khi PostgreSQL restart bảo trì, mọi transaction đang chạy (`active`) bị ngắt kết nối tức thì, còn các kết nối đang `idle` trong HikariPool giữ nguyên socket chết.
+          - Vì mỗi pod kiểm tra hợp lệ chỉ khi **có request thực tế mượn connection (và idle > 500ms)** hoặc khi luồng `HouseKeeper` (30s/lần) / `keepaliveTime` quét qua, pod ít traffic hoặc lệch pha housekeeper sẽ mất thời gian phát hiện và thay mới socket chết chậm hơn pod nhiều traffic — tạo hiện tượng phục hồi không đồng đều giữa các pod.
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Cấu hình rút ngắn `validation-timeout` + bật `keepalive-time`, kết hợp gọi **`HikariPoolMXBean.softEvictConnections()`** qua Actuator/JMX hoặc rolling restart gọn sau bảo trì, và retry cho thao tác idempotent:
+
+          ```yaml
+          # application-prod.yml
+          spring:
+            datasource:
+              hikari:
+                pool-name: main-pool
+                maximum-pool-size: 20
+                minimum-idle: 20
+                validation-timeout: 1000     # Phat hien ket noi chet nhanh trong <= 1s
+                keepalive-time: 60000        # Quet dinh ky moi 60s lam sach slot idle hong
+                connection-timeout: 3000
+                register-mbeans: true        # Mo HikariPoolMXBean qua JMX
+          ```
+
+          ```java
+          // PoolEvictionEndpoint.java - Endpoint noi bo cho phep van hanh lam sach pool dong loat sau bao tri DB
+          package com.example.ops;
+
+          import com.zaxxer.hikari.HikariDataSource;
+          import com.zaxxer.hikari.HikariPoolMXBean;
+          import java.util.Map;
+          import javax.sql.DataSource;
+          import org.springframework.boot.actuate.endpoint.annotation.Endpoint;
+          import org.springframework.boot.actuate.endpoint.annotation.WriteOperation;
+          import org.springframework.stereotype.Component;
+
+          @Component
+          @Endpoint(id = "hikari-evict")
+          public class PoolEvictionEndpoint {
+              private final DataSource dataSource;
+
+              public PoolEvictionEndpoint(DataSource dataSource) {
+                  this.dataSource = dataSource;
+              }
+
+              @WriteOperation
+              public Map<String, Object> softEvict() {
+                  if (dataSource instanceof HikariDataSource hikari && hikari.getHikariPoolMXBean() != null) {
+                      HikariPoolMXBean mxBean = hikari.getHikariPoolMXBean();
+                      mxBean.softEvictConnections();
+                      return Map.of(
+                              "pool", hikari.getPoolName(),
+                              "status", "SOFT_EVICT_TRIGGERED",
+                              "activeAfter", mxBean.getActiveConnections(),
+                              "idleAfter", mxBean.getIdleConnections());
+                  }
+                  return Map.of("status", "SKIPPED_NOT_HIKARI");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Sau khi PostgreSQL khởi động lại, kích hoạt `softEvictConnections` trên toàn bộ pod (hoặc thực hiện rolling restart):
+            ```bash
+            # Goi endpoint noi bo (chi mo tren management port 8081 noi bo, KHONG public ra Ingress!)
+            for pod_ip in 10.0.1.11 10.0.1.12; do
+              curl -s -X POST "http://${pod_ip}:8081/actuator/hikari-evict" | jq .
+            done
+            ```
+          - **Case biên tự kiểm tra:** Lưu ý `softEvictConnections()` đóng ngay các kết nối đang `idle`, còn kết nối đang `active` chỉ bị đánh dấu và đóng ngay sau khi luồng hiện tại gọi `close()` — nhờ vậy không cắt ngang transaction nào còn sống.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Sau một lần failover sang nút cơ sở dữ liệu mới, DNS của endpoint đã thay đổi nhưng các request từ ứng dụng đôi lúc vẫn gặp lỗi trên các kết nối đang tồn tại trong pool."
         resolve: "Giảm TTL cache DNS của JVM (networkaddress.cache.ttl) xuống vài giây để kết nối mới tạo sau failover phân giải đúng IP nút primary mới, đồng thời dùng tham số JDBC nhận diện nút chính (như targetServerType=primary trên PostgreSQL JDBC) để tránh bám vào nút read-only cũ. Nếu hạ tầng có thông báo sự kiện failover, kích hoạt softEvictConnections() trên HikariPoolMXBean để thu hồi toàn bộ kết nối đang giữ tới nút cũ."
         knowledge: "Các kết nối TCP đang tồn tại trong HikariCP được gắn trực tiếp với địa chỉ IP tại thời điểm thiết lập socket, nên việc đổi bản ghi DNS không tự động di chuyển kết nối cũ sang nút DB mới. Kết hợp với việc JVM có thể lưu cache DNS lâu hơn mong đợi, các kết nối cũ hoặc kết nối mở lại trong thời gian cache chưa hết hạn vẫn trỏ vào nút cũ gây lỗi giao dịch hoặc lỗi read-only."
-        answer: ""
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - Một kết nối TCP trong HikariCP được gắn chặt tới **địa chỉ IP vật lý đã phân giải tại thời điểm mở socket**, không tự động chuyển hướng khi bản ghi DNS đổi IP sang Primary mới sau failover.
+          - Ngoài ra, nếu DNS TTL của JVM (`networkaddress.cache.ttl`) quá lớn hoặc node cũ chuyển thành standby read-only mà không ngắt socket, pool tiếp tục giữ socket trỏ về node cũ, gây ra lỗi `ERROR: cannot execute INSERT in a read-only transaction` xen kẽ khi cân bằng lại kết nối.
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Kết hợp 3 chốt chặn: (1) Giảm DNS cache TTL của JVM xuống vài giây, (2) Dùng danh sách multi-host với `targetServerType=primary` trong JDBC PostgreSQL, và (3) Gọi `softEvictConnections()` khi nhận sự kiện failover:
+
+          ```yaml
+          # application-prod.yml - Multi-host + kiem tra role Primary cua PostgreSQL JDBC
+          spring:
+            datasource:
+              url: jdbc:postgresql://pg-node-a.internal:5432,pg-node-b.internal:5432/orders?targetServerType=primary&hostRecheckSeconds=5&connectTimeout=3&socketTimeout=10
+              username: orders_app
+              password: ${DB_PASSWORD}
+              hikari:
+                pool-name: orders-ha-pool
+                maximum-pool-size: 20
+                validation-timeout: 1000
+                max-lifetime: 600000    # 10 phut (tuy chon ngan hon neu ha tang hay failover)
+          ```
+
+          ```bash
+          # Tham so khoi dong JVM bat buoc de khong cache DNS IP cu qua lau
+          java -Dnetworkaddress.cache.ttl=5 -Dnetworkaddress.cache.negative.ttl=1 -jar app.jar
+          ```
+
+          ```java
+          // FailoverPoolHandler.java - Don sach ket noi cu khi nhan event/alert failover
+          package com.example.ha;
+
+          import com.zaxxer.hikari.HikariDataSource;
+          import com.zaxxer.hikari.HikariPoolMXBean;
+          import java.sql.Connection;
+          import java.sql.PreparedStatement;
+          import java.sql.ResultSet;
+          import javax.sql.DataSource;
+          import org.springframework.stereotype.Component;
+
+          @Component
+          public class FailoverPoolHandler {
+              private final DataSource dataSource;
+
+              public FailoverPoolHandler(DataSource dataSource) {
+                  this.dataSource = dataSource;
+              }
+
+              public boolean verifyConnectedToPrimaryAndEvictIfStandby() throws Exception {
+                  try (Connection c = dataSource.getConnection();
+                       PreparedStatement ps = c.prepareStatement("SELECT pg_is_in_recovery()");
+                       ResultSet rs = ps.executeQuery()) {
+                      boolean isStandby = rs.next() && rs.getBoolean(1);
+                      if (isStandby && dataSource instanceof HikariDataSource hikari) {
+                          HikariPoolMXBean pool = hikari.getHikariPoolMXBean();
+                          if (pool != null) {
+                              pool.softEvictConnections();
+                          }
+                          return false;
+                      }
+                      return true;
+                  }
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Khi diễn tập failover PostgreSQL (promote `pg-node-b`), kiểm tra xem kết nối trong pool có trỏ đúng Primary (`pg_is_in_recovery() = f`) và DNS cache trong JVM có hết hạn sau 5s không:
+            ```bash
+            psql "postgresql://pg-node-a.internal:5432,pg-node-b.internal:5432/orders?targetServerType=primary" -c "SELECT inet_server_addr(), pg_is_in_recovery();"
+            ```
+          - **Case biên tự kiểm tra:** Nếu đứng sau RDS Proxy / Load Balancer DNS duy nhất (chỉ 1 hostname, không có 2 IP riêng), tham số `-Dnetworkaddress.cache.ttl=5` + `softEvictConnections()` đóng vai trò quyết định giúp các kết nối thay thế phân giải lại VIP mới ngay lập tức.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Tài khoản truy cập cơ sở dữ liệu được xoay mật khẩu định kỳ; các kết nối đã mở vẫn có thể hoạt động trong một khoảng thời gian, nhưng HikariCP bắt đầu báo lỗi xác thực khi phải tạo kết nối thay thế."
         resolve: "Tích hợp cơ chế cập nhật mật khẩu động vào đối tượng HikariConfigMXBean đang chạy (gọi setPassword khi secret thay đổi từ Vault/Secrets Manager) kết hợp kích hoạt softEvictConnections() trên HikariPoolMXBean để luân chuyển dần sang thông tin xác thực mới. Nếu DB hỗ trợ giai đoạn ân hạn song song hai mật khẩu (dual-password), cấu hình đồng bộ việc xoay vòng để không xảy ra khoảng trống lỗi xác thực khi các pod cập nhật lệch nhịp."
         knowledge: "HikariCP lưu giữ username và password cấu hình lúc khởi tạo và chỉ gửi chúng lên DB khi thiết lập kết nối vật lý mới; các kết nối đã xác thực thành công trước đó tiếp tục chạy bình thường cho đến khi hết maxLifetime hoặc bị đóng. Khi mật khẩu cũ hết hiệu lực trên DB mà HikariDataSource chưa được cập nhật giá trị mới trong bộ nhớ, mọi kết nối thay thế mới mở đều thất bại ở bước xác thực."
-        answer: ""
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - `HikariDataSource` lưu `username` và `password` trong bộ nhớ từ lúc khởi tạo bean và chỉ dùng mật khẩu đó khi **tạo kết nối vật lý mới** (lúc khởi động, mở rộng pool, hoặc luân chuyển hết `maxLifetime`).
+          - Khi hệ thống xoay mật khẩu trên PostgreSQL và thu hồi mật khẩu cũ:
+            - Các kết nối đã đăng nhập thành công trước đó vẫn tiếp tục chạy được vài phút.
+            - Ngay khi có kết nối chạm `maxLifetime` (mặc định 30 phút) hoặc bị đóng do lỗi mạng, HikariCP tạo kết nối thay thế với mật khẩu cũ lưu trong RAM -> gặp ngay lỗi `FATAL: password authentication failed for user "..."` và pool cạn dần về 0.
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Sử dụng **Vault / Secrets Manager listener + `HikariConfigMXBean.setPassword(...)` + `softEvictConnections()`**, kết hợp khoảng ân hạn hai mật khẩu (Dual-Role / Grace Period) trên DB để xoay không gián đoạn:
+
+          ```java
+          // DynamicCredentialRefresher.java - Cap nhat mat khau dong cho HikariCP khong can restart pod
+          package com.example.security;
+
+          import com.zaxxer.hikari.HikariConfigMXBean;
+          import com.zaxxer.hikari.HikariDataSource;
+          import com.zaxxer.hikari.HikariPoolMXBean;
+          import javax.sql.DataSource;
+          import org.slf4j.Logger;
+          import org.slf4j.LoggerFactory;
+          import org.springframework.stereotype.Service;
+
+          @Service
+          public class DynamicCredentialRefresher {
+              private static final Logger log = LoggerFactory.getLogger(DynamicCredentialRefresher.class);
+              private final DataSource dataSource;
+
+              public DynamicCredentialRefresher(DataSource dataSource) {
+                  this.dataSource = dataSource;
+              }
+
+              public void rotateCredentials(String newUsername, String newPassword) {
+                  if (!(dataSource instanceof HikariDataSource hikari)) {
+                      throw new IllegalStateException("Expected HikariDataSource");
+                  }
+                  HikariConfigMXBean configBean = hikari.getHikariConfigMXBean();
+                  HikariPoolMXBean poolBean = hikari.getHikariPoolMXBean();
+
+                  // 1. Cap nhat username/password trong bo nho cho cac ket noi sap mo moi
+                  configBean.setUsername(newUsername);
+                  configBean.setPassword(newPassword);
+
+                  // 2. Thu hoi dan cac ket noi dung thong tin cu de luan chuyen sach se
+                  if (poolBean != null) {
+                      poolBean.softEvictConnections();
+                  }
+                  log.info("Rotated Hikari credentials and triggered soft eviction for pool={}", hikari.getPoolName());
+              }
+          }
+          ```
+
+          ```sql
+          -- Chot chan Dual-User / Vault Dynamic Roles tren PostgreSQL (khong bao gio cat mat khau cu dot ngot):
+          -- Thay vi ALTER USER ghi de password duy nhat, tao role dong ke thua quyen nhom 'app_rw_role':
+          CREATE ROLE app_rw_role NOLOGIN;
+          GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO app_rw_role;
+
+          -- Dot xoay 1 (Vault cap user/pass moi):
+          CREATE USER v_app_20261130 WITH PASSWORD '<VAULT_ROTATED_PASSWORD>' IN ROLE app_rw_role VALID UNTIL '2026-12-08';
+          -- Sau khi cac pod da softEvict xong moi thu hoi role cu: REVOKE/DROP OWNED BY/DROP USER cu.
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Xác nhận `register-mbeans: true` (hoặc gọi trực tiếp `hikari.getHikariConfigMXBean()`) hoạt động khi xoay mật khẩu trong staging mà tỷ lệ lỗi xác thực = `0`:
+            ```yaml
+            # application.yml
+            spring.datasource.hikari.register-mbeans: true
+            ```
+          - **Case biên tự kiểm tra:** Không gọi `setPassword()` theo kiểu xoay ghi đè 1 user duy nhất trong PostgreSQL rồi cắt mật khẩu cũ trước khi mọi pod nhận secret mới; lệch nhịp chỉ 2 giây giữa các pod khi 1 kết nối chạm `maxLifetime` sẽ gây lỗi xác thực tức thời.
         readmeRelated:
           anchorList: []
       - index: 3
         situation: "Trong đợt phát hành, cơ sở dữ liệu chưa sẵn sàng khi ứng dụng Spring Boot khởi động; một số instance dừng ngay ở bước khởi tạo DataSource, instance khác lên trạng thái sẵn sàng muộn hơn dự kiến."
         resolve: "Cấu hình nhất quán initializationFailTimeout tùy theo chiến lược vận hành: đặt giá trị dương (tính bằng mili-giây) để pool kiên nhẫn thử lại trong khoảng thời gian DB khởi động, đặt -1 nếu muốn khởi tạo DataSource không cần kết nối ngay, hoặc đặt 0 để tạo pool tức thì và kiểm tra DB khi có truy vấn đầu tiên. Kết hợp cấu hình readiness probe trên Kubernetes và rà soát thứ tự bootstrap schema JPA/Flyway để đồng bộ trạng thái sẵn sàng của toàn bộ instance."
         knowledge: "Mặc định initializationFailTimeout bằng 1ms khiến HikariCP ném ngoại lệ làm sập ApplicationContext ngay nếu không mở được kết nối đầu tiên lúc tạo bean DataSource; sự khác biệt cấu hình hoặc thời điểm DB kịp lên giữa các pod dẫn đến hành vi không đồng nhất. Ngoài ra, ngay cả khi đặt -1, các thành phần như Hibernate metadata lookup hay công cụ migration vẫn có thể cố kết nối lúc startup làm kéo dài thời gian sẵn sàng."
-        answer: ""
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - Tham số `initializationFailTimeout` của HikariCP mặc định bằng **`1` ms**: nếu DB chưa kịp mở cổng trong 1ms đầu tiên khi Spring Boot tạo bean `DataSource`, HikariCP ném `PoolInitializationException` làm **sập toàn bộ `ApplicationContext`**.
+          - Ngược lại, nếu một số pod cấu hình `initializationFailTimeout = -1` (cho phép khởi tạo bean mà không cần kết nối DB ngay) trong khi các component khác như **Hibernate (`EntityManagerFactory`) hoặc Flyway** vẫn cố kết nối DB ngay lúc startup, thời gian ready giữa các pod sẽ trở nên bất nhất hoặc vẫn crash ở bước JPA metadata lookup.
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Đồng bộ chính sách startup đa lớp: (1) Kubernetes `initContainer` kiểm tra DB trước khi vào JVM, (2) `initialization-fail-timeout` nhất quán trên `application.yml`, và (3) tắt truy vấn JDBC metadata không cần thiết của Hibernate nếu chọn khởi động không phụ thuộc DB:
+
+          ```yaml
+          # application-prod.yml - Chien luoc cho phep cho DB hoac khoi tao on dinh
+          spring:
+            datasource:
+              hikari:
+                pool-name: resilient-boot-pool
+                maximum-pool-size: 20
+                # Chay Kubernetes co initContainer -> cho toi da 30s (30000ms) neu DB dang chao don restart ngan
+                initialization-fail-timeout: 30000
+                connection-timeout: 3000
+            jpa:
+              properties:
+                # Huu ich neu muon khoi dong ung dung khong can DB san sang (khi dat initialization-fail-timeout: -1)
+                hibernate.boot.allow_jdbc_metadata_access: true
+                hibernate.dialect: org.hibernate.dialect.PostgreSQLDialect
+          ```
+
+          ```yaml
+          # k8s-deployment.yml - InitContainer + ReadinessProbe dong bo thu tu khoi dong
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: order-service
+          spec:
+            template:
+              spec:
+                initContainers:
+                  - name: wait-for-postgres
+                    image: postgres:16-alpine
+                    command: ['sh', '-c', 'until pg_isready -h db-prod.internal -p 5432; do echo waiting for db; sleep 2; done']
+                containers:
+                  - name: order-service
+                    image: registry.internal/order-service:2.1.0
+                    readinessProbe:
+                      httpGet:
+                        path: /actuator/health/readiness
+                        port: 8080
+                      initialDelaySeconds: 15
+                      periodSeconds: 5
+                      failureThreshold: 6
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Diễn tập khởi động pod trước khi bật container PostgreSQL 15 giây, sau đó bật PostgreSQL và kiểm tra Readiness:
+            ```bash
+            kubectl get pods -l app=order-service -w
+            curl -s http://localhost:8080/actuator/health/readiness | jq .
+            ```
+          - **Case biên tự kiểm tra:** Phân biệt rõ 3 giá trị đặc biệt của `initializationFailTimeout`: `1` (mặc định, fail-fast ngay lập tức), `> 0` (lặp thử trong từng đó ms), `0` (tạo pool không kết nối thử, nhưng kiểm tra lúc có request/Flyway đầu tiên), `< 0` (bỏ qua bước tạo kết nối kiểm tra ban đầu hoàn toàn — phải đi kèm `hibernate.boot.allow_jdbc_metadata_access: false` + `hibernate.dialect` tường minh nếu không dùng Flyway lúc boot).
         readmeRelated:
           anchorList: []
   - groupID: 6
@@ -175,49 +1649,525 @@ caseStudy:
         situation: "Khi bật Spring Boot Actuator và Micrometer, dashboard không hiển thị các số liệu hikaricp.connections.active, idle và pending của pool tự khai báo, dù các truy vấn JPA vẫn thành công."
         resolve: "Kiểm tra bean HikariDataSource tự khai báo và gắn tường minh MetricsTrackerFactory (như tiêm MeterRegistry qua MicrometerMetricsTrackerFactory) hoặc sử dụng DataSourceBuilder/cơ chế post-processor để Spring Boot nhận diện và đăng ký metric cho pool. Đồng thời đặt poolName rõ ràng và kiểm tra bộ lọc meter trên Actuator để đảm bảo các metric hikaricp.connections.* không bị tắt."
         knowledge: "Spring Boot Actuator chỉ tự động liên kết MicrometerMetricsTrackerFactory vào HikariDataSource khi bean do auto-configuration quản lý hoặc đi qua các adapter metadata chuẩn. Khi ứng dụng tự khởi tạo HikariDataSource bằng constructor thủ công mà không đăng ký MetricsTrackerFactory, pool vẫn phục vụ JDBC bình thường nhưng hoàn toàn không phát dữ liệu đo lường sang MeterRegistry."
-        answer: ""
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - Spring Boot chỉ tự động gán `MicrometerMetricsTrackerFactory` vào `HikariDataSource` khi bean do auto-configuration tạo ra (hoặc đi qua `DataSourcePoolMetricsAutoConfiguration` nhận diện đúng bean).
+          - Khi developer tự viết `@Bean DataSource` bằng `new HikariDataSource(hikariConfig)` thủ công mà quên truyền `MeterRegistry`, pool vẫn mở kết nối và phục vụ JPA bình thường nhưng **hoàn toàn không đăng ký meter `hikaricp.connections.*`** vào Actuator/Prometheus.
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Gắn tường minh `MicrometerMetricsTrackerFactory` (dùng `ObjectProvider<MeterRegistry>` để an toàn khi test) và đặt `poolName` cố định:
+
+          ```java
+          // CustomHikariMetricsConfig.java - Gan tuong minh Micrometer cho DataSource tu khai bao
+          package com.example.observability;
+
+          import com.zaxxer.hikari.HikariConfig;
+          import com.zaxxer.hikari.HikariDataSource;
+          import com.zaxxer.hikari.metrics.micrometer.MicrometerMetricsTrackerFactory;
+          import io.micrometer.core.instrument.MeterRegistry;
+          import javax.sql.DataSource;
+          import org.springframework.beans.factory.ObjectProvider;
+          import org.springframework.beans.factory.annotation.Value;
+          import org.springframework.context.annotation.Bean;
+          import org.springframework.context.annotation.Configuration;
+
+          @Configuration
+          public class CustomHikariMetricsConfig {
+
+              @Bean
+              public DataSource customOrderDataSource(
+                      @Value("${spring.datasource.url}") String url,
+                      @Value("${spring.datasource.username}") String username,
+                      @Value("${spring.datasource.password}") String password,
+                      ObjectProvider<MeterRegistry> meterRegistryProvider) {
+
+                  HikariConfig config = new HikariConfig();
+                  config.setPoolName("custom-order-pool");
+                  config.setJdbcUrl(url);
+                  config.setUsername(username);
+                  config.setPassword(password);
+                  config.setMaximumPoolSize(20);
+                  config.setMinimumIdle(20);
+                  config.setConnectionTimeout(3000);
+
+                  // Bat buoc gan MetricsTrackerFactory khi khoi tao thu cong
+                  meterRegistryProvider.ifAvailable(registry ->
+                          config.setMetricsTrackerFactory(new MicrometerMetricsTrackerFactory(registry)));
+
+                  return new HikariDataSource(config);
+              }
+          }
+          ```
+
+          ```yaml
+          # application.yml - Dam bao Actuator expose metric va khong tat hikaricp.*
+          management:
+            endpoints:
+              web:
+                exposure:
+                  include: health,info,metrics,prometheus
+            metrics:
+              enable:
+                hikaricp: true
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Xác minh đủ bộ metric `hikaricp.*` đã xuất hiện trên cả `/actuator/metrics` và `/actuator/prometheus`:
+            ```bash
+            curl -s http://localhost:8080/actuator/metrics | jq '.names | map(select(startswith("hikaricp")))'
+            curl -s http://localhost:8080/actuator/prometheus | grep 'hikaricp_connections_active{pool="custom-order-pool"}'
+            ```
+          - **Case biên tự kiểm tra:** Nếu đang dùng `MetricsTrackerFactory` cho Micrometer, **không bật đồng thời `registerMbeans=true` với `prometheus` JMX exporter thu trùng tên** nếu không cấu hình tách biệt, tránh trùng hoặc xung đột metric khi scrape.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Dashboard cho thấy active luôn gần maximumPoolSize và pending nhiều trong giờ cao điểm, nhưng báo cáo database ghi nhận các câu truy vấn chờ khóa giao dịch lâu hơn bình thường, còn CPU của database vẫn thấp."
         resolve: "Truy vấn các view hệ thống trên PostgreSQL (như pg_stat_activity và pg_locks) để xác định giao dịch đang giữ khóa gốc gây nghẽn, sau đó tối ưu thứ tự khóa, bổ sung chỉ mục để thu hẹp phạm vi khóa và rút ngắn thời gian giữ transaction. Có thể đặt lock_timeout ở mức hợp lý để cắt sớm các phiên chờ khóa quá lâu nhằm giải phóng kết nối cho pool thay vì tăng maximumPoolSize."
         knowledge: "Khi các phiên DB bị chặn chờ row hoặc table lock, tiến trình DB ở trạng thái ngủ (không tiêu tốn CPU) nhưng phía ứng dụng vẫn giữ nguyên connection ở trạng thái active trong HikariCP. Nếu tăng kích thước pool trong kịch bản lock contention, số giao dịch xếp hàng chờ khóa trên DB càng tăng và làm tình trạng tắc nghẽn nghiêm trọng hơn."
-        answer: ""
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - Khi nhiều phiên DB cạnh tranh cập nhật cùng tập bản ghi (row lock) hoặc khóa bảng (table lock), các tiến trình backend PostgreSQL đứng sau chuyển sang trạng thái chờ (`wait_event_type = 'Lock'`, ngủ tiêu tốn **~0% CPU DB**).
+          - Ở tầng JVM, các luồng gọi JDBC đang bị chặn chờ kết quả từ DB nên HikariCP vẫn giữ trạng thái `active == maximumPoolSize` và đẩy request mới vào `pending`. Tăng `maximumPoolSize` trong kịch bản này là phản tác dụng hoàn toàn: càng thêm nhiều connection lọt vào DB thì hàng chờ lock trên PostgreSQL càng phình to.
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Chạy bộ SQL truy vết **cây khóa gốc (Blocking Tree)** trên PostgreSQL để tìm PID thủ phạm + áp dụng khóa hàng theo thứ tự cố định (`ORDER BY id`) kết hợp `lock_timeout`:
+
+          ```sql
+          -- 1. Truy vet chinh xac PID dang giu khoa goc (blocker) va cac PID nan nhan dang cho (blocked)
+          SELECT
+              blocked.pid                                AS blocked_pid,
+              now() - blocked.query_start                AS blocked_duration,
+              blocked.wait_event                         AS lock_type,
+              left(blocked.query, 80)                    AS blocked_sql,
+              blocker.pid                                AS blocker_pid,
+              blocker.state                              AS blocker_state,
+              now() - blocker.xact_start                 AS blocker_tx_age,
+              left(blocker.query, 80)                    AS blocker_last_sql
+          FROM pg_stat_activity blocked
+          JOIN LATERAL unnest(pg_blocking_pids(blocked.pid)) AS blocker_pid ON true
+          JOIN pg_stat_activity blocker ON blocker.pid = blocker_pid
+          ORDER BY blocked_duration DESC;
+
+          -- 2. Dat lock_timeout an toan de huy som phien cho lock qua 2s, giai phong Hikari slot
+          ALTER ROLE app_user SET lock_timeout = '2s';
+          ```
+
+          ```java
+          // InventoryLockSafeService.java - Luon khoa cac SKU theo thu tu ID tang dan de tranh deadlock & pileup
+          package com.example.inventory;
+
+          import java.util.List;
+          import org.springframework.jdbc.core.JdbcTemplate;
+          import org.springframework.stereotype.Service;
+          import org.springframework.transaction.annotation.Transactional;
+
+          @Service
+          public class InventoryLockSafeService {
+              private final JdbcTemplate jdbcTemplate;
+
+              public InventoryLockSafeService(JdbcTemplate jdbcTemplate) {
+                  this.jdbcTemplate = jdbcTemplate;
+              }
+
+              @Transactional
+              public void deductStockOrdered(List<Long> skuIds, int qty) {
+                  // Sap xep ID nhat quan truoc khi SELECT FOR UPDATE -> giam deadlock & rut ngan thoi gian cho lock
+                  List<Long> sortedIds = skuIds.stream().distinct().sorted().toList();
+                  for (Long skuId : sortedIds) {
+                      int updated = jdbcTemplate.update(
+                              "UPDATE inventory SET stock = stock - ? WHERE sku_id = ? AND stock >= ?",
+                              qty, skuId, qty);
+                      if (updated == 0) {
+                          throw new IllegalStateException("Insufficient stock for sku=" + skuId);
+                      }
+                  }
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Khi đang có sự cố nghẽn, chạy câu SQL `pg_blocking_pids` ở trên để tìm `blocker_pid`; nếu là giao dịch kẹt khẩn cấp từ thao tác admin/batch, có thể giải cứu ngay bằng:
+            ```sql
+            SELECT pg_terminate_backend(<BLOCKER_PID>);
+            ```
+          - **Case biên tự kiểm tra:** Lưu ý các câu DDL như `ALTER TABLE ... ADD COLUMN ...` cần `ACCESS EXCLUSIVE` lock; nếu chạy vào giờ cao điểm ngay sau 1 query báo cáo đang chạy, lệnh DDL sẽ đứng chờ query báo cáo, rồi **chặn ngược toàn bộ `SELECT/INSERT/UPDATE` đến sau** -> làm đầy `HikariPool` chỉ trong vài giây dù DB CPU bằng 0! Luôn đặt `SET lock_timeout = '2s'` trước mọi script DDL migration.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Ứng dụng nhận cảnh báo pool gần cạn khi PostgreSQL có nhiều phiên ở trạng thái idle in transaction; các endpoint tương ứng không tạo ra lưu lượng SQL mới trong khoảng thời gian chờ."
         resolve: "Đối chiếu các phiên idle in transaction trong pg_stat_activity (xem state_change và truy vấn cuối cùng) để truy vết phương thức @Transactional hoặc đoạn code tắt autoCommit nhưng đang chạy logic tốn thời gian, chờ I/O ngoài hoặc bỏ sót commit/rollback. Sửa code tách phần việc không liên quan đến DB ra khỏi giao dịch, đồng thời thiết lập idle_in_transaction_session_timeout trên PostgreSQL làm chốt chặn an toàn."
         knowledge: "Trạng thái idle in transaction trên PostgreSQL phản ánh một giao dịch đã mở nhưng đang tạm ngừng gửi câu lệnh mới mà chưa kết thúc; tương ứng ở phía ứng dụng, kết nối vẫn nằm trong trạng thái active của HikariCP. Ngoài việc làm cạn pool mà không tạo tải SQL hay CPU, các phiên này còn kìm hãm cơ chế autovacuum và giữ khóa lâu trên PostgreSQL."
-        answer: ""
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - Trạng thái `idle in transaction` trên PostgreSQL nghĩa là ứng dụng đã gửi `BEGIN` (hoặc tắt `autoCommit`), chạy xong ít nhất 1 câu lệnh, rồi **dừng gửi SQL nhưng KHÔNG `COMMIT` hay `ROLLBACK`**.
+          - Với HikariCP, kết nối đó vẫn đang ở trạng thái **`active`** (chưa gọi `close()`); kéo dài tình trạng này vừa làm cạn pool mà không thấy tải SQL mới, vừa giữ snapshot MVCC khiến `autovacuum` trên PostgreSQL không dọn được dead tuples (phình bảng / transaction ID wraparound risk).
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Truy vết giao dịch treo bằng `pg_stat_activity` + bật chốt chặn **`idle_in_transaction_session_timeout`** trên PostgreSQL + rà soát lỗ hổng thủ công trong Java JDBC:
+
+          ```sql
+          -- 1. Tim cac phien 'idle in transaction' lau nhat tren PostgreSQL
+          SELECT pid, usename, application_name, client_addr,
+                 now() - xact_start   AS tx_age,
+                 now() - state_change AS idle_in_tx_for,
+                 left(query, 120)     AS last_executed_sql
+          FROM pg_stat_activity
+          WHERE state = 'idle in transaction'
+          ORDER BY idle_in_tx_for DESC
+          LIMIT 20;
+
+          -- 2. Chot chan o tang Database: tu dong ngat phien idle in transaction qua 30s
+          ALTER ROLE app_user SET idle_in_transaction_session_timeout = '30s';
+          ```
+
+          ```java
+          // ManualTxFix.java - Phai commit/rollback va tra autoCommit trong try-finally (hoac dung TransactionTemplate)
+          import java.sql.Connection;
+          import java.sql.PreparedStatement;
+          import java.sql.SQLException;
+          import javax.sql.DataSource;
+
+          public class ManualTxFix {
+              public void transferSafe(DataSource ds, long fromId, long toId, long amount) throws SQLException {
+                  try (Connection conn = ds.getConnection()) {
+                      boolean originalAutoCommit = conn.getAutoCommit();
+                      conn.setAutoCommit(false);
+                      try (PreparedStatement debit = conn.prepareStatement("UPDATE accounts SET bal = bal - ? WHERE id = ?");
+                           PreparedStatement credit = conn.prepareStatement("UPDATE accounts SET bal = bal + ? WHERE id = ?")) {
+                          debit.setLong(1, amount);
+                          debit.setLong(2, fromId);
+                          debit.executeUpdate();
+
+                          credit.setLong(1, amount);
+                          credit.setLong(2, toId);
+                          credit.executeUpdate();
+
+                          conn.commit();
+                      } catch (SQLException | RuntimeException ex) {
+                          conn.rollback();
+                          throw ex;
+                      } finally {
+                          conn.setAutoCommit(originalAutoCommit); // Luon khoi phuc truoc khi try() goi conn.close()
+                      }
+                  }
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch kiểm tra `ManualTxFix.java` và kiểm thử cơ chế cắt tự động của PostgreSQL trên môi trường test:
+            ```bash
+            javac ManualTxFix.java
+            psql "$DB_URL" -c "BEGIN; SELECT 1; SELECT pg_sleep(1);" # Mo phien giu tx > 30s voi role app_user
+            # Sau 30s PostgreSQL tu dong ngat: FATAL: terminating connection due to idle-in-transaction timeout
+            ```
+          - **Case biên tự kiểm tra:** Một nguồn phổ biến khác gây `idle in transaction` là `@Transactional` bao bọc một đoạn đọc/ghi file lớn hoặc gọi hàm `CompletableFuture.get()` chờ dịch vụ khác **sau** khi đã ghi 1 bản ghi đầu tiên vào DB.
         readmeRelated:
           anchorList: []
       - index: 3
         situation: "Một hệ thống chạy 80 tác vụ @Async cùng lúc, trong khi maximumPoolSize chỉ có 12; các tác vụ đồng loạt gọi repository JPA và xuất hiện lỗi chờ kết nối mặc dù executor vẫn còn luồng để xử lý."
         resolve: "Giới hạn mức độ đồng thời của ThreadPoolTaskExecutor dùng cho @Async (hoặc bọc bước truy cập DB bằng semaphore/rate limiter) sao cho số lượng tác vụ chạm DB song song phù hợp với maximumPoolSize và connectionTimeout. Tách phần tính toán hoặc chuẩn bị dữ liệu không cần DB ra khỏi transaction để mỗi tác vụ chỉ mượn kết nối trong thời gian ngắn nhất có thể."
         knowledge: "Thread pool của @Async và HikariCP connection pool hoạt động độc lập với nhau; 80 luồng worker có thể đồng thời yêu cầu kết nối nhưng chỉ 12 luồng được cấp phát, đẩy 68 luồng còn lại vào hàng đợi pending. Việc executor vẫn còn luồng rỗi không giúp giảm tải cho DB mà chỉ cho phép đẩy thêm nhiều tác vụ vào xếp hàng chờ kết nối cho đến khi vượt ngưỡng connectionTimeout."
-        answer: ""
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - `ThreadPoolTaskExecutor` (ví dụ `maxPoolSize=100`, đang chạy `80` tác vụ `@Async`) và `HikariPool` (`maximumPoolSize=12`) là **hai pool độc lập nhau**.
+          - Nếu cả 80 luồng `@Async` cùng lao vào gọi `@Transactional` JPA repository:
+            - Chỉ `12` luồng mượn được kết nối DB.
+            - `68` luồng còn lại xếp hàng trong `pending` của HikariCP; vì chỉ có 12 luồng thoát ra chậm rãi trong khi 68 luồng chờ vượt quá `connectionTimeout`, ứng dụng liên tục ném `SQLTransientConnectionException` dù executor vẫn báo còn `20` luồng rảnh.
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Cân xứng mức độ đồng thời của `@Async` executor với kích thước `HikariPool`, kết hợp **tách bước chuẩn bị dữ liệu không cần DB ra trước giao dịch**:
+
+          ```java
+          // AsyncPoolAlignmentConfig.java - Can xung Async worker pool voi HikariCP maximumPoolSize
+          package com.example.async;
+
+          import java.util.concurrent.Executor;
+          import java.util.concurrent.ThreadPoolExecutor;
+          import org.springframework.context.annotation.Bean;
+          import org.springframework.context.annotation.Configuration;
+          import org.springframework.scheduling.annotation.EnableAsync;
+          import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
+
+          @Configuration
+          @EnableAsync
+          public class AsyncPoolAlignmentConfig {
+
+              @Bean("dbWorkerExecutor")
+              public Executor dbWorkerExecutor() {
+                  ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+                  // Hikari maximumPoolSize = 12 -> gioi han worker dong thoi <= 10-12 de khong tao bao pending
+                  executor.setCorePoolSize(8);
+                  executor.setMaxPoolSize(10);
+                  executor.setQueueCapacity(500);
+                  executor.setThreadNamePrefix("db-async-");
+                  executor.setRejectedExecutionHandler(new ThreadPoolExecutor.CallerRunsPolicy());
+                  executor.setWaitForTasksToCompleteOnShutdown(true);
+                  executor.setAwaitTerminationSeconds(30);
+                  executor.initialize();
+                  return executor;
+              }
+          }
+          ```
+
+          ```java
+          // AsyncOrderProcessor.java - Chi dung Semaphore/Executor gioi han choan cho phan cham DB
+          package com.example.async;
+
+          import org.springframework.scheduling.annotation.Async;
+          import org.springframework.stereotype.Service;
+          import org.springframework.transaction.support.TransactionTemplate;
+
+          @Service
+          public class AsyncOrderProcessor {
+              private final TransactionTemplate txTemplate;
+              private final OrderRepository orderRepository;
+
+              public AsyncOrderProcessor(TransactionTemplate txTemplate, OrderRepository orderRepository) {
+                  this.txTemplate = txTemplate;
+                  this.orderRepository = orderRepository;
+              }
+
+              @Async("dbWorkerExecutor")
+              public void processEvent(RawOrderPayload payload) {
+                  // 1. Parse/tinh toan CPU nang truoc khi vao DB
+                  OrderEntity prepared = OrderEntity.transform(payload);
+
+                  // 2. Chi giu 1 slot trong 12 ket noi DB o buoc luu ngan gon
+                  txTemplate.executeWithoutResult(status -> orderRepository.save(prepared));
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Theo dõi song song queue của `dbWorkerExecutor` và `hikaricp.connections.pending` khi đẩy burst `80` sự kiện:
+            ```bash
+            curl -s http://localhost:8080/actuator/metrics/executor.queued?tag=name:dbWorkerExecutor | jq '.measurements'
+            curl -s http://localhost:8080/actuator/metrics/hikaricp.connections.pending | jq '.measurements'
+            ```
+          - **Case biên tự kiểm tra:** Nếu có tác vụ `@Async` trộn lẫn vừa gọi HTTP vừa ghi DB và cần chạy 80 tác vụ HTTP song song, hãy giữ executor HTTP lớn (`80`) nhưng bọc riêng đoạn truy cập DB bằng `java.util.concurrent.Semaphore(10)` hoặc đẩy sang một `dbWorkerExecutor` riêng (`10` luồng) để không làm tắc phần mạng.
         readmeRelated:
           anchorList: []
       - index: 4
         situation: "Chương trình nhập dữ liệu Spring Data JPA mở một giao dịch cho toàn bộ tệp lớn và flush nhiều đợt; khi chạy đồng thời với API chính, HikariCP ghi nhận active cao liên tục dù mỗi lần ghi vào bảng có độ trễ thấp."
         resolve: "Chia nhỏ luồng nhập dữ liệu thành từng lô vừa phải (chẳng hạn dùng TransactionTemplate hoặc Spring Batch theo từng chunk vài trăm đến một nghìn bản ghi) để commit và trả kết nối về pool sau mỗi lô, kết hợp parse dữ liệu tệp ở bên ngoài transaction. Nếu tác vụ import chạy thường xuyên, tách cho nó một pool kết nối riêng có giới hạn nhỏ để bảo vệ tài nguyên cho API chính."
         knowledge: "Mặc dù từng lần flush() có độ trễ thấp, một giao dịch đơn lẻ bao trùm toàn bộ tệp lớn vẫn giữ chặt kết nối ở trạng thái active suốt toàn bộ thời gian đọc tệp, ánh xạ đối tượng và ghi tất cả các lô. Giao dịch kéo dài như vậy làm giảm cố định số kết nối khả dụng trong pool và gây tích tụ dữ liệu chưa commit trên PostgreSQL."
-        answer: ""
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - Trong JPA/Hibernate, gọi `entityManager.flush()` chỉ đẩy các câu SQL `INSERT/UPDATE` xuống transaction đang mở trên PostgreSQL chứ **không commit và không trả `Connection` về HikariPool**.
+          - Khi một job import bọc toàn bộ tệp 100.000 dòng trong **một `@Transactional` duy nhất**, kết nối bị giữ ở trạng thái `active` suốt thời gian parse tệp và ghi tất cả các đợt flush, gây cạn slot cho API chính và làm phình bộ nhớ `PersistenceContext` + WAL/uncommitted buffer của DB.
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Đọc/parse từng lô từ stream tệp ở **bên ngoài transaction**, chỉ mở `TransactionTemplate` cho từng chunk `500` dòng kèm `entityManager.flush()` + `entityManager.clear()`, và tách pool riêng cho import nếu cần:
+
+          ```yaml
+          # application-prod.yml - Bat JDBC batching de moi chunk gui it round-trip nhat
+          spring:
+            jpa:
+              properties:
+                hibernate.jdbc.batch_size: 100
+                hibernate.order_inserts: true
+                hibernate.order_updates: true
+          ```
+
+          ```java
+          // ChunkedCsvImporter.java - Moi chunk 500 dong la 1 transaction ngan, tra connection ngay sau chunk
+          package com.example.importer;
+
+          import jakarta.persistence.EntityManager;
+          import java.io.BufferedReader;
+          import java.io.IOException;
+          import java.nio.file.Files;
+          import java.nio.file.Path;
+          import java.util.ArrayList;
+          import java.util.List;
+          import org.springframework.stereotype.Service;
+          import org.springframework.transaction.support.TransactionTemplate;
+
+          @Service
+          public class ChunkedCsvImporter {
+              private static final int CHUNK_SIZE = 500;
+              private final TransactionTemplate txTemplate;
+              private final EntityManager em;
+
+              public ChunkedCsvImporter(TransactionTemplate txTemplate, EntityManager em) {
+                  this.txTemplate = txTemplate;
+                  this.em = em;
+              }
+
+              public long importCsv(Path csvPath) throws IOException {
+                  long imported = 0;
+                  List<CustomerRecord> buffer = new ArrayList<>(CHUNK_SIZE);
+
+                  try (BufferedReader reader = Files.newBufferedReader(csvPath)) {
+                      String line;
+                      while ((line = reader.readLine()) != null) {
+                          buffer.add(parseLine(line)); // Parse CPU ngoai DB transaction
+                          if (buffer.size() == CHUNK_SIZE) {
+                              imported += persistChunk(buffer);
+                              buffer.clear();
+                          }
+                      }
+                      if (!buffer.isEmpty()) {
+                          imported += persistChunk(buffer);
+                      }
+                  }
+                  return imported;
+              }
+
+              private int persistChunk(List<CustomerRecord> chunk) {
+                  Integer saved = txTemplate.execute(status -> {
+                      for (CustomerRecord rec : chunk) {
+                          em.persist(rec);
+                      }
+                      em.flush();
+                      em.clear(); // Giai phong Heap PersistenceContext sau moi lo
+                      return chunk.size();
+                  });
+                  return saved != null ? saved : 0;
+              }
+
+              private CustomerRecord parseLine(String line) {
+                  String[] parts = line.split(",");
+                  return new CustomerRecord(parts[0].trim(), parts[1].trim());
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy import 50.000 dòng đồng thời giám sát độ tuổi transaction (`xact_start`) trên PostgreSQL và metric `hikaricp.connections.usage`:
+            ```bash
+            psql "$DB_URL" -c "SELECT pid, state, now() - xact_start AS tx_age FROM pg_stat_activity WHERE state <> 'idle';"
+            ```
+            Kỳ vọng `tx_age` luôn giữ dưới vài trăm ms và pool liên tục luân chuyển cho API chính xen kẽ giữa các chunk.
+          - **Case biên tự kiểm tra:** Lưu ý nếu `CustomerRecord` dùng chiến lược `@GeneratedValue(strategy = GenerationType.IDENTITY)`, Hibernate sẽ tự động vô hiệu hóa JDBC batch inserts! Hãy dùng `GenerationType.SEQUENCE` với `allocationSize = 100` trên PostgreSQL.
         readmeRelated:
           anchorList: []
       - index: 5
         situation: "Trong ứng dụng có pool đọc và pool ghi riêng, dashboard tổng hợp chỉ báo tổng số kết nối vẫn thấp nhưng API đọc bị timeout; tên pool và thẻ metric giữa các môi trường chưa thống nhất."
         resolve: "Đặt tên cố định và phân biệt rõ ràng cho từng pool thông qua pool-name trong cấu hình (như order-read-pool và order-write-pool) trên mọi môi trường, sau đó sửa biểu đồ dashboard để tách biệt metric hikaricp.connections.* theo tag pool thay vì tính tổng hay trung bình chung. Kiểm tra riêng các chỉ số active, pending và acquire của pool đọc để điều chỉnh đúng nhánh đang nghẽn."
         knowledge: "Micrometer gắn nhãn pool dựa vào thuộc tính poolName của HikariDataSource; nếu không cấu hình tường minh, HikariCP tự đánh số HikariPool-1, HikariPool-2 theo thứ tự khởi tạo bean vốn dễ xáo trộn giữa các môi trường. Gộp số liệu từ nhiều pool độc lập sẽ che khuất tình trạng cạn kiệt cục bộ ở pool đọc trong khi pool ghi vẫn còn nhiều kết nối nhàn rỗi."
-        answer: ""
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - Khi không đặt `pool-name`, HikariCP tự sinh tên `HikariPool-1`, `HikariPool-2` theo thứ tự khởi tạo bean — thứ tự này có thể đảo lộn giữa các lần deploy hoặc giữa Staging/Prod.
+          - Khi dashboard Grafana cộng dồn `sum(hikaricp_connections_active) / sum(hikaricp_connections_max)` gộp chung cả `read-pool` lẫn `write-pool`, việc `read-pool` cạn `10/10` (`pending = 45`) vẫn cho tỷ lệ sử dụng tổng rất thấp nếu `write-pool` đang nhàn rỗi `1/30`, che khuất hoàn toàn sự cố timeout ở nhánh đọc.
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Đặt tên pool tường minh nhất quán mọi môi trường + bộ PromQL Grafana tách biệt theo nhãn `by (pool)` + luật cảnh báo Alertmanager theo từng pool:
+
+          ```yaml
+          # application.yml - Dat pool-name co dinh, ro rang cho tung DataSource
+          app:
+            datasource:
+              write:
+                hikari:
+                  pool-name: orders-write-pool
+                  maximum-pool-size: 20
+              read:
+                hikari:
+                  pool-name: orders-read-pool
+                  maximum-pool-size: 30
+          ```
+
+          ```promql
+          # Grafana Panels - LUON nhom theo label 'pool' va 'instance', KHONG cong gop nhieu pool
+          # 1. Ty le su dung pool (%) theo tung pool & pod
+          max by (pool, instance) (hikaricp_connections_active)
+            / max by (pool, instance) (hikaricp_connections_max) * 100
+
+          # 2. Hang doi cho ket noi (pending) theo tung pool
+          max by (pool, instance) (hikaricp_connections_pending)
+
+          # 3. P99 thoi gian muon ket noi (acquire) theo tung pool
+          histogram_quantile(0.99, sum by (pool, le) (rate(hikaricp_connections_acquire_seconds_bucket[2m])))
+          ```
+
+          ```yaml
+          # hikari-alerts.yml - PrometheusRule canh bao theo tung pool doc lap
+          groups:
+            - name: hikaricp-saturation
+              rules:
+                - alert: HikariPoolPendingThreadsHigh
+                  expr: max by (namespace, pod, pool) (hikaricp_connections_pending) > 5
+                  for: 1m
+                  labels:
+                    severity: critical
+                  annotations:
+                    summary: "Pool {{ $labels.pool }} tren pod {{ $labels.pod }} dang co {{ $value }} luong cho ket noi"
+
+                - alert: HikariPoolNearExhaustion
+                  expr: (max by (namespace, pod, pool) (hikaricp_connections_active) / max by (namespace, pod, pool) (hikaricp_connections_max)) > 0.9
+                  for: 2m
+                  labels:
+                    severity: warning
+                  annotations:
+                    summary: "Pool {{ $labels.pool }} tren pod {{ $labels.pod }} su dung > 90% slot"
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Kiểm tra cú pháp rule Prometheus tĩnh bằng `promtool` và xác nhận tên `pool` xuất ra từ `/actuator/prometheus`:
+            ```bash
+            promtool check rules hikari-alerts.yml
+            curl -s http://localhost:8080/actuator/prometheus | grep -E 'hikaricp_connections_active\{pool="(orders-read-pool|orders-write-pool)"\}'
+            ```
+          - **Case biên tự kiểm tra:** Nếu có nhiều microservice cùng scrape vào chung một Prometheus, luôn thêm tag chung `management.metrics.tags.application=${spring.application.name}` vào `application.yml` để tránh nhầm lẫn nếu hai dịch vụ khác nhau đều đặt tên `main-pool`.
         readmeRelated:
           anchorList: []
       - index: 6
         situation: "Một endpoint mất 10 giây để phản hồi nhưng metrics cho thấy HikariCP active thấp, idle dồi dào và pending bằng 0; nhóm trực ca cần kiểm tra xem độ trễ có thực sự xuất phát từ việc mượn kết nối."
         resolve: "Loại trừ ngay nguyên nhân nghẽn hàng đợi HikariCP và không thay đổi kích thước pool; kiểm tra tiếp metric hikaricp.connections.acquire và hikaricp.connections.usage để tách phần thời gian mượn so với thời gian giữ kết nối. Tiếp tục dùng tracing phân tán, profiler hoặc log thời gian truy vấn để định vị nút cổ chai thực sự ở câu SQL đơn lẻ chậm, độ trễ mạng, API bên thứ ba hay tính toán ứng dụng."
         knowledge: "Khi idle dồi dào và pending bằng 0, mọi yêu cầu mượn kết nối đều được đáp ứng gần như tức thì mà không phải xếp hàng chờ pool. Độ trễ 10 giây lúc này bắt nguồn từ thời gian thực thi bên trong endpoint (như một truy vấn thiếu index, chờ dịch vụ ngoài hoặc xử lý CPU) chứ không phải do thiếu dung lượng pool."
-        answer: ""
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - Khi một endpoint chậm `10 giây` nhưng dashboard cho thấy **`idle` dồi dào, `active` thấp và `pending == 0`**, tức là mọi lời gọi `dataSource.getConnection()` đều được cấp ngay lập tức mà **không hề xếp hàng chờ pool**.
+          - Nếu đội trực ca phản xạ sai bằng cách tăng `maximumPoolSize` từ 20 lên 50 sẽ hoàn toàn vô ích vì nút cổ chai không nằm ở việc mượn kết nối mà nằm ở **bên trong khoảng thời gian xử lý sau đó**: một câu SQL đơn lẻ thiếu index chạy mất 9.8s, I/O gọi API ngoài, lock nhẹ cục bộ, hoặc tính toán CPU.
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Quy trình phân rã độ trễ (`acquire` vs `usage` vs `http_total`) + bật ghi log truy vấn chậm chính xác ở cả tầng Hibernate và PostgreSQL để định vị thủ phạm trong 2 phút:
+
+          ```yaml
+          # application-diag.yml - Bat log truy van cham tu JPA/Hibernate ma khong lam ngap log voi query nhanh
+          spring:
+            jpa:
+              properties:
+                hibernate.session.events.log.LOG_QUERIES_SLOWER_THAN_MS: 500
+          ```
+
+          ```promql
+          # Ma tran PromQL phan tach 3 doan do tre (trong 5 phut gan nhat):
+          # 1. Thoi gian muon ket noi tu HikariPool (neu < 0.005s -> LOAI TRU nghen pool)
+          histogram_quantile(0.95, sum by (pool, le) (rate(hikaricp_connections_acquire_seconds_bucket[5m])))
+
+          # 2. Thoi gian giu ket noi chay SQL + logic @Transactional
+          histogram_quantile(0.95, sum by (pool, le) (rate(hikaricp_connections_usage_seconds_bucket[5m])))
+
+          # 3. Tong thoi gian HTTP request (neu http_total ~ 10s ma usage ~ 0.1s -> nghen o HTTP ngoai / JSON / CPU, KHONG PHAI DB!)
+          histogram_quantile(0.95, sum by (uri, le) (rate(http_server_requests_seconds_bucket{uri="/api/slow-endpoint"}[5m])))
+          ```
+
+          ```sql
+          -- Tren PostgreSQL: bat log slow query > 500ms va xem top query co mean_exec_time cao nhat
+          ALTER SYSTEM SET log_min_duration_statement = 500;
+          SELECT pg_reload_conf();
+
+          SELECT queryid, calls,
+                 round(mean_exec_time::numeric, 2) AS mean_ms,
+                 round(max_exec_time::numeric, 2)  AS max_ms,
+                 left(query, 120) AS sql_snippet
+          FROM pg_stat_statements
+          ORDER BY mean_exec_time DESC
+          LIMIT 10;
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Đối chiếu nhanh 2 chỉ số trên Actuator để chốt hướng điều tra trước khi đụng vào DB hoặc HikariCP:
+            ```bash
+            curl -s http://localhost:8080/actuator/metrics/hikaricp.connections.acquire | jq '.measurements'
+            curl -s http://localhost:8080/actuator/metrics/hikaricp.connections.usage   | jq '.measurements'
+            ```
+          - **Case biên tự kiểm tra:** Phân biệt 2 nhánh khi `pending == 0`:
+            - Nếu `acquire < 5ms` VÀ `usage ≈ 10s`: đích thị do **câu SQL chậm hoặc I/O nằm bên trong `@Transactional`**.
+            - Nếu `acquire < 5ms` VÀ `usage ≈ 50ms` nhưng HTTP `10s`: kết nối trả về pool cực nhanh, độ trễ 9.95s nằm ở **ngoài DB** (gọi REST client bên ngoài, xử lý loop CPU hoặc serialize JSON quá lớn).
         readmeRelated:
           anchorList: []
   - groupID: 7
@@ -227,20 +2177,203 @@ caseStudy:
         situation: "Mỗi khi máy ảo chịu một đợt dừng dài do garbage collection, log HikariCP xuất hiện cảnh báo housekeeper delay và một số request timeout khi lấy kết nối dù database không tăng thời gian xử lý truy vấn."
         resolve: "Xem cảnh báo của housekeeper là dấu hiệu JVM bị đóng băng do Stop-The-World GC pause hoặc thiếu hụt CPU từ container/VM, không tìm cách sửa ở thông số pool hay DB. Tiến hành phân tích GC log, điều chỉnh kích thước heap, chọn bộ thu gom phù hợp (như G1GC/ZGC) và rà soát giới hạn CPU throttling trên môi trường chạy để ngăn các khoảng dừng dài lặp lại."
         knowledge: "Luồng housekeeper của HikariCP thức dậy định kỳ mỗi 30 giây để bảo trì pool và kiểm tra độ trễ đồng hồ giữa các lần chạy. Khi JVM bị đóng băng dài hơn nhịp này do GC pause hoặc bị hệ điều hành tước CPU, đồng hồ thực tế nhảy vọt khiến housekeeper phát cảnh báo đồng thời các luồng chờ kết nối không được lập lịch kịp và vượt quá connectionTimeout."
-        answer: ""
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - Luồng `HikariHouseKeeper` thức dậy mỗi `30 giây` (`HOUSEKEEPING_PERIOD_MS`) và kiểm tra độ lệch thời gian thực tế (`System.nanoTime()`/`currentTimeMillis()`); nếu chênh lệch vượt ngưỡng (ví dụ `> 10s` ngoài nhịp 30s), HikariCP ghi log cảnh báo:
+            `WARN com.zaxxer.hikari.pool.HikariPool - Thread starvation or clock leap detected (housekeeper delta=...)`
+          - Nguyên nhân gốc **không phải do HikariCP hay DB**, mà do toàn bộ JVM bị đóng băng (STW GC pause kéo dài hàng chục giây hoặc container Kubernetes bị **CPU CFS throttling** vì đặt `limits.cpu` quá chặt). Trong lúc JVM đứng hình, đồng hồ hệ thống vẫn trôi nên ngay khi tỉnh dậy, các luồng đang chờ trong `borrow()` vượt quá `connectionTimeout` (vd 3s) và đồng loạt ném lỗi timeout.
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Bật GC logging chuẩn JDK 17+ kèm tinh chỉnh G1GC/ZGC, gỡ bỏ nguyên nhân CFS CPU throttling trên Kubernetes và dùng PromQL đối chiếu thời điểm treo JVM:
+
+          ```bash
+          # Tham so JVM giam STW pause va bat GC log de doi chieu moc thoi gian voi housekeeper delta
+          java \
+            -XX:+UseG1GC \
+            -XX:MaxGCPauseMillis=100 \
+            -XX:InitialRAMPercentage=70.0 \
+            -XX:MaxRAMPercentage=70.0 \
+            -XX:+ExitOnOutOfMemoryError \
+            -Xlog:gc*,safepoint:file=/var/log/app/gc.log:time,uptime,level,tags:filecount=5,filesize=20M \
+            -jar app.jar
+          ```
+
+          ```yaml
+          # k8s-deployment.yml - Tranh CPU CFS throttling khien thread Hikari bi dong bang
+          resources:
+            requests:
+              cpu: "2000m"
+              memory: "2Gi"
+            limits:
+              # Khong dat CPU limit qua sat muc request (hoac chi dat cho burst rong / bo CPU limit theo policy node)
+              # de tranh kernel cat slice CPU 100ms gay gia lap "clock leap"
+              cpu: "4000m"
+              memory: "2Gi"
+          ```
+
+          ```promql
+          # PromQL xac nhan nguyen nhan tu JVM GC Pause / Kubernetes CPU Throttling thay vi DB
+          # 1. Ty le thoi gian bi CPU throttled tren container (> 5% la dau hieu nguy hiem)
+          rate(container_cpu_cfs_throttled_periods_total{pod=~"order-api.*"}[5m])
+            / rate(container_cpu_cfs_periods_total{pod=~"order-api.*"}[5m]) * 100
+
+          # 2. Thoi gian dung STW GC trung binh/max
+          increase(jvm_gc_pause_seconds_max{application="order-api"}[5m])
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Khi thấy log `housekeeper delta=34s120ms`, đối chiếu ngay timestamp đó trong `/var/log/app/gc.log` và chạy `jstat` kiểm tra tần suất Full GC:
+            ```bash
+            jstat -gcutil <JAVA_PID> 1000 10
+            grep -E "housekeeper delta|Pause Full|Safepoint" /var/log/app/app.log /var/log/app/gc.log
+            ```
+          - **Case biên tự kiểm tra:** Nếu `gc.log` hoàn toàn bình thường trong lúc xuất hiện `housekeeper delta`, gần như 100% nguyên nhân đến từ **CPU throttling ở cgroup container** hoặc **VM noisy neighbor / NTP clock jump** trên host.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Kết nối tới PostgreSQL bị gián đoạn ở tầng mạng trong lúc truy vấn đang thực thi; active của pool giữ ở mức tối đa, pending tăng, nhưng connectionTimeout không làm các JDBC call đang treo kết thúc."
         resolve: "Thiết lập socketTimeout (và connectTimeout) trực tiếp trên chuỗi JDBC URL của PostgreSQL (như socketTimeout=30&connectTimeout=5) để ép tầng socket ném lỗi khi mất phản hồi mạng kéo dài, kết hợp đặt statement_timeout ở DB và TCP keepalive ở tầng hệ điều hành/driver. Khi socketTimeout kích hoạt, luồng bị treo được giải phóng và HikariCP sẽ loại bỏ kết nối hỏng khỏi pool."
         knowledge: "connectionTimeout chỉ áp dụng cho giai đoạn chờ mượn kết nối từ pool chứ không thể ngắt một lệnh đọc/ghi socket đang bị chặn ở tầng hệ điều hành khi kết nối mạng bị đứt âm thầm (half-open TCP không có gói FIN/RST). Nếu thiếu socketTimeout ở JDBC driver, các luồng đang thực thi SQL sẽ treo vô thời hạn ở trạng thái active và làm cạn toàn bộ pool."
-        answer: ""
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - Khi đường mạng giữa app và PostgreSQL bị đứt âm thầm (**half-open TCP**, không có gói `FIN`/`RST` từ router/firewall bị crash giữa chừng) đúng lúc thread ứng dụng đang chờ kết quả từ `SocketInputStream.read()`:
+            - `HikariCP connectionTimeout` **không có tác dụng gì** vì kết nối đã được mượn xong.
+            - Ở tầng Linux, nếu thiếu `socketTimeout` trên JDBC driver, socket chờ ACK hoặc TCP retransmission backoff (`tcp_retries2`, mặc định có thể treo **15–30 phút** trên Linux!) -> toàn bộ luồng thực thi SQL bị ghim mãi trong `active`, khiến `pending` chất đống và cả cụm dịch vụ chết theo.
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Cấu hình đầy đủ bộ 3 tham số mạng phòng thủ trực tiếp trên PostgreSQL JDBC URL (`connectTimeout`, `socketTimeout`, `tcpKeepAlive`) + chốt chặn `statement_timeout` phía DB:
+
+          ```yaml
+          # application-prod.yml - Chong treo socket vo thoi han khi dut mang half-open
+          spring:
+            datasource:
+              url: jdbc:postgresql://db-prod.internal:5432/payments?connectTimeout=3&socketTimeout=20&tcpKeepAlive=true&cancelSignalTimeout=5
+              username: payments_app
+              password: ${DB_PASSWORD}
+              hikari:
+                pool-name: payments-net-safe-pool
+                maximum-pool-size: 20
+                minimum-idle: 20
+                connection-timeout: 3000
+                validation-timeout: 1500
+                data-source-properties:
+                  options: "-c statement_timeout=15000" # DB timeout 15s < socketTimeout 20s
+          ```
+
+          ```text
+          # Quy tac phoi hop nguong timeout mang:
+          #   connectTimeout (3s)   : gioi han thoi gian TCP 3-way handshake khi mo ket noi moi
+          #   statement_timeout(15s): DB chu dong huy cau SQL chay lau truoc khi driver cat socket
+          #   socketTimeout (20s)   : driver nem PSQLException (SocketTimeoutException) neu DB im lang > 20s
+          #   cancelSignalTimeout(5s): tranh luong bi treo them khi gui goi huy truy van toi DB da mat mang
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chẩn đoán luồng đang treo đọc socket mạng thực tế bằng `jcmd` thread dump + kiểm tra trạng thái retransmit trên Linux:
+            ```bash
+            jcmd <JAVA_PID> Thread.print | grep -A 8 "PgStream.receive"
+            ss -tinpo dst :5432
+            ```
+            Nếu thấy thread kẹt ở `java.net.SocketInputStream.socketRead0` quá 20s mà không ném ngoại lệ -> chắc chắn ứng dụng đang **thiếu `socketTimeout`** trên JDBC URL!
+          - **Case biên tự kiểm tra:** Trên môi trường staging, chạy một câu truy vấn chậm (`SELECT pg_sleep(25)`) rồi dùng rule firewall drop toàn bộ gói tới cổng `5432` giữa chừng; kiểm chứng `socketTimeout=20` ép ném `SocketTimeoutException`, giải phóng luồng về cho HikariCP và đánh dấu evict kết nối chết thay vì treo 15 phút.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Trong quá trình tắt ứng dụng để rolling deployment, một tác vụ chạy nền vẫn truy cập repository JPA sau khi pool HikariCP đã bắt đầu đóng; log ghi nhận lỗi DataSource đã đóng trên instance đang rút khỏi tải."
         resolve: "Bật graceful shutdown cho Spring Boot (server.shutdown=graceful cùng spring.lifecycle.timeout-per-shutdown-phase đủ lớn) và cấu hình waitForTasksToCompleteOnShutdown=true kèm awaitTerminationSeconds trên các ThreadPoolTaskExecutor hoặc scheduler để mọi tác vụ nền hoàn tất trước khi context phá hủy bean DataSource. Bảo đảm trình tự shutdown rút hết lưu lượng và đóng executor trước khi HikariDataSource.close() được gọi."
         knowledge: "Trong quá trình đóng ApplicationContext, nếu các luồng chạy nền không được chờ hoàn tất hoặc được đóng sau bean DataSource, chúng vẫn có thể gọi JPA và getConnection() khi HikariPool đã chuyển sang trạng thái SHUTDOWN, dẫn tới ngoại lệ báo DataSource đã đóng. Quản lý thứ tự vòng đời shutdown đảm bảo toàn bộ giao dịch đang chạy dở được hoàn thành gọn trước khi đóng các kết nối vật lý."
-        answer: ""
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - Khi Spring Boot tắt để rolling update (`SIGTERM`), nếu các bean nền (`@Scheduled`, `@Async`, thread pool tự tạo) **không cấu hình chờ hoàn tất trước khi destroy `HikariDataSource`**, hoặc khởi chạy tác vụ mới ngay thời điểm context đang đóng:
+            - `HikariDataSource.close()` đóng pool trong pha shutdown.
+            - Vài trăm mili-giây sau, luồng nền vẫn gọi repository JPA -> `DataSource.getConnection()` ném lỗi `java.sql.SQLException: HikariDataSource HikariDataSource (main-pool) has been closed`, làm giao dịch dở dang hoặc bắn alert 5xx giả mỗi lần deploy.
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Bật `server.shutdown=graceful`, đồng bộ hóa thứ tự đóng Executor/Scheduler trước khi phá hủy `DataSource`, kết hợp cờ kiểm tra vòng đời trong vòng lặp nền và Kubernetes `terminationGracePeriodSeconds`:
+
+          ```yaml
+          # application-prod.yml - Dong bo Graceful Shutdown cho Web, Async Executor va Scheduler
+          server:
+            shutdown: graceful
+
+          spring:
+            lifecycle:
+              timeout-per-shutdown-phase: 45s
+            task:
+              execution:
+                shutdown:
+                  await-termination: true
+                  await-termination-period: 30s
+              scheduling:
+                shutdown:
+                  await-termination: true
+                  await-termination-period: 30s
+          ```
+
+          ```java
+          // GracefulBackgroundWorker.java - Ngung nhan job moi khi context bat dau dong, cho job cu xong truoc khi dong DB pool
+          package com.example.ops;
+
+          import java.util.concurrent.atomic.AtomicBoolean;
+          import org.slf4j.Logger;
+          import org.slf4j.LoggerFactory;
+          import org.springframework.context.event.ContextClosedEvent;
+          import org.springframework.context.event.EventListener;
+          import org.springframework.scheduling.annotation.Scheduled;
+          import org.springframework.stereotype.Component;
+          import org.springframework.transaction.support.TransactionTemplate;
+
+          @Component
+          public class GracefulBackgroundWorker {
+              private static final Logger log = LoggerFactory.getLogger(GracefulBackgroundWorker.class);
+              private final AtomicBoolean shuttingDown = new AtomicBoolean(false);
+              private final TransactionTemplate txTemplate;
+              private final JobRepository jobRepository;
+
+              public GracefulBackgroundWorker(TransactionTemplate txTemplate, JobRepository jobRepository) {
+                  this.txTemplate = txTemplate;
+                  this.jobRepository = jobRepository;
+              }
+
+              @EventListener(ContextClosedEvent.class)
+              public void onShutdownStart() {
+                  shuttingDown.set(true);
+                  log.info("ContextClosedEvent received: stopping new background DB batches");
+              }
+
+              @Scheduled(fixedDelay = 2000)
+              public void drainPendingJobs() {
+                  while (!shuttingDown.get()) {
+                      Boolean processedOne = txTemplate.execute(status -> jobRepository.claimAndProcessOne());
+                      if (!Boolean.TRUE.equals(processedOne)) {
+                          break;
+                      }
+                  }
+              }
+          }
+          ```
+
+          ```yaml
+          # k8s-deployment.yml - Bao dam Kubernetes doi du lau truoc khi gui SIGKILL
+          spec:
+            terminationGracePeriodSeconds: 60   # > timeout-per-shutdown-phase (45s) + preStop (5s)
+            template:
+              spec:
+                containers:
+                  - name: worker-api
+                    lifecycle:
+                      preStop:
+                        exec:
+                          command: ["sh", "-c", "sleep 5"] # Cho Ingress/Service endpoints cap nhat xong truoc khi ngung nhan request
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Kiểm chứng thứ tự log tắt ứng dụng khi gửi `SIGTERM` giữa lúc worker đang chạy tải thật:
+            ```bash
+            kill -TERM <JAVA_PID>
+            grep -E "Commencing graceful shutdown|shutting down|Shutdown initiated|Shutdown completed|has been closed" logs/app.log
+            ```
+            Kỳ vọng log xuất hiện theo đúng thứ tự: dừng nhận request mới -> executor/scheduler hoàn tất tác vụ đang chạy -> cuối cùng mới tới `HikariPool - Shutdown completed.` với **0 dòng lỗi** `has been closed`.
+          - **Case biên tự kiểm tra:** Lưu ý nếu tự tạo bean `ExecutorService` bằng `Executors.newFixedThreadPool(...)` ngoài Spring management, Spring sẽ KHÔNG chờ thread đó tắt khi đóng context; luôn khai báo qua `ThreadPoolTaskExecutor` / `ThreadPoolTaskScheduler` hoặc gắn `@PreDestroy` gọi `shutdown()` + `awaitTermination(...)`.
         readmeRelated:
           anchorList: []

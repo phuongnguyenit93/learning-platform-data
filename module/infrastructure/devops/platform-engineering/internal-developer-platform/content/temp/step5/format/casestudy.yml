@@ -6,14 +6,225 @@ caseStudy:
         situation: "Một doanh nghiệp xây dựng service catalog cho hơn 200 microservice nhằm giúp lập trình viên tìm chủ sở hữu, tài liệu API, repository và môi trường đang hoạt động; sau đợt tái tổ chức, nhiều mục vẫn trỏ tới đội đã giải thể, còn một số dịch vụ production tồn tại trong Kubernetes nhưng không có bản ghi catalog. Khi xảy ra sự cố thanh toán, đội trực ca không xác định được người chịu trách nhiệm và sơ đồ phụ thuộc hiển thị dữ liệu đã cũ; nhóm platform cần đánh giá nguồn sự thật, vòng đời đăng ký và độ tin cậy của metadata trong catalog."
         resolve: "Thiết lập mô hình catalog-as-code kết hợp đồng bộ tự động từ nguồn chân lý thực tế: lưu tệp khai báo metadata dịch vụ ngay trong từng repository, đồng thời chạy bộ thu thập định kỳ từ hệ thống nhân sự/định danh (cơ cấu đội nhóm hiện hành), cụm Kubernetes và luồng telemetry để phát hiện dịch vụ chưa đăng ký hoặc sai lệch chủ sở hữu. Bắt buộc khai báo chủ sở hữu hợp lệ và kênh trực ca (on-call) như cổng kiểm tra trước khi triển khai lên production, kèm cơ chế cảnh báo hết hạn định kỳ (staleness check) khi đội sở hữu thay đổi hoặc sơ đồ phụ thuộc không được xác nhận."
         knowledge: "Service catalog chỉ giữ được độ tin cậy khi metadata gắn liền với vòng đời mã nguồn (catalog-as-code) và được đối chiếu tự động với hạ tầng đang chạy cùng hệ thống nhân sự/on-call thay vì nhập tay một lần. Nếu thiếu vòng phản hồi tự động từ runtime (Kubernetes, tracing) và cổng kiểm tra chủ sở hữu trước triển khai, catalog sẽ nhanh chóng rơi vào trạng thái dữ liệu lỗi thời (stale metadata) và mất tác dụng khi xử lý sự cố."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ (Before — Nhập tay một lần & Đứt nguồn sự thật)
+
+          Service Catalog bị mất tin cậy vì đang vận hành như một "wiki tĩnh" tách rời khỏi runtime:
+          1. **Không gắn với nguồn sự thật (Source of Truth):** Dữ liệu nhập tay trên UI không tự cập nhật khi bộ phận nhân sự tái cấu trúc team (`team-payments-legacy` giải thể) hoặc khi đội sản phẩm tự deploy dịch vụ mới lên Kubernetes qua Helm/ArgoCD mà quên đăng ký catalog.
+          2. **Sơ đồ phụ thuộc tĩnh:** Các mối quan hệ `dependsOn` viết tay nhanh chóng lạc hậu so với luồng gọi thực tế giữa các microservice.
+          3. **Thiếu cổng kiểm tra trước Production:** Cho phép deploy lên Kubernetes khi thiếu `owner` hợp lệ hoặc thiếu lịch trực ca `oncall`.
+
+          **Before (catalog-info.yaml thiếu định danh nhóm chuẩn, không xác thực ownership và nhập tay tách rời):**
+          ```yaml
+          # SAI: Tên nhóm tự do dạng text, không liên kết HR/IdP và không kiểm tra trước deploy
+          apiVersion: backstage.io/v1alpha1
+          kind: Component
+          metadata:
+            name: checkout-worker
+          spec:
+            type: service
+            lifecycle: production
+            owner: "backend-team-old" # Team đã giải thể 4 tháng trước nhưng catalog không báo lỗi!
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After — Catalog-as-Code + Auto-Discovery + Deployment Gate)
+
+          Áp dụng mô hình **Catalog-as-Code** đặt `catalog-info.yaml` ngay trong gốc mỗi repository, đồng bộ tự động danh sách `Group` từ hệ thống IdP/HR, đối chiếu chéo với workload thực tế trên Kubernetes & OpenTelemetry Dependency Graph, và gắn **Admission/CI Gate** chặn deploy nếu thiếu `owner` hợp lệ hoặc metadata quá hạn xác nhận (`last_verified`).
+
+          **1) Chuẩn khai báo `catalog-info.yaml` gắn vào từng Repository:**
+          ```yaml
+          apiVersion: backstage.io/v1alpha1
+          kind: Component
+          metadata:
+            name: payment-settlement-service
+            annotations:
+              github.com/project-slug: org-prod/payment-settlement-service
+              backstage.io/kubernetes-label-selector: "app.kubernetes.io/name=payment-settlement"
+              pagerduty.com/service-id: "PD_PAY_9012"
+              idp.company.internal/last-verified: "2026-11-15"
+              idp.company.internal/ttl-days: "90"
+          spec:
+            type: service
+            lifecycle: production
+            owner: group:default/squad-payments-core # Bắt buộc trỏ tới Group đồng bộ từ Okta/EntraID
+            system: payments-platform
+            providesApis:
+              - payment-settlement-openapi
+            dependsOn:
+              - resource:default/payments-postgres-prod
+          ```
+
+          **2) Bộ đối chiếu tự động phát hiện dịch vụ mồ côi & owner giải thể (`catalog-reconciler.py`):**
+          ```python
+          import sys, yaml
+
+          def reconcile(k8s_services: set[str], catalog_entries: list[dict], active_idp_groups: set[str]) -> list[str]:
+              errors = []
+              catalog_names = {e["metadata"]["name"] for e in catalog_entries}
+              # 1. Phát hiện dịch vụ chạy trên K8s nhưng chưa đăng ký Catalog (Shadow Services)
+              unregistered = sorted(k8s_services - catalog_names)
+              for svc in unregistered:
+                  errors.append(f"ORPHAN_RUNTIME_SERVICE: '{svc}' running in prod K8s without catalog-info.yaml")
+
+              # 2. Phát hiện owner đã giải thể khỏi IdP/HR
+              for entry in catalog_entries:
+                  name = entry["metadata"]["name"]
+                  owner = entry["spec"].get("owner", "")
+                  if owner not in active_idp_groups:
+                      errors.append(f"STALE_OWNER: '{name}' references defunct owner '{owner}'")
+              return errors
+
+          if __name__ == "__main__":
+              issues = reconcile(
+                  k8s_services={"payment-settlement-service", "shadow-refund-cron"},
+                  catalog_entries=[yaml.safe_load(open("catalog-info.yaml"))],
+                  active_idp_groups={"group:default/squad-payments-core"},
+              )
+              for i in issues:
+                  print(i)
+              if issues:
+                  sys.exit(1)
+          ```
+
+          **3) Kyverno Policy chặn deploy lên Production nếu thiếu nhãn Catalog & Owner hợp lệ (`require-catalog-labels.yaml`):**
+          ```yaml
+          apiVersion: kyverno.io/v1
+          kind: ClusterPolicy
+          metadata:
+            name: require-valid-catalog-ownership
+          spec:
+            validationFailureAction: Enforce
+            rules:
+              - name: check-owner-and-oncall-labels
+                match:
+                  any:
+                    - resources:
+                        kinds: ["Deployment"]
+                        namespaces: ["prod-*"]
+                validate:
+                  message: "Production Deployment must carry catalog owner and on-call service labels."
+                  pattern:
+                    metadata:
+                      labels:
+                        app.kubernetes.io/part-of: "?*"
+                        idp.company.internal/owner-group: "?*"
+                        idp.company.internal/oncall-id: "?*"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Validate tĩnh `catalog-info.yaml`, chính sách Kyverno và script đối chiếu:**
+            ```bash
+            python3 -c "import yaml; yaml.safe_load(open('catalog-info.yaml'))"
+            kubectl apply --dry-run=client -f require-catalog-labels.yaml
+            python3 -m py_compile catalog-reconciler.py
+            ```
+          - **Xác minh phát hiện dịch vụ mồ côi & sai owner:**
+            Chạy `catalog-reconciler.py` với snapshot dịch vụ từ `kubectl get deployments -A -o json` và danh sách nhóm từ Okta/SCIM API -> tự động mở Jira ticket hoặc gửi cảnh báo Slack tới cấp Engineering Manager khi có `STALE_OWNER` hay `ORPHAN_RUNTIME_SERVICE`.
+          - **Case biên tự thực hành:**
+            1. Thay vì bắt lập trình viên cập nhật `dependsOn` bằng tay khi gọi thêm service mới, tích hợp **OpenTelemetry Service Graph Connector** (từ Jaeger/Tempo metrics) để tự động làm giàu cạnh phụ thuộc thực tế vào Service Catalog mỗi giờ.
+            2. Thiết lập quy trình tự động **Staleness Check** mỗi 90 ngày: nếu `last-verified` quá hạn và đội chủ quản chưa bấm xác nhận trên portal, giảm điểm Scorecard tuân thủ và cảnh báo trước khi tái tổ chức làm mất dấu chủ sở hữu.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Nhóm nền tảng cung cấp template tự khởi tạo dịch vụ Java với cấu trúc repository, CI/CD, kiểm thử, dashboard và cấu hình bảo mật mặc định; sau sáu tháng, template mới đã cập nhật chính sách container nhưng 40 dịch vụ tạo trước đó vẫn giữ cấu hình cũ. Một đội sản phẩm sửa thủ công pipeline vì nhu cầu đặc thù, trong khi nhóm platform muốn mọi dịch vụ dùng cùng chuẩn mà không làm mất các tùy biến hợp lệ; các bên cần phân tích cách quản lý phiên bản golden path và đánh giá mức độ tuân thủ trên dịch vụ đã được tạo."
         resolve: "Tách phần khung chuẩn nền tảng dùng chung ra khỏi cấu hình đặc thù của ứng dụng thông qua cơ chế mô-đun hóa có phiên bản (reusable CI/CD workflows, shared templates hoặc base policy packages) thay vì chỉ sao chép mã một lần lúc khởi tạo (one-time scaffolding). Áp dụng cơ chế tự động gửi pull request nâng cấp phiên bản golden path kèm ghi chú thay đổi và bảng chấm điểm tuân thủ (scorecard) để theo dõi mức độ cập nhật của 40 dịch vụ cũ. Cung cấp các điểm mở rộng có cấu trúc (extension hooks) hoặc ngoại lệ có thời hạn để đội sản phẩm giữ tùy biến hợp lệ mà không phải sửa trực tiếp vào lõi chuẩn."
         knowledge: "Quản lý vòng đời golden path đòi hỏi phân biệt rõ giai đoạn khởi tạo ban đầu (day-0 scaffolding) với bảo trì liên tục (day-2 lifecycle management). Khi template chỉ sao chép mã lúc tạo dịch vụ, các bản vá bảo mật và chuẩn vận hành mới không tự lan tỏa; kết hợp mô-đun tái sử dụng có phiên bản, scorecard tuân thủ và extension points giúp cân bằng giữa chuẩn hóa hệ thống và linh hoạt nghiệp vụ."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ (Before — One-Time Copy-Paste Scaffolding)
+
+          40 dịch vụ cũ bị mắc kẹt ở cấu hình bảo mật lạc hậu vì platform chỉ giải quyết bài toán **Day-0 (khởi tạo 1 lần)** theo kiểu copy-paste toàn bộ `Dockerfile`, `ci.yml` và Helm values vào từng repo:
+          1. **Không tách lõi chuẩn và phần tùy biến:** Khi đội platform sửa lỗi bảo mật trong Golden Path v2 (ví dụ chuyển sang non-root distroless base image và bật Cosign), 40 repo cũ không nhận được bản cập nhật.
+          2. **Đụng độ với tùy biến của đội sản phẩm:** Nếu ép ghi đè file trong repo bằng script thô, đội sản phẩm bị mất các bước custom hợp lệ mà họ đã thêm vào pipeline.
+
+          **Before (copy nguyên pipeline 300 dòng vào từng repo khi scaffold):**
+          ```yaml
+          # .github/workflows/ci.yml (copy tĩnh lúc tạo repo 6 tháng trước -> không bao giờ tự cập nhật!)
+          jobs:
+            build:
+              runs-on: ubuntu-latest
+              steps:
+                - run: mvn package
+                - run: docker build -t registry.internal/svc:latest . # Chính sách cũ, thiếu Trivy/Cosign!
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After — Versioned Golden Path + Extension Hooks + Scorecard)
+
+          Tái cấu trúc Golden Path cho **Day-2 Lifecycle Management**: (1) rút toàn bộ logic CI/CD và policy chuẩn thành **Reusable Workflow có semantic version (`@v2.3.0`)** kèm các **Extension Hooks** (`pre_build_script`, `extra_test_cmd`), (2) tự động mở PR nâng cấp phiên bản Golden Path qua Renovate/Dependabot khi ra bản vá mới, và (3) theo dõi mức tuân thủ của 40 dịch vụ qua **Platform Scorecard**.
+
+          **1) Pipeline chuẩn trong mỗi repo dịch vụ (gọn, kế thừa bản v2.3.0 & có điểm mở rộng hợp lệ):**
+          ```yaml
+          # .github/workflows/service-ci.yml (trong repo ứng dụng)
+          name: Service Golden Path CI
+          on:
+            push:
+              branches: [main]
+            pull_request:
+
+          jobs:
+            golden-path:
+              # Tham chiếu Reusable Workflow có version -> Renovate tự gửi PR nâng v2.2.0 -> v2.3.0!
+              uses: org-platform/golden-paths/.github/workflows/java-service-ci.yml@v2.3.0
+              with:
+                java_version: "21"
+                service_name: "orders-api"
+                # Extension hook cho phép đội sản phẩm chèn bước đặc thù mà KHÔNG sửa vào lõi chuẩn
+                pre_build_hook: "./scripts/generate-grpc-stubs.sh"
+                extra_maven_args: "-DskipContractTests=false"
+              secrets: inherit
+          ```
+
+          **2) Cấu hình Renovate tự động mở PR cập nhật Golden Path + Dockerfile Base cho 40 dịch vụ (`renovate-platform.json`):**
+          ```json
+          {
+            "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+            "extends": ["config:recommended"],
+            "packageRules": [
+              {
+                "matchManagers": ["github-actions", "dockerfile"],
+                "matchPackagePrefixes": ["org-platform/golden-paths", "registry.internal/base/java-distroless"],
+                "groupName": "Platform Golden Path Updates",
+                "labels": ["platform-golden-path", "security-baseline"],
+                "automerge": false,
+                "prCreation": "immediate"
+              }
+            ]
+          }
+          ```
+
+          **3) Platform Compliance Scorecard đánh giá 40 dịch vụ cũ (`scorecard-rules.yaml`):**
+          ```yaml
+          scorecard:
+            name: java-service-production-readiness
+            checks:
+              - id: golden-path-version
+                weight: 40
+                rule: "workflow_ref >= 'v2.2.0'"
+                remediation: "Merge open Renovate PR to upgrade java-service-ci.yml"
+              - id: non-root-container
+                weight: 30
+                rule: "dockerfile.user != 'root'"
+              - id: approved-exception-for-custom-pipeline
+                weight: 30
+                rule: "uses_golden_path == true || exception_expires_at > now()"
+            levels:
+              GOLD: ">= 90"
+              SILVER: ">= 70"
+              NEEDS_REMEDIATION: "< 70"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Validate tĩnh workflow, JSON Renovate và cấu hình Scorecard:**
+            ```bash
+            python3 -c "import yaml; yaml.safe_load(open('scorecard-rules.yaml'))"
+            python3 -c "import json; json.load(open('renovate-platform.json'))"
+            ```
+          - **Kiểm tra nhanh trong 40 repo xem dịch vụ nào còn tụt lại phiên bản cũ:**
+            Chạy truy vấn qua GitHub/GitLab API (hoặc Backstage Soundcheck) quét dòng `uses: org-platform/golden-paths/...` trong `.github/workflows/*.yml` và tổng hợp bảng xếp hạng Scorecard theo từng team để báo cáo tiến độ di chuyển từ v1 lên v2.
+          - **Case biên tự thực hành:**
+            1. Trường hợp đội sản phẩm thật sự cần một bước build hoàn toàn khác không nhét vừa `pre_build_hook`: thiết kế **Composable Sub-workflows** (cho phép gọi riêng `platform-security-scan.yml@v2` + `platform-deploy-gitops.yml@v2`) và đánh dấu trạng thái trong Scorecard là *Custom with Validated Security Gates* thay vì đánh rớt oan.
+            2. Khi phát hành **breaking change** (v2 -> v3), giữ song song v2 ở chế độ bảo trì thêm 60 ngày kèm hướng dẫn di chuyển tự động (codemod script) trong nội dung PR do bot tạo.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -23,14 +234,240 @@ caseStudy:
         situation: "Portal self-service cho phép tạo môi trường staging bằng cách gọi API cấp phát database, namespace và DNS; khi một yêu cầu bị timeout, người dùng nhấn gửi lại ba lần và hệ thống tạo nhiều database dù giao diện chỉ hiển thị một môi trường. Lệnh tạo namespace thành công nhưng bước cấp DNS thất bại, còn workflow không lưu được đầy đủ danh tính yêu cầu và các tài nguyên đã cấp; nhóm platform cần đánh giá tính nhất quán của quy trình cấp phát bất đồng bộ, khả năng xử lý yêu cầu lặp và trạng thái tài nguyên sau lỗi một phần."
         resolve: "Thiết kế lại API cấp phát theo mô hình bất đồng bộ kết hợp khóa chống trùng lặp (idempotency key) gắn với mã yêu cầu duy nhất từ client, giúp API trả về tiến trình hiện hữu khi người dùng gửi lại sau timeout thay vì tạo bản sao mới. Lưu trữ bền vững (persist) trạng thái từng bước, correlation ID và định danh mọi tài nguyên đã tạo vào kho trạng thái workflow trước và sau mỗi thao tác hạ tầng. Bổ sung cơ chế bù trừ/dọn dẹp (saga compensation) hoặc tiếp tục phục hồi an toàn (re-entrant reconciliation) khi bước DNS lỗi để tránh để lại namespace hay database mồ côi."
         knowledge: "Trong nền tảng self-service, các thao tác cấp phát hạ tầng thường kéo dài qua nhiều hệ thống và dễ gặp timeout hoặc lỗi một phần (partial failure). Bảo đảm tính nhất quán đòi hỏi API có tính bất biến (idempotency), động cơ workflow lưu trạng thái bền vững (durable state machine) gắn mã truy vết xuyên suốt, và cơ chế hoàn tác hoặc hội tụ lại trạng thái sau lỗi cục bộ."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ (Before — Synchronous Fire-and-Forget không Idempotency)
+
+          API tạo môi trường staging đang mắc 3 lỗi kiến trúc kinh điển của hệ thống cấp phát phân tán:
+          1. **Xử lý đồng bộ qua nhiều hạ tầng chậm:** Tạo DB + Namespace + DNS trong một HTTP request đồng bộ vượt quá timeout gateway (30–60s), khiến client timeout trong khi backend vẫn chạy tiếp.
+          2. **Không có `Idempotency-Key`:** Người dùng bấm gửi lại 3 lần → backend coi như 3 yêu cầu mới, tạo ra 3 DB trùng lặp trong khi UI chỉ liên kết 1 cái.
+          3. **Không lưu Durable State Machine & Saga Compensation:** Khi bước 2 (`Namespace`) thành công nhưng bước 3 (`DNS`) lỗi, workflow không lưu danh sách ID tài nguyên đã tạo nên vừa không thể dọn dẹp (orphan resources), vừa không thể resume an toàn từ bước bị lỗi.
+
+          **Before (endpoint đồng bộ không idempotency, không lưu state từng bước):**
+          ```python
+          # SAI: Không lưu request_id/idempotency_key, chạy đồng bộ gây timeout -> retry tạo 3 DB mồ côi!
+          @app.post("/api/v1/environments")
+          def create_env_bad(req):
+              db_id = cloud_api.create_database(req.name)    # Mất 45s -> HTTP gateway timeout 504!
+              ns_id = k8s_api.create_namespace(req.name)
+              dns_api.create_record(req.domain, ns_id)       # Fail -> DB và Namespace bị bỏ rơi!
+              return {"status": "READY"}
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After — Async 202 + Idempotency Key + Durable Saga State Machine)
+
+          Chuyển sang mô hình **Asynchronous `202 Accepted` + `Idempotency-Key` + Durable Workflow State Table**: lưu bền vững trạng thái từng bước (`step_db`, `step_ns`, `step_dns`) kèm ID tài nguyên tạo ra để hỗ trợ vừa **resume (re-entrant reconciliation)** nếu lỗi tạm thời, vừa **rollback bù trừ (Saga compensation)** nếu hủy/lỗi vĩnh viễn.
+
+          **1) Schema lưu trạng thái bền vững & khóa Idempotency (`workflow_state_schema.sql`):**
+          ```sql
+          CREATE TABLE env_provisioning_requests (
+              request_id         UUID PRIMARY KEY,
+              idempotency_key    VARCHAR(128) NOT NULL UNIQUE,
+              requester_id       VARCHAR(128) NOT NULL,
+              env_name           VARCHAR(64)  NOT NULL UNIQUE,
+              correlation_id     VARCHAR(64)  NOT NULL,
+              overall_status     VARCHAR(32)  NOT NULL, -- PENDING, RUNNING, FAILED_COMPENSATED, READY
+              db_resource_id     VARCHAR(128),
+              ns_resource_id     VARCHAR(128),
+              dns_record_id      VARCHAR(128),
+              last_error         TEXT,
+              created_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+              updated_at         TIMESTAMPTZ NOT NULL DEFAULT NOW()
+          );
+          ```
+
+          **2) API Self-Service bất đồng bộ + Re-entrant Saga Provisioner (`idempotent_provisioner.py`):**
+          ```python
+          import uuid
+
+          class DurableEnvironmentProvisioner:
+              def __init__(self, state_store, cloud_db, k8s, dns):
+                  self.store = state_store
+                  self.cloud_db = cloud_db
+                  self.k8s = k8s
+                  self.dns = dns
+
+              def submit_request(self, idempotency_key: str, requester: str, env_name: str) -> tuple[int, dict]:
+                  # 1. Kiểm tra Idempotency-Key: trả về đúng request_id hiện có nếu client retry sau timeout!
+                  existing = self.store.find_by_idempotency_key(idempotency_key)
+                  if existing:
+                      return 202, {"request_id": existing["request_id"], "status": existing["overall_status"], "deduplicated": True}
+
+                  req_id = str(uuid.uuid4())
+                  self.store.insert_pending(req_id, idempotency_key, requester, env_name, correlation_id=req_id)
+                  return 202, {"request_id": req_id, "status": "PENDING", "deduplicated": False}
+
+              def reconcile_step_by_step(self, req_id: str) -> str:
+                  state = self.store.get(req_id)
+                  self.store.update_status(req_id, "RUNNING")
+                  try:
+                      # Mỗi bước kiểm tra state đã có ID chưa (re-entrant) và persist NGAY sau khi tạo!
+                      if not state["db_resource_id"]:
+                          db_id = self.cloud_db.ensure_database(state["env_name"], client_token=req_id)
+                          self.store.save_resource(req_id, "db_resource_id", db_id)
+                          state["db_resource_id"] = db_id
+
+                      if not state["ns_resource_id"]:
+                          ns_id = self.k8s.ensure_namespace(state["env_name"], owner_req=req_id)
+                          self.store.save_resource(req_id, "ns_resource_id", ns_id)
+                          state["ns_resource_id"] = ns_id
+
+                      if not state["dns_record_id"]:
+                          dns_id = self.dns.ensure_record(state["env_name"])
+                          self.store.save_resource(req_id, "dns_record_id", dns_id)
+
+                      self.store.update_status(req_id, "READY")
+                      return "READY"
+                  except Exception as exc:
+                      # Nếu lỗi vĩnh viễn không retry được -> Saga Compensation theo thứ tự ngược lại
+                      self.compensate(req_id, str(exc))
+                      return "FAILED_COMPENSATED"
+
+              def compensate(self, req_id: str, reason: str) -> None:
+                  state = self.store.get(req_id)
+                  if state["dns_record_id"]:
+                      self.dns.delete_record(state["dns_record_id"])
+                  if state["ns_resource_id"]:
+                      self.k8s.delete_namespace(state["ns_resource_id"])
+                  if state["db_resource_id"]:
+                      self.cloud_db.delete_database(state["db_resource_id"])
+                  self.store.mark_failed_compensated(req_id, reason)
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng tính bất biến khi client gửi lại 3 lần liên tiếp & trường hợp lỗi bước DNS:**
+            ```bash
+            # 1. Gửi lặp 3 lần cùng Idempotency-Key -> cả 3 lần phải trả cùng request_id, chỉ tạo đúng 1 DB!
+            KEY="env-req-$(uuidgen)"
+            for i in 1 2 3; do
+              curl -s -X POST https://idp.internal/api/v1/environments \
+                -H "Idempotency-Key: $KEY" -H "Content-Type: application/json" \
+                -d '{"env_name":"stg-pr-402"}' | jq '{request_id, status, deduplicated}'
+            done
+            # 2. Poll tiến trình qua GET /api/v1/environments/requests/<request_id>
+            ```
+          - **Validate tĩnh code & SQL:**
+            ```bash
+            python3 -m py_compile idempotent_provisioner.py
+            ```
+          - **Case biên tự thực hành:**
+            1. Trường hợp DB provider báo timeout lúc tạo nhưng thực chất vẫn tạo DB phía dưới: truyền `client_token=req_id` vào Cloud API (`ensure_database`) và tìm theo tag `idp.request_id=req_id` để bước retry tái sử dụng DB đã tạo thay vì tạo DB thứ hai.
+            2. Chú ý trường hợp quá trình `compensate()` cũng gặp lỗi mạng tạm thời giữa chừng (xóa xong Namespace nhưng chưa xóa được DB): trạng thái phải chuyển sang `COMPENSATION_FAILED` để bộ reconciler nền tự thử xóa lại hoặc báo động cho Platform SRE xử lý, không âm thầm xóa bản ghi tracking.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một nền tảng nội bộ phục vụ nhiều bộ phận cho phép lập trình viên tự cấp cache và hàng đợi qua API, nhưng vai trò developer mặc định có thể chọn cả môi trường production và kích thước tài nguyên vượt ngân sách nhóm. Một yêu cầu từ dự án thử nghiệm vô tình cấp tài nguyên ở tài khoản chứa dữ liệu khách hàng, trong khi portal chỉ ghi tên người yêu cầu mà không lưu mục đích, chủ sở hữu chi phí hay bằng chứng phê duyệt; nhóm nền tảng cần đánh giá ranh giới phân quyền, chính sách theo ngữ cảnh và trách nhiệm khi thực hiện thao tác self-service."
         resolve: "Áp dụng chính sách bảo vệ theo ngữ cảnh (context-aware guardrails / policy-as-code) ngay tại tầng API self-service: giới hạn vai trò developer chỉ được tự cấp phát ở môi trường phi sản xuất trong hạn mức kích thước và ngân sách (quota) cho phép, còn thao tác chạm production hoặc tài khoản chứa dữ liệu khách hàng phải bị chặn tự động hoặc đi qua luồng phê duyệt của chủ sở hữu hệ thống. Chuẩn hóa hợp đồng API yêu cầu truyền đủ siêu dữ liệu bắt buộc (mục đích, cost owner/mã dự án, môi trường, bằng chứng phê duyệt) và từ chối mọi yêu cầu thiếu thông tin truy vết trách nhiệm."
         knowledge: "Self-service an toàn không đồng nghĩa với cấp quyền tự do tuyệt đối mà phải kết hợp RBAC theo vai trò với kiểm soát theo ngữ cảnh (môi trường, phân loại dữ liệu, hạn mức chi phí). Nhúng hàng rào bảo vệ (guardrails) và ghi nhận siêu dữ liệu kiểm toán trực tiếp tại API giúp giảm ma sát cho thử nghiệm trong sandbox đồng thời bảo vệ dữ liệu khách hàng và ngân sách vận hành."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ (Before — Self-Service thiếu Context-Aware Guardrails)
+
+          API cấp phát cache/queue hiện đang đồng nhất "quyền bấm nút trên portal" với quyền tạo hạ tầng ở mọi môi trường:
+          1. **Thiếu phân tách ngữ cảnh môi trường & phân loại dữ liệu:** Vai trò `developer` mặc định có thể chọn `environment=production`, `account=customer-pii-prod` và cấu hình kích thước lớn nhất (`xlarge` tốn hàng nghìn USD/tháng).
+          2. **Thiếu siêu dữ liệu trách nhiệm giải trình (Accountability Metadata):** Request không bắt buộc `cost_center`, `purpose`, `data_classification` hay `approval_ref`, khiến đội tài chính và bảo mật không biết ai chịu trách nhiệm cho tài nguyên vừa cấp.
+
+          **Before (OpenAPI / Payload thiếu ràng buộc ngữ cảnh & không kiểm tra Policy-as-Code):**
+          ```json
+          {
+            "resource_type": "redis_cluster",
+            "environment": "production",
+            "target_account": "aws-prod-customer-pii",
+            "tier": "xlarge-ha-32gb"
+          }
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After — Contract Metadata + OPA Policy-as-Code Guardrails)
+
+          Nhúng kiểm soát **Context-Aware Guardrails (OPA)** ngay trước bước thực thi cấp phát trên API Gateway / IDP Backend: ép buộc đủ metadata truy vết trách nhiệm (`cost_owner`, `project_code`, `purpose`, `data_classification`), giới hạn `developer` chỉ được tự cấp phát nhanh (zero-approval) ở `dev`/`staging` với tier trong quota, và chặn tuyệt đối việc dự án thử nghiệm cấp tài nguyên vào tài khoản chứa dữ liệu khách hàng.
+
+          **1) Hợp đồng yêu cầu Self-Service chuẩn hóa (`provision-request-schema.json`):**
+          ```json
+          {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "required": ["resource_type", "environment", "target_account", "tier", "metadata"],
+            "properties": {
+              "resource_type": { "enum": ["redis", "rabbitmq", "kafka_topic"] },
+              "environment": { "enum": ["sandbox", "dev", "staging", "production"] },
+              "target_account": { "type": "string", "minLength": 3 },
+              "tier": { "enum": ["small", "medium", "large", "xlarge"] },
+              "metadata": {
+                "type": "object",
+                "required": ["cost_owner", "project_code", "purpose", "data_classification"],
+                "properties": {
+                  "cost_owner": { "type": "string", "pattern": "^team-[a-z0-9-]+$" },
+                  "project_code": { "type": "string", "pattern": "^PRJ-[0-9]{3,6}$" },
+                  "purpose": { "type": "string", "minLength": 10 },
+                  "data_classification": { "enum": ["PUBLIC", "INTERNAL", "CONFIDENTIAL_PII"] },
+                  "approval_ticket": { "type": "string" }
+                }
+              }
+            }
+          }
+          ```
+
+          **2) Chính sách OPA Context-Aware Guardrails thực thi tại Self-Service API (`policy/selfservice_guardrails.rego`):**
+          ```rego
+          package idp.selfservice
+
+          default allow := false
+
+          # Cho phép cấp phát tự động không cần duyệt nếu thỏa mãn toàn bộ guardrail
+          allow {
+            count(deny) == 0
+          }
+
+          # 1. Chặn developer tự cấp phát trên Production nếu thiếu approval từ chủ sở hữu hệ thống
+          deny[msg] {
+            input.request.environment == "production"
+            not is_platform_or_service_owner(input.caller.roles)
+            msg := "DENY: Role 'developer' cannot provision directly into production without owner role."
+          }
+
+          deny[msg] {
+            input.request.environment == "production"
+            not input.request.metadata.approval_ticket
+            msg := "DENY: Production provisioning requires an approved change/approval_ticket."
+          }
+
+          # 2. Chặn tuyệt đối dự án sandbox/internal đụng vào tài khoản chứa dữ liệu khách hàng (PII)
+          deny[msg] {
+            input.request.target_account == "aws-prod-customer-pii"
+            input.request.metadata.data_classification != "CONFIDENTIAL_PII"
+            msg := "DENY: Non-PII workload cannot provision resources inside customer PII account."
+          }
+
+          deny[msg] {
+            input.request.environment != "production"
+            input.request.target_account == "aws-prod-customer-pii"
+            msg := "DENY: Non-production environments are strictly prohibited in customer PII account."
+          }
+
+          # 3. Giới hạn kích thước tài nguyên & ngân sách ở môi trường phi sản xuất
+          deny[msg] {
+            input.request.environment != "production"
+            input.request.tier in {"large", "xlarge"}
+            msg := sprintf("DENY: Tier '%s' exceeds self-service quota for non-production.", [input.request.tier])
+          }
+
+          is_platform_or_service_owner(roles) {
+            roles[_] in {"service_owner", "platform_admin"}
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Validate tĩnh JSON Schema và kiểm thử OPA policy với kịch bản vi phạm:**
+            ```bash
+            opa check policy/selfservice_guardrails.rego
+            # Thử đánh giá payload của developer đòi tạo Redis xlarge trong aws-prod-customer-pii
+            opa eval -d policy/selfservice_guardrails.rego -i test_dev_violation.json "data.idp.selfservice.deny"
+            # Kỳ vọng trả về đầy đủ 3 thông báo DENY rõ ràng cho người dùng trên UI Portal!
+            ```
+          - **Xác minh ghi nhận Audit Trail:** Mọi lời gọi API (cả `allow=true` lẫn `deny`) đều ghi audit log có `caller_sub`, `cost_owner`, `project_code`, `purpose`, `target_account`, `approval_ticket` và gắn tự động làm Cloud Resource Tags (`CostOwner`, `ProjectCode`) xuống AWS/GCP/K8s.
+          - **Case biên tự thực hành:**
+            1. Thiết kế luồng **Conditional Approval**: thay vì chỉ trả `403` cứng khi developer chọn `large` trên staging hoặc tạo mới trên production, nếu request hợp lệ về định dạng nhưng vượt quota tự động, portal chuyển request sang trạng thái `PENDING_APPROVAL` gửi thông báo Slack/Jira tới `cost_owner` và chỉ thực thi sau khi có chữ ký duyệt.
+            2. Bổ sung kiểm tra **Ngân sách nhóm (Monthly Team Budget Cap)** bằng cách nối thêm dữ liệu chi phí hiện tại của `cost_owner` vào `input.team_monthly_spend_usd` trong OPA policy.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -40,14 +477,234 @@ caseStudy:
         situation: "Golden path hiện tại của công ty được tối ưu cho REST API đồng bộ, có template triển khai container, kiểm tra sức khỏe HTTP và dashboard độ trễ; một nhóm dữ liệu cần xây dựng dịch vụ xử lý sự kiện có consumer, schema registry và cơ chế replay nên phải bỏ qua hầu hết bước chuẩn. Nhóm platform đề xuất ép mọi nhóm dùng một template để đơn giản hóa hỗ trợ, còn đội sản phẩm bắt đầu dùng script riêng ngoài portal; hai bên cần xác định ranh giới giữa tiêu chuẩn bắt buộc, khả năng mở rộng nền tảng và mức tự chủ hợp lý của lập trình viên."
         resolve: "Từ bỏ hướng ép buộc một golden path duy nhất cho mọi mô hình kiến trúc; thay vào đó thiết kế nền tảng theo kiến trúc mô-đun phân lớp gồm phần tiêu chuẩn bắt buộc ở tầng nền (danh tính, log, bảo mật, gắn nhãn, kiểm soát chi phí) và nhiều golden path chuyên biệt theo loại hình workload (như bổ sung golden path cho dịch vụ xử lý sự kiện bên cạnh REST API). Đồng thời cung cấp các thành phần hạ tầng cấp thấp hơn (composable building blocks / escape hatches có kiểm soát) và quy trình đồng phát triển template mới cùng nhóm dữ liệu để đưa họ quay lại hệ sinh thái portal thay vì chạy script riêng ngoài kiểm soát."
         knowledge: "Golden path đúng nghĩa là lộ trình ít lực cản nhất cho các trường hợp phổ biến chứ không phải khuôn khổ cứng nhắc (one-size-fits-all). Khi ép workload bất đồng bộ hoặc xử lý dữ liệu đi theo khuôn mẫu REST API đồng bộ, lập trình viên sẽ tìm cách vượt rào nền tảng (platform bypass). Phân tách rõ hàng rào bắt buộc (mandatory guardrails) với các mẫu kiến trúc mở rộng giúp duy trì chuẩn vận hành mà vẫn tôn trọng tự chủ kỹ thuật."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ (Before — One-Size-Fits-All ép REST Template cho Event Consumer)
+
+          Ép một dịch vụ xử lý sự kiện (Kafka consumer, Schema Registry, Dead-Letter/Replay) dùng chung Golden Path của REST API đồng bộ gây ra 2 hệ quả:
+          1. **Vô nghĩa về vận hành:** Template REST tạo sẵn Ingress public, HTTP latency SLO (`p99 < 200ms`) và `/health` probe HTTP không phản ánh tình trạng thật của consumer (consumer bị lag hàng triệu message hay kẹt rebalance vẫn báo HTTP `200 OK`!).
+          2. **Gây hiện tượng Platform Bypass:** Khi bị ép vào khuôn mẫu chật hẹp, đội dữ liệu bỏ qua portal, tự viết script Terraform/Helm rời rạc ngoài chuẩn — khiến hệ thống mất nhãn chi phí, mất logging/metrics chuẩn và mất khả năng kiểm soát bảo mật.
+
+          **Before (ép workload Kafka consumer đi qua REST Golden Path cứng nhắc):**
+          ```yaml
+          # SAI: Yêu cầu mọi service bắt buộc dùng rest-api-template (tạo Ingress, bỏ qua consumer lag & schema!)
+          apiVersion: platform.internal/v1
+          kind: ServiceBlueprint
+          spec:
+            template: rest-api-v1 # Cứng nhắc, không có tham số Kafka/Schema/DLQ!
+            exposePublicIngress: true
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After — Layered Composable Platform + Event-Driven Golden Path)
+
+          Tái cấu trúc nền tảng theo **kiến trúc phân lớp mô-đun (Composable Architecture)**:
+          - **Tầng 1 (Mandatory Platform Guardrails — Bắt buộc mọi workload):** Danh tính Workload Identity, gắn nhãn chi phí (`CostOwner`), thu thập log/OTel traces, quét CVE/chữ ký image, chính sách non-root.
+          - **Tầng 2 (Specialized Golden Paths — Nhiều lộ trình theo loại workload):** Giữ `rest-api-golden-path` cho dịch vụ đồng bộ và đồng phát triển thêm **`event-consumer-golden-path`** (kèm Kafka topic/ACL, Schema Registry, Consumer Lag dashboard, Replay CLI/runbook).
+          - **Tầng 3 (Controlled Escape Hatch):** Cung cấp Crossplane/Terraform composable building blocks để nhóm dữ liệu tự lắp ghép nếu chưa có template sẵn nhưng vẫn đi qua Tầng 1 bắt buộc.
+
+          **1) Bản thiết kế Backstage Scaffolder Template chuyên cho Event Consumer (`event-consumer-template.yaml`):**
+          ```yaml
+          apiVersion: scaffolder.backstage.io/v1beta3
+          kind: Template
+          metadata:
+            name: event-consumer-golden-path
+            title: "Event-Driven Consumer Service (Kafka + Schema Registry + Replay)"
+            tags: ["golden-path", "data-platform", "kafka", "composable"]
+          spec:
+            owner: group:default/platform-and-data-guild
+            type: service
+            parameters:
+              - title: Mandatory Platform Guardrails (Tầng 1 - Bắt buộc)
+                required: [service_name, owner_group, cost_center]
+                properties:
+                  service_name: { type: string, pattern: "^[a-z0-9-]+$" }
+                  owner_group: { type: string, ui:field: OwnerPicker }
+                  cost_center: { type: string }
+              - title: Event Workload Capabilities (Tầng 2 - Chuyên biệt cho Data)
+                required: [input_topic, consumer_group, schema_subject]
+                properties:
+                  input_topic: { type: string }
+                  consumer_group: { type: string }
+                  schema_subject: { type: string }
+                  enable_dlq_and_replay: { type: boolean, default: true }
+                  max_lag_alert_threshold: { type: integer, default: 10000 }
+            steps:
+              - id: scaffold-repo
+                action: fetch:template
+                input:
+                  url: ./skeleton-event-consumer
+                  values:
+                    serviceName: ${{ parameters.service_name }}
+                    consumerGroup: ${{ parameters.consumer_group }}
+                    # Bật dashboard Consumer Lag & Replay Job thay vì Ingress HTTP latency!
+                    observabilityProfile: "kafka-consumer-lag"
+              - id: provision-topic-acl-schema
+                action: idp:crossplane:apply-claim
+                input:
+                  kind: EventStreamClaim
+                  topic: ${{ parameters.input_topic }}
+                  dlqEnabled: ${{ parameters.enable_dlq_and_replay }}
+          ```
+
+          **2) Ranh giới Tiêu chuẩn Bắt buộc vs Tự chủ Kỹ thuật (`platform-boundaries.yaml`):**
+          ```yaml
+          platform_contract:
+            mandatory_guardrails_all_workloads:
+              - "Workload Identity & zero static cloud secrets"
+              - "Signed image & Trivy CRITICAL=0 gate"
+              - "Standard labels: owner, cost_center, system, lifecycle"
+              - "Structured JSON logs + OTel trace context"
+            workload_specific_golden_paths:
+              rest_api: ["HTTP Ingress", "OpenAPI", "p99 HTTP Latency SLO"]
+              event_consumer: ["No Public Ingress", "Consumer Group ACL", "Schema Registry", "Consumer Lag SLO + DLQ Replay"]
+            escape_hatch_policy:
+              allowed: "Teams may compose Crossplane/Helm building blocks directly via GitOps PR."
+              condition: "Must pass Tier-1 Kyverno & Conftest mandatory guardrails."
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Validate tĩnh template Backstage và bảng ranh giới:**
+            ```bash
+            python3 -c "import yaml; yaml.safe_load(open('event-consumer-template.yaml'))"
+            python3 -c "import yaml; yaml.safe_load(open('platform-boundaries.yaml'))"
+            ```
+          - **Đánh giá hiệu quả chấm dứt Platform Bypass:** Theo dõi tỷ lệ dịch vụ của nhóm dữ liệu quay lại tạo qua `event-consumer-golden-path` (hoặc qua Escape Hatch có gắn Tier-1 Guardrails) đạt 100% nhãn `cost_center` và tuân thủ bảo mật trong Kubernetes Scorecard.
+          - **Case biên tự thực hành:**
+            1. Thiết lập mô hình **InnerSource Contribution**: thay vì đội platform ôm code toàn bộ template mới, tạo quy trình cho kỹ sư nhóm dữ liệu mở PR đóng góp `event-consumer-golden-path` vào kho `golden-paths` dưới sự review chuẩn hóa của đội platform.
+            2. Đảm bảo workload `event_consumer` có `/health/ready` kiểm tra trạng thái kết nối Kafka broker và `/health/live` kiểm tra consumer loop không bị treo deadlock dù không cần mở Ingress HTTP ra ngoài.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một đội phát triển dùng portal để cấp quyền truy cập kho đối tượng cloud và cấu hình secret cho workload Kubernetes; bước tạo tài nguyên sử dụng tài khoản dịch vụ có quyền quản trị rộng, còn pod được triển khai với khóa dài hạn sao chép từ môi trường kiểm thử sang staging. Sau khi khóa xuất hiện trong log của job CI, nhóm bảo mật nhận thấy lịch sử portal không ghi rõ vai trò cloud, service account hay phiên bản secret được gán tại thời điểm yêu cầu; nhóm platform cần phân tích ranh giới danh tính giữa người yêu cầu, hệ thống cấp phát và workload sử dụng tài nguyên."
         resolve: "Tách bạch ba lớp danh tính trong quy trình cấp phát và vận hành: (1) danh tính người dùng yêu cầu trên portal để xác thực quyền đề nghị, (2) danh tính bộ máy cấp phát (provisioner) được thu hẹp theo đặc quyền tối thiểu riêng cho từng môi trường thay vì một tài khoản quản trị toàn năng, và (3) danh tính runtime của workload (Workload Identity / OIDC federation) để pod nhận chứng chỉ ngắn hạn thay cho khóa tĩnh sao chép giữa test và staging. Loại bỏ việc truyền hoặc in secret dạng rõ trong job CI và bổ sung nhật ký kiểm toán portal ghi đầy đủ người yêu cầu, vai trò cloud, service account và phiên bản secret được cấp."
         knowledge: "Ranh giới danh tính (Identity Boundary) trong Internal Developer Platform phải phân tách rõ chủ thể yêu cầu (human requester), hệ thống tự động hóa cấp phát (control plane provisioner) và thực thể tiêu thụ tài nguyên khi chạy (workload identity). Việc dùng chung khóa dài hạn và tài khoản cấp phát quá quyền vừa làm tăng rủi ro rò rỉ bí mật qua log CI vừa cắt đứt chuỗi kiểm toán giữa thao tác trên portal và quyền thực thi trên cloud."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ (Before — Quá quyền Provisioner + Khóa tĩnh + Thiếu Audit)
+
+          Hệ thống đang vi phạm nghiêm trọng nguyên tắc phân tách **3 lớp danh tính (Identity Boundary)**:
+          1. **Control Plane Provisioner quá quyền:** Bộ máy cấp phát của portal dùng một tài khoản `AdministratorAccess` chung cho cả test, staging và prod → một lỗ hổng ở portal hoặc lỗi template có thể phá hủy toàn bộ tài khoản cloud.
+          2. **Dùng khóa tĩnh dài hạn sao chép chéo môi trường:** Pod Kubernetes đọc `AWS_ACCESS_KEY_ID`/`SECRET` tĩnh sao chép từ `test` sang `staging` → nếu rò trong CI job log, kẻ tấn công truy cập được cả hai môi trường và không thể phân biệt pod nào đã truy cập bucket.
+          3. **Đứt chuỗi kiểm toán (Broken Audit Chain):** Portal không ghi lại `cloud_role_arn`, `k8s_service_account` hay `secret_version` đã gán nên không truy vết được khi lộ khóa.
+
+          **Before (Secret tĩnh trong Kubernetes Manifest & in biến ra log CI):**
+          ```yaml
+          # SAI: Dùng static IAM Access Key sao chép giữa test/staging + lộ trong CI log!
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: bucket-static-keys
+          stringData:
+            ACCESS_KEY: "<EXAMPLE_STATIC_KEY_ID>"
+            SECRET_KEY: "<EXAMPLE_STATIC_SECRET>"
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After — 3-Layer Identity Boundary + OIDC Workload Identity + Audit Log)
+
+          Tách rạch ròi 3 lớp danh tính: (1) **Human Requester** (OIDC SSO trên Portal chỉ xác nhận quyền yêu cầu), (2) **Scoped Provisioner per Environment** (mỗi môi trường có IAM role riêng chỉ được tạo `IAM Role` gắn permission boundary và `ServiceAccount`), và (3) **Kubernetes Workload Identity (IRSA / Pod Identity)** cấp token OIDC ngắn hạn tự động xoay vòng cho Pod, không tạo static access key.
+
+          **1) Kiến trúc phân tách 3 lớp danh tính & Workload Identity (`workload-identity-binding.tf` + `k8s-sa.yaml`):**
+          ```hcl
+          # Provisioner của môi trường staging chỉ có quyền giới hạn trong staging (kèm Permissions Boundary)
+          resource "aws_iam_role" "staging_orders_workload" {
+            name                 = "wl-staging-orders-s3-reader"
+            permissions_boundary = aws_iam_policy.workload_boundary.arn
+
+            # Chỉ cho phép chính ServiceAccount `orders-sa` trong namespace `staging-orders` giả danh (OIDC)!
+            assume_role_policy = jsonencode({
+              Version = "2012-10-17"
+              Statement = [{
+                Effect    = "Allow"
+                Principal = { Federated = var.eks_oidc_provider_arn }
+                Action    = "sts:AssumeRoleWithWebIdentity"
+                Condition = {
+                  StringEquals = {
+                    "${var.eks_oidc_issuer_host}:sub" = "system:serviceaccount:staging-orders:orders-sa"
+                    "${var.eks_oidc_issuer_host}:aud" = "sts.amazonaws.com"
+                  }
+                }
+              }]
+            })
+          }
+
+          resource "aws_iam_role_policy" "staging_orders_s3" {
+            role = aws_iam_role.staging_orders_workload.id
+            policy = jsonencode({
+              Version = "2012-10-17"
+              Statement = [{
+                Effect   = "Allow"
+                Action   = ["s3:GetObject", "s3:PutObject"]
+                Resource = "arn:aws:s3:::staging-orders-artifacts/*"
+              }]
+            })
+          }
+          ```
+          ```yaml
+          # k8s-sa.yaml — Pod nhận token OIDC ngắn hạn tự động, ZERO static Secret key!
+          apiVersion: v1
+          kind: ServiceAccount
+          metadata:
+            name: orders-sa
+            namespace: staging-orders
+            annotations:
+              eks.amazonaws.com/role-arn: "arn:aws:iam::123456789012:role/wl-staging-orders-s3-reader"
+          ---
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: orders-api
+            namespace: staging-orders
+          spec:
+            template:
+              spec:
+                serviceAccountName: orders-sa
+                automountServiceAccountToken: true
+                containers:
+                  - name: api
+                    image: registry.internal/apps/orders:v1.4.0@sha256:4b227777d4dd1fc61c6f884f48641d02b4d121d3fd328cb08b5531fcacdabf8a
+          ```
+
+          **2) Bản ghi Audit Portal chuẩn hóa liên kết đủ 3 danh tính (`portal-identity-audit.json`):**
+          ```json
+          {
+            "event_id": "prov-evt-99214",
+            "timestamp": "2026-11-30T09:30:12Z",
+            "layer_1_human_requester": {
+              "user_email": "dev.linh@company.internal",
+              "oidc_sub": "okta|00u8xyz",
+              "approved_by": "lead.minh@company.internal"
+            },
+            "layer_2_provisioner": {
+              "provisioner_role": "arn:aws:iam::123456789012:role/idp-provisioner-staging",
+              "environment": "staging",
+              "request_id": "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+            },
+            "layer_3_workload_identity": {
+              "k8s_cluster": "eks-staging-01",
+              "k8s_namespace": "staging-orders",
+              "k8s_service_account": "orders-sa",
+              "assigned_cloud_role": "arn:aws:iam::123456789012:role/wl-staging-orders-s3-reader",
+              "secret_backend": "NONE_WORKLOAD_IDENTITY_OIDC",
+              "external_secret_version": "n/a"
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Validate tĩnh Terraform, K8s manifests và Audit JSON:**
+            ```bash
+            terraform fmt -check workload-identity-binding.tf
+            kubectl apply --dry-run=client -f k8s-sa.yaml
+            python3 -c "import json; json.load(open('portal-identity-audit.json'))"
+            ```
+          - **Xác minh thực tế bên trong Pod Staging không chứa static key:**
+            ```bash
+            # Kiểm tra pod chỉ nhận AWS_WEB_IDENTITY_TOKEN_FILE (token tạm TTL ~1h), KHÔNG có AWS_SECRET_ACCESS_KEY!
+            kubectl -n staging-orders exec deploy/orders-api -- env | grep -E "AWS_|SECRET"
+            ```
+          - **Case biên tự thực hành:**
+            1. Trường hợp dịch vụ ngoài bắt buộc dùng secret (như DB password hoặc Third-party Webhook key): sử dụng **External Secrets Operator (ESO)** lấy từ Vault/AWS Secrets Manager theo `ServiceAccount` của từng môi trường (tuyệt đối không dùng chung secret giữa `test` và `staging`) và ghi chính xác `secretVersionId` vào `portal-identity-audit.json`.
+            2. Chạy bước dọn dẹp & thu hồi ngay cặp static access key cũ đã xuất hiện trong log CI, đồng thời bật rule CI secret scan chặn bất kỳ log/manifest nào chứa chuỗi `AKIA` hoặc static credential.
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -57,14 +714,239 @@ caseStudy:
         situation: "Nền tảng cung cấp preview environment tự động cho từng merge request, gồm URL, database thử nghiệm và cấu hình feature flag riêng; sau một đợt hoạt động cao điểm, nhiều môi trường còn tồn tại dù merge request đã đóng và chi phí cloud tăng gấp đôi. Một số môi trường bị thu hồi trong lúc QA đang tái hiện lỗi, số khác dùng dữ liệu thử nghiệm có thể gọi nhầm dịch vụ gửi thông báo thật; đội platform cần đánh giá vòng đời môi trường tạm, cơ chế theo dõi sử dụng, cô lập phụ thuộc và cách đối chiếu lợi ích trải nghiệm với chi phí vận hành."
         resolve: "Tự động hóa vòng đời preview environment theo sự kiện kết hợp chính sách TTL rõ ràng: kích hoạt thu hồi ngay khi merge request đóng hoặc merge, đồng thời cung cấp cơ chế gia hạn tạm có kiểm soát (lease/pin override) để QA giữ môi trường khi đang tái hiện lỗi mà không bị xóa đột ngột. Thực thi cô lập phụ thuộc ngay trong template môi trường tạm bằng cách chuyển hướng các tích hợp nhạy cảm (email, SMS, cổng thông báo) sang dịch vụ giả lập (sandbox/sink) và chặn kết nối tới endpoint thật. Gắn nhãn theo dõi mức độ sử dụng và chi phí theo từng MR/đội để cân nhắc mô hình khởi tạo theo yêu cầu (on-demand) hoặc ngủ đông ngoài giờ nhằm tối ưu hiệu quả đầu tư."
         knowledge: "Môi trường xem trước (Ephemeral/Preview Environments) giúp đẩy nhanh kiểm thử theo từng thay đổi, nhưng nếu thiếu cơ chế tự dọn dẹp theo sự kiện, thiếu gia hạn kiểm soát (TTL/lease) và thiếu cô lập dịch vụ biên (dependency isolation) sẽ gây phình chi phí và rủi ro gửi dữ liệu thử nghiệm ra hệ thống thật. Quản trị tốt cần cân bằng giữa trải nghiệm phản hồi nhanh và chi phí hạ tầng thông qua thu hồi tự động và theo dõi mức sử dụng thực tế."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ (Before — Preview Env không có Auto-Teardown, không Lease và rò ra dịch vụ thật)
+
+          Cơ chế Preview Environment đang thất bại ở cả 3 chiều vận hành:
+          1. **Chi phí phình gấp đôi (Zombie Environments):** Thiếu webhook dọn dẹp khi Merge Request `closed`/`merged` hoặc thiếu TTL tự thu hồi, khiến DB/Pod chạy 24/7 cho các nhánh đã đóng từ lâu.
+          2. **Thu hồi thô bạo làm gián đoạn QA:** Nếu chỉ chạy cron xóa mù theo tuổi mà không có cơ chế **QA Lease / Pin**, môi trường bị xóa đúng lúc QA đang tái hiện bug.
+          3. **Thiếu Dependency Isolation:** Biến môi trường của Preview mặc định trỏ vào SMTP/SMS/Push Notification gateway thật (hoặc không có NetworkPolicy chặn egress), dẫn tới gửi tin nhắn thử nghiệm tới khách hàng thật!
+
+          **Before (tạo namespace preview nhưng quên xóa khi MR đóng & copy endpoint notification thật):**
+          ```yaml
+          # SAI: Không có Git webhook cleanup, không NetworkPolicy egress, dùng endpoint notification thật!
+          env:
+            - name: SMTP_HOST
+              value: "smtp.sendgrid.net"
+            - name: NOTIFICATION_URL
+              value: "https://notify.prod.company.internal"
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After — Event-Driven TTL + QA Lease + Dependency Sandbox + FinOps Tags)
+
+          Xây dựng bộ quản trị vòng đời Preview Environment gồm: (1) **CI Event-Driven Teardown + TTL + QA Lease Label** (`pr-closed` xóa ngay trừ khi QA gắn label `keep-preview-48h`), (2) **Cô lập phụ thuộc** bằng Mailpit/Mock Sink + `NetworkPolicy` chặn egress ra dịch vụ thật, và (3) **Nhãn FinOps + Sleep ngoài giờ** để cân đối chi phí với trải nghiệm.
+
+          **1) Workflow tự động cấp phát / gia hạn / thu hồi Preview theo sự kiện Merge Request (`preview-lifecycle.yml`):**
+          ```yaml
+          name: Preview Environment Lifecycle
+          on:
+            pull_request:
+              types: [opened, synchronize, labeled, unlabeled, closed]
+
+          jobs:
+            manage-preview:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+
+                - name: Teardown when PR is closed/merged (unless QA pin label active)
+                  if: github.event.action == 'closed'
+                  run: |
+                    NS="preview-pr-${{ github.event.pull_request.number }}"
+                    HAS_PIN=$(echo '${{ toJson(github.event.pull_request.labels) }}' | jq '[.[].name] | index("qa-pin-24h") != null')
+                    if [[ "$HAS_PIN" == "true" ]]; then
+                      echo "QA pin active: extending TTL annotation by 24h instead of immediate delete."
+                      kubectl annotate ns "$NS" "idp.company.internal/ttl-expires-at=$(date -u -d '+24 hours' +%Y-%m-%dT%H:%M:%SZ)" --overwrite
+                    else
+                      kubectl delete ns "$NS" --ignore-not-found=true --wait=false
+                    fi
+
+                - name: Deploy Preview with Sandbox Endpoints & FinOps Labels
+                  if: github.event.action != 'closed'
+                  run: |
+                    NS="preview-pr-${{ github.event.pull_request.number }}"
+                    TTL_EXP=$(date -u -d '+48 hours' +%Y-%m-%dT%H:%M:%SZ)
+                    helm upgrade --install "pr-${{ github.event.pull_request.number }}" ./charts/app-preview \
+                      --namespace "$NS" --create-namespace \
+                      --set global.finops.team="${{ github.repository_owner }}" \
+                      --set global.finops.prNumber="${{ github.event.pull_request.number }}" \
+                      --set global.ttlExpiresAt="$TTL_EXP" \
+                      --set integrations.smtpHost="mailpit.sandbox-sinks.svc.cluster.local" \
+                      --set integrations.smsGatewayUrl="http://sms-mock.sandbox-sinks.svc.cluster.local"
+          ```
+
+          **2) NetworkPolicy cô lập Preview Namespace — Chặn tuyệt đối gọi nhầm ra Notification/Prod thật (`preview-isolation-netpol.yaml`):**
+          ```yaml
+          apiVersion: networking.k8s.io/v1
+          kind: NetworkPolicy
+          metadata:
+            name: isolate-preview-egress
+          spec:
+            podSelector: {}
+            policyTypes: ["Egress"]
+            egress:
+              # Chỉ cho phép DNS, giao tiếp nội bộ trong namespace preview và dịch vụ giả lập sandbox-sinks
+              - to:
+                  - namespaceSelector:
+                      matchLabels:
+                        kubernetes.io/metadata.name: kube-system
+                ports: [{ protocol: UDP, port: 53 }]
+              - to:
+                  - podSelector: {}
+              - to:
+                  - namespaceSelector:
+                      matchLabels:
+                        idp.company.internal/role: sandbox-sinks
+          ```
+
+          **3) CronJob thu hồi mọi Preview quá hạn TTL (bảo vệ QA lease chưa hết hạn) (`preview-reaper-cron.yaml`):**
+          ```yaml
+          apiVersion: batch/v1
+          kind: CronJob
+          metadata:
+            name: preview-ttl-reaper
+            namespace: idp-system
+          spec:
+            schedule: "*/30 * * * *"
+            jobTemplate:
+              spec:
+                template:
+                  spec:
+                    serviceAccountName: preview-reaper-sa
+                    restartPolicy: OnFailure
+                    containers:
+                      - name: reaper
+                        image: registry.internal/platform/kubectl-tools:1.30@sha256:4b227777d4dd1fc61c6f884f48641d02b4d121d3fd328cb08b5531fcacdabf8a
+                        command: ["/bin/sh", "-c"]
+                        args:
+                          - |
+                            NOW=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+                            kubectl get ns -l idp.company.internal/env-type=preview -o json \
+                              | jq -r --arg now "$NOW" '.items[] | select(.metadata.annotations["idp.company.internal/ttl-expires-at"] < $now) | .metadata.name' \
+                              | xargs -r -n1 kubectl delete ns --wait=false
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Validate tĩnh manifests Kubernetes & workflow:**
+            ```bash
+            kubectl apply --dry-run=client -f preview-isolation-netpol.yaml
+            kubectl apply --dry-run=client -f preview-reaper-cron.yaml
+            python3 -c "import yaml; yaml.safe_load(open('preview-lifecycle.yml'))"
+            ```
+          - **Kiểm chứng cô lập phụ thuộc (Negative Egress Test) & Đối chiếu FinOps:**
+            ```bash
+            # Từ bên trong pod preview, thử kết nối ra SMTP thật hoặc service prod -> PHẢI timeout/refused!
+            kubectl -n preview-pr-42 exec deploy/app -- nc -zv -w 3 smtp.sendgrid.net 587 || echo "Blocked OK"
+            # Tổng hợp chi phí preview theo nhãn FinOps để đánh giá ROI (chi phí/PR vs thời gian QA tìm bug)
+            kubectl get pods -l idp.company.internal/env-type=preview -A -L idp.company.internal/pr-number,idp.company.internal/team
+            ```
+          - **Case biên tự thực hành:**
+            1. Thiết lập chế độ **Scale-to-Zero ngoài giờ làm việc (20:00–07:00)** hoặc **On-demand Preview** (chỉ dựng preview khi developer/QA gắn label `preview` thay vì dựng tự động cho cả những PR chỉ sửa README/typo), giảm ngay 50–70% chi phí cloud.
+            2. Bổ sung kiểm tra cảnh báo nếu một môi trường có label `qa-pin-24h` bị giữ quá 7 ngày liên tiếp để tránh "pin quên gỡ" trở thành zombie mới.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Lập trình viên triển khai ứng dụng qua cổng nội bộ vốn tạo pull request thay đổi manifest GitOps; khi sửa cấu hình khẩn cấp, đội vận hành chỉnh trực tiếp tài nguyên Kubernetes khiến trạng thái production khác với trạng thái đã duyệt trong Git. Portal vẫn báo triển khai thành công theo commit cũ, trong khi image trên cụm mang digest khác artifact được kiểm thử ở staging và một bản đồng bộ kế tiếp có thể ghi đè thay đổi khẩn cấp; nhóm cần đánh giá mức độ truy vết giữa yêu cầu self-service, artifact, cấu hình mong muốn và trạng thái chạy thực tế."
         resolve: "Thiết lập kỷ luật một nguồn chân lý duy nhất bằng luồng GitOps khẩn cấp (fast-track PR / break-glass workflow) thay cho việc chỉnh tay trực tiếp trên Kubernetes, hoặc nếu buộc phải can thiệp nóng thì tự động phát hiện drift, tạm khóa đồng bộ ghi đè và yêu cầu hợp nhất ngược vào Git trong thời hạn ngắn. Áp dụng tham chiếu artifact bất biến bằng image digest thay vì tag động để bảo đảm bản chạy trên production khớp chính xác với artifact đã kiểm thử tại staging. Kết nối portal trực tiếp với trạng thái đối chiếu thực tế từ GitOps controller (commit đang đồng bộ, trạng thái drift, digest thực tế) thay vì chỉ hiển thị trạng thái lúc tạo pull request."
         knowledge: "Truy vết triển khai end-to-end trong nền tảng GitOps đòi hỏi liên kết xuyên suốt từ yêu cầu self-service, artifact bất biến (image digest), cấu hình khai báo trong Git đến trạng thái đối chiếu thực tế trên cluster (reconciliation status). Chỉnh sửa trực tiếp ngoài luồng và giao diện portal tách rời khỏi controller sẽ tạo sai lệch ngầm, làm mất khả năng xác minh bản dựng đã kiểm thử và có nguy cơ bị bản đồng bộ tiếp theo ghi đè."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ (Before — Tách rời Portal, Sửa tay K8s & Tag động)
+
+          Chuỗi truy vết triển khai đang gãy ở 3 điểm:
+          1. **Portal báo thành công giả:** Portal chỉ báo `SUCCESS` ngay khi tạo xong Pull Request GitOps (chưa kiểm tra ArgoCD/Flux đã sync và pod mới đã `Healthy` trên cluster chưa).
+          2. **Chỉnh tay trực tiếp trên Production (`kubectl edit`):** Tạo **Configuration Drift** giữa Git và Production; khi GitOps controller chạy chu kỳ đồng bộ kế tiếp (hoặc tắt auto-sync tạm thời), bản sửa khẩn cấp bị ghi đè mất hoặc kẹt trạng thái lệch ngầm.
+          3. **Dùng mutable tag thay vì `@sha256:`:** Image chạy trên cụm không khớp digest bản đã kiểm thử ở staging.
+
+          **Before (GitOps Application bật auto-sync nhưng thiếu drift alert, portal chỉ check PR và manifest dùng tag động):**
+          ```yaml
+          # SAI: 1) Image dùng tag động :prod-latest
+          #      2) Ops sửa tay bằng `kubectl patch` ngoài Git -> OutOfSync bị ghi đè mất!
+          containers:
+            - name: payments
+              image: registry.internal/apps/payments:prod-latest
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After — Digest-Pinned GitOps + Drift Detection + Fast-Track Break-Glass PR + Portal Reconciliation Status)
+
+          Khóa luồng truy vết 4 mắt xích: (1) **Ghim Image Digest bất biến** từ Staging sang Production trong GitOps repo, (2) **Fast-Track Emergency PR** (thay `kubectl edit` bằng nhánh khẩn cấp 1-click tự động merge sau audit) hoặc tạm dừng auto-sync có thời hạn + alert drift, và (3) Portal truy vấn trực tiếp **ArgoCD/Flux Reconciliation Status & Runtime Digest** để hiển thị sự thật.
+
+          **1) ArgoCD Application chuẩn hóa truy vết Digest & Sync Policy (`argocd-prod-app.yaml`):**
+          ```yaml
+          apiVersion: argoproj.io/v1alpha1
+          kind: Application
+          metadata:
+            name: payments-prod
+            namespace: argocd
+            annotations:
+              idp.company.internal/service-id: "payments-api"
+          spec:
+            project: production
+            source:
+              repoURL: "https://git.internal/platform/gitops-manifests.git"
+              targetRevision: main
+              path: apps/payments/overlays/prod
+            destination:
+              server: https://kubernetes.default.svc
+              namespace: prod-payments
+            syncPolicy:
+              automated:
+                prune: true
+                selfHeal: true # Phát hiện & sửa tự động mọi chỉnh sửa thủ công trái phép (drift)
+              syncOptions:
+                - Validate=true
+          ```
+
+          **2) Kustomization ghim chính xác Digest từ Staging + Annotations truy vết (`overlays/prod/kustomization.yaml`):**
+          ```yaml
+          apiVersion: kustomize.config.k8s.io/v1beta1
+          kind: Kustomization
+          resources:
+            - ../../base
+          images:
+            - name: registry.internal/apps/payments
+              newName: registry.internal/apps/payments
+              # Bắt buộc ghim digest bất biến đã pass staging!
+              digest: sha256:4b227777d4dd1fc61c6f884f48641d02b4d121d3fd328cb08b5531fcacdabf8a
+          commonAnnotations:
+            idp.company.internal/deploy-request-id: "req-20261130-8841"
+            idp.company.internal/staging-verified-digest: "sha256:4b227777d4dd1fc61c6f884f48641d02b4d121d3fd328cb08b5531fcacdabf8a"
+          ```
+
+          **3) PromQL Alert phát hiện Configuration Drift / OutOfSync & Script kiểm chứng Portal vs Cluster (`drift-reconcile-check.sh`):**
+          ```promql
+          # Cảnh báo ngay khi Production lệch khỏi Git > 5 phút hoặc chưa sync xong
+          argocd_app_info{project="production", sync_status!="Synced"} == 1
+            or argocd_app_info{project="production", health_status!="Healthy"} == 1
+          ```
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          # Portal backend đối chiếu 3 điểm: Git Desired Digest == ArgoCD Synced Revision == Live Pod imageID
+          GIT_DIGEST=$(grep -oE 'sha256:[a-f0-9]{64}' overlays/prod/kustomization.yaml | head -1)
+          ARGO_SYNC=$(kubectl -n argocd get app payments-prod -o jsonpath='{.status.sync.status}:{.status.health.status}')
+          LIVE_DIGEST=$(kubectl -n prod-payments get pods -l app=payments -o jsonpath='{.items[0].status.containerStatuses[0].imageID}' | grep -oE 'sha256:[a-f0-9]{64}')
+
+          echo "Git=$GIT_DIGEST | ArgoCD=$ARGO_SYNC | LiveCluster=$LIVE_DIGEST"
+          [[ "$GIT_DIGEST" == "$LIVE_DIGEST" && "$ARGO_SYNC" == "Synced:Healthy" ]] || {
+            echo "ALERT: Deployment traceability mismatch or drift detected!" >&2
+            exit 1
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Validate tĩnh Kubernetes/ArgoCD/Kustomize manifests & script đối chiếu:**
+            ```bash
+            kubectl apply --dry-run=client -f argocd-prod-app.yaml
+            python3 -c "import yaml; yaml.safe_load(open('overlays/prod/kustomization.yaml'))"
+            bash -n drift-reconcile-check.sh
+            ```
+          - **Quy trình Fast-Track Break-Glass GitOps khi sự cố khẩn cấp:**
+            Thay vì `kubectl edit` trực tiếp lên Production, cung cấp lệnh CLI khẩn cấp `idp hotfix-pr --app payments-prod --set replicas=10` tự động tạo PR có nhãn `incident-fast-track` (cho phép On-call tự approve + merge trong 30 giây và ArgoCD sync trong 10 giây) — vẫn giữ 100% lịch sử Git và không bao giờ bị ghi đè.
+          - **Case biên tự thực hành:**
+            1. Trong tình huống cực kỳ khẩn cấp bắt buộc phải `kubectl patch` trực tiếp khi Git server bị sập: bật tạm `kubectl -n argocd patch app payments-prod --type json -p='[{"op":"remove","path":"/spec/syncPolicy/automated"}]'` để ArgoCD không ghi đè bản vá nóng, mở alert `ArgoAutoSyncDisabled` và đặt hạn SLA 2 giờ phải đưa thay đổi về Git rồi bật lại `selfHeal: true`.
+            2. Tích hợp ArgoCD Webhook/Notifications đẩy sự kiện `on-sync-succeeded` và `on-health-degraded` ngược về Portal để hiển thị trạng thái thật thay vì trạng thái lúc mới mở PR.
         readmeRelated:
           anchorList: []
   - groupID: 5
@@ -74,13 +956,192 @@ caseStudy:
         situation: "Trong một sự cố, API của nền tảng nội bộ ngừng hoạt động do hệ thống nhận dạng trung tâm bị lỗi, làm mọi thao tác tạo môi trường và rollback qua portal bị chặn; các workload production vẫn phục vụ bình thường nhưng đội trực ca không thể thực hiện quy trình khắc phục chuẩn. Nhóm platform và các đội sản phẩm chưa thống nhất ai sở hữu cảnh báo, SLO và quyền thao tác khẩn cấp, còn tài liệu hướng dẫn chỉ mô tả đường đi thành công; tổ chức cần đánh giá vai trò của control plane trong khả năng vận hành dịch vụ và ranh giới trách nhiệm hỗ trợ khi nền tảng gặp sự cố."
         resolve: "Thiết kế kiến trúc phân tách rõ control plane và data plane kèm lối thoát khẩn cấp (break-glass runbook) để đội trực ca vẫn có thể rollback hoặc xử lý sự cố ứng dụng trực tiếp qua kho GitOps hoặc CLI với quyền dự phòng khi portal/API nền tảng ngừng hoạt động. Thống nhất ranh giới trách nhiệm hỗ trợ (RACI), SLO cho API nền tảng và ma trận phân tuyến cảnh báo giữa nhóm platform (chủ sở hữu control plane) và các đội sản phẩm (chủ sở hữu dịch vụ nghiệp vụ). Bổ sung tài liệu xử lý tình huống nền tảng gặp sự cố và diễn tập định kỳ kịch bản mất portal hoặc mất hệ thống nhận dạng trung tâm."
         knowledge: "Internal Developer Platform đóng vai trò control plane phục vụ phát triển và vận hành, tách biệt với data plane nơi workload production đang chạy; tuy nhiên nếu quy trình khôi phục sự cố (như rollback) phụ thuộc cứng vào portal thì lỗi ở control plane sẽ làm tê liệt khả năng phản ứng sự cố của toàn tổ chức. Vận hành nền tảng bài bản yêu cầu cam kết SLO rõ ràng, phân định trách nhiệm hỗ trợ và cơ chế suy giảm duyên dáng (graceful degradation / break-glass)."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ (Before — Single Point of Failure Control Plane)
+
+          Dù Data Plane (workload production) vẫn chạy bình thường, đội trực ca bị tê liệt khả năng rollback vì 3 điểm yếu trong thiết kế vận hành nền tảng:
+          1. **Phụ thuộc cứng (Hard Coupling) vào Portal + Central IdP:** Toàn bộ quyền và thao tác rollback chỉ đi qua giao diện Portal Web/API phụ thuộc SSO trung tâm; khi SSO hoặc Portal sập, không có đường dự phòng (out-of-band path).
+          2. **Chưa định nghĩa Control Plane SLO & RACI:** Không rõ đội Platform chịu trách nhiệm mức nào khi Portal sập, ai giữ lịch trực Control Plane, và thời gian khôi phục tối đa (RTO) là bao lâu.
+          3. **Runbook "Happy Path Only":** Tài liệu chỉ viết các bước bấm nút trên UI khi mọi thứ hoạt động hoàn hảo, bỏ trống quy trình ứng phó khi chính nền tảng bị sự cố.
+
+          **Before (Runbook phụ thuộc hoàn toàn vào Portal + IdP trung tâm):**
+          ```markdown
+          ## Rollback Procedure (SAI: Không có phương án dự phòng khi Portal/SSO sập!)
+          1. Đăng nhập https://idp.company.internal qua Okta SSO.
+          2. Chọn Service -> Deployments -> Bấm nút "Rollback to Previous".
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After — Break-Glass Out-of-Band Runbook + Platform SLO + RACI)
+
+          Thiết lập **lối thoát khẩn cấp độc lập với Portal & SSO** (GitOps CLI / Emergency Break-Glass Kubeconfig giữ trong Vault riêng), định nghĩa **Platform Control Plane SLO + Alert Routing**, và chốt **Ma trận RACI** giữa Platform Team và Product Teams.
+
+          **1) Break-Glass Rollback Runbook khi IDP Portal hoặc Central IdP sập (`break-glass-rollback.md` + script):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          # LỐI THOÁT KHẨN CẤP (OUT-OF-BAND): Chạy trực tiếp khi Portal & Okta SSO ngừng hoạt động!
+          # Yêu cầu: Sử dụng SSH Deploy Key dự phòng hoặc Break-Glass Kubeconfig cục bộ (lưu trong hardware key / offline vault)
+
+          SERVICE_NAME="${1:?Usage: $0 <service-name> <bad-commit-sha>}"
+          BAD_COMMIT="${2:?Usage: $0 <service-name> <bad-commit-sha>}"
+
+          echo "[T+00] Verifying Data Plane is unaffected and Portal/IdP is in degraded state..."
+          # Phương án A (Ưu tiên - Giữ GitOps Sync): Revert trực tiếp trên GitOps repository qua SSH key dự phòng
+          git clone git@git-ssh-backup.internal:platform/gitops-manifests.git /tmp/gitops-emergency
+          cd /tmp/gitops-emergency
+          git revert --no-edit "$BAD_COMMIT"
+          git push origin main
+          echo "[T+02] GitOps commit reverted. ArgoCD/Flux in-cluster controller reconciles Data Plane independently of IDP Portal!"
+
+          # Phương án B (Nếu cả GitOps controller cũng lỗi): Dùng break-glass ServiceAccount trực tiếp tới K8s API
+          # KUBECONFIG=/secure/breakglass-prod.kubeconfig kubectl -n "prod-${SERVICE_NAME}" rollout undo "deployment/${SERVICE_NAME}"
+          ```
+
+          **2) Cam kết SLO, RACI & Phân tuyến Cảnh báo cho Control Plane (`platform-sla-raci.yaml`):**
+          ```yaml
+          platform_operations_contract:
+            control_plane_slos:
+              portal_api_availability: "99.9%"        # Tối đa ~43 phút downtime/tháng
+              provisioning_workflow_p95: "< 120s"
+              control_plane_oncall_ack_sla: "< 10 minutes (24/7 for P1)"
+              graceful_degradation_rule: "Data Plane & In-Cluster GitOps Controllers MUST operate independently when IDP Portal or SSO is down."
+            raci_matrix:
+              idp_portal_api_idp_auth_outage:
+                responsible: "Platform Engineering On-Call"
+                accountable: "Head of Platform"
+                consulted: "Identity/IAM Team"
+                informed: "All Product Engineering Teams"
+              product_service_business_outage:
+                responsible: "Product Service On-Call"
+                accountable: "Product Tech Lead"
+                consulted: "Platform On-Call (chỉ khi lỗi hạ tầng/K8s/break-glass)"
+                informed: "Incident Commander"
+            alert_routing:
+              - alert: "IdpControlPlaneDown"
+                route_to: "pagerduty-platform-oncall"
+              - alert: "ProductService5xxSpike"
+                route_to: "pagerduty-product-team-oncall"
+          ```
+
+          **3) PromQL giám sát sức khỏe Control Plane tách biệt với Data Plane:**
+          ```promql
+          # Đo availability của IDP Portal API & IdP Auth (Control Plane)
+          sum(rate(http_requests_total{job="idp-portal-api", status!~"5.."}[5m]))
+            / clamp_min(sum(rate(http_requests_total{job="idp-portal-api"}[5m])), 1)
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Validate tĩnh runbook script và hợp đồng vận hành:**
+            ```bash
+            bash -n break-glass-rollback.sh
+            python3 -c "import yaml; yaml.safe_load(open('platform-sla-raci.yaml'))"
+            ```
+          - **Diễn tập định kỳ Control Plane Chaos Drill (Game Day hàng quý):**
+            Chủ động ngắt kết nối giữa Staging Portal API và Staging IdP trong 30 phút; yêu cầu một kỹ sư sản phẩm trực ca thử rollback dịch vụ mẫu bằng `break-glass-rollback.sh` và đo thời gian thực hiện (`< 5 phút`) + kích hoạt alert đúng kênh `pagerduty-platform-oncall`.
+          - **Case biên tự thực hành:**
+            1. Đảm bảo Break-glass SSH key / Kubeconfig được tách thành cơ chế **Dual-Custody hoặc Time-limited Audit** (mỗi lần lấy ra dùng phải kích hoạt cảnh báo bảo mật tới Security & Platform và tự xoay vòng khóa ngay sau khi kết thúc sự cố).
+            2. Nếu Portal hỗ trợ caching OIDC/JWKS: cấu hình local JWKS cache với grace window ngắn cho read-only status dashboard để người trực vẫn xem được thông tin `owner`/on-call ngay cả khi IdP trung tâm chập chờn.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Sau một quý triển khai Internal Developer Platform, dashboard báo có 90% repository được đăng ký vào catalog và số lần sử dụng template tăng nhanh, nhưng khảo sát cho thấy lập trình viên vẫn mất nhiều ngày để tạo dịch vụ đầu tiên và thường nhờ đội platform chỉnh pipeline thủ công. Ban lãnh đạo muốn dùng số lượng click trên portal làm thước đo thành công, trong khi một số nhóm tạo tài nguyên qua công cụ riêng vì API self-service khó tích hợp và thiếu tài liệu; nhóm sản phẩm nền tảng cần đánh giá cách đo trải nghiệm nhà phát triển, mức độ tự phục vụ thực tế và hiệu quả của các cải tiến tiếp theo."
         resolve: "Chuyển bộ chỉ số đánh giá từ các số liệu bề mặt (vanity metrics như lượt click hoặc số repo đăng ký hình thức) sang nhóm chỉ số đo lường hiệu quả tự phục vụ thực tế và trải nghiệm nhà phát triển: thời gian tạo mới đến khi dịch vụ đầu tiên triển khai thành công (Time to First Deployment), tỷ lệ quy trình hoàn tất hoàn toàn không cần nhờ đội platform can thiệp thủ công (true self-service rate) và thời gian xử lý yêu cầu hỗ trợ. Kết hợp telemetry sử dụng API/portal (điểm rơi, lỗi tích hợp, tỷ lệ bỏ dở) với khảo sát định tính định kỳ để nhận diện nút thắt ở bước chỉnh pipeline và tài liệu API. Đầu tư cải thiện tài liệu tự động, ví dụ tích hợp chuẩn và tự động hóa các thao tác pipeline hiện còn làm tay theo tư duy quản trị sản phẩm nội bộ."
         knowledge: "Đo lường trải nghiệm nhà phát triển (Developer Experience - DevEx) đòi hỏi phân biệt giữa mức độ áp dụng hình thức (adoption vanity metrics) với giá trị giảm tải nhận thức và tốc độ bàn giao thực tế. Chỉ số hiệu quả của Internal Developer Platform phải kết hợp được tốc độ tạo giá trị (Time-to-Value), mức độ tự phục vụ không phụ thuộc thủ công và mức độ hài lòng của lập trình viên nhằm định hướng cải tiến đúng điểm nghẽn."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ (Before — Đánh giá sai bằng Vanity Metrics)
+
+          Ban lãnh đạo đang dùng **vanity metrics** (`90% repo có mặt trên catalog`, `tổng số lượt click/tạo template`) nên hoàn toàn che lấp 3 thất bại thực tế của sản phẩm nền tảng:
+          1. **Adoption hình thức ≠ Giá trị thực:** Chạy script đăng ký hàng loạt `catalog-info.yaml` giúp đạt 90% nhưng lập trình viên vẫn mất nhiều ngày mới deploy xong dịch vụ đầu tiên.
+          2. **Tự phục vụ giả (Fake Self-Service):** Template tạo xong repo nhưng pipeline bị lỗi hoặc thiếu bước đặc thù, khiến developer vẫn phải mở ticket nhờ đội platform sửa tay (**hidden human toil**).
+          3. **API Self-Service thiếu chuẩn Developer-First:** Thiếu OpenAPI docs rõ ràng, thiếu SDK/CLI và lỗi không tự giải thích nên các nhóm bỏ ra ngoài viết tool riêng.
+
+          **Before (KPI Dashboard chỉ đếm lượt click & số lượng đăng ký catalog):**
+          ```yaml
+          # SAI: Chỉ đo số lượng hình thức, bỏ qua thời gian thật và tỷ lệ nhờ người hỗ trợ!
+          platform_kpis_bad:
+            - "catalog_registered_repos_pct: 90%"
+            - "portal_monthly_clicks: 14500"
+            - "template_runs_started: 120" # Không đo bao nhiêu lần THÀNH CÔNG mà không cần ticket!
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After — DevEx Metrics Framework + Funnel Telemetry + Self-Service API Spec)
+
+          Áp dụng tư duy **Platform-as-a-Product**: thay vanity metrics bằng bộ chỉ số **DevEx (SPACE / DORA + Self-Service Funnel)**, gắn telemetry đo điểm rơi tại từng bước của template/API, và chuẩn hóa **Self-Service API (`OpenAPI 3.1` + Error Guide + Dry-Run)** để mọi nhóm dễ tích hợp.
+
+          **1) Bộ chỉ số DevEx & Mục tiêu sản phẩm nền tảng (`devex-metrics-framework.yaml` + PromQL):**
+          ```yaml
+          devex_product_metrics:
+            speed_and_time_to_value:
+              - name: "Time to First Deployment (TTFD)"
+                definition: "Từ lúc bấm chạy Golden Path Template đến lúc dịch vụ đầu tiên chạy Healthy trên Staging."
+                baseline_before: "4.5 days"
+                target_q2: "< 30 minutes"
+              - name: "Lead Time for Provisioning"
+                definition: "p95 thời gian cấp phát xong DB/Queue/Namespace qua API."
+                target_q2: "< 5 minutes"
+            true_self_service_and_cognitive_load:
+              - name: "True Self-Service Rate"
+                definition: "% lượt scaffold/cấp phát hoàn tất 100% thành công KHÔNG cần mở ticket hay nhắn Slack nhờ platform."
+                target_q2: ">= 90%"
+              - name: "API Integration Drop-off Rate"
+                definition: "% lượt gọi API gặp lỗi 4xx (thiếu tài liệu/sai schema) hoặc phải bỏ dở."
+                target_q2: "< 5%"
+            qualitative_devex_pulse:
+              - name: "Quarterly DevEx Survey (CSAT & Cognitive Load)"
+                questions:
+                  - "Mức độ hài lòng khi dùng tài liệu & API tự phục vụ (1-5)?"
+                  - "Bước nào gây mất thời gian hoặc khó hiểu nhất trong tuần qua?"
+          ```
+          ```promql
+          # True Self-Service Rate: tỷ lệ workflow hoàn tất mà KHÔNG phát sinh ticket hỗ trợ thủ công
+          (
+            sum(increase(idp_scaffolder_runs_total{outcome="completed_without_manual_help"}[7d]))
+            / clamp_min(sum(increase(idp_scaffolder_runs_total[7d])), 1)
+          ) * 100
+
+          # Điểm rơi (Funnel Drop-off) theo từng bước của pipeline/API để tìm chính xác nút thắt cần sửa!
+          sum by (step_name, error_code) (increase(idp_workflow_step_failures_total[7d]))
+          ```
+
+          **2) Chuẩn hóa Self-Service API dễ tích hợp có Dry-Run & Thông báo lỗi hướng dẫn (`selfservice-api-openapi.yaml`):**
+          ```yaml
+          openapi: 3.1.0
+          info:
+            title: IDP Self-Service Provisioning API
+            version: "2.1.0"
+          paths:
+            /api/v2/resources/databases:
+              post:
+                summary: "Cấp phát Database bất đồng bộ (hỗ trợ dryRun kiểm tra schema & policy trước)"
+                parameters:
+                  - name: Idempotency-Key
+                    in: header
+                    required: true
+                    schema: { type: string }
+                  - name: dryRun
+                    in: query
+                    required: false
+                    schema: { type: boolean, default: false }
+                responses:
+                  "202":
+                    description: "Accepted - trả về request_id và status_url để polling hoặc webhook."
+                  "422":
+                    description: "Policy/Schema validation failed - kèm trường remediation_hint và docs_url cụ thể."
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Validate tĩnh cấu hình KPI và OpenAPI spec:**
+            ```bash
+            python3 -c "import yaml; yaml.safe_load(open('devex-metrics-framework.yaml'))"
+            python3 -c "import yaml; d = yaml.safe_load(open('selfservice-api-openapi.yaml')); assert d['openapi'].startswith('3.')"
+            ```
+          - **Phỏng vấn người dùng nội bộ & phân tích Funnel thực tế:**
+            1. Xuất top 5 bước có `idp_workflow_step_failures_total` cao nhất (ví dụ bước `configure-ci-pipeline` lỗi 42% do thiếu ví dụ biến môi trường) và top 5 nguyên nhân ticket Slack nhờ sửa pipeline.
+            2. Đưa việc tự động hóa lỗi top 1 vào sprint kế tiếp của đội platform và đo lại **TTFD** và **True Self-Service Rate** sau 4 tuần để chứng minh cải tiến có tác động thực sự.
+          - **Case biên tự thực hành:**
+            1. Thiết lập tham số `?dryRun=true` trên API cấp phát để các đội sản phẩm tích hợp kiểm tra tính hợp lệ của payload/OPA guardrail ngay trong CI của họ trước khi chạy thật — giảm mạnh lỗi `400`/`422` khi tích hợp.
+            2. Kết hợp telemetry tự động với **15-phút Shadowing Session** (ngồi quan sát trực tiếp một kỹ sư mới chạy template tạo dịch vụ đầu tiên từ đầu tới cuối) để phát hiện những điểm gây lúng túng mà dashboard số liệu không thể nhìn thấy.
         readmeRelated:
           anchorList: []

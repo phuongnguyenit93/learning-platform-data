@@ -6,21 +6,199 @@ caseStudy:
         situation: "Một cổng VPN yêu cầu mật khẩu và mã PIN do chính người dùng đặt, nhưng nhóm vận hành đang xem hai thông tin này là hai yếu tố độc lập."
         resolve: "Thay thế mã PIN tự đặt bằng một yếu tố thuộc nhóm sở hữu hoặc sinh trắc học thực sự (như khóa bảo mật phần cứng FIDO2 hoặc ứng dụng TOTP/push trên thiết bị riêng). Chỉ giữ lại cơ chế hai bước cùng nhóm khi dùng để mở khóa nhanh phiên cục bộ sau khi đã hoàn tất xác thực đa yếu tố trước đó."
         knowledge: "Xác thực đa yếu tố (MFA) thực thụ đòi hỏi ít nhất hai nhóm yếu tố độc lập: thứ bạn biết (knowledge), thứ bạn có (possession) và thứ bạn là (inherence). Mật khẩu và mã PIN đều thuộc nhóm knowledge nên chỉ là xác thực hai bước cùng loại, không chống được kịch bản lộ thông tin qua phishing hay keylogger."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân:** Nhóm vận hành đếm số lượng màn hình nhập liệu ("nhập 2 lần = 2FA") thay vì xét bản chất nhóm yếu tố xác thực. Cả **Mật khẩu** lẫn **Mã PIN tự đặt** đều thuộc cùng một nhóm **Knowledge (Thứ bạn biết)** — chúng không độc lập về mặt rủi ro: một keylogger, một trang phishing hoặc hành vi tái sử dụng mật khẩu đều đánh cắp được cả hai cùng lúc.
+          - **Phản ví dụ gây lỗi:**
+            - Người dùng truy cập cổng VPN qua trang giả mạo nhập `password` ở bước 1 và `PIN = 482910` ở bước 2; kẻ tấn công thu được cả hai chuỗi tĩnh chỉ trong một phiên phishing và dùng lại chúng từ bất kỳ thiết bị nào.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After + Policy-as-Code kiểm chứng)
+
+          **1) Cấu hình chính sách xác thực cổng VPN (Before -> After):**
+
+          ```yaml
+          # BEFORE (Vulnerable - Chỉ là xác thực 2 bước cùng nhóm Knowledge):
+          # vpn_auth_policy:
+          #   step_1: { type: "password", category: "knowledge" }
+          #   step_2: { type: "static_user_pin", category: "knowledge" }  # KHÔNG PHẢI MFA!
+
+          # AFTER (Fixed - Đảm bảo >= 2 nhóm yếu tố độc lập theo NIST SP 800-63B):
+          vpn_auth_policy:
+            step_1:
+              type: "password"
+              category: "knowledge"
+            step_2:
+              allowed_methods:
+                - { type: "fido2_webauthn", category: "possession" }
+                - { type: "totp_authenticator", category: "possession" }
+                - { type: "signed_push_number_match", category: "possession" }
+            # PIN cục bộ chỉ được dùng để mở khóa nhanh phiên đã qua MFA trước đó trên thiết bị quản lý (unlock), KHÔNG dùng làm yếu tố 2 đăng nhập từ xa
+            local_quick_unlock_pin_allowed_only_after_mfa: true
+          ```
+
+          **2) Quy tắc kiểm chứng tự động bằng OPA/Rego (`mfa_independence.rego`):**
+
+          ```rego
+          package auth.mfa.independence
+
+          default allow_vpn_session := false
+
+          # Đếm số NHÓM yếu tố độc lập (knowledge / possession / inherence) thay vì đếm số bước
+          distinct_categories := {f.category | f := input.verified_factors[_]}
+
+          allow_vpn_session {
+            count(distinct_categories) >= 2
+            # Bắt buộc phải có ít nhất 1 yếu tố không phải knowledge (possession hoặc inherence)
+            some f in input.verified_factors
+            f.category != "knowledge"
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm thử chính sách bằng `opa eval` với phản ví dụ `password + static_pin` vs `password + fido2`:**
+            ```bash
+            # Phản ví dụ (cả 2 cùng category "knowledge") -> kỳ vọng FALSE
+            echo '{"verified_factors":[{"type":"password","category":"knowledge"},{"type":"static_pin","category":"knowledge"}]}' \
+              | opa eval -I -d mfa_independence.rego "data.auth.mfa.independence.allow_vpn_session"
+
+            # Hợp lệ (knowledge + possession) -> kỳ vọng TRUE
+            echo '{"verified_factors":[{"type":"password","category":"knowledge"},{"type":"fido2","category":"possession"}]}' \
+              | opa eval -I -d mfa_independence.rego "data.auth.mfa.independence.allow_vpn_session"
+            ```
+          - **Case biên mở rộng để tự thử:** Kiểm tra trường hợp dùng thẻ thông minh/chứng thư số phần cứng kèm PIN mở khóa thẻ (`Smartcard + PIN` hay `FIDO2 + User Verification PIN`) — lúc này **chính chiếc thẻ/khóa vật lý** là yếu tố *Possession* và PIN mở khóa khóa riêng cục bộ đóng vai trò *Knowledge*, hai yếu tố độc lập thực sự (AAL3) khác hoàn toàn với `password + PIN lưu trên server`.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một ứng dụng yêu cầu mật khẩu và câu hỏi bảo mật về tên trường cũ, trong khi cả hai thông tin đều có thể bị thu thập từ mạng xã hội."
         resolve: "Loại bỏ câu hỏi bảo mật tĩnh khỏi luồng xác thực và khôi phục, thay bằng yếu tố sở hữu khó giả mạo như ứng dụng tạo mã (authenticator) hoặc passkey/FIDO2. Nếu bắt buộc cần câu hỏi dự phòng trong quy trình hỗ trợ thủ công, phải kết hợp thêm kênh xác minh ngoài băng (out-of-band) và bằng chứng sở hữu thiết bị."
         knowledge: "Câu hỏi bảo mật dựa trên thông tin cá nhân dễ tra cứu qua OSINT thuộc nhóm yếu tố biết (knowledge) nhưng có entropy rất thấp và tính bí mật kém. Theo nguyên lý đánh giá độ mạnh yếu tố (như NIST SP 800-63B), thông tin công khai hoặc dễ suy đoán không đáp ứng yêu cầu độc lập và bí mật cho MFA."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân:** Câu hỏi bảo mật tĩnh (*Knowledge-Based Verification - KBV*) như *"Tên trường cấp 3 của bạn?"*, *"Tên thú cưng đầu tiên?"* vừa trùng nhóm **Knowledge** với mật khẩu, vừa có **entropy cực thấp** và thường bị lộ công khai trên hồ sơ mạng xã hội (LinkedIn, Facebook) hoặc trong các tập dữ liệu rò rỉ.
+          - **Phản ví dụ gây lỗi:**
+            - Kẻ tấn công lấy được mật khẩu bị rò rỉ từ dịch vụ khác, tra cứu hồ sơ LinkedIn công khai của nạn nhân thấy mục *"Education: THPT Chu Văn An"* và điền vào bước 2 -> vượt qua xác thực và cả luồng đặt lại mật khẩu.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After + Policy chặn KBV)
+
+          **1) Cấu hình chính sách IdP loại bỏ KBV (Before -> After):**
+
+          ```yaml
+          # BEFORE (Vulnerable):
+          # auth_and_recovery_policy:
+          #   second_factor: "security_questions_kbv"
+          #   questions: ["Tên trường cũ?", "Thành phố sinh ra?"]
+
+          # AFTER (Fixed - Cấm KBV theo NIST SP 800-63B §4.2 / §5.1.1):
+          auth_and_recovery_policy:
+            prohibited_factors:
+              - "security_questions_kbv"
+              - "static_pii_knowledge"
+            required_mfa_factors:
+              - "webauthn_passkey"
+              - "totp_authenticator"
+            manual_support_recovery_rule:
+              allow_kbv_alone: false
+              required_combination:
+                - "out_of_band_verification_on_registered_channel"
+                - "device_possession_or_live_id_proofing"
+          ```
+
+          **2) Bộ lọc Rego kiểm tra cấu hình IdP không cho phép bật `security_questions_kbv` (`no_kbv_policy.rego`):**
+
+          ```rego
+          package auth.policy.kbv_ban
+
+          violations[msg] {
+            method := input.enabled_mfa_or_recovery_methods[_]
+            method == "security_questions_kbv"
+            msg := "VIOLATION: Cam su dung cau hoi bao mat tinh (KBV/OSINT-guessable) lam yeu to MFA hoac khoi phuc."
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra cấu hình hệ thống xác thực bằng `opa eval`:**
+            ```bash
+            # Payload cấu hình cũ (có security_questions_kbv) -> trả về vi phạm
+            echo '{"enabled_mfa_or_recovery_methods":["password","security_questions_kbv"]}' \
+              | opa eval -I -d no_kbv_policy.rego "data.auth.policy.kbv_ban.violations"
+
+            # Payload cấu hình mới (webauthn_passkey + totp) -> kết quả rỗng []
+            echo '{"enabled_mfa_or_recovery_methods":["password","webauthn_passkey","totp"]}' \
+              | opa eval -I -d no_kbv_policy.rego "data.auth.policy.kbv_ban.violations"
+            ```
+          - **Case biên mở rộng để tự thử:** Kiểm tra cả luồng *"Quên mật khẩu / Khôi phục tài khoản"* của ứng dụng — nhiều hệ thống đã bỏ câu hỏi bảo mật ở màn hình đăng nhập nhưng vẫn quên chưa xóa ở màn hình `/forgot-password`, tạo đường vòng hạ cấp toàn bộ MFA.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Nhân viên đăng nhập bằng mật khẩu rồi nhận OTP qua email công ty, nhưng hộp thư đó dùng cùng mật khẩu và chưa bật MFA."
         resolve: "Tách biệt hoàn toàn kênh nhận OTP khỏi tài khoản dùng chung mật khẩu, đồng thời bật MFA bắt buộc bằng thiết bị sở hữu (FIDO2 hoặc TOTP) cho chính hộp thư công ty và cấm dùng lại mật khẩu giữa các dịch vụ. Chỉ xem email là kênh phụ khi hộp thư được bảo vệ độc lập ở mức đảm bảo cao hơn hoặc tương đương."
         knowledge: "Yếu tố thứ hai chỉ có giá trị khi điểm lỗi đơn (single point of failure) bị loại bỏ; nếu mật khẩu chính mở được cả email nhận OTP thì kẻ tấn công chỉ cần một yếu tố để vượt qua cả hai bước. Đây là hiện tượng phụ thuộc vòng tròn (circular dependency) làm sụp đổ tính độc lập của cơ chế sở hữu."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân:** Đây là lỗi **Phụ thuộc vòng tròn (Circular Dependency / Single Point of Failure)**. Ứng dụng nội bộ dùng Email OTP làm "yếu tố thứ hai", nhưng chính hộp thư công ty lại: (1) Dùng chung cùng mật khẩu SSO hoặc mật khẩu giống nhau, và (2) Chưa được bảo vệ bởi MFA độc lập (FIDO2/TOTP). Kẻ tấn công chỉ cần 1 mật khẩu bị lộ để vừa nhập bước 1 của ứng dụng, vừa mở hòm thư lấy OTP hoàn tất bước 2.
+          - **Phản ví dụ gây lỗi:**
+            - `app.corp.example` gửi OTP 6 số về `nhanvien@corp.example`; kẻ tấn công dùng chính mật khẩu đó đăng nhập webmail tại `mail.corp.example` (chỉ có 1 yếu tố mật khẩu) -> đọc được OTP và vào thẳng ứng dụng.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After + Chính sách Phá vỡ Phụ thuộc Vòng tròn)
+
+          **1) Kiến trúc chính sách xác thực phá vỡ phụ thuộc vòng tròn (`break-circular-email-otp.yaml`):**
+
+          ```yaml
+          # BEFORE (Vulnerable):
+          # internal_app_policy:
+          #   factor_1: "corp_password"
+          #   factor_2: "email_otp -> nhanvien@corp.example (bảo vệ bằng đúng corp_password, không MFA!)"
+
+          # AFTER (Fixed):
+          corporate_mail_idp_policy:
+            target: "mail.corp.example"
+            require_phishing_resistant_mfa: true
+            allowed_factors: ["fido2_security_key", "totp_device"]
+            disallow_email_otp_for_mailbox_itself: true  # Ngăn tự khóa vòng tròn!
+
+          internal_app_policy:
+            target: "app.corp.example"
+            primary_mfa: ["fido2_security_key", "totp_device"]
+            # Chỉ cho phép email_otp làm kênh phụ nếu hệ thống chứng minh được mailbox có AAL >= ứng dụng và khác credential
+            email_otp_allowed_only_if:
+              - "mailbox_mfa_enforced == true"
+              - "mailbox_uses_independent_possession_factor == true"
+              - "credential_reuse_blocked == true"
+          ```
+
+          **2) Quy tắc OPA/Rego phát hiện phụ thuộc vòng tròn trong cấu hình dịch vụ (`circular_mfa_check.rego`):**
+
+          ```rego
+          package auth.mfa.circular
+
+          violations[msg] {
+            input.app.factor_2 == "email_otp"
+            not input.mailbox.independent_possession_mfa_enforced
+            msg := "CIRCULAR_DEPENDENCY: Email OTP khong duoc lam MFA khi hop thu chua bat MFA so huu doc lap."
+          }
+
+          violations[msg] {
+            input.app.factor_2 == "email_otp"
+            input.app.password_source == input.mailbox.password_source
+            not input.mailbox.independent_possession_mfa_enforced
+            msg := "SINGLE_POINT_OF_FAILURE: Ung dung va hop thu dung chung nguon mat khau khong co MFA doc lap."
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra cấu hình phát hiện lỗi phụ thuộc vòng tròn bằng `opa eval`:**
+            ```bash
+            # Trạng thái lỗi (dùng chung mật khẩu, mailbox chưa bật MFA độc lập) -> xuất cảnh báo
+            echo '{"app":{"factor_2":"email_otp","password_source":"ldap"},"mailbox":{"password_source":"ldap","independent_possession_mfa_enforced":false}}' \
+              | opa eval -I -d circular_mfa_check.rego "data.auth.mfa.circular.violations"
+            ```
+          - **Case biên mở rộng để tự thử:** Kiểm tra kịch bản **Bootstrapping SSO**: nếu chính tài khoản IdP bảo vệ hộp thư lại yêu cầu nhận mã khôi phục qua chính email công ty đó, khi nhân viên mất khóa MFA họ sẽ rơi vào bế tắc (*Deadlock*) -> cần cấp sẵn Recovery Codes hoặc khóa FIDO2 dự phòng thứ hai.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -30,21 +208,173 @@ caseStudy:
         situation: "Một khách hàng bị chiếm số điện thoại qua SIM swap và kẻ tấn công dùng SMS OTP để vượt qua bước xác minh tài khoản ngân hàng."
         resolve: "Ngừng sử dụng SMS OTP cho tài khoản ngân hàng hoặc thao tác nhạy cảm, chuyển sang passkey/FIDO2 hoặc ứng dụng xác thực gắn thiết bị (app-based OTP/push có ký mật mã). Với khách hàng chưa kịp nâng cấp, áp dụng thời gian chờ làm mát (cooling-off period) và chặn phát hành OTP khi phát hiện sự kiện đổi SIM/IMSI từ nhà mạng."
         knowledge: "SIM swap cho phép kẻ tấn công chuyển quyền kiểm soát số điện thoại sang SIM khác thông qua kỹ nghệ xã hội hoặc lỗ hổng quy trình nhà mạng, khiến SMS OTP mất tính bảo đảm của yếu tố sở hữu. Ngoài SIM swap, kênh PSTN/SMS còn dễ tổn thương trước đánh chặn giao thức SS7/Diameter và chuyển tiếp tin nhắn."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân:** Ngân hàng coi số điện thoại nhận SMS OTP là bằng chứng sở hữu an toàn. Thực tế, quyền kiểm soát số điện thoại nằm ở nhà mạng viễn thông, không gắn mật mã với thiết bị vật lý của khách hàng. Khi kẻ tấn công thực hiện **SIM Swap** (lừa nhân viên nhà mạng chuyển số sang eSIM/SIM mới) hoặc đánh chặn SS7/Diameter, toàn bộ SMS OTP ngân hàng rơi thẳng vào tay kẻ tấn công.
+          - **Phản ví dụ gây lỗi:**
+            - Lúc `14:00`: Kẻ tấn công hoàn tất SIM swap số `+8490xxxxxxx`. Lúc `14:05`: Kẻ tấn công đăng nhập tài khoản ngân hàng (dùng mật khẩu lộ), yêu cầu gửi SMS OTP chuyển khoản 200 triệu VND và nhận mã ngay lập tức trên SIM giả.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After + Chính sách Nâng cấp & Chặn SIM Swap)
+
+          **1) Chính sách MFA Ngân hàng loại bỏ SMS cho giao dịch nhạy cảm (Before -> After):**
+
+          ```yaml
+          # BEFORE (Vulnerable):
+          # banking_mfa_policy:
+          #   high_risk_tx_factor: "sms_otp"
+          #   sim_change_check: false
+
+          # AFTER (Fixed):
+          banking_mfa_policy:
+            primary_high_assurance_factors:
+              - "fido2_passkey_with_user_verification"   # Ràng buộc origin + khóa riêng trong Secure Enclave/TEE
+              - "in_app_cryptographic_otp_device_bound"  # Sinh/ký trên thiết bị đã đăng ký khóa công khai, KHÔNG qua SMS
+            deprecated_sms_otp:
+              allowed_for_high_value_tx: false
+              legacy_transition_controls:
+                carrier_sim_swap_api_check: true
+                # Nếu IMSI/SIM vừa thay đổi trong vòng 72 giờ -> CHẶN phát hành SMS OTP & ép xác minh eKYC/chi nhánh
+                cooling_off_hours_after_sim_change: 72
+          ```
+
+          **2) Quy tắc OPA/Rego kiểm tra trạng thái SIM Swap trước khi cấp phép kênh legacy (`sim_swap_guard.rego`):**
+
+          ```rego
+          package bank.auth.sim_swap
+
+          default allow_sms_otp := false
+
+          allow_sms_otp {
+            not input.account.has_passkey_or_app_authenticator
+            not input.action.is_high_risk_transfer
+            input.carrier_signal.hours_since_last_sim_change >= 72
+            not input.carrier_signal.call_forwarding_enabled
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm thử chính sách chặn phát hành SMS OTP khi phát hiện SIM mới đổi 2 giờ trước:**
+            ```bash
+            echo '{"account":{"has_passkey_or_app_authenticator":false},"action":{"is_high_risk_transfer":false},"carrier_signal":{"hours_since_last_sim_change":2,"call_forwarding_enabled":false}}' \
+              | opa eval -I -d sim_swap_guard.rego "data.bank.auth.sim_swap.allow_sms_otp"
+            ```
+            Kết quả trả về `false` (chặn SMS OTP trong cửa sổ làm mát 72 giờ).
+          - **Case biên mở rộng để tự thử:** Kiểm tra kịch bản kẻ tấn công lợi dụng luồng **kích hoạt lại ứng dụng ngân hàng trên thiết bị mới (Device Re-binding)** bằng SMS OTP sau khi SIM swap — bắt buộc luồng đăng ký thiết bị di động mới phải xác minh thêm sinh trắc học đối chiếu giấy tờ (eKYC liveness) + giữ ngưỡng cooling-off giao dịch lớn.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Nhân viên thường xuyên công tác quốc tế nhận SMS OTP chậm hoặc không nhận được khi roaming, khiến họ không thể truy cập hệ thống đúng giờ."
         resolve: "Cung cấp phương thức MFA không phụ thuộc mạng viễn thông di động như khóa bảo mật FIDO2 hoặc ứng dụng TOTP hoạt động ngoại tuyến (chỉ cần đồng hồ chính xác). Chỉ duy trì SMS ở mức dự phòng hạn chế và hướng dẫn nhân viên đăng ký sẵn phương thức ngoại tuyến trước khi đi công tác."
         knowledge: "SMS phụ thuộc vào định tuyến giữa các nhà mạng quốc tế và kết nối roaming, dẫn đến độ trễ cao, rớt bản tin và rủi ro đi qua nhà mạng trung gian kém tin cậy. Các thuật toán ngoại tuyến như TOTP (RFC 6238) hoặc giao thức mật mã cục bộ FIDO2 loại bỏ hoàn toàn sự phụ thuộc vào hạ tầng viễn thông."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân:** Hệ thống chỉ cấu hình duy nhất phương thức SMS OTP cho đăng nhập từ xa. Khi nhân viên đi công tác nước ngoài, tin nhắn SMS phải định tuyến qua nhiều cổng viễn thông quốc tế (SS7/SMS aggregators) và mạng roaming, dẫn đến trễ 5–15 phút (quá hạn TTL 3 phút của OTP) hoặc rớt hoàn toàn, vừa gây gián đoạn công việc vừa thúc đẩy hành vi xin tắt MFA tạm thời.
+          - **Phản ví dụ gây lỗi:**
+            - Nhân viên ở sân bay nước ngoài không bật roaming SMS, bấm gửi lại OTP 6 lần trong 10 phút -> mã đến muộn hết hạn hoặc tài khoản bị khóa giới hạn tốc độ, buộc phải gọi IT tắt MFA.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After + Kiểm chứng TOTP Ngoại tuyến chuẩn RFC 6238)
+
+          **1) Chính sách MFA cho nhân sự di chuyển quốc tế (Before -> After):**
+
+          ```yaml
+          # BEFORE (Vulnerable/Unreliable):
+          # travel_mfa_policy:
+          #   only_method: "sms_otp"
+
+          # AFTER (Fixed - Độc lập hoàn toàn với mạng viễn thông roaming):
+          travel_mfa_policy:
+            mandatory_before_international_travel:
+              primary: "fido2_hardware_security_key"   # Không cần sóng di động, không cần Internet trên token
+              secondary: "totp_authenticator_app"      # RFC 6238 hoạt động 100% offline trên điện thoại
+            sms_otp_status: "disabled_for_roaming_staff"
+            pre_travel_checklist_trigger: "HR Travel Request -> kiểm tra user đã đăng ký >= 2 phương thức offline"
+          ```
+
+          **2) Kiểm chứng thuật toán TOTP ngoại tuyến chuẩn RFC 6238 bằng công cụ CLI (`oathtool`):**
+
+          ```bash
+          # Secret Base32 được thiết lập sẵn trước khi đi công tác (ví dụ placeholder an toàn)
+          # Bước 1: Tạo URI otpauth chuẩn để quét vào ứng dụng Authenticator trước chuyến đi
+          # otpauth://totp/CorpSSO:alice@corp.example?secret=JBSWY3DPEHPK3PXP&issuer=CorpSSO&algorithm=SHA1&digits=6&period=30
+
+          # Bước 2: Máy thiết bị (offline hoàn toàn) và máy chủ xác thực tính cùng một mã 6 số tại cùng timestamp UTC:
+          oathtool --totp --base32 "JBSWY3DPEHPK3PXP" --now="2026-06-01T10:00:15Z"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm chứng tính nhất quán mã TOTP ngoại tuyến ở cùng mốc UTC:**
+            ```bash
+            # Kiểm chứng 2 thời điểm cùng nằm trong cửa sổ 30s (00s và 29s) sinh cùng 1 mã, qua 30s đổi sang mã mới:
+            oathtool --totp --base32 "JBSWY3DPEHPK3PXP" --now="2026-06-01T10:00:00Z"
+            oathtool --totp --base32 "JBSWY3DPEHPK3PXP" --now="2026-06-01T10:00:29Z"
+            oathtool --totp --base32 "JBSWY3DPEHPK3PXP" --now="2026-06-01T10:00:30Z"
+            ```
+            *(Lưu ý: chuỗi `JBSWY3DPEHPK3PXP` là chuỗi ví dụ chuẩn RFC 4648 cho `"Hello!"`, chỉ dùng minh họa học tập, tuyệt đối không dùng làm khóa thật).*
+          - **Case biên mở rộng để tự thử:** Kiểm tra trường hợp nhân viên đổi múi giờ (ví dụ từ UTC+7 sang UTC-5) — thuật toán TOTP luôn dùng **Unix Epoch UTC**, nên múi giờ hiển thị thay đổi không làm sai mã miễn là đồng hồ hệ thống giữ đúng giờ UTC qua chế độ tự động đồng bộ ngày giờ.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Trung tâm chăm sóc khách hàng cho phép chuyển sang cuộc gọi thoại để nhận mã khi SMS thất bại, nhưng quy trình xác minh số điện thoại chưa được rà soát."
         resolve: "Áp dụng kiểm tra tình trạng chuyển hướng cuộc gọi (call forwarding), phân loại số VoIP/số ảo và lịch sử thay đổi thuê bao trước khi cho phép chuyển sang voice OTP. Phương án bền vững hơn là thay kênh fallback qua thoại bằng ứng dụng xác thực hoặc quy trình xác minh danh tính đa bước có kiểm duyệt."
         knowledge: "Fallback sang kênh yếu hơn tạo ra hiệu ứng mắt xích yếu nhất (weakest-link downgrade): kẻ tấn công có thể cố tình làm lỗi SMS để ép hệ thống chuyển sang voice OTP vốn dễ bị chuyển tiếp cuộc gọi hoặc khai thác hộp thư thoại. Rà soát loại thuê bao và trạng thái chuyển hướng là điều kiện tiên quyết nếu buộc phải dùng kênh thoại."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân:** Hệ thống cho phép người dùng bấm *"Không nhận được SMS? Gọi thoại đọc mã"* mà không kiểm tra rủi ro đặc thù của kênh thoại (Voice OTP). Kẻ tấn công cố tình làm nghẽn hoặc báo lỗi SMS để ép hạ cấp sang Voice OTP (**Weakest-Link Downgrade**), rồi lợi dụng tính năng **Call Forwarding**, số ảo **VoIP**, hoặc truy cập từ xa vào **Voicemail mặc định PIN yếu** của nạn nhân để nghe lại mã OTP.
+          - **Phản ví dụ gây lỗi:**
+            - Số điện thoại trên hồ sơ là số VoIP mới đăng ký hoặc đã bật chuyển hướng cuộc gọi khi không trả lời (`Forward when unanswered -> attacker_number`). Kẻ tấn công chặn tin nhắn/báo lỗi SMS, bấm chọn Voice OTP và không bắt máy -> cuộc gọi tự chuyển sang hộp thư thoại hoặc số của kẻ tấn công.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After + Quy tắc Kiểm soát Fallback Kênh Thoại)
+
+          **1) Chính sách Fallback An toàn (Before -> After):**
+
+          ```yaml
+          # BEFORE (Vulnerable):
+          # otp_fallback_policy:
+          #   on_sms_failure: "allow_voice_otp_immediately"
+
+          # AFTER (Fixed - Chặn downgrade vô điều kiện & kiểm tra tín hiệu nhà mạng):
+          otp_fallback_policy:
+            preferred_replacement_for_voice: "in_app_authenticator_or_audited_kyc_recovery"
+            voice_otp_allowed_only_when_all_pass:
+              - "line_type in ['mobile_mno'] (CHẶN VoIP / virtual / prepaid_burner)"
+              - "call_forwarding_active == false"
+              - "voicemail_dump_prevented == true (yêu cầu bấm phím xác nhận 'Press 1 to hear code' để tránh đọc vào hộp thư thoại tự động)"
+              - "hours_since_sim_or_number_change >= 72"
+          ```
+
+          **2) Bộ lọc OPA/Rego đánh giá điều kiện cho phép Voice OTP (`voice_fallback_guard.rego`):**
+
+          ```rego
+          package auth.mfa.voice_fallback
+
+          default allow_voice_otp := false
+
+          allow_voice_otp {
+            input.phone_intel.line_type == "mobile_mno"
+            not input.phone_intel.call_forwarding_active
+            input.phone_intel.hours_since_sim_change >= 72
+            input.voice_flow.require_dtmf_keypress_to_play_code == true
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm thử chính sách bằng `opa eval` với số VoIP / số đang bật Call Forwarding:**
+            ```bash
+            # Số đang bật chuyển hướng cuộc gọi -> kỳ vọng FALSE
+            echo '{"phone_intel":{"line_type":"mobile_mno","call_forwarding_active":true,"hours_since_sim_change":500},"voice_flow":{"require_dtmf_keypress_to_play_code":true}}' \
+              | opa eval -I -d voice_fallback_guard.rego "data.auth.mfa.voice_fallback.allow_voice_otp"
+
+            # Số VoIP -> kỳ vọng FALSE
+            echo '{"phone_intel":{"line_type":"voip","call_forwarding_active":false,"hours_since_sim_change":500},"voice_flow":{"require_dtmf_keypress_to_play_code":true}}' \
+              | opa eval -I -d voice_fallback_guard.rego "data.auth.mfa.voice_fallback.allow_voice_otp"
+            ```
+          - **Case biên mở rộng để tự thử:** Ngay cả khi nhà mạng không cung cấp API kiểm tra `call_forwarding_active` theo thời gian thực, bắt buộc thiết kế IVR yêu cầu người nghe bấm phím ngẫu nhiên (`"Press 4 to hear your code"`) trước khi đọc OTP và không để lại mã OTP trong tin nhắn thoại (voicemail).
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -54,35 +384,296 @@ caseStudy:
         situation: "Người dùng quét mã QR TOTP tại một máy tính công cộng và sau đó phát hiện có ảnh chụp màn hình mã thiết lập được lưu trong thư mục tải xuống."
         resolve: "Thu hồi ngay secret seed hiện tại của người dùng, xóa vĩnh viễn tệp ảnh trên máy công cộng và yêu cầu đăng ký lại TOTP trên thiết bị cá nhân trong môi trường tin cậy; đồng thời tắt tính năng tải ảnh QR và rút ngắn thời gian hiệu lực của URI otpauth trong lúc thiết lập. Ưu tiên dùng FIDO2/passkey để tránh lộ khóa bí mật dưới dạng mã QR."
         knowledge: "TOTP dựa trên khóa bí mật đối xứng (shared secret) được nhúng trực tiếp trong mã QR; bất kỳ ai sở hữu chuỗi bí mật này đều có thể nhân bản bộ tạo mã và sinh OTP hợp lệ vô thời hạn. Việc lưu ảnh chụp màn hình trên thiết bị dùng chung làm rò rỉ vĩnh viễn yếu tố sở hữu."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân:** Thuật toán TOTP (RFC 6238) dùng **khóa bí mật đối xứng dùng chung (shared secret)** nằm nguyên văn trong URI `otpauth://totp/...?secret=...` của mã QR. Nếu người dùng quét mã tại máy công cộng hoặc trình duyệt cho phép tải ảnh QR/chụp màn hình lưu lại trên máy dùng chung, bất kỳ ai lấy được tệp ảnh đó đều có thể giải mã QR để nhân bản bộ tạo OTP vĩnh viễn.
+          - **Phản ví dụ gây lỗi:**
+            - Tệp `qrcode-setup.png` nằm trong `~/Downloads` trên máy quán net/kiosk công cộng; kẻ đến sau đọc nội dung QR (`otpauth://totp/App:user@corp.example?secret=JBSWY3DPEHPK3PXP`) và nạp vào trình tạo mã của mình để dùng song song mà người dùng thật không hề hay biết.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Quy trình Thu hồi Khẩn cấp & Chính sách Thiết lập QR An toàn)
+
+          **1) Playbook xử lý sự cố lộ ảnh thiết lập QR TOTP & Chính sách Enrollment (Before -> After):**
+
+          ```yaml
+          # BEFORE (Vulnerable):
+          # totp_enrollment_config:
+          #   allow_qr_download_button: true
+          #   setup_token_ttl_seconds: 3600
+          #   secret_rotation_on_reenroll: false
+
+          # AFTER (Fixed):
+          totp_enrollment_config:
+            allow_qr_download_button: false      # Không tạo nút tải ảnh PNG chứa secret seed
+            setup_session_ttl_seconds: 120       # Chỉ hiển thị QR trong 2 phút lúc thiết lập
+            cache_control_header: "no-store, no-cache, must-revalidate"
+            require_confirm_otp_before_activate: true
+            preferred_phishing_resistant_alternative: "FIDO2 / Passkey (không lộ shared secret qua QR)"
+
+          incident_remediation_playbook:
+            step_1_revoke_seed: "Thu hồi ngay lập tức secret seed hiện tại của tài khoản trên IdP (vô hiệu hóa mọi mã OTP sinh từ ảnh QR bị lộ)"
+            step_2_terminate_sessions: "Thu hồi toàn bộ phiên đăng nhập & refresh token hiện có"
+            step_3_clean_public_host: "Xóa vĩnh viễn tệp ảnh chụp màn hình khỏi Downloads/Trash trên máy công cộng"
+            step_4_re_enroll: "Sinh secret hoàn toàn mới và chỉ quét trên thiết bị cá nhân tin cậy"
+          ```
+
+          **2) Kiểm chứng thu hồi seed cũ và giải mã minh họa rủi ro lộ QR bằng CLI:**
+
+          ```bash
+          # Minh họa cách kẻ tấn công trích xuất secret nếu nhặt được ảnh QR trên máy công cộng:
+          # zbarimg --raw ~/Downloads/qrcode-setup.png
+          # -> otpauth://totp/App:user?secret=JBSWY3DPEHPK3PXP
+          # Sau khi thu hồi và cấp seed mới (ví dụ seed mới hoàn toàn khác), mã từ ảnh cũ không còn khớp:
+          oathtool --totp --base32 "JBSWY3DPEHPK3PXP"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra cấu hình HTTP header chống cache trang hiển thị QR thiết lập MFA:**
+            ```bash
+            curl -sI https://sso.corp.example/mfa/enroll/totp | grep -iE "cache-control|pragma"
+            # Kỳ vọng: Cache-Control: no-store, no-cache, must-revalidate
+            ```
+          - **Case biên mở rộng để tự thử:** Kiểm tra trường hợp người dùng chụp ảnh QR gửi qua chat/email cho IT hoặc lưu lên Google Photos đồng bộ tự động từ điện thoại — tắt hiển thị chuỗi text secret mặc định (chỉ mở khi người dùng bấm chọn rõ ràng kèm cảnh báo bảo mật) và khuyến khích chuyển sang Passkey/FIDO2.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một nhóm nhân viên nhập mã TOTP liên tục thất bại sau khi điện thoại mới bị lệch đồng hồ vài phút so với máy chủ xác thực."
         resolve: "Hướng dẫn người dùng bật đồng bộ thời gian tự động qua mạng (NTP) trên điện thoại và kiểm tra đồng bộ NTP phía máy chủ xác thực. Chỉ mở rộng cửa sổ chấp nhận độ lệch (clock skew window) ở mức rất nhỏ (thường cộng trừ 1 bước 30 giây) hoặc dùng cơ chế hiệu chỉnh độ lệch có giới hạn tạm thời, tránh mở quá rộng gây giảm an toàn."
         knowledge: "TOTP (RFC 6238) tính mã theo hàm HMAC dựa trên khóa bí mật và bộ đếm thời gian hiện tại chia cho bước thời gian (thường 30 giây). Nếu đồng hồ thiết bị lệch vài phút so với máy chủ, hai bên sẽ tính ở các khoảng thời gian khác nhau dẫn đến sai mã liên tục; mở rộng cửa sổ thời gian quá lớn lại tăng cơ hội dùng lại mã cũ."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân:** Mã TOTP (RFC 6238) được tính từ `T = floor((UnixTime_UTC - T0) / 30)`. Khi điện thoại mới tắt chế độ tự động cập nhật ngày giờ theo mạng (NTP) và bị lệch `3–5 phút`, thiết bị tính ở bước `T ± 8` trong khi máy chủ kiểm tra trong cửa sổ `T ± 1`, khiến xác thực thất bại liên tục. Ngược lại, nếu admin sửa sai bằng cách mở `skew_window = 20` (chấp nhận cả mã lệch ±10 phút), mã OTP cũ có thể bị dùng lại trong suốt 20 phút.
+          - **Phản ví dụ gây lỗi:**
+            - Điện thoại lệch `+4 phút` (`+8 bước` 30s): máy chủ từ chối mọi mã; hoặc admin cấu hình `totp_window: 20` làm mất tính ngắn hạn của OTP.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After + Kiểm tra NTP & Chống dùng lại mã trong cửa sổ lệch)
+
+          **1) Cấu hình TOTP Server an toàn kết hợp chống Replay trong cửa sổ lệch (Before -> After):**
+
+          ```yaml
+          # BEFORE (Vulnerable if widened):
+          # totp_verification_policy:
+          #   allowed_skew_steps: 15   # RỦI RO: Chấp nhận mã trong khoảng +-7.5 phút!
+
+          # AFTER (Fixed - RFC 6238 chuẩn):
+          totp_verification_policy:
+            time_step_seconds: 30
+            allowed_skew_steps: 1              # Chỉ chấp nhận T-1, T, T+1 (+-30 giây cho độ trễ nhập tay)
+            enforce_monotonic_last_step: true  # Lưu last_accepted_time_step để CẤM dùng lại mã trong cùng hoặc bước cũ hơn
+            server_ntp_monitoring_alert_ms: 500
+            temporary_drift_calibration:
+              enabled_for_admin_assisted_resync: true
+              max_bounded_drift_steps: 6       # Chỉ dùng khi đối chiếu 2 mã liên tiếp để tính drift offset tạm thời, sau đó bắt bật NTP
+          ```
+
+          **2) Kiểm chứng độ lệch đồng hồ giữa các bước bằng `oathtool` và kiểm tra NTP trên máy chủ Linux:**
+
+          ```bash
+          # Kiểm tra trạng thái đồng bộ NTP của máy chủ xác thực (phải ở trạng thái synchronized, offset < vài ms)
+          timedatectl status
+          chronyc tracking
+
+          # Minh họa cùng 1 secret ở T=10:00:00Z vs T=10:04:00Z (lệch 4 phút -> hai mã hoàn toàn khác nhau):
+          oathtool --totp --base32 "JBSWY3DPEHPK3PXP" --now="2026-06-01T10:00:00Z"
+          oathtool --totp --base32 "JBSWY3DPEHPK3PXP" --now="2026-06-01T10:04:00Z"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm chứng tính nhạy cảm với độ lệch thời gian của TOTP và kiểm tra `last_accepted_time_step`:**
+            ```bash
+            oathtool --totp --base32 "JBSWY3DPEHPK3PXP" --window=1 --now="2026-06-01T10:00:00Z" \
+              "$(oathtool --totp --base32 "JBSWY3DPEHPK3PXP" --now="2026-06-01T10:04:00Z")" || echo "REJECTED_DUE_TO_CLOCK_DRIFT"
+            ```
+          - **Case biên mở rộng để tự thử:** Xác minh quy tắc **Anti-Replay** khi `allowed_skew_steps = 1`: nếu người dùng đăng nhập thành công bằng mã của bước `T+1` (do đồng hồ chạy nhanh 20s), máy chủ phải lưu `last_accepted_step = T+1` để từ chối bất kỳ ai thử gửi lại mã của bước `T` hoặc `T+1` ngay sau đó.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Thiết bị tạo mã HOTP ngoại tuyến bị lệch bộ đếm sau nhiều lần người dùng bấm nút nhưng không gửi mã đến máy chủ."
         resolve: "Thiết lập cửa sổ tìm kiếm phía trước (look-ahead window) hợp lý trên máy chủ (ví dụ 5 đến 10 bước) để tự đồng bộ lại bộ đếm khi nhận một mã hợp lệ trong khoảng đó; nếu lệch vượt ngưỡng, triển khai luồng tái đồng bộ yêu cầu nhập liên tiếp hai mã hợp lệ kế nhau hoặc cấp lại token mới."
         knowledge: "HOTP (RFC 4226) sử dụng bộ đếm tăng đơn điệu thay cho đồng hồ thời gian thực: mỗi lần nhấn tạo mã trên token làm tăng bộ đếm cục bộ nhưng máy chủ chỉ tăng khi xác minh thành công. Nếu thiếu look-ahead window và quy trình tái đồng bộ hai mã liên tiếp, thiết bị và máy chủ sẽ mất đồng bộ vĩnh viễn (desynchronization)."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân:** Trong HOTP (RFC 4226), token phần cứng tăng bộ đếm cục bộ (`C_client`) mỗi lần người dùng bấm nút sinh mã, kể cả khi bấm nhầm trong túi áo hay không gửi lên máy chủ. Máy chủ chỉ kiểm tra đúng tại `C_server` (thiếu `look-ahead window`) nên khi `C_client = 14` còn `C_server = 10`, mọi lần đăng nhập đều thất bại vĩnh viễn (*Desynchronization*).
+          - **Phản ví dụ gây lỗi:**
+            - Token cứng bị bấm nhầm 4 lần (`C_client = 14`), máy chủ vẫn giữ `C_server = 10` -> trả về lỗi `Invalid OTP` liên tục và khóa người dùng dù token vẫn hoạt động bình thường.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After + Mô hình SQL & CLI kiểm chứng HOTP Look-Ahead / 2-Code Resync)
+
+          **1) Quy trình đồng bộ bộ đếm HOTP trên máy chủ xác thực (`hotp_resync.sql`):**
+
+          ```sql
+          CREATE TABLE hotp_tokens (
+              token_id VARCHAR(20) PRIMARY KEY,
+              server_counter INT NOT NULL,
+              look_ahead_window INT NOT NULL DEFAULT 10
+          );
+          INSERT INTO hotp_tokens VALUES ('HOTP-HW-09', 10, 10);
+
+          -- BEFORE (Vulnerable/Broken): Chỉ khớp đúng server_counter (window=0) -> C_client=14 bị từ chối!
+          -- AFTER (Fixed - Bước 1): Tìm kiếm trong [server_counter .. server_counter + look_ahead_window]
+          -- Khi khớp tại k=14, cập nhật server_counter = 14 + 1 = 15 (CHỈ tiến về phía trước, KHÔNG bao giờ lùi):
+          UPDATE hotp_tokens
+          SET server_counter = 14 + 1
+          WHERE token_id = 'HOTP-HW-09'
+            AND 14 BETWEEN server_counter AND (server_counter + look_ahead_window);
+
+          SELECT * FROM hotp_tokens;
+          ```
+
+          **2) Luồng tái đồng bộ khi lệch vượt ngưỡng (`> look_ahead_window`, ví dụ 20 bước) bằng 2 mã liên tiếp:**
+
+          ```yaml
+          hotp_resync_policy:
+            normal_look_ahead_window: 10
+            extended_resync_window: 100
+            resync_rule:
+              require_consecutive_codes: 2   # Yêu cầu nhập mã tại C và mã kế tiếp tại C+1 để tránh khớp ngẫu nhiên
+              advance_server_counter_to: "C + 2"
+              monotonic_only: true           # Không bao giờ chấp nhận counter <= server_counter hiện tại
+          ```
+
+          ```bash
+          # Tạo chuỗi mã HOTP liên tiếp tại counter 10..15 để kiểm thử look-ahead và 2-code resync:
+          oathtool --hotp --base32 "JBSWY3DPEHPK3PXP" -c 10 -w 5
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm chứng SQL cập nhật bộ đếm và sinh mã chuỗi HOTP bằng `oathtool`:**
+            ```bash
+            sqlite3 :memory: < hotp_resync.sql
+            oathtool --hotp --base32 "JBSWY3DPEHPK3PXP" -c 14
+            ```
+          - **Case biên mở rộng để tự thử:** Kiểm tra trường hợp kẻ tấn công thử gửi bừa 1 mã 6 chữ số trong lúc `extended_resync_window = 100` — xác suất đoán trúng 1 mã tăng gấp 100 lần (`100 / 1,000,000`), đó là lý do quy trình tái đồng bộ mở rộng **bắt buộc yêu cầu 2 mã liên tiếp** (`(100 / 10^12)` xác suất trùng ngẫu nhiên) và giới hạn số lần thử sai tối đa 3 lần.
         readmeRelated:
           anchorList: []
       - index: 3
         situation: "Nhân viên nhận hàng chục thông báo push MFA trong đêm và cuối cùng bấm Approve để các thông báo ngừng xuất hiện."
         resolve: "Chuyển từ nút bấm Approve/Deny đơn giản sang push MFA có number matching (bắt buộc nhập đúng con số hiển thị ở màn hình đăng nhập), áp dụng giới hạn tốc độ gửi push và tự động chặn tạm thời khi phát hiện nhiều lần từ chối hoặc yêu cầu liên tiếp. Đào tạo nhân viên không bao giờ duyệt thông báo không do mình khởi tạo và báo ngay cho bộ phận bảo mật."
         knowledge: "Đây là kỹ thuật tấn công MFA fatigue (prompt bombing): kẻ tấn công dùng mật khẩu đã đánh cắp gửi liên tục yêu cầu push để gây phiền nhiễu và lợi dụng thói quen bấm nhầm hoặc mệt mỏi của nạn nhân. Cơ chế number matching buộc người dùng phải chứng kiến trực tiếp phiên đăng nhập đang chờ, triệt tiêu khả năng phê duyệt mù."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân:** Hệ thống Push MFA dùng giao diện chỉ có 2 nút `Approve / Deny` và không giới hạn tần suất gửi thông báo push. Khi mật khẩu bị lộ, kẻ tấn công chạy script đăng nhập lặp lại hàng chục lần vào ban đêm (*MFA Fatigue / Prompt Bombing*) khiến điện thoại nạn nhân rung chuông liên tục cho tới khi nạn nhân bấm nhầm hoặc bấm `Approve` để yên thân.
+          - **Phản ví dụ gây lỗi:**
+            - `02:10–02:25`: Hệ thống gửi 28 thông báo `Approve / Deny` liên tiếp trong 15 phút; nạn nhân từ chối 27 lần rồi bấm `Approve` ở lần thứ 28 -> kẻ tấn công vào thẳng VPN/SSO.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After + Chính sách Number Matching & Rate Limit Chống Fatigue)
+
+          **1) Cấu hình Push MFA chống Prompt Bombing (Before -> After):**
+
+          ```yaml
+          # BEFORE (Vulnerable):
+          # push_mfa_policy:
+          #   mode: "simple_approve_deny"
+          #   max_push_per_hour: unlimited
+          #   action_on_deny: "allow_immediate_retry"
+
+          # AFTER (Fixed):
+          push_mfa_policy:
+            mode: "number_matching_required"   # Phải nhập đúng số 2-3 chữ số hiển thị trên màn hình login
+            disable_one_tap_approve: true
+            rate_limiting:
+              max_push_requests_per_15m: 3
+              cooldown_between_pushes_seconds: 60
+            fatigue_defense_triggers:
+              lock_challenge_on_consecutive_denies: 2
+              alert_soc_on_deny_with_reason: "USER_REPORTED_UNSOLICITED_MFA"
+              force_password_reset_when_fatigue_detected: true  # Vì kẻ tấn công đã có mật khẩu đúng!
+          ```
+
+          **2) Quy tắc OPA/Rego phát hiện & chặn tấn công MFA Fatigue (`anti_fatigue_guard.rego`):**
+
+          ```rego
+          package auth.mfa.push_fatigue
+
+          default allow_send_push := false
+
+          allow_send_push {
+            input.policy.mode == "number_matching_required"
+            input.recent_15m.push_sent_count < 3
+            input.recent_15m.user_denied_count == 0
+            input.seconds_since_last_push >= 60
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm thử chính sách bằng `opa eval` khi tài khoản vừa có 1 lần user bấm `Deny` hoặc gửi quá 3 lần/15 phút:**
+            ```bash
+            # User đã từ chối 1 lần trong 15 phút qua -> CHẶN gửi thêm push (kỳ vọng FALSE)
+            echo '{"policy":{"mode":"number_matching_required"},"recent_15m":{"push_sent_count":1,"user_denied_count":1},"seconds_since_last_push":90}' \
+              | opa eval -I -d anti_fatigue_guard.rego "data.auth.mfa.push_fatigue.allow_send_push"
+            ```
+          - **Case biên mở rộng để tự thử:** Sau khi chặn đợt tấn công MFA Fatigue, hệ thống **bắt buộc kích hoạt quy trình đổi mật khẩu ngay** cho nạn nhân vì sự xuất hiện của các lần thử Push MFA chứng tỏ kẻ tấn công đã sở hữu mật khẩu đúng ở bước 1.
         readmeRelated:
           anchorList: []
       - index: 4
         situation: "Ứng dụng đã bật number matching cho push MFA nhưng màn hình phê duyệt vẫn không hiển thị tên dịch vụ, vị trí hoặc thông tin phiên đăng nhập."
         resolve: "Bổ sung ngữ cảnh đăng nhập đầy đủ lên thông báo push gồm tên ứng dụng/dịch vụ, địa chỉ IP hoặc vị trí ước lượng, loại thiết bị/trình duyệt và thời gian yêu cầu; hướng dẫn người dùng từ chối ngay nếu thấy thông tin sai lệch. Với nhóm rủi ro cao, chuyển sang FIDO2/WebAuthn vì push có ngữ cảnh vẫn có thể bị lừa nếu người dùng đang tương tác với trang giả theo thời gian thực."
         knowledge: "Number matching chỉ chứng minh người dùng có mặt trước màn hình đang hiển thị con số đó, nhưng không tự chứng minh màn hình đó thuộc về dịch vụ hợp lệ hay trang proxy giả mạo. Hiển thị ngữ cảnh phiên giúp người dùng phát hiện vị trí, thiết bị hoặc ứng dụng bất thường trước khi xác nhận."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân:** Màn hình Push MFA chỉ hiển thị `"Nhập số: 64"` mà ẩn hoàn toàn tên ứng dụng đích, vị trí địa lý/IP nguồn và thiết bị yêu cầu. Nếu kẻ tấn công lừa nạn nhân gõ mật khẩu lên một trang AiTM proxy đúng lúc đó (hoặc dùng social engineering bảo nạn nhân đọc số trên màn hình), nạn nhân không có ngữ cảnh để nhận ra phiên đăng nhập thực chất đang diễn ra từ quốc gia/trình duyệt lạ hoặc vào ứng dụng quản trị nhạy cảm.
+          - **Phản ví dụ gây lỗi:**
+            - Kẻ tấn công ở nước ngoài mở phiên đăng nhập vào `Cloud Admin Console`, proxy chuyển con số `64` về trang giả mà nạn nhân đang mở; trên điện thoại nạn nhân chỉ hiện *"Nhập 64 để đăng nhập"* -> nạn nhân nhập `64` vì tưởng đang vào cổng chấm công.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After Payload Thông báo Push Kèm Ngữ cảnh & Chính sách FIDO2 cho Nhóm Rủi ro Cao)
+
+          **1) Chuẩn Payload Thông báo Push MFA (Before -> After):**
+
+          ```json
+          {
+            "before_vulnerable_payload": {
+              "title": "Xác nhận đăng nhập",
+              "number_matching_prompt": "Nhập số hiển thị trên màn hình: 64"
+            },
+            "after_context_rich_payload": {
+              "title": "Yêu cầu xác thực đăng nhập",
+              "application_name": "AWS Production Console (Quản trị Hạ tầng)",
+              "source_ip": "198.51.100.77",
+              "approximate_location": "Frankfurt, DE (Khác vị trí thường dùng: Hà Nội, VN)",
+              "device_and_browser": "Linux / Chrome 125",
+              "requested_at_utc": "2026-06-01T14:22:05Z",
+              "number_matching_prompt": "Chỉ nhập số 64 nếu BẠN đang thực hiện từ đúng thiết bị và vị trí trên.",
+              "deny_with_fraud_flag_button": "Không phải tôi — Khóa & Báo SOC"
+            }
+          }
+          ```
+
+          **2) Chính sách phân tầng chống AiTM cho nhóm rủi ro cao (`push-context-and-fido2-upgrade.yaml`):**
+
+          ```yaml
+          push_mfa_context_standard:
+            mandatory_display_fields:
+              - "application_name"
+              - "source_ip"
+              - "approximate_location"
+              - "device_and_browser"
+              - "requested_at_utc"
+            high_risk_account_override:
+              applies_to: ["Cloud Admins", "Finance Approvers", "IT Helpdesk"]
+              policy: "Thay thế Push MFA bằng FIDO2/WebAuthn (do Push có ngữ cảnh vẫn chưa chống được AiTM khi nạn nhân bị lừa trên trang giả thời gian thực nếu bỏ qua cảnh báo vị trí)."
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra schema JSON của Push MFA đảm bảo đủ 5 trường ngữ cảnh phiên:**
+            ```bash
+            python3 -c "
+            import json
+            p = json.load(open('push_payload.json'))['after_context_rich_payload']
+            for f in ['application_name','source_ip','approximate_location','device_and_browser','requested_at_utc']:
+                assert p.get(f)
+            print('CONTEXT_RICH_PUSH_VERIFIED')
+            "
+            ```
+          - **Case biên mở rộng để tự thử:** Kiểm tra trường hợp kẻ tấn công đặt proxy AiTM ở cùng thành phố/quốc gia với nạn nhân (VPN cùng vùng) — khi đó `approximate_location` trông có vẻ quen thuộc; đây là lý do tối hậu khiến **FIDO2/WebAuthn** (ràng buộc mật mã theo `origin`) là giải pháp triệt để hơn Push MFA cho mọi tài khoản nhạy cảm.
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -92,35 +683,296 @@ caseStudy:
         situation: "Kẻ tấn công dùng trang đăng nhập giả để chuyển tiếp mật khẩu và OTP TOTP theo thời gian thực trước khi mã hết hạn."
         resolve: "Nâng cấp sang phương thức xác thực chống phishing có ràng buộc nguồn gốc (origin-bound) như FIDO2/WebAuthn hoặc passkey cho mọi tài khoản trọng yếu. Trong giai đoạn chuyển tiếp khi vẫn còn dùng TOTP, kết hợp kiểm tra ngữ cảnh thiết bị được quản lý, giới hạn mạng tin cậy và giám sát dấu hiệu đăng nhập qua proxy."
         knowledge: "Tấn công Adversary-in-the-Middle (AiTM) dùng reverse proxy trung chuyển cả mật khẩu, OTP ngắn hạn và chiếm luôn session cookie sau khi xác thực thành công. Các mã OTP do người dùng đọc và nhập tay đều không kiểm chứng được tên miền, trong khi FIDO2/WebAuthn ký challenge gắn chặt với origin/RP ID nên không ký cho trang giả."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân:** Trong tấn công **Adversary-in-the-Middle (AiTM)**, trang giả `https://sso-corp.attacker.example` hoạt động như một reverse proxy đứng giữa nạn nhân và IdP thật (`https://sso.corp.example`). Nạn nhân nhập mật khẩu và mã TOTP 6 số lên trang giả; proxy chuyển tiếp nguyên vẹn cả hai sang IdP thật trong vòng 2 giây (trước khi TOTP hết hạn 30s) và đánh cắp toàn bộ session cookie hợp lệ trả về. Vì con người gõ tay mã TOTP không có cơ chế kiểm chứng tên miền bằng mật mã, TOTP không chống được AiTM.
+          - **Phản ví dụ gây lỗi:**
+            - URL trên thanh địa chỉ là `https://login.corp-portal.attacker.example`, nhưng giao diện giống hệt `sso.corp.example`; nạn nhân nhập mật khẩu + TOTP `381920` -> proxy hoàn tất đăng nhập vào tài khoản thật.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Cơ chế Chống Phishing WebAuthn Origin-Bound & Conditional Access Chuyển tiếp)
+
+          **1) Đối chiếu WebAuthn `clientDataJSON` chứng minh vì sao FIDO2 chặn đứng AiTM (Before TOTP -> After FIDO2):**
+
+          ```json
+          {
+            "expected_rp_origin": "https://sso.corp.example",
+            "aitm_phishing_site_clientDataJSON": {
+              "type": "webauthn.get",
+              "challenge": "dGhpcy1pcy1hLXJhbmRvbS1jaGFsbGVuZ2U",
+              "origin": "https://login.corp-portal.attacker.example"
+            },
+            "server_verification_result": "REJECTED: origin mismatch ('https://login.corp-portal.attacker.example' != 'https://sso.corp.example') — Trình duyệt không bao giờ ký cho RP ID sso.corp.example khi đang ở domain giả!"
+          }
+          ```
+
+          **2) Quy tắc OPA/Rego xác minh RP Origin & chính sách chuyển tiếp khi còn dùng TOTP (`aitm_defense_policy.rego`):**
+
+          ```rego
+          package auth.mfa.aitm_defense
+
+          default allow_login := false
+
+          # Phương án chuẩn: FIDO2/WebAuthn kiểm chứng chính xác origin và RP ID
+          allow_login {
+            input.factor == "fido2_webauthn"
+            input.webauthn.client_data_origin == "https://sso.corp.example"
+            input.webauthn.rp_id == "sso.corp.example"
+            input.webauthn.signature_valid == true
+          }
+
+          # Giai đoạn chuyển tiếp khi vẫn dùng TOTP: Bắt buộc thiết bị được quản lý (mTLS/MDM compliant) để proxy AiTM không giả mạo được chứng chỉ thiết bị
+          allow_login {
+            input.factor == "totp"
+            input.user.is_privileged == false
+            input.device.mdm_compliant == true
+            input.device.mtls_device_cert_valid == true
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm thử quy tắc OPA với tình huống trang giả AiTM và thiết bị không quản lý:**
+            ```bash
+            # 1. Trang AiTM có origin khác sso.corp.example -> bị từ chối (FALSE)
+            echo '{"factor":"fido2_webauthn","webauthn":{"client_data_origin":"https://sso-corp.attacker.example","rp_id":"sso.corp.example","signature_valid":true}}' \
+              | opa eval -I -d aitm_defense_policy.rego "data.auth.mfa.aitm_defense.allow_login"
+
+            # 2. TOTP qua AiTM từ thiết bị ngoài quản lý (không có mTLS device cert) -> bị từ chối (FALSE)
+            echo '{"factor":"totp","user":{"is_privileged":false},"device":{"mdm_compliant":false,"mtls_device_cert_valid":false}}' \
+              | opa eval -I -d aitm_defense_policy.rego "data.auth.mfa.aitm_defense.allow_login"
+            ```
+          - **Case biên mở rộng để tự thử:** Giám sát bổ sung trên SIEM dấu hiệu tấn công AiTM đối với nhóm chưa lên FIDO2: một phiên đăng nhập dùng User-Agent/TLS fingerprint (JA3/JA4) từ IP của máy chủ VPS/cloud datacenter (ASN hosting) thay vì ISP dân cư/mạng công ty, hoặc `Referer`/`Origin` bất thường.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một doanh nghiệp triển khai passkey đồng bộ qua tài khoản cloud cá nhân, nhưng chưa đánh giá rủi ro khi tài khoản cloud bị chiếm."
         resolve: "Phân loại hệ thống theo mức độ nhạy cảm: với tài khoản đặc quyền hoặc dữ liệu mật, bắt buộc dùng passkey gắn thiết bị phần cứng không đồng bộ (device-bound passkey / hardware security key) kèm kiểm tra attestation; với tài khoản phổ thông, yêu cầu tài khoản cloud đồng bộ phải bật MFA mạnh và thiết bị có khóa màn hình sinh trắc học/PIN."
         knowledge: "Synced passkey cải thiện tính sẵn sàng và khôi phục nhưng biến tài khoản cloud đồng bộ thành điểm tin cậy mới (trust anchor): nếu tài khoản cloud bị chiếm, kẻ tấn công có thể đồng bộ khóa riêng sang thiết bị khác. Device-bound passkey giữ khóa riêng cố định trong chip bảo mật phần cứng, phù hợp môi trường yêu cầu mức đảm bảo cao."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân:** Doanh nghiệp bật passkey cho phép cả *Synced Passkey* (đồng bộ qua iCloud Keychain / Google Password Manager cá nhân) cho toàn bộ nhân viên, kể cả quản trị viên hạ tầng. Điểm tin cậy (*Trust Anchor*) lúc này chuyển sang tài khoản cloud cá nhân của nhân viên: nếu tài khoản cloud cá nhân bị chiếm quyền, kẻ tấn công đồng bộ passkey sang thiết bị của mình và vượt qua đăng nhập doanh nghiệp.
+          - **Phản ví dụ gây lỗi:**
+            - Quản trị viên dùng Synced Passkey lưu trên tài khoản cloud cá nhân bảo vệ yếu; kẻ tấn công chiếm tài khoản cloud đó, đồng bộ passkey về laptop cá nhân và đăng nhập vào hệ thống quản trị sản xuất.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Chính sách Phân tầng Device-Bound vs Synced Passkey & Kiểm tra Cờ WebAuthn BE/BS)
+
+          **1) Chính sách phân tầng Passkey theo mức độ nhạy cảm (`passkey-tier-policy.yaml`):**
+
+          ```yaml
+          passkey_assurance_policy:
+            tier_privileged_and_sensitive:   # AAL3: Admin, Production Cloud, Finance Approvers
+              require_device_bound: true
+              # WebAuthn flags: BE (Backup Eligible, bit 3 = 0x08) và BS (Backup State, bit 4 = 0x10) PHẢI bằng false
+              allow_backup_eligible: false
+              require_enterprise_attestation: true
+              allowed_aaguids:
+                - "2fc0579f-8113-47ea-b116-bb5a8db9202a"   # Ví dụ AAGUID khóa bảo mật phần cứng phê duyệt
+            tier_general_workforce:          # AAL2: Nhân viên phổ thông
+              allow_synced_passkeys: true
+              compensating_policy: "Chỉ đồng bộ trên thiết bị công ty quản lý (Managed Profile) hoặc tài khoản cloud đã bật MFA mạnh + khóa màn hình sinh trắc học/PIN."
+          ```
+
+          **2) Quy tắc OPA/Rego kiểm tra WebAuthn `Backup Eligible (BE)` & `Attestation` cho nhóm đặc quyền (`device_bound_passkey.rego`):**
+
+          ```rego
+          package auth.webauthn.assurance
+
+          default allow_registration_or_auth := false
+
+          # Nhóm đặc quyền: Từ chối passkey có cờ backup_eligible (BE == true) -> chỉ nhận Device-Bound Key
+          allow_registration_or_auth {
+            input.user.is_privileged == true
+            input.webauthn.flags.uv == true
+            input.webauthn.flags.be == false
+            input.webauthn.flags.bs == false
+            input.webauthn.aaguid in data.approved_hardware_aaguids
+          }
+
+          # Nhóm phổ thông: Cho phép synced passkey nếu UV=true
+          allow_registration_or_auth {
+            input.user.is_privileged == false
+            input.webauthn.flags.uv == true
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm thử chính sách phân tầng WebAuthn bằng `opa eval`:**
+            ```bash
+            # Quản trị viên đăng ký Synced Passkey (be=true) -> kỳ vọng FALSE (bị chặn)
+            echo '{"user":{"is_privileged":true},"webauthn":{"flags":{"uv":true,"be":true,"bs":true},"aaguid":"unknown"}}' \
+              | opa eval -I -d device_bound_passkey.rego "data.auth.webauthn.assurance.allow_registration_or_auth"
+            ```
+          - **Case biên mở rộng để tự thử:** Lưu ý khi thiết lập `attestation: "direct"` (để kiểm tra AAGUID khóa phần cứng) cần tôn trọng quyền riêng tư theo chuẩn W3C WebAuthn bằng cách chỉ yêu cầu Enterprise/Direct Attestation cho tài khoản nội bộ hoặc đặc quyền, tránh ép thu thập định danh phần cứng không cần thiết với người dùng đại trà.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Quản trị viên làm mất khóa bảo mật FIDO2 duy nhất và cần khôi phục quyền truy cập vào hệ thống quản trị hạ tầng."
         resolve: "Áp dụng chính sách bắt buộc đăng ký tối thiểu hai khóa bảo mật vật lý độc lập (một khóa dùng hằng ngày, một khóa dự phòng cất tại nơi an toàn) trước khi cấp quyền quản trị. Trong sự cố hiện tại, kích hoạt quy trình khôi phục có phê duyệt kép (dual-control) hoặc dùng tài khoản break-glass có kiểm toán để thu hồi khóa mất và cấp khóa mới."
         knowledge: "Khóa FIDO2 thuần túy không cho phép trích xuất hay sao chép khóa riêng, nên mất khóa duy nhất sẽ dẫn đến tự khóa (lockout) nếu không có thiết bị dự phòng. Nguyên tắc vận hành an toàn yêu cầu dự phòng N+1 thiết bị phần cứng hoặc cơ chế break-glass kiểm soát chặt thay vì hạ cấp sang SMS hoặc email."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân:** Khóa phần cứng FIDO2 lưu khóa riêng bất khả xuất bên trong chip bảo mật (không sao lưu ra ngoài được). Chính sách onboarding chỉ bắt đăng ký tối thiểu `1` khóa (`min_keys = 1`), nên khi quản trị viên làm rơi/mất chiếc khóa duy nhất đó, họ bị tự khóa hoàn toàn (*Lockout*) khỏi hạ tầng quản trị, tạo áp lực cực lớn ép bộ phận hỗ trợ tắt MFA hoặc hạ cấp tạm sang SMS/email.
+          - **Phản ví dụ gây lỗi:**
+            - Admin chỉ đăng ký 1 khóa YubiKey duy nhất; khi mất khóa trên đường đi làm, hệ thống không có khóa dự phòng và chưa thiết lập tài khoản break-glass -> toàn bộ hạ tầng không có người xử lý sự cố trong 6 giờ.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Chính sách N+1 Khóa FIDO2 & Runbook Khôi phục Dual-Control)
+
+          ```yaml
+          # BEFORE (Vulnerable):
+          # admin_fido2_policy:
+          #   min_registered_keys: 1
+
+          # AFTER (Fixed - N+1 Hardware Keys + Dual-Control Recovery):
+          admin_fido2_policy:
+            min_registered_hardware_keys: 2    # Bắt buộc >= 2 khóa độc lập (1 dùng hằng ngày, 1 cất két/nơi an toàn)
+            block_privilege_elevation_until_n_plus_1: true
+            allow_sms_or_email_recovery_downgrade: false
+
+          lost_sole_key_recovery_runbook:
+            step_1_verify_identity: "Xác minh trực tiếp qua video call + đối chiếu thẻ nhân viên với Quản lý trực tiếp & Security Ops (Dual-Control)"
+            step_2_break_glass_access: "Sử dụng tài khoản break-glass có giám sát & cảnh báo SIEM để đăng nhập khẩn cấp"
+            step_3_revoke_and_re_enroll: "Thu hồi ngay credential_id của khóa bị mất; cấp và đăng ký ĐỦ 2 khóa FIDO2 mới cho admin"
+            step_4_post_incident_audit: "Xoay vòng mật khẩu tài khoản break-glass ngay sau khi hoàn tất và ghi biên bản kiểm toán"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra điều kiện N+1 trước khi cấp quyền quản trị trên hệ thống quản lý danh tính:**
+            ```bash
+            python3 -c "
+            import yaml
+            p = yaml.safe_load(open('admin_fido2_policy.yaml'))['admin_fido2_policy']
+            assert p['min_registered_hardware_keys'] >= 2
+            assert p['allow_sms_or_email_recovery_downgrade'] is False
+            print('FIDO2_N_PLUS_1_POLICY_VERIFIED')
+            "
+            ```
+          - **Case biên mở rộng để tự thử:** Kiểm tra kịch bản quản trị viên mất khóa vì bị trộm cùng laptop — ngoài thu hồi `credential_id` của khóa FIDO2 mất, bắt buộc thu hồi toàn bộ phiên đăng nhập hiện hành, SSH key, API token và chứng chỉ thiết bị trên laptop đó.
         readmeRelated:
           anchorList: []
       - index: 3
         situation: "Nhân viên thời vụ không có điện thoại thông minh riêng nhưng chính sách MFA của công ty chỉ chấp nhận ứng dụng tạo mã trên smartphone."
         resolve: "Cấp phát khóa bảo mật phần cứng FIDO2 (USB/NFC) hoặc hardware TOTP token thuộc tài sản doanh nghiệp cho nhân viên thời vụ sử dụng và thu hồi khi kết thúc hợp đồng. Không yêu cầu nhân viên dùng nhờ điện thoại của người khác hoặc tạo ngoại lệ tắt MFA vì thiếu smartphone cá nhân."
         knowledge: "Chính sách MFA không thể giả định mọi người dùng đều có điện thoại thông minh cá nhân (BYOD). Các chuẩn xác thực hiện đại hỗ trợ đa dạng thiết bị sở hữu độc lập như security key vật lý hoặc token phần cứng chuyên dụng, vừa đảm bảo khả năng tiếp cận công bằng vừa giữ nguyên mức bảo mật."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân:** Chính sách MFA thiết kế theo giả định cứng (*"Mỗi nhân viên tự cài app Authenticator trên smartphone cá nhân"*). Khi tuyển dụng nhân viên thời vụ/kho vận/công trường không có smartphone cá nhân, đội IT đối mặt hai lựa chọn sai lầm: (1) Xin ngoại lệ tắt MFA hoàn toàn cho nhóm nhân viên thời vụ, hoặc (2) Bảo họ dùng nhờ điện thoại của tổ trưởng (phá vỡ tính sở hữu cá nhân và định danh duy nhất).
+          - **Phản ví dụ gây lỗi:**
+            - Cấp ngoại lệ `MFA_EXEMPT = true` cho 35 tài khoản thời vụ -> kẻ tấn công nhắm vào đúng nhóm tài khoản không MFA này để xâm nhập hệ thống nội bộ.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After + Chính sách Cấp phát Hardware Token Doanh nghiệp)
+
+          ```yaml
+          # BEFORE (Vulnerable):
+          # workforce_mfa_policy:
+          #   supported_methods: ["byod_smartphone_totp_app"]
+          #   fallback_if_no_smartphone: "grant_mfa_exemption"  # LỖ HỔNG NGHIÊM TRỌNG!
+
+          # AFTER (Fixed - Hỗ trợ đa dạng thiết bị sở hữu do công ty cấp phát, KHÔNG ngoại lệ tắt MFA):
+          workforce_mfa_policy:
+            mfa_exemptions_for_no_smartphone: false
+            supported_methods:
+              - "corporate_issued_fido2_usb_key"     # Không cần smartphone, không cần pin/mạng, dùng trực tiếp qua USB/NFC
+              - "corporate_issued_hardware_totp_token" # Token LCD hiển thị 6 số độc lập
+              - "byod_authenticator_app"               # Tùy chọn tự nguyện, không ép buộc
+            seasonal_worker_lifecycle:
+              onboarding: "Cấp phát 1 hardware key/token gắn serial vào hồ sơ tài sản nhân sự"
+              offboarding: "Thu hồi token vật lý + vô hiệu hóa credential_id/seed trên IdP ngay ngày kết thúc hợp đồng"
+          ```
+
+          **Truy vấn kiểm kê & thu hồi hardware token khi nhân viên thời vụ kết thúc hợp đồng (`seasonal_token_inventory.sql`):**
+
+          ```sql
+          CREATE TABLE hardware_mfa_inventory (
+              serial_number VARCHAR(30) PRIMARY KEY,
+              assigned_user VARCHAR(50),
+              contract_end_date DATE,
+              credential_status VARCHAR(20) -- ACTIVE | REVOKED
+          );
+          INSERT INTO hardware_mfa_inventory VALUES ('YK-9901', 'temp.worker01', '2026-05-31', 'ACTIVE');
+
+          -- Phát hiện token của nhân viên thời vụ đã hết hợp đồng nhưng chưa thu hồi/vô hiệu hóa
+          SELECT serial_number, assigned_user, contract_end_date, credential_status
+          FROM hardware_mfa_inventory
+          WHERE contract_end_date < DATE('2026-06-01') AND credential_status = 'ACTIVE';
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm chứng phát hiện hardware token quá hạn hợp đồng trên SQLite:**
+            ```bash
+            sqlite3 :memory: < seasonal_token_inventory.sql
+            ```
+          - **Case biên mở rộng để tự thử:** Kiểm tra trường hợp một token phần cứng được thu hồi từ nhân viên thời vụ A và cấp lại cho nhân viên thời vụ B — với FIDO2, phải xóa credential cũ (`reset` hoặc xóa mapping khỏi tài khoản A) và đăng ký cặp khóa mới hoàn toàn cho tài khoản B; với Hardware TOTP, ghi nhận đổi chủ sở hữu hoặc dùng token nạp lại được seed mới.
         readmeRelated:
           anchorList: []
       - index: 4
         situation: "Một hệ thống dùng sinh trắc học trên điện thoại để mở khóa khóa riêng của passkey, nhưng tài liệu nội bộ mô tả dữ liệu khuôn mặt được gửi đến máy chủ."
         resolve: "Kiểm tra lại luồng kỹ thuật thực tế và đính chính tài liệu nếu chỉ là hiểu nhầm thuật ngữ; nếu hệ thống đang thật sự truyền dữ liệu khuôn mặt thô lên máy chủ, phải thiết kế lại để đối chiếu sinh trắc học hoàn toàn cục bộ trên thiết bị theo chuẩn WebAuthn/FIDO2, chỉ gửi chữ ký mật mã và cờ xác minh người dùng (User Verified) về máy chủ."
         knowledge: "Trong kiến trúc FIDO2/Passkey chuẩn, dữ liệu sinh trắc học không bao giờ rời khỏi thiết bị mà được xử lý cục bộ trong vùng bảo mật phần cứng (Secure Enclave/TEE) để mở khóa khóa riêng ký thử thách. Cơ chế này bảo vệ quyền riêng tư sinh trắc học khỏi nguy cơ lộ mẫu trên máy chủ đồng thời vẫn đạt xác thực hai yếu tố."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân:** Có hai khả năng nghiêm trọng: (1) Kiến trúc thực tế bị thiết kế sai, thu thập ảnh/vector khuôn mặt thô gửi lên máy chủ để so khớp (biến máy chủ thành mục tiêu lộ dữ liệu sinh trắc học vĩnh viễn không thể thay đổi như mật khẩu, và thiếu yếu tố sở hữu mật mã), hoặc (2) Tài liệu kỹ thuật mô tả sai bản chất giao thức WebAuthn/FIDO2 gây hiểu nhầm khi đánh giá quyền riêng tư/tuân thủ.
+          - **Phản ví dụ gây lỗi:**
+            - Request gửi về máy chủ chứa `{"face_embedding": [...], "image_base64": "..."}` (Server-side biometric matching) thay vì gói WebAuthn Assertion chỉ gồm `authenticatorData`, `clientDataJSON`, `signature`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (So sánh Luồng Sai vs Chuẩn WebAuthn/FIDO2 & Kiểm chứng Payload)
+
+          ```json
+          {
+            "before_anti_pattern_server_biometric": {
+              "endpoint": "POST /api/auth/verify-face",
+              "payload": {
+                "user_id": "u123",
+                "raw_face_template_b64": "<SENSITIVE_BIOMETRIC_DATA_SENT_OVER_NETWORK>"
+              },
+              "risk": "Rò rỉ mẫu sinh trắc học vĩnh viễn nếu server bị xâm nhập; dễ bị replay nếu không có liveness + hardware key."
+            },
+            "after_standard_fido2_on_device_verification": {
+              "local_step_in_secure_enclave": "FaceID/Biometric đối chiếu 100% cục bộ trong TEE/Secure Enclave -> mở khóa private key -> đặt cờ UV=1 và ký challenge.",
+              "endpoint": "POST /api/webauthn/assertion",
+              "payload": {
+                "id": "cred_abc123",
+                "response": {
+                  "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiLi4uIiwib3JpZ2luIjoiaHR0cHM6Ly9hcHAuY29ycC5leGFtcGxlIn0",
+                  "authenticatorData": "<37+_bytes_rpIdHash_flags_UP_1_UV_1_signCount>",
+                  "signature": "<ECDSA_signature_over_authenticatorData_plus_sha256_clientDataJSON>"
+                }
+              },
+              "biometric_data_leaving_device": "NONE (0 bytes)"
+            }
+          }
+          ```
+
+          **Checklist kiểm tra xác minh giao thức thực tế (`biometric_privacy_audit.yaml`):**
+
+          ```yaml
+          webauthn_biometric_audit:
+            check_1_network_capture: "Kiểm tra HAR/Proxy log: payload đăng nhập CHỈ chứa clientDataJSON, authenticatorData, signature; KHÔNG có trường image/face/biometric_vector."
+            check_2_flags_verification: "Máy chủ giải mã byte thứ 32 của authenticatorData: kiểm tra bit 0 (UP=1 User Present) và bit 2 (UV=1 User Verified)."
+            check_3_documentation_sync: "Cập nhật tài liệu kiến trúc nêu rõ: 'Sinh trắc học được xử lý cục bộ trên thiết bị để mở khóa phần cứng ký WebAuthn; máy chủ chỉ xác minh chữ ký bất đối xứng và cờ UV'."
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng giải mã byte cờ `flags` trong `authenticatorData` (bit 0 = UP, bit 2 = UV):**
+            ```bash
+            python3 -c "
+            # Ví dụ byte flags = 0x05 (nhị phân 00000101 -> bit 0 UP=1, bit 2 UV=1)
+            flags = 0x05
+            up = bool(flags & 0x01)
+            uv = bool(flags & 0x04)
+            assert up and uv
+            print('WEBAUTHN_FLAGS_VERIFIED: UP=', up, 'UV=', uv)
+            "
+            ```
+          - **Case biên mở rộng để tự thử:** Kiểm tra hành vi `userVerification: "required"` trong `PublicKeyCredentialRequestOptions` — nếu thiết bị không có sinh trắc học hoặc PIN mở khóa (không thỏa `UV=1`), trình duyệt/authenticator sẽ từ chối cấp assertion hợp lệ cho hệ thống yêu cầu xác thực đa yếu tố.
         readmeRelated:
           anchorList: []
   - groupID: 5
@@ -130,35 +982,318 @@ caseStudy:
         situation: "Người dùng đăng nhập trên máy kiosk dùng chung và trình duyệt vẫn giữ trạng thái thiết bị đáng tin cậy sau khi người trước đã rời đi."
         resolve: "Cấm tùy chọn tin cậy thiết bị ('Remember this device') trên máy kiosk, máy công cộng hoặc thiết bị không do tổ chức quản lý; buộc đăng xuất hoàn toàn, xóa cookie/dữ liệu trình duyệt khi hết phiên và cấu hình chính sách bắt buộc thử thách MFA cho mọi lần đăng nhập từ thiết bị ngoài quản lý."
         knowledge: "Trạng thái thiết bị đáng tin cậy dựa trên token lưu cục bộ trong trình duyệt để bỏ qua bước MFA ở các lần sau, coi trình duyệt đó như bằng chứng sở hữu thay thế. Trên thiết bị dùng chung, token này không còn gắn với một cá nhân duy nhất mà cho phép người dùng tiếp theo bỏ qua MFA."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân:** Tính năng *"Tin cậy thiết bị này 30 ngày"* (*Remember this device*) đặt một persistent cookie/token dài hạn trên trình duyệt để bỏ qua bước thử thách MFA ở các lần đăng nhập tiếp theo. Trên máy kiosk hoặc máy tính dùng chung, phiên trình duyệt và cookie vẫn tồn tại sau khi người A rời đi, khiến người B chỉ cần có mật khẩu (hoặc tài khoản tự động điền) là bỏ qua hoàn toàn MFA của người A.
+          - **Phản ví dụ gây lỗi:**
+            - Người A đăng nhập trên máy kiosk quầy dịch vụ và tích chọn *"Trust this device 30 days"*; người B dùng lại máy đó sau 15 phút -> trình duyệt gửi cookie `mfa_trusted_device=<EXAMPLE_TOKEN>` nên IdP bỏ qua MFA.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After + Chính sách Kiosk & HTTP Header Xóa Phiên)
+
+          **1) Chính sách Trusted Device & Kiosk Isolation (Before -> After):**
+
+          ```yaml
+          # BEFORE (Vulnerable):
+          # trusted_device_policy:
+          #   allow_remember_device_globally: true
+          #   trust_duration_days: 30
+
+          # AFTER (Fixed):
+          trusted_device_policy:
+            allow_on_unmanaged_or_kiosk_devices: false
+            require_mdm_corporate_ownership_to_trust: true
+            kiosk_browser_hardening:
+              ephemeral_guest_profile_only: true
+              enforce_logout_header: 'Clear-Site-Data: "cookies", "storage", "cache"'
+              idle_session_timeout_minutes: 5
+          ```
+
+          **2) Quy tắc OPA/Rego từ chối bỏ qua MFA từ máy kiosk hoặc thiết bị ngoài quản lý (`kiosk_mfa_policy.rego`):**
+
+          ```rego
+          package auth.mfa.trusted_device
+
+          default bypass_mfa_allowed := false
+
+          # Chỉ cho phép bỏ qua thử thách thứ cấp nếu là thiết bị doanh nghiệp quản lý, KHÔNG phải kiosk/công cộng và token còn hạn ngắn
+          bypass_mfa_allowed {
+            input.device.is_kiosk_or_shared == false
+            input.device.mdm_managed == true
+            input.device.mtls_hardware_bound == true
+            input.trusted_token.age_hours <= 12
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm thử chính sách bằng `opa eval` và xác nhận HTTP header khi đăng xuất khỏi cổng Kiosk:**
+            ```bash
+            # Máy kiosk dùng chung có cookie trusted_token -> phải trả về FALSE (bắt buộc thử thách MFA lại)
+            echo '{"device":{"is_kiosk_or_shared":true,"mdm_managed":false,"mtls_hardware_bound":false},"trusted_token":{"age_hours":1}}' \
+              | opa eval -I -d kiosk_mfa_policy.rego "data.auth.mfa.trusted_device.bypass_mfa_allowed"
+
+            curl -sI -X POST https://sso.corp.example/logout | grep -i "clear-site-data"
+            ```
+          - **Case biên mở rộng để tự thử:** Kiểm tra trường hợp hai nhân viên dùng chung một máy trạm cố định tại xưởng sản xuất (không phải máy cá nhân 1-1) — bắt buộc cấu hình **tách OS profile/user riêng** cho từng nhân viên (hoặc ephemeral kiosk mode) và cấm lưu persistent trusted-device token trên trình duyệt.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một nhóm bảo mật xem device fingerprint dựa trên trình duyệt và địa chỉ IP là yếu tố MFA thứ hai để thay thế khóa bảo mật."
         resolve: "Loại bỏ việc coi device fingerprint và địa chỉ IP là yếu tố MFA thay thế; chỉ sử dụng chúng làm tín hiệu đánh giá rủi ro (risk signals) để điều chỉnh tần suất hoặc độ mạnh thử thách MFA. Mọi tài khoản vẫn phải xác thực bằng yếu tố sở hữu có kiểm chứng mật mã như FIDO2 hoặc TOTP."
         knowledge: "Device fingerprint trình duyệt và địa chỉ IP là thuộc tính thụ động dễ bị giả mạo, sao chép hoặc thay đổi qua NAT/VPN/proxy và không chứng minh quyền kiểm soát khóa bí mật. Chúng chỉ phù hợp làm ngữ cảnh bổ trợ trong kiểm soát truy cập thích ứng, không đáp ứng tiêu chuẩn một yếu tố xác thực độc lập."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân:** Nhóm bảo mật đánh đồng **thuộc tính ngữ cảnh thụ động** (*Browser User-Agent/Canvas Fingerprint* và *IP nguồn*) với một **yếu tố sở hữu mật mã**. Kẻ tấn công dễ dàng thu thập hoặc giả mạo toàn bộ header/fingerprint trình duyệt (qua malware infostealer hoặc công cụ tự động) và đi qua cùng dải IP VPN/NAT công ty mà không cần sở hữu bất kỳ khóa bí mật nào.
+          - **Phản ví dụ gây lỗi:**
+            - Chính sách cấu hình: *"Nếu `ip in office_cidr` và `browser_fingerprint == known_hash` -> coi như đã đạt 2FA"*. Mã độc đánh cắp profile trình duyệt cùng cookie/fingerprint của nạn nhân và gọi từ proxy nội bộ -> qua mặt hoàn toàn MFA.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After + Tách biệt Risk Signal khỏi MFA Factor)
+
+          ```yaml
+          # BEFORE (Vulnerable - Nhầm Risk Signal thành Authentication Factor):
+          # auth_policy:
+          #   accepted_second_factors: ["fido2", "totp", "browser_fingerprint", "known_ip_address"]
+
+          # AFTER (Fixed - Chỉ chấp nhận yếu tố có kiểm chứng mật mã làm MFA; Fingerprint/IP chỉ làm Risk Signal):
+          auth_policy:
+            cryptographic_second_factors:
+              - "fido2_webauthn"
+              - "totp_rfc6238"
+              - "mtls_hardware_tpm_device_cert"
+            passive_risk_signals_only:   # Tuyệt đối KHÔNG thay thế MFA
+              - "ip_reputation_and_cidr"
+              - "browser_fingerprint"
+              - "geo_velocity"
+            risk_signal_usage: "Dùng để quyết định nâng độ mạnh MFA (vd ép FIDO2 hoặc chặn truy cập), KHÔNG bao giờ dùng để miễn MFA."
+          ```
+
+          **Quy tắc OPA/Rego phân tách rạch ròi Risk Signal vs Cryptographic Factor (`factor_vs_signal.rego`):**
+
+          ```rego
+          package auth.mfa.factor_classification
+
+          cryptographic_mfa_factors := {"fido2_webauthn", "totp_rfc6238", "mtls_tpm_cert", "signed_push_number_match"}
+          passive_signals := {"ip_address", "browser_fingerprint", "user_agent"}
+
+          default mfa_satisfied := false
+
+          mfa_satisfied {
+            input.primary_knowledge_verified == true
+            some f in input.presented_factors
+            f in cryptographic_mfa_factors
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm thử chính sách bằng `opa eval` chứng minh `ip_address + browser_fingerprint` KHÔNG thể đạt `mfa_satisfied`:**
+            ```bash
+            echo '{"primary_knowledge_verified":true,"presented_factors":["ip_address","browser_fingerprint"]}' \
+              | opa eval -I -d factor_vs_signal.rego "data.auth.mfa.factor_classification.mfa_satisfied"
+            # Kết quả bắt buộc: false
+            ```
+          - **Case biên mở rộng để tự thử:** Phân biệt rõ giữa **Browser Fingerprint thụ động** (chỉ là chuỗi JS/header dễ sao chép) với **Device-Bound mTLS Certificate trong TPM/Secure Enclave** (khóa riêng không trích xuất được dùng để ký TLS handshake) — chỉ chứng chỉ TPM/HSM có thử thách mật mã mới được tính là bằng chứng sở hữu thiết bị tin cậy.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Cookie phiên của một nhân viên bị đánh cắp sau khi họ hoàn thành MFA, và kẻ tấn công dùng cookie đó truy cập mà không thấy thử thách mới."
         resolve: "Rút ngắn thời gian sống của phiên, áp dụng cơ chế ràng buộc token với thiết bị hoặc kênh truyền (như DPoP, mTLS hoặc kiểm soát thiết bị được quản lý), theo dõi bất thường IP/vị trí trong suốt phiên và bắt buộc step-up MFA trước thao tác nhạy cảm. Thu hồi ngay phiên khi phát hiện dấu hiệu chuyển đổi môi trường bất thường."
         knowledge: "MFA truyền thống chỉ bảo vệ thời điểm khởi tạo phiên (login-time); nếu phiên sau MFA chỉ dựa vào bearer cookie thuần túy thì kẻ chiếm cookie (session hijacking hoặc AiTM) sẽ kế thừa toàn bộ trạng thái đã qua MFA. Bảo mật phiên hiện đại đòi hỏi đánh giá truy cập liên tục (Continuous Access Evaluation) và xác thực tăng cường theo hành động."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân:** Hệ thống chỉ kiểm tra MFA một lần duy nhất lúc cấp phiên (`login-time`), rồi phát hành một **Bearer Session Cookie** không ràng buộc với thiết bị/kênh truyền và có TTL dài (7–30 ngày). Khi cookie bị đánh cắp qua XSS, infostealer hoặc AiTM proxy, kẻ tấn công chỉ việc gắn cookie đó từ máy khác, quốc gia khác và sử dụng trọn vẹn quyền hạn đã qua MFA mà không bị kiểm tra lại.
+          - **Phản ví dụ gây lỗi:**
+            - `09:00`: Nhân viên hoàn thành MFA tại IP Việt Nam (`203.0.113.10`) và nhận `Cookie: sid=<EXAMPLE_BEARER_SID>`.
+            - `09:15`: Kẻ tấn công lấy trộm `<EXAMPLE_BEARER_SID>` gửi request từ VPS ở châu Âu (`198.51.100.88`) — server chỉ kiểm tra `sid` còn hạn và cho phép truy cập bình thường.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After + Token Binding DPoP & Continuous Access Evaluation)
+
+          **1) Chuẩn ràng buộc Token (RFC 9449 DPoP / mTLS) & Chính sách Phiên Liên tục (Before -> After):**
+
+          ```yaml
+          # BEFORE (Vulnerable - Unbound Long-Lived Bearer Cookie):
+          # session_policy:
+          #   token_type: "bearer_cookie"
+          #   ttl_hours: 168
+          #   continuous_evaluation: false
+
+          # AFTER (Fixed - Sender-Constrained Token + CAE + Step-Up):
+          session_policy:
+            max_session_ttl_hours: 8
+            idle_timeout_minutes: 30
+            sender_constrained_binding:
+              preferred: "DPoP (Demonstrating Proof-of-Possession, RFC 9449) hoặc mTLS Certificate-Bound Token (RFC 8705)"
+              cookie_flags: ["HttpOnly", "Secure", "SameSite=Lax", "__Host- prefix"]
+            continuous_access_evaluation:
+              revoke_on_mid_session_anomaly:
+                - "IP/ASN thay đổi đột ngột sang quốc gia/hosting provider bất thường"
+                - "Device compliance bị thu hồi trên MDM"
+                - "DPoP proof signature hoặc mTLS thumbprint không khớp token cnf.jkt"
+              require_step_up_mfa_for_sensitive_ops: true
+          ```
+
+          **2) Quy tắc Continuous Access Evaluation bằng OPA/Rego (`cae_session_guard.rego`):**
+
+          ```rego
+          package auth.session.cae
+
+          default allow_active_session := false
+
+          allow_active_session {
+            input.session.revoked == false
+            input.session.age_minutes <= 480
+            # Kiểm tra ràng buộc khóa phiên (DPoP thumbprint hoặc mTLS cert thumbprint khớp với phiên đã cấp)
+            input.request.presented_key_thumbprint == input.session.bound_cnf_jkt
+            input.request.proof_signature_valid == true
+            # Không có dịch chuyển bất thường giữa môi trường cấp phiên và request hiện tại
+            input.request.source_asn_country == input.session.login_asn_country
+            not input.request.is_anonymous_proxy
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm thử chính sách CAE bằng `opa eval` khi cookie/token bị mang sang máy và quốc gia khác:**
+            ```bash
+            # Request từ quốc gia khác hoặc thiếu khóa proof-of-possession (bound_cnf_jkt mismatch) -> kỳ vọng FALSE (thu hồi ngay)
+            echo '{"session":{"revoked":false,"age_minutes":15,"bound_cnf_jkt":"jkt_device_A","login_asn_country":"VN"},"request":{"presented_key_thumbprint":"none","proof_signature_valid":false,"source_asn_country":"DE","is_anonymous_proxy":true}}' \
+              | opa eval -I -d cae_session_guard.rego "data.auth.session.cae.allow_active_session"
+            ```
+          - **Case biên mở rộng để tự thử:** Kiểm tra trường hợp nhân viên di chuyển hợp pháp từ Wi-Fi văn phòng sang 4G di động (cùng quốc gia VN nhưng đổi IP/ASN) — tránh khóa oan bằng cách kết hợp **Sender-Constrained Token (DPoP/mTLS)** làm neo tin cậy thiết bị: nếu chữ ký phần cứng DPoP/mTLS hợp lệ và cùng vùng địa lý hợp lý thì giữ phiên; nếu vừa đổi quốc gia/ASN bất khả thi vừa không có proof thiết bị thì thu hồi phiên tức thì.
         readmeRelated:
           anchorList: []
       - index: 3
         situation: "Nhân viên đăng nhập từ quốc gia và thiết bị chưa từng dùng, nhưng hệ thống chỉ kiểm tra mật khẩu vì chính sách MFA thích ứng chưa được cấu hình."
         resolve: "Thiết lập chính sách MFA thích ứng (Adaptive MFA) tự động yêu cầu thử thách MFA mạnh (ưu tiên FIDO2 hoặc push number matching) hoặc chặn truy cập khi phát hiện tín hiệu rủi ro như quốc gia lạ, di chuyển bất khả thi (impossible travel), thiết bị mới hay IP ẩn danh. Kết hợp chính sách MFA cơ sở cho toàn bộ đăng nhập từ bên ngoài."
         knowledge: "MFA thích ứng đánh giá ngữ cảnh mỗi yêu cầu truy cập (vị trí địa lý, uy tín IP, trạng thái thiết bị, thói quen người dùng) để nâng mức xác thực tương xứng với rủi ro. Không nên dùng adaptive policy để miễn MFA hoàn toàn cho hệ thống trọng yếu, mà dùng để siết chặt thử thách và chọn yếu tố mạnh hơn khi rủi ro tăng."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân:** Hệ thống xác thực chạy tĩnh không có động cơ đánh giá rủi ro ngữ cảnh (*Adaptive Risk Engine*) và thậm chí không bật MFA cơ sở cho các lần đăng nhập bất thường. Khi kẻ tấn công dùng mật khẩu rò rỉ đăng nhập từ một quốc gia xa lạ trên thiết bị mới qua proxy ẩn danh, hệ thống vẫn cho đăng nhập chỉ với mật khẩu.
+          - **Phản ví dụ gây lỗi:**
+            - `08:00`: Nhân viên đăng nhập từ Hà Nội trên laptop công ty.
+            - `08:12`: Kẻ tấn công đăng nhập từ IP Tor exit node ở nước ngoài trên trình duyệt mới -> không có MFA thử thách, vào thẳng tài khoản.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Chính sách Adaptive MFA & Bộ quy tắc OPA Đánh giá Rủi ro Ngữ cảnh)
+
+          **1) Quy tắc đánh giá ngữ cảnh Adaptive MFA (`adaptive_mfa_engine.rego`):**
+
+          ```rego
+          package auth.mfa.adaptive
+
+          # Mặc định mọi đăng nhập từ bên ngoài tối thiểu cần MFA chuẩn (baseline); nâng mức khi rủi ro tăng
+          risk_score := s {
+            s1 := bool_score(input.context.unseen_country, 40)
+            s2 := bool_score(input.context.impossible_travel, 80)
+            s3 := bool_score(input.context.unseen_device, 30)
+            s4 := bool_score(input.context.is_tor_or_anonymous_vpn, 60)
+            s := (s1 + s2 + s3) + s4
+          }
+
+          bool_score(true, val) := val
+          bool_score(false, _) := 0
+
+          decision := "BLOCK" {
+            risk_score >= 100  # VD: Impossible travel + unseen country/Tor -> chặn ngay
+          } else := "REQUIRE_PHISHING_RESISTANT_FIDO2" {
+            risk_score >= 40   # Quốc gia lạ hoặc thiết bị lạ -> ép FIDO2 / Number Matching Push mạnh nhất
+          } else := "REQUIRE_BASELINE_MFA" {
+            not input.context.trusted_managed_corp_network
+          } else := "ALLOW_WITH_SESSION_MFA"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm thử các kịch bản rủi ro với `opa eval`:**
+            ```bash
+            # 1. Quốc gia lạ + thiết bị mới (risk_score = 70) -> REQUIRE_PHISHING_RESISTANT_FIDO2
+            echo '{"context":{"unseen_country":true,"impossible_travel":false,"unseen_device":true,"is_tor_or_anonymous_vpn":false,"trusted_managed_corp_network":false}}' \
+              | opa eval -I -d adaptive_mfa_engine.rego "data.auth.mfa.adaptive.decision"
+
+            # 2. Impossible travel + IP Tor (risk_score = 140) -> BLOCK
+            echo '{"context":{"unseen_country":true,"impossible_travel":true,"unseen_device":true,"is_tor_or_anonymous_vpn":true,"trusted_managed_corp_network":false}}' \
+              | opa eval -I -d adaptive_mfa_engine.rego "data.auth.mfa.adaptive.decision"
+            ```
+          - **Case biên mở rộng để tự thử:** Đảm bảo chính sách Adaptive MFA **không bao giờ hạ cấp thành "miễn MFA hoàn toàn"** cho các hệ thống chứa dữ liệu nhạy cảm ngay cả khi `risk_score == 0`; Adaptive MFA chỉ dùng để quyết định nâng từ MFA tiêu chuẩn (TOTP/Push) lên MFA chống phishing (FIDO2) hoặc chặn truy cập.
         readmeRelated:
           anchorList: []
       - index: 4
         situation: "Người dùng đã đăng nhập bình thường nhưng cần phê duyệt một khoản chuyển tiền lớn, trong khi ứng dụng chưa có quy tắc step-up authentication cho giao dịch rủi ro cao."
         resolve: "Triển khai step-up authentication bắt buộc người dùng xác thực lại bằng yếu tố mạnh (kèm xác nhận chi tiết giao dịch) ngay tại thời điểm phê duyệt khoản chuyển tiền lớn hoặc thay đổi cấu hình bảo mật, bất kể phiên đăng nhập trước đó còn hạn. Giới hạn hiệu lực của lần xác thực tăng cường này chỉ cho đúng giao dịch đang thực hiện."
         knowledge: "Step-up authentication thực thi nguyên tắc đảm bảo theo từng thao tác (per-action assurance) thay vì tin cậy mặc định vào phiên đăng nhập ban đầu. Biện pháp này ngăn chặn hiệu quả thiệt hại khi phiên bị chiếm đoạt sau đăng nhập hoặc khi người dùng rời máy mà chưa khóa màn hình."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân:** Ứng dụng tin cậy tuyệt đối vào cookie/token phiên đã đăng nhập từ đầu buổi mà không có cơ chế **Step-Up Authentication** cho các hành động rủi ro cao (*High-Risk / Sensitive Operations* như chuyển khoản giá trị lớn, đổi email/số điện thoại, thêm API key). Khi người dùng quên khóa màn hình máy tính hoặc phiên bị chiếm quyền sau đăng nhập, kẻ tấn công thực hiện ngay giao dịch lớn mà không gặp bất kỳ rào cản xác thực nào.
+          - **Phản ví dụ gây lỗi:**
+            - `09:00`: Người dùng đăng nhập xem số dư. `11:30`: Rời bàn làm việc không khóa màn hình -> người đi ngang qua bấm duyệt lệnh chuyển `500 triệu VND` chỉ bằng một cú click `Confirm`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After + Luồng OIDC Step-Up `acr_values` & `max_age=0`)
+
+          **1) Quy tắc Step-Up Authentication gắn theo từng thao tác (Before -> After):**
+
+          ```yaml
+          # BEFORE (Vulnerable):
+          # transfer_approval_endpoint:
+          #   required_auth: "valid_session_cookie_only"
+
+          # AFTER (Fixed - Per-Action Assurance / OIDC Step-Up RFC 9470):
+          step_up_authentication_policy:
+            sensitive_actions:
+              - action: "WIRE_TRANSFER_ABOVE_50M_VND"
+                required_acr: "urn:corp:aal3:fido2"
+                max_step_up_age_seconds: 0          # Bắt buộc xác thực TƯƠI MỚI ngay tại thời điểm bấm duyệt
+                scope_to_single_transaction: true   # Token step-up chỉ dùng đúng 1 lần cho tx_id cụ thể
+              - action: "CHANGE_MFA_OR_SECURITY_SETTINGS"
+                required_acr: "urn:corp:aal3:fido2"
+                max_step_up_age_seconds: 0
+          ```
+
+          **2) Thử thách HTTP `401 Unauthorized` chuẩn OAuth2 Step-Up (RFC 9470) & Quy tắc OPA kiểm chứng:**
+
+          ```http
+          HTTP/1.1 401 Unauthorized
+          WWW-Authenticate: Bearer error="insufficient_user_authentication",
+            acr_values="urn:corp:aal3:fido2",
+            max_age="0",
+            error_description="Yeu cau xac thuc tang cuong cho giao dich chuyen tien lon"
+          ```
+
+          ```rego
+          package auth.step_up
+
+          default allow_wire_transfer := false
+
+          allow_wire_transfer {
+            input.amount_vnd <= 50000000
+            input.session.valid == true
+          }
+
+          allow_wire_transfer {
+            input.amount_vnd > 50000000
+            input.step_up.acr == "urn:corp:aal3:fido2"
+            input.step_up.fresh_seconds <= 60
+            input.step_up.bound_tx_id == input.request.tx_id
+            input.step_up.consumed == false
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm thử chính sách Step-Up bằng `opa eval` với giao dịch `200 triệu VND`:**
+            ```bash
+            # 1. Chỉ có phiên thường (step_up rỗng) -> kỳ vọng FALSE (server trả HTTP 401 RFC 9470)
+            echo '{"amount_vnd":200000000,"session":{"valid":true},"step_up":{"acr":"aal1","fresh_seconds":900,"bound_tx_id":"none","consumed":false},"request":{"tx_id":"TX-88"}}' \
+              | opa eval -I -d step_up.rego "data.auth.step_up.allow_wire_transfer"
+
+            # 2. Đã hoàn tất step-up FIDO2 tươi mới gắn đúng TX-88 -> kỳ vọng TRUE
+            echo '{"amount_vnd":200000000,"session":{"valid":true},"step_up":{"acr":"urn:corp:aal3:fido2","fresh_seconds":10,"bound_tx_id":"TX-88","consumed":false},"request":{"tx_id":"TX-88"}}' \
+              | opa eval -I -d step_up.rego "data.auth.step_up.allow_wire_transfer"
+            ```
+          - **Case biên mở rộng để tự thử:** Kiểm tra kịch bản kẻ tấn công dùng lại token step-up của `TX-88` để duyệt tiếp giao dịch `TX-89` — điều kiện `bound_tx_id == input.request.tx_id` và `consumed == false` (tiêu thụ nguyên tử một lần) đảm bảo không thể tái sử dụng chứng thực step-up cho giao dịch khác.
         readmeRelated:
           anchorList: []
   - groupID: 6
@@ -168,28 +1303,240 @@ caseStudy:
         situation: "Một cổng thanh toán chấp nhận OTP hợp lệ nhưng mã không gắn với số tiền và tài khoản thụ hưởng đang được xác nhận."
         resolve: "Áp dụng cơ chế ràng buộc giao dịch (Dynamic Linking): liên kết mã OTP hoặc chữ ký phê duyệt trực tiếp với mã định danh giao dịch, số tiền và tài khoản thụ hưởng cụ thể, đồng thời hiển thị rõ các thông số này trên thiết bị xác nhận để người dùng kiểm tra trước khi duyệt. Từ chối giao dịch nếu tham số thực thi sai khác so với tham số đã gắn mã."
         knowledge: "Nếu OTP không gắn với nội dung giao dịch (non-linked OTP), mã độc trên trình duyệt hoặc kẻ tấn công trung gian có thể âm thầm đổi số tiền và tài khoản nhận trong khi người dùng vẫn nhập OTP thật để phê duyệt. Chuẩn thanh toán an toàn (như PSD2 SCA) yêu cầu Dynamic Linking để đảm bảo yếu tố xác nhận chỉ hợp lệ cho đúng giao dịch đã hiển thị."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân:** Cổng thanh toán kiểm tra `verify_otp(user_id, otp_code)` một cách độc lập, hoàn toàn tách rời khỏi thông số giao dịch (`amount`, `currency`, `beneficiary_account`). Trong kịch bản *Man-in-the-Browser* hoặc *AiTM*, kẻ tấn công chặn sửa request chuyển tiền từ `"1.000.000 VND -> Tài khoản B"` thành `"90.000.000 VND -> Tài khoản Attacker"`, trong khi nạn nhân vẫn đọc mã OTP 6 số (không gắn giao dịch) và nhập vào xác nhận cho lệnh bị sửa.
+          - **Phản ví dụ gây lỗi:**
+            - Tin nhắn/Push hiển thị: *"Mã OTP của bạn là 491022"* (không ghi số tiền và người nhận). Người dùng nhập `491022` tưởng chuyển `1 triệu` cho bạn, nhưng server nhận request chuyển `90 triệu` cho kẻ tấn công cùng mã `491022` và cho qua!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Dynamic Linking theo chuẩn PSD2 SCA & Kiểm chứng SQL/Hash)
+
+          Lưu file dưới tên `dynamic_linking_otp.sql` (ràng buộc chặt OTP challenge với `tx_payload_hash = SHA256(tx_id|amount|currency|beneficiary)`):
+
+          ```sql
+          CREATE TABLE payment_otp_challenges (
+              challenge_id VARCHAR(30) PRIMARY KEY,
+              user_id VARCHAR(30) NOT NULL,
+              otp_hash VARCHAR(64) NOT NULL,
+              bound_tx_id VARCHAR(30) NOT NULL,
+              bound_amount_vnd BIGINT NOT NULL,
+              bound_beneficiary VARCHAR(40) NOT NULL,
+              tx_digest VARCHAR(64) NOT NULL,   -- SHA-256(bound_tx_id | amount | currency | beneficiary)
+              status VARCHAR(15) NOT NULL       -- ACTIVE | CONSUMED | REJECTED
+          );
+
+          -- Phát hành challenge gắn cứng giao dịch 1.000.000 VND -> ACC-LEGIT-01
+          -- (Trên thiết bị/SMS/App phải hiển thị rõ: "Duyet chuyen 1,000,000 VND toi ACC-LEGIT-01. Ma: 491022")
+          INSERT INTO payment_otp_challenges VALUES
+          ('CHL-700', 'user_01', 'hash_491022', 'TX-555', 1000000, 'ACC-LEGIT-01', 'digest_1M_ACC_LEGIT', 'ACTIVE');
+
+          -- Kiểm chứng BEFORE vs AFTER khi request thực thi bị kẻ tấn công sửa thành 90.000.000 VND -> ACC-ATTACKER:
+          -- AFTER (Dynamic Linking Enforcement): Khớp ĐỒNG THỜI otp_hash VÀ đúng (tx_id, amount, beneficiary, tx_digest)
+          SELECT challenge_id,
+                 CASE
+                   WHEN otp_hash = 'hash_491022'
+                    AND bound_tx_id = 'TX-555'
+                    AND bound_amount_vnd = 90000000
+                    AND bound_beneficiary = 'ACC-ATTACKER'
+                    AND status = 'ACTIVE'
+                   THEN 'APPROVED'
+                   ELSE 'REJECTED_DYNAMIC_LINKING_MISMATCH'
+                 END AS verification_result
+          FROM payment_otp_challenges
+          WHERE challenge_id = 'CHL-700';
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm chứng từ chối tham số bị sửa đổi trên SQLite và kiểm tra tính nhất quán hash:**
+            ```bash
+            sqlite3 :memory: < dynamic_linking_otp.sql
+            printf "TX-555|1000000|VND|ACC-LEGIT-01" | sha256sum
+            printf "TX-555|90000000|VND|ACC-ATTACKER" | sha256sum
+            ```
+            Hai giá trị băm hoàn toàn khác nhau và câu truy vấn trả về `REJECTED_DYNAMIC_LINKING_MISMATCH`.
+          - **Case biên mở rộng để tự thử:** Với phương thức cao cấp hơn (như **FIDO2 / Sign-What-You-See** hoặc **Push có chữ ký giao dịch**), đẩy chính `tx_digest` vào `challenge` của WebAuthn/chữ ký khóa riêng thiết bị để ngay cả khi máy chủ phát hành bị sửa tham số ở bước sau, chữ ký mật mã cũng không khớp nếu thiếu sự xác nhận đúng số tiền và tài khoản thụ hưởng trên màn hình tin cậy.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Kẻ tấn công thử hàng nghìn OTP trên một tài khoản vì endpoint xác minh mã không có giới hạn tốc độ hoặc kiểm soát thử sai."
         resolve: "Áp dụng giới hạn số lần nhập sai nghiêm ngặt gắn trực tiếp với mỗi mã OTP phát hành (ví dụ tối đa 3 đến 5 lần sai sẽ hủy mã đó), kết hợp rate limiting và độ trễ tăng dần (exponential backoff) theo tài khoản, phiên và IP nguồn. Đảm bảo OTP sinh từ bộ tạo số ngẫu nhiên mật mã (CSPRNG) với độ dài tối thiểu 6 chữ số."
         knowledge: "OTP dạng số thường có không gian mẫu nhỏ (6 chữ số tương ứng 1 triệu khả năng), nên nếu thiếu giới hạn số lần thử và rate limiting, kẻ tấn công có thể dò vét thành công trước khi mã hết hạn. Bộ đếm thử sai phải gắn với vòng đời từng mã trên máy chủ để ngăn việc mở nhiều phiên song song nhằm thử lại vô hạn."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân:** Endpoint `/auth/verify-otp` chỉ kiểm tra `otp == stored_otp` mà không đếm `failed_attempts` trên từng bản ghi OTP ở server, không hủy mã sau `3–5` lần sai và không có rate limiting. Với mã 6 chữ số (chỉ có $10^6 = 1.000.000$ tổ hợp), kẻ tấn công mở 50 luồng song song gửi `000000`..`999999` hoặc mở nhiều phiên để thử vét cạn trước khi hết TTL.
+          - **Phản ví dụ gây lỗi:**
+            - Kẻ tấn công gửi `5.000 request/giây` tới `POST /auth/verify-otp` trong vòng 3 phút (TTL 5 phút) -> xác suất đoán trúng mã 6 số tăng vọt nếu thiếu chặn thử sai.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After + Nginx Rate Limit & Atomic Server-Side Attempt Cap)
+
+          **1) Kiểm soát đếm số lần sai gắn chặt vào vòng đời từng mã OTP trên máy chủ (`otp_bruteforce_guard.sql`):**
+
+          ```sql
+          CREATE TABLE otp_challenges (
+              challenge_id VARCHAR(30) PRIMARY KEY,
+              account_id VARCHAR(30) NOT NULL,
+              otp_hash VARCHAR(64) NOT NULL,
+              failed_attempts INT NOT NULL DEFAULT 0,
+              max_attempts INT NOT NULL DEFAULT 3,
+              status VARCHAR(20) NOT NULL -- ACTIVE | INVALIDATED_TOO_MANY_ATTEMPTS | CONSUMED
+          );
+
+          INSERT INTO otp_challenges VALUES ('CHL-01', 'u100', 'sha256_valid_code', 0, 3, 'ACTIVE');
+
+          -- Mô phỏng 3 lần thử sai liên tiếp từ kẻ tấn công (mỗi lần tăng nguyên tử failed_attempts):
+          UPDATE otp_challenges
+          SET failed_attempts = failed_attempts + 1,
+              status = CASE WHEN failed_attempts + 1 >= max_attempts THEN 'INVALIDATED_TOO_MANY_ATTEMPTS' ELSE status END
+          WHERE challenge_id = 'CHL-01' AND status = 'ACTIVE';
+          -- (Lặp lại 3 lần -> status tự động chuyển thành INVALIDATED_TOO_MANY_ATTEMPTS!)
+          ```
+
+          **2) Lớp chặn tốc độ ở API Gateway / Nginx trước khi chạm vào ứng dụng (`nginx-otp-ratelimit.conf`):**
+
+          ```nginx
+          # AFTER (Fixed): Giới hạn tốc độ chặt tại lớp biên theo IP và tài khoản/session
+          limit_req_zone $binary_remote_addr zone=otp_ip_limit:10m rate=5r/m;
+          limit_req_status 429;
+
+          server {
+              location = /api/v1/auth/verify-otp {
+                  limit_req zone=otp_ip_limit burst=3 nodelay;
+                  proxy_pass http://auth_backend;
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm chứng hủy mã sau 3 lần thử sai trên SQLite và kiểm tra cú pháp Nginx:**
+            ```bash
+            sqlite3 :memory: "
+            $(cat otp_bruteforce_guard.sql)
+            UPDATE otp_challenges SET failed_attempts=failed_attempts+1, status=CASE WHEN failed_attempts+1>=max_attempts THEN 'INVALIDATED_TOO_MANY_ATTEMPTS' ELSE status END WHERE challenge_id='CHL-01' AND status='ACTIVE';
+            UPDATE otp_challenges SET failed_attempts=failed_attempts+1, status=CASE WHEN failed_attempts+1>=max_attempts THEN 'INVALIDATED_TOO_MANY_ATTEMPTS' ELSE status END WHERE challenge_id='CHL-01' AND status='ACTIVE';
+            SELECT challenge_id, failed_attempts, status FROM otp_challenges;
+            "
+            nginx -t
+            ```
+          - **Case biên mở rộng để tự thử:** Kiểm tra lỗi **Concurrency / Race Condition** khi kẻ tấn công gửi 20 request đoán mã *cùng một mili-giây* — bắt buộc thao tác tăng `failed_attempts` và kiểm tra `status = 'ACTIVE'` phải nằm trong **giao dịch nguyên tử (atomic `UPDATE ... WHERE status = 'ACTIVE' AND failed_attempts < max_attempts` hoặc Lua/Redis `INCR`)**, không đọc ra rồi mới kiểm tra ở bộ nhớ ứng dụng.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Người dùng yêu cầu nhiều OTP liên tiếp do tin nhắn đến chậm, và hệ thống chấp nhận cả mã cũ lẫn mã mới trong cùng khoảng thời gian."
         resolve: "Cấu hình máy chủ vô hiệu hóa ngay OTP cũ cùng mục đích mỗi khi phát hành OTP mới (hoặc chỉ giữ cơ chế gửi lại có kiểm soát cực chặt nếu kênh truyền trễ), đồng thời áp đặt khoảng thời gian chờ tối thiểu (cooldown) giữa các lần yêu cầu gửi lại và buộc mỗi mã chỉ dùng một lần duy nhất."
         knowledge: "Cho phép nhiều OTP cùng lúc còn hiệu lực làm mở rộng bề mặt tấn công (tăng xác suất đoán trúng hoặc đánh cắp một mã còn sống) và tạo điều kiện lạm dụng spam gửi mã. Nguyên tắc vòng đời OTP an toàn đòi hỏi tính dùng một lần (single-use) và thu hồi ngay mã trước đó khi cấp mã thay thế."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân:** Endpoint phát hành OTP chỉ thực hiện `INSERT` một dòng OTP mới vào DB/Redis mà không thu hồi các mã `ACTIVE` trước đó của cùng `(user_id, purpose)`, và cũng không đặt thời gian chờ tối thiểu (`resend_cooldown`). Hệ quả là cùng lúc có tới 5–10 mã OTP đều hợp lệ trên một tài khoản, làm tăng gấp 10 lần xác suất đoán trúng hoặc đánh cắp một mã còn sống.
+          - **Phản ví dụ gây lỗi:**
+            - Người dùng bấm *"Gửi lại mã"* 5 lần liên tiếp -> 5 mã (`111111`, `222222`, `333333`, `444444`, `555555`) đều còn trạng thái `ACTIVE` trong 5 phút và mã đầu tiên vẫn đăng nhập được sau khi đã cấp mã thứ 5.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Giao dịch Nguyên tử Thu hồi Mã Cũ & Cooldown Gửi lại)
+
+          Lưu file dưới tên `single_active_otp_lifecycle.sql`:
+
+          ```sql
+          CREATE TABLE otp_tokens (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              user_id VARCHAR(30) NOT NULL,
+              purpose VARCHAR(20) NOT NULL,
+              otp_hash VARCHAR(64) NOT NULL,
+              status VARCHAR(25) NOT NULL, -- ACTIVE | SUPERSEDED | CONSUMED
+              issued_at_epoch INT NOT NULL
+          );
+
+          -- T=100: Phát hành OTP #1
+          INSERT INTO otp_tokens (user_id, purpose, otp_hash, status, issued_at_epoch)
+          VALUES ('u_01', 'LOGIN_MFA', 'hash_111111', 'ACTIVE', 100);
+
+          -- T=165 (sau cooldown >= 60s): Người dùng xin cấp OTP #2
+          -- AFTER (Fixed): Trong cùng transaction, thu hồi toàn bộ OTP cũ đang ACTIVE thành SUPERSEDED trước khi tạo mã mới
+          BEGIN TRANSACTION;
+          UPDATE otp_tokens
+          SET status = 'SUPERSEDED'
+          WHERE user_id = 'u_01' AND purpose = 'LOGIN_MFA' AND status = 'ACTIVE';
+
+          INSERT INTO otp_tokens (user_id, purpose, otp_hash, status, issued_at_epoch)
+          VALUES ('u_01', 'LOGIN_MFA', 'hash_222222', 'ACTIVE', 165);
+          COMMIT;
+
+          -- Kiểm chứng: Chỉ duy nhất OTP #2 (hash_222222) còn ACTIVE; OTP #1 đã bị SUPERSEDED!
+          SELECT id, otp_hash, status FROM otp_tokens WHERE user_id = 'u_01';
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm chứng vòng đời chỉ 1 OTP active tại một thời điểm trên SQLite:**
+            ```bash
+            sqlite3 :memory: < single_active_otp_lifecycle.sql
+            ```
+            Kết quả: dòng `id=1 (hash_111111)` mang trạng thái `SUPERSEDED`, chỉ còn `id=2 (hash_222222)` là `ACTIVE`.
+          - **Case biên mở rộng để tự thử:** Kiểm tra trường hợp **SMS đến trễ 90 giây**: nếu `resend_cooldown` quá ngắn (ví dụ 10 giây), người dùng bấm gửi lại quá nhanh khiến mã vừa về tới máy đã bị mã thứ 2 vô hiệu hóa gây nhầm lẫn; đặt `resend_cooldown = 60s` và hiển thị đồng hồ đếm ngược rõ ràng giúp cân bằng trải nghiệm người dùng với an toàn single-active-OTP.
         readmeRelated:
           anchorList: []
       - index: 3
         situation: "Mã OTP vẫn được chấp nhận nhiều phút sau khi phát hành, dù người dùng đã yêu cầu mã mới và phiên đăng nhập ban đầu không còn hoạt động."
         resolve: "Ràng buộc chặt chẽ OTP với cả thời gian sống ngắn (TTL khoảng 1 đến 5 phút tùy kênh) lẫn định danh phiên hoặc giao dịch gốc; khi phiên gốc kết thúc, hết hạn hoặc có yêu cầu mã mới, phải thu hồi OTP cũ ngay lập tức. Kiểm tra và tiêu thụ mã theo thao tác nguyên tử trên máy chủ để tránh race condition dùng lại mã."
         knowledge: "Một OTP chỉ an toàn khi có vòng đời hữu hạn và gắn với đúng ngữ cảnh phiên khởi tạo. Nếu tách rời thời hạn mã khỏi trạng thái phiên hoặc không thu hồi khi người dùng hủy hay xin mã mới, kẻ tấn công có thể khai thác mã rò rỉ muộn sau khi thao tác ban đầu đã chấm dứt."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân:** Máy chủ lưu OTP chỉ theo `(user_id, otp_code)` với TTL dài (10–15 phút) mà tách rời hoàn toàn khỏi `auth_session_id`. Khi phiên đăng nhập ban đầu đã bị đóng, hết hạn, hoặc người dùng đã chuyển sang yêu cầu mã mới, mã OTP cũ vẫn nằm "lơ lửng" hợp lệ và có thể bị kẻ tấn công dùng ở một phiên khác, thậm chí dùng song song qua race condition nếu không tiêu thụ mã nguyên tử.
+          - **Phản ví dụ gây lỗi:**
+            - Phiên `SESS-A` tạo OTP `654321` lúc `10:00`, người dùng đóng trình duyệt hủy đăng nhập lúc `10:01`; kẻ tấn công mở phiên `SESS-B` lúc `10:08` và nhập lại mã `654321` bị lộ trên màn hình/email -> vẫn xác thực thành công!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Ràng buộc OTP với Session & Tiêu thụ Nguyên tử Atomic Consume)
+
+          Lưu file dưới tên `session_bound_atomic_otp.sql`:
+
+          ```sql
+          CREATE TABLE auth_sessions (
+              session_id VARCHAR(30) PRIMARY KEY,
+              user_id VARCHAR(30) NOT NULL,
+              state VARCHAR(20) NOT NULL -- PENDING_MFA | TERMINATED | AUTHENTICATED
+          );
+          CREATE TABLE session_bound_otps (
+              otp_id VARCHAR(30) PRIMARY KEY,
+              session_id VARCHAR(30) NOT NULL REFERENCES auth_sessions(session_id),
+              otp_hash VARCHAR(64) NOT NULL,
+              expires_at_epoch INT NOT NULL,
+              consumed BOOLEAN NOT NULL DEFAULT FALSE
+          );
+
+          INSERT INTO auth_sessions VALUES ('SESS-A', 'u_01', 'TERMINATED'), ('SESS-B', 'u_01', 'PENDING_MFA');
+          INSERT INTO session_bound_otps VALUES ('OTP-1', 'SESS-A', 'hash_654321', 1000, FALSE);
+          INSERT INTO session_bound_otps VALUES ('OTP-2', 'SESS-B', 'hash_777888', 1200, FALSE);
+
+          -- AFTER (Fixed - Atomic Consume):
+          -- 1) Ràng buộc đúng session_id đang ở trạng thái PENDING_MFA
+          -- 2) Kiểm tra TTL ngắn (current_epoch <= expires_at_epoch)
+          -- 3) Đánh dấu consumed = TRUE nguyên tử bằng UPDATE ... WHERE consumed = FALSE và kiểm tra rowcount == 1
+          UPDATE session_bound_otps
+          SET consumed = TRUE
+          WHERE otp_id = 'OTP-1'
+            AND session_id = 'SESS-B'   -- Thử dùng OTP của SESS-A trong SESS-B -> 0 rows updated!
+            AND consumed = FALSE
+            AND 1050 <= expires_at_epoch
+            AND EXISTS (
+              SELECT 1 FROM auth_sessions s
+              WHERE s.session_id = session_bound_otps.session_id AND s.state = 'PENDING_MFA'
+            );
+
+          SELECT changes() AS rows_consumed_for_cross_session_replay; -- Phải trả về 0!
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm chứng chống dùng chéo phiên và chống replay trên SQLite:**
+            ```bash
+            sqlite3 :memory: < session_bound_atomic_otp.sql
+            ```
+            Kết quả: `rows_consumed_for_cross_session_replay = 0` — mã OTP của `SESS-A` bị từ chối hoàn toàn khi dùng ở `SESS-B` hoặc sau khi `SESS-A` đã `TERMINATED`.
+          - **Case biên mở rộng để tự thử:** Thực hiện kịch bản **Two-Thread Race Condition** gửi 2 request song song chứa cùng một mã `OTP-2` hợp lệ trên phiên `SESS-B` -> nhờ `UPDATE ... WHERE consumed = FALSE` nguyên tử của DB (hoặc `GETDEL` trên Redis), chỉ duy nhất 1 request nhận `changes() == 1` (thành công), request còn lại nhận `changes() == 0` (thất bại).
         readmeRelated:
           anchorList: []
   - groupID: 7
@@ -199,42 +1546,355 @@ caseStudy:
         situation: "Người dùng lưu recovery codes trong ảnh chụp màn hình đồng bộ lên dịch vụ lưu trữ cá nhân và sau đó làm mất quyền kiểm soát tài khoản cloud."
         resolve: "Hướng dẫn người dùng lưu recovery codes trong trình quản lý mật khẩu có MFA riêng hoặc in ra giấy cất giữ vật lý an toàn thay vì ảnh chụp màn hình đồng bộ đám mây; thu hồi ngay bộ mã cũ và phát hành bộ mới nếu nghi ngờ tài khoản cloud bị xâm nhập. Phía hệ thống chỉ lưu bản băm của recovery codes và hủy từng mã sau một lần sử dụng."
         knowledge: "Recovery codes là mã dự phòng cho phép vượt qua yếu tố MFA chính (MFA bypass token), nên độ nhạy cảm của chúng ngang bằng hoặc cao hơn mật khẩu. Lưu dạng văn bản hay ảnh rõ nét trên dịch vụ đồng bộ đám mây làm chuyển giao rủi ro sang một tài khoản bên thứ ba dễ bị chiếm quyền."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân:** Người dùng lưu nguyên văn bộ Recovery Codes dưới dạng ảnh chụp màn hình đồng bộ tự động lên dịch vụ lưu trữ đám mây cá nhân (Google Drive/iCloud/OneDrive), khiến độ an toàn của yếu tố MFA bị hạ xuống đúng bằng mức bảo vệ của tài khoản cloud cá nhân đó. Đồng thời, phía máy chủ nếu lưu plaintext recovery codes hoặc cho phép dùng lại nhiều lần sẽ nhân đôi rủi ro khi lộ dữ liệu.
+          - **Phản ví dụ gây lỗi:**
+            - Kẻ tấn công chiếm được tài khoản cloud cá nhân bảo vệ yếu của nạn nhân -> tải ảnh `Screenshot_RecoveryCodes.png` -> dùng một mã trong ảnh để vượt qua MFA vào thẳng hệ thống công ty/ngân hàng.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Lưu trữ An toàn phía Người dùng & Lưu Hash Single-Use phía Máy chủ)
+
+          **1) Quy chuẩn lưu trữ & tiêu thụ Recovery Codes phía Máy chủ (`recovery_codes_store.sql`):**
+
+          ```sql
+          CREATE TABLE mfa_recovery_codes (
+              code_id VARCHAR(20) PRIMARY KEY,
+              user_id VARCHAR(30) NOT NULL,
+              -- Chỉ lưu hàm băm một chiều (Argon2id/SHA-256 + salt), TUYỆT ĐỐI KHÔNG lưu plaintext
+              code_hash VARCHAR(128) NOT NULL,
+              consumed BOOLEAN NOT NULL DEFAULT FALSE,
+              consumed_at_epoch INT
+          );
+
+          INSERT INTO mfa_recovery_codes VALUES
+          ('RC-1', 'u_01', 'sha256:9f86d081884c7d659a2feaa0c55ad015', FALSE, NULL),
+          ('RC-2', 'u_01', 'sha256:60303ae22b998861bce3b28f33eec1be', FALSE, NULL);
+
+          -- Tiêu thụ nguyên tử đúng 1 lần duy nhất
+          UPDATE mfa_recovery_codes
+          SET consumed = TRUE, consumed_at_epoch = 1780300000
+          WHERE user_id = 'u_01' AND code_hash = 'sha256:9f86d081884c7d659a2feaa0c55ad015' AND consumed = FALSE;
+
+          SELECT code_id, consumed FROM mfa_recovery_codes WHERE user_id = 'u_01';
+          ```
+
+          **2) Hướng dẫn vận hành & xử lý sự cố lộ cloud cá nhân (`recovery-code-hygiene.yaml`):**
+
+          ```yaml
+          recovery_code_policy:
+            storage_guidance:
+              allowed: ["Trình quản lý mật khẩu doanh nghiệp có MFA độc lập", "In/ghi ra giấy cất trong két sắt/nơi an toàn vật lý"]
+              prohibited: ["Ảnh chụp màn hình tự đồng bộ cloud", "Tệp văn bản thô trên Desktop/Email nháp"]
+            compromise_response_playbook:
+              - "Thu hồi ngay toàn bộ bộ recovery codes cũ của user_id (DELETE/INVALIDATE tất cả mã chưa dùng)"
+              - "Buộc người dùng xác thực lại và sinh bộ mã mới"
+              - "Gửi cảnh báo bảo mật tới thiết bị đã đăng ký mỗi khi một recovery code được tiêu thụ"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm chứng cơ chế lưu hash và hủy từng mã sau 1 lần dùng trên SQLite:**
+            ```bash
+            sqlite3 :memory: < recovery_codes_store.sql
+            ```
+          - **Case biên mở rộng để tự thử:** Kiểm tra trường hợp người dùng sử dụng hết `8/10` mã recovery mà không nhận ra mình sắp hết mã dự phòng — gửi thông báo tự động nhắc nhở tạo lại bộ mã mới ngay khi số mã còn lại `<= 2`, và bắt buộc xác thực MFA hiện hành trước khi hiển thị/tái tạo bộ mã mới.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một nhân viên đổi điện thoại và chuyển ứng dụng authenticator bằng bản sao lưu không được mã hóa, trong khi thiết bị cũ vẫn còn đăng ký."
         resolve: "Yêu cầu hủy đăng ký thiết bị cũ khỏi danh sách MFA ngay khi đổi máy và thực hiện cấp lại secret mới (re-enroll) trên thiết bị mới thay vì di chuyển qua bản sao lưu không mã hóa. Nếu ứng dụng hỗ trợ đồng bộ đám mây, bắt buộc bật mã hóa đầu cuối (E2EE) với khóa bảo vệ độc lập và kiểm tra định kỳ các thiết bị đã liên kết."
         knowledge: "Bản sao lưu không mã hóa chứa nguyên văn khóa bí mật TOTP, cho phép bất kỳ ai tiếp cận bản sao lưu tạo ra mã OTP hợp lệ song song với chủ sở hữu. Việc giữ lại thiết bị cũ ở trạng thái hoạt động cũng để lại điểm truy cập dư thừa khi máy cũ bị bán, cho mượn hoặc thất lạc."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân:** Việc xuất file backup TOTP dạng JSON/QR không mã hóa để chuyển sang điện thoại mới để lại nguyên văn chuỗi `secret` trên máy cũ/file backup. Ngoài ra, nếu nhân viên không hủy đăng ký thiết bị cũ trên IdP (đặc biệt với Push MFA token hoặc chứng chỉ thiết bị cũ), thiết bị cũ khi bán hoặc chuyển nhượng vẫn giữ quyền phê duyệt đăng nhập song song.
+          - **Phản ví dụ gây lỗi:**
+            - Nhân viên bán điện thoại cũ sau khi chuyển authenticator qua file sao lưu không mã hóa; người mua khôi phục file cục bộ hoặc giữ nguyên app Push MFA còn gắn trên IdP -> nhận được OTP/Push hợp lệ của nhân viên.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Quy trình Đổi Thiết bị An toàn & Truy vấn Thu hồi Thiết bị Cũ)
+
+          ```yaml
+          # BEFORE (Vulnerable):
+          # device_migration_practice:
+          #   method: "export_unencrypted_totp_backup"
+          #   keep_old_device_active: true
+
+          # AFTER (Fixed - Re-enroll Seed Mới & Hủy Thiết bị Cũ):
+          device_migration_policy:
+            mandatory_steps_on_phone_change:
+              step_1: "Đăng nhập IdP và chủ động thực hiện Re-enroll (sinh TOTP secret hoàn toàn mới hoặc đăng ký FIDO2 key/passkey mới trên máy mới)"
+              step_2: "Xóa/thu hồi ngay thiết bị cũ khỏi danh sách enrolled_mfa_devices và thu hồi refresh token của thiết bị cũ"
+              step_3: "Xóa vĩnh viễn app authenticator và factory reset máy cũ trước khi bàn giao/bán"
+            if_cloud_sync_authenticator_used:
+              require_e2ee_with_independent_passphrase: true
+              disallow_plaintext_export_files: true
+          ```
+
+          **Truy vấn kiểm kê thiết bị MFA cũ không hoạt động hoặc trùng lặp (`mfa_device_hygiene.sql`):**
+
+          ```sql
+          CREATE TABLE user_mfa_devices (
+              device_id VARCHAR(25) PRIMARY KEY,
+              user_id VARCHAR(25) NOT NULL,
+              factor_type VARCHAR(20) NOT NULL,
+              last_used_date DATE NOT NULL,
+              status VARCHAR(15) NOT NULL -- ACTIVE | REVOKED
+          );
+          INSERT INTO user_mfa_devices VALUES
+          ('DEV-OLD-PHONE', 'emp_09', 'PUSH_APP', '2026-01-10', 'ACTIVE'),
+          ('DEV-NEW-PHONE', 'emp_09', 'TOTP',     '2026-05-30', 'ACTIVE');
+
+          -- Phát hiện thiết bị cũ không dùng > 90 ngày nhưng vẫn ACTIVE song song với thiết bị mới
+          SELECT device_id, user_id, factor_type, last_used_date
+          FROM user_mfa_devices
+          WHERE status = 'ACTIVE' AND last_used_date < DATE('2026-03-01');
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm chứng phát hiện thiết bị MFA dư thừa chưa thu hồi trên SQLite:**
+            ```bash
+            sqlite3 :memory: < mfa_device_hygiene.sql
+            ```
+          - **Case biên mở rộng để tự thử:** Kiểm tra trường hợp nhân viên giữ lại 1 thiết bị cũ ở nhà làm "máy dự phòng" — thay vì dùng chung 1 TOTP secret hoặc nhân bản thiết bị cũ, mỗi thiết bị phải được đăng ký thành **credential riêng biệt có tên nhận diện rõ ràng** trên IdP để khi một máy mất có thể thu hồi cục bộ đúng `device_id` đó mà không ảnh hưởng máy còn lại.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Khách hàng mất điện thoại và yêu cầu tổng đài tắt MFA sau khi chỉ cung cấp ngày sinh cùng bốn số cuối của giấy tờ tùy thân."
         resolve: "Từ chối gỡ MFA nếu chỉ xác minh qua dữ liệu định danh tĩnh dễ lộ; áp dụng quy trình xác minh danh tính tăng cường (như đối chiếu giấy tờ gốc qua video trực tiếp/eKYC, xác minh lịch sử giao dịch hoặc yêu cầu recovery code) kèm thời gian chờ làm mát và gửi thông báo đa kênh trước khi đặt lại MFA."
         knowledge: "Thông tin PII tĩnh như ngày sinh hoặc vài số cuối giấy tờ thường xuyên xuất hiện trong các tập dữ liệu rò rỉ và dễ bị kẻ tấn công thu thập để lừa tổng đài. Nếu quy trình khôi phục dễ vượt qua hơn bản thân MFA, kẻ tấn công sẽ nhắm vào kênh hỗ trợ để hạ cấp bảo mật (recovery downgrade attack)."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân:** Kênh hỗ trợ tổng đài trở thành **mắt xích yếu nhất (Recovery Downgrade Attack)**: chỉ dựa vào PII tĩnh (ngày sinh, 4 số cuối CCCD) vốn rất dễ mua từ các vụ lộ dữ liệu hoặc tìm qua OSINT. Kẻ tấn công không cần bẻ khóa FIDO2 hay TOTP, chỉ cần gọi tổng đài đọc thông tin cá nhân để nhân viên hỗ trợ tắt MFA hộ.
+          - **Phản ví dụ gây lỗi:**
+            - Kẻ tấn công gọi tổng đài: *"Tôi mất máy, ngày sinh 12/05/1992, 4 số cuối CCCD 4812, nhờ anh tắt MFA giúp"* -> tổng đài viên tắt MFA ngay lập tức, không có cooling-off hay eKYC video.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After + Quy tắc OPA Tổng đài Gỡ/Đặt lại MFA)
+
+          ```yaml
+          # BEFORE (Vulnerable):
+          # call_center_mfa_reset_sop:
+          #   verification_required: ["date_of_birth", "last_4_national_id"]
+          #   cooling_off_hours: 0
+
+          # AFTER (Fixed - High-Assurance Identity Proofing + Cooling-Off):
+          call_center_mfa_reset_sop:
+            static_pii_only_rejected: true
+            mandatory_verification_path:
+              option_a_self_service: "Nhập Recovery Code hợp lệ một lần hoặc xác thực bằng thiết bị dự phòng thứ hai"
+              option_b_assisted_kyc:
+                - "Xác minh giấy tờ gốc + khuôn mặt sống (Live Video eKYC / Liveness Check)"
+                - "Hoặc đối chiếu >= 2 thông tin giao dịch/tài khoản động không công khai"
+            post_reset_safeguards:
+              cooling_off_delay_hours: 24   # Trì hoãn giao dịch rút tiền/đổi mật khẩu nhạy cảm trong 24–48h
+              multi_channel_alerts: ["Gửi cảnh báo tức thì tới Email gốc", "SMS số cũ", "Push thiết bị đã đăng ký (nếu còn)"]
+              dual_approval_for_high_value_accounts: true
+          ```
+
+          **Quy tắc OPA/Rego kiểm tra điều kiện tổng đài được phép bấm Reset MFA (`callcenter_mfa_reset.rego`):**
+
+          ```rego
+          package support.mfa_reset
+
+          default allow_reset_mfa := false
+
+          allow_reset_mfa {
+            # CẤM tuyệt đối chỉ dựa vào PII tĩnh (DOB + 4 số cuối)
+            input.verification.live_video_ekyc_passed == true
+            input.verification.dynamic_account_challenge_passed == true
+            input.safeguards.cooling_off_hours >= 24
+            input.safeguards.multi_channel_notification_sent == true
+          }
+
+          allow_reset_mfa {
+            input.verification.valid_recovery_code_consumed == true
+            input.safeguards.multi_channel_notification_sent == true
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm thử chính sách tổng đài bằng `opa eval`:**
+            ```bash
+            # Chỉ có PII tĩnh (live_video_ekyc_passed=false) -> bị từ chối (FALSE)
+            echo '{"verification":{"live_video_ekyc_passed":false,"dynamic_account_challenge_passed":false,"valid_recovery_code_consumed":false},"safeguards":{"cooling_off_hours":0,"multi_channel_notification_sent":false}}' \
+              | opa eval -I -d callcenter_mfa_reset.rego "data.support.mfa_reset.allow_reset_mfa"
+            ```
+          - **Case biên mở rộng để tự thử:** Kiểm tra kịch bản kẻ tấn công gọi tổng đài nhiều lần liên tiếp với thông tin đoán mò (*Agent Shopping* — thử gọi gặp tổng đài viên khác dễ tính hơn) -> phải ghi log mọi lần từ chối vào hồ sơ CRM của khách hàng để khóa kênh hỗ trợ điện thoại tạm thời sau 3 lần xác minh thất bại.
         readmeRelated:
           anchorList: []
       - index: 3
         situation: "Kẻ tấn công gọi helpdesk giả danh lãnh đạo cấp cao và yêu cầu đặt lại yếu tố MFA trước một cuộc họp khẩn."
         resolve: "Thực thi quy trình xác minh chuẩn hóa không ngoại lệ cho mọi cấp bậc khi helpdesk nhận yêu cầu đặt lại MFA: xác minh lại qua kênh tin cậy đã đăng ký trước (video call trực tiếp hoặc xác nhận qua quản lý/đối soát nội bộ), yêu cầu phê duyệt kép và gửi cảnh báo tức thời tới thiết bị và email gốc của lãnh đạo. Tuyệt đối không bỏ bước vì áp lực khẩn cấp."
         knowledge: "Kỹ nghệ xã hội (social engineering) nhắm vào bộ phận IT helpdesk thường kết hợp mạo danh người có quyền lực (pretexting) và tạo tình huống khẩn cấp giả tạo để ép nhân viên hỗ trợ bỏ qua bước kiểm tra. Đặt lại MFA là thao tác đặc quyền cao cần xác minh độc lập và quy trình chống áp lực tâm lý."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân:** Quy trình IT Helpdesk thiếu cơ chế xác minh độc lập không ngoại lệ cho cấp điều hành (*VIP / Executive Pretexting*). Kẻ tấn công dùng kỹ nghệ xã hội đánh vào hai tâm lý: (1) Sợ quyền lực (giả danh Phó Tổng Giám đốc/CFO với giọng điệu khắt khe hoặc giả lập giọng nói AI), và (2) Áp lực khẩn cấp (*"Còn 3 phút nữa vào họp HĐQT, reset ngay không tôi báo cáo sếp anh"*).
+          - **Phản ví dụ gây lỗi:**
+            - Helpdesk tra tên sếp trên danh bạ nội bộ thấy đúng chức danh và số phòng -> bỏ qua xác minh video call vì sợ bị khiển trách -> đọc mã truy cập tạm thời cho kẻ tấn công đang giả giọng qua điện thoại lạ.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Quy trình Helpdesk Zero-Exception & Phê duyệt Kép)
+
+          Lưu file dưới tên `helpdesk-vip-mfa-reset-sop.yaml`:
+
+          ```yaml
+          helpdesk_mfa_reset_sop:
+            zero_exception_policy: "Áp dụng đồng nhất 100% từ Nhân viên tới CEO/HĐQT — CẤM bỏ bước vì lý do khẩn cấp hay chức vụ."
+            anti_pretexting_mandatory_steps:
+              step_1_callback_or_live_video:
+                rule: "KHÔNG xác minh trên cuộc gọi đến; cúp máy và gọi lại qua kênh nội bộ đã đăng ký trước (Corporate Video Call có bật camera đối chiếu khuôn mặt + xác nhận mã phiên)"
+              step_2_dual_control_approval:
+                rule: "Thao tác reset MFA cho tài khoản VIP/Admin bắt buộc 2 người phê duyệt trên hệ thống IGA (Helpdesk Agent + Security Duty Officer hoặc Manager của đối tượng)"
+              step_3_out_of_band_alert:
+                rule: "Hệ thống tự động bắn thông báo tức thời tới Email gốc, Slack/Teams chính chủ và thiết bị MFA cũ"
+              step_4_short_ttl_tap:
+                rule: "Nếu cấp Temporary Access Pass (TAP), giới hạn TTL <= 15 phút, dùng 1 lần để tự đăng ký MFA mới (không tắt MFA hẳn)"
+
+            safe_harbor_for_helpdesk_staff:
+              policy: "Nhân viên Helpdesk ĐƯỢC BẢO VỆ và khen thưởng khi từ chối các yêu cầu gây áp lực bỏ qua quy trình xác minh, kể cả từ lãnh đạo cấp cao."
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra cấu hình bắt buộc Dual-Control và chống ngoại lệ VIP:**
+            ```bash
+            python3 -c "
+            import yaml
+            s = yaml.safe_load(open('helpdesk-vip-mfa-reset-sop.yaml'))['helpdesk_mfa_reset_sop']
+            assert 'CEO' in s['zero_exception_policy']
+            assert '2 người phê duyệt' in s['anti_pretexting_mandatory_steps']['step_2_dual_control_approval']['rule']
+            print('HELPDESK_ANTI_SOCIAL_ENGINEERING_VERIFIED')
+            "
+            ```
+          - **Case biên mở rộng để tự thử:** Tổ chức diễn tập *Social Engineering Red Team* định kỳ gọi điện giả danh lãnh đạo tạo tình huống khẩn cấp cho đội Helpdesk để đo tỷ lệ tuân thủ quy trình callback video và phát hiện sớm lỗ hổng tâm lý trong quy trình hỗ trợ.
         readmeRelated:
           anchorList: []
       - index: 4
         situation: "Địa chỉ email khôi phục tài khoản bị chiếm, và kẻ tấn công dùng luồng khôi phục email để xóa yếu tố MFA hiện tại."
         resolve: "Không cho phép một liên kết qua email đơn lẻ tự động xóa hoặc tắt yếu tố MFA; yêu cầu bổ sung bước xác minh độc lập (như recovery code, thiết bị dự phòng hoặc xác minh danh tính ngoài băng) hoặc áp dụng độ trễ an toàn kèm cảnh báo trên nhiều kênh để chủ tài khoản kịp can thiệp. Đồng thời bắt buộc bảo vệ email khôi phục bằng MFA mạnh."
         knowledge: "Nếu email khôi phục có thể vừa đặt lại mật khẩu vừa gỡ bỏ MFA, tài khoản chính thực chất chỉ an toàn bằng mức bảo vệ một yếu tố của email đó (single point of failure). Theo nguyên lý bảo toàn mức đảm bảo khi khôi phục, quá trình gỡ MFA không được làm sụp đổ tính đa yếu tố."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân:** Luồng khôi phục tài khoản (*Account Recovery*) thiết kế sai nguyên lý bảo toàn mức đảm bảo: cho phép một magic link gửi qua email khôi phục vừa đặt lại mật khẩu, vừa xóa toàn bộ yếu tố MFA đang gắn trên tài khoản. Khi email khôi phục bị chiếm quyền (hoặc chính email đó chỉ dùng mật khẩu yếu), tài khoản chính bị hạ cấp từ MFA xuống chỉ còn 1 yếu tố email.
+          - **Phản ví dụ gây lỗi:**
+            - Kẻ tấn công chiếm hộp thư `backup@freemail.example` -> bấm *"Forgot Password & Lost MFA"* -> nhận 1 link qua email -> xóa FIDO2/TOTP của tài khoản chính chỉ trong 30 giây.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After + Chính sách Bảo toàn Đa yếu tố khi Khôi phục)
+
+          ```yaml
+          # BEFORE (Vulnerable):
+          # account_recovery_flow:
+          #   email_magic_link_can_reset_password: true
+          #   email_magic_link_can_disable_mfa: true   # PHÁ VỠ TÍNH ĐA YẾU TỐ!
+
+          # AFTER (Fixed - Nguyên lý Bảo toàn Mức Đảm bảo NIST SP 800-63B):
+          account_recovery_flow:
+            email_link_allowed_actions: ["reset_password_only"]
+            email_link_cannot_remove_mfa: true
+            to_remove_or_replace_mfa_requires_one_of:
+              - "recovery_code_verified"
+              - "secondary_enrolled_mfa_factor_verified"
+              - "out_of_band_identity_proofing_plus_48h_security_delay"
+            security_delay_safeguard:
+              delay_hours: 48
+              cancel_button_sent_to: ["primary_device_push", "original_phone_sms", "primary_email"]
+          ```
+
+          **Quy tắc OPA/Rego ngăn luồng khôi phục email đơn lẻ gỡ bỏ MFA (`recovery_downgrade_guard.rego`):**
+
+          ```rego
+          package auth.recovery.mfa_preservation
+
+          default allow_mfa_removal := false
+
+          allow_mfa_removal {
+            # Link email đơn lẻ KHÔNG BAO GIỜ đủ điều kiện để xóa MFA
+            input.recovery.email_link_verified == true
+            input.recovery.secondary_independent_proof_verified == true
+          }
+
+          allow_mfa_removal {
+            input.recovery.out_of_band_kyc_approved == true
+            input.recovery.waiting_period_hours >= 48
+            not input.recovery.cancelled_by_original_owner
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm thử chính sách bằng `opa eval` với kịch bản chỉ có link từ email khôi phục:**
+            ```bash
+            echo '{"recovery":{"email_link_verified":true,"secondary_independent_proof_verified":false,"out_of_band_kyc_approved":false}}' \
+              | opa eval -I -d recovery_downgrade_guard.rego "data.auth.recovery.mfa_preservation.allow_mfa_removal"
+            # Kết quả bắt buộc: false
+            ```
+          - **Case biên mở rộng để tự thử:** Kiểm tra trường hợp tài khoản vừa đổi mật khẩu qua email link xong có được tự động cấp phiên đăng nhập bỏ qua MFA hay không — tuyệt đối **không**; sau khi đặt lại mật khẩu qua email, người dùng vẫn phải vượt qua yếu tố MFA đang gắn trên tài khoản mới được cấp phiên.
         readmeRelated:
           anchorList: []
       - index: 5
         situation: "Quản trị viên cần truy cập khẩn cấp khi tất cả yếu tố MFA cá nhân bị mất, nhưng tổ chức chưa có tài khoản break-glass được kiểm soát."
         resolve: "Thiết lập sẵn từ một đến hai tài khoản break-glass (khẩn cấp) không gắn với danh tính cá nhân dùng hằng ngày, độc lập với hạ tầng bên ngoài nếu có thể, bảo vệ bằng mật khẩu rất dài và khóa phần cứng FIDO2 được chia tách lưu giữ vật lý (như két sắt an toàn). Mọi lần sử dụng phải phát cảnh báo mức khẩn cấp đến đội bảo mật và xoay vòng thông tin xác thực ngay sau sự cố."
         knowledge: "Tài khoản break-glass đóng vai trò van an toàn cho tính sẵn sàng khi quản trị viên mất toàn bộ yếu tố cá nhân hoặc hệ thống IdP gặp sự cố, tránh phải tắt MFA toàn cục. Để không biến thành cửa hậu (backdoor), tài khoản này phải được niêm phong vật lý, chỉ dùng trong trường hợp khẩn cấp và có kiểm toán giám sát chặt chẽ."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân:** Tổ chức không chuẩn bị sẵn tài khoản khẩn cấp (*Break-Glass / Emergency Access Accounts*) độc lập và được kiểm soát chặt. Khi toàn bộ admin mất yếu tố MFA cá nhân hoặc hệ thống SSO bên ngoài sập, tổ chức rơi vào thế bị động: hoặc mất hoàn toàn quyền quản trị hạ tầng, hoặc phải tắt MFA trên diện rộng để vào cứu hệ thống.
+          - **Phản ví dụ gây lỗi:**
+            - Khi IdP bên ngoài gặp sự cố hoặc admin mất khóa chính, đội hạ tầng không vào được cloud console nên buộc phải gọi hỗ trợ nhà cung cấp tắt MFA toàn bộ tổ chức, hoặc trước đó lén tạo một tài khoản `admin-backup` không MFA không ai theo dõi (biến thành cửa hậu thường trực).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Chuẩn Kiến trúc Tài khoản Break-Glass & Quy tắc Cảnh báo SIEM)
+
+          **1) Chuẩn thiết lập và niêm phong tài khoản Break-Glass (`break-glass-standard.yaml`):**
+
+          ```yaml
+          break_glass_account_standard:
+            account_count: 2   # Tối đa 2 tài khoản khẩn cấp cho toàn nền tảng
+            naming_convention: "bg-emergency-01@cloud-tenant.onmicrosoft.com (tách khỏi domain SSO liên kết ngoài)"
+            independence_rules:
+              - "Không dùng Federated SSO ngoài (dùng định danh gốc cloud-native để vẫn đăng nhập được nếu IdP nội bộ sập)"
+              - "Miễn khỏi chính sách Conditional Access phụ thuộc mạng văn phòng/VPN/MDM (tránh tự khóa khi VPN sập)"
+            authentication_controls:
+              password: "Ngẫu nhiên >= 32 ký tự, chia đôi lưu giữ hoặc niêm phong phong bì trong két sắt vật lý"
+              mfa: "Khóa bảo mật phần cứng FIDO2 riêng (cất tách biệt trong két sắt khác, yêu cầu 2 người mở niêm phong - Dual Custody)"
+            monitoring_and_rotation:
+              siem_alert_severity: "CRITICAL (P1) ngay tại thời điểm có bất kỳ lần đăng nhập/thử đăng nhập nào"
+              post_use_mandatory_action: "Đổi mật khẩu mới và kiểm tra lại khóa FIDO2 + lập biên bản sự cố trong vòng 24h"
+              periodic_test_cadence: "Kiểm thử đăng nhập định kỳ mỗi 90 ngày dưới sự chứng kiến của Security & Audit"
+          ```
+
+          **2) Quy tắc SIEM (Sigma) phát báo động P1 tức thì khi tài khoản Break-Glass hoạt động (`sigma-break-glass-login.yml`):**
+
+          ```yaml
+          title: Emergency Break-Glass Account Sign-In Activity
+          status: production
+          logsource:
+            category: authentication
+            product: idp
+          detection:
+            selection:
+              user.name|startswith: "bg-emergency-"
+            condition: selection
+          level: critical
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Xác minh tính đầy đủ của tiêu chuẩn Break-Glass và kiểm thử log cảnh báo SIEM:**
+            ```bash
+            python3 -c "
+            import yaml
+            b = yaml.safe_load(open('break-glass-account-standard.yaml')) if False else yaml.safe_load(open('break-glass-standard.yaml'))['break_glass_account_standard']
+            assert b['account_count'] <= 2
+            assert 'FIDO2' in b['authentication_controls']['mfa']
+            assert 'CRITICAL' in b['monitoring_and_rotation']['siem_alert_severity']
+            print('BREAK_GLASS_STANDARD_VERIFIED')
+            "
+            ```
+          - **Case biên mở rộng để tự thử:** Kiểm tra điều kiện **không gán sai tài khoản Break-Glass vào nhóm `All Employees` bị áp dụng Conditional Access chặn IP ngoài văn phòng** — nếu không loại trừ đúng cách, khi văn phòng mất mạng hoặc SSO sập, chính tài khoản Break-Glass cũng bị từ chối đăng nhập từ ngoài vào cứu hệ thống.
         readmeRelated:
           anchorList: []
   - groupID: 8
@@ -244,49 +1904,413 @@ caseStudy:
         situation: "Nhà cung cấp SSO gửi assertion cho ứng dụng với thông tin người dùng đã xác thực, nhưng ứng dụng không kiểm tra mức assurance hoặc thời điểm MFA gần nhất."
         resolve: "Cấu hình ứng dụng (Service Provider/Relying Party) kiểm tra bắt buộc các thuộc tính ngữ cảnh xác thực trong assertion/token (như AuthnContextClassRef trong SAML hoặc acr, amr, auth_time trong OIDC) để xác nhận người dùng đã qua MFA ở mức phù hợp và trong thời hạn cho phép. Từ chối cấp phiên nếu chỉ có xác thực một yếu tố hoặc auth_time quá cũ."
         knowledge: "SSO truyền tải khẳng định danh tính từ Identity Provider (IdP) sang ứng dụng; nếu ứng dụng không kiểm chứng acr (Authentication Context Class Reference) và amr (Authentication Methods References), người dùng đăng nhập IdP chỉ bằng mật khẩu vẫn vào được hệ thống nhạy cảm. Bảo mật liên miền đòi hỏi IdP cấp chứng thực chính xác và ứng dụng thực thi kiểm tra."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân:** Ứng dụng (Service Provider / Relying Party) chỉ kiểm tra chữ ký assertion/ID token của IdP và đọc trường danh tính (`sub` / `email`), bỏ qua hoàn toàn các trường chứng thực ngữ cảnh xác thực như `acr` (*Authentication Context Class Reference*), `amr` (*Authentication Methods References*), `auth_time` trong OIDC hoặc `AuthnContextClassRef` trong SAML 2.0. Khi người dùng đăng nhập IdP bằng mật khẩu đơn lẻ từ một ứng dụng ít nhạy cảm khác, SSO vẫn cấp assertion cho ứng dụng tài chính nhạy cảm.
+          - **Phản ví dụ gây lỗi:**
+            - IdP cấp ID Token hợp lệ có `"amr": ["pwd"]`, `"acr": "urn:corp:aal1"`, `"auth_time": 1780200000` (từ 10 giờ trước). Ứng dụng lõi không kiểm tra 3 trường này nên cho người dùng đăng nhập thẳng vào vùng nhạy cảm chỉ với 1 yếu tố mật khẩu.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After + Bộ kiểm tra OIDC `acr`/`amr`/`auth_time` & SAML `AuthnContextClassRef`)
+
+          **1) Quy tắc kiểm chứng Assertion/ID Token tại Service Provider (`sso_assurance_check.rego`):**
+
+          ```rego
+          package auth.sso.assurance_check
+
+          default allow_rp_session := false
+
+          # AFTER (Fixed): Kiểm tra bắt buộc đồng thời acr, amr và độ tươi mới của auth_time
+          allow_rp_session {
+            input.token.signature_valid == true
+            input.token.acr in {"urn:corp:aal2", "urn:corp:aal3"}
+            "mfa" in input.token.amr
+            (input.now_epoch - input.token.auth_time) <= 3600
+          }
+          ```
+
+          **2) Khai báo yêu cầu mức đảm bảo khi ứng dụng khởi tạo luồng OIDC / SAML:**
+
+          ```http
+          # OIDC Authorization Request bắt buộc IdP thực hiện AAL2/AAL3 và auth_time tối đa 1 giờ:
+          GET /authorize?client_id=finance-core
+            &response_type=code
+            &scope=openid%20profile
+            &acr_values=urn:corp:aal3%20urn:corp:aal2
+            &max_age=3600
+            &nonce=<RANDOM_NONCE>
+          ```
+
+          ```xml
+          <!-- SAML 2.0 AuthnRequest yêu cầu AuthnContextClassRef tối thiểu MFA -->
+          <samlp:RequestedAuthnContext
+              xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol"
+              xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion"
+              Comparison="minimum">
+            <saml:AuthnContextClassRef>urn:oasis:names:tc:SAML:2.0:ac:classes:TimeSyncToken</saml:AuthnContextClassRef>
+          </samlp:RequestedAuthnContext>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm thử chính sách kiểm tra OIDC token bằng `opa eval`:**
+            ```bash
+            # Token chỉ có ["pwd"] (AAL1) -> phải từ chối (FALSE)
+            echo '{"now_epoch":1780301000,"token":{"signature_valid":true,"acr":"urn:corp:aal1","amr":["pwd"],"auth_time":1780300500}}' \
+              | opa eval -I -d sso_assurance_check.rego "data.auth.sso.assurance_check.allow_rp_session"
+
+            # Token có ["pwd","hwk","mfa"] + AAL3 + trong 3600s -> chấp nhận (TRUE)
+            echo '{"now_epoch":1780301000,"token":{"signature_valid":true,"acr":"urn:corp:aal3","amr":["pwd","hwk","mfa"],"auth_time":1780300500}}' \
+              | opa eval -I -d sso_assurance_check.rego "data.auth.sso.assurance_check.allow_rp_session"
+            ```
+          - **Case biên mở rộng để tự thử:** Kiểm tra kịch bản IdP không tôn trọng tham số `acr_values` (vì theo chuẩn OIDC, `acr_values` là yêu cầu mong muốn nếu không dùng tham số `claims` `essential: true`) — do đó Relying Party **bắt buộc phải tự xác minh lại `acr`/`amr` trong ID token trả về**, không bao giờ mặc định tin rằng gửi `acr_values` là IdP đã thực thi.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Người dùng đã thực hiện MFA khi đăng nhập SSO buổi sáng, nhưng đến cuối ngày truy cập dữ liệu nhạy cảm mà ứng dụng không yêu cầu xác thực lại."
         resolve: "Thiết lập chính sách thời hạn hiệu lực riêng cho MFA (MFA session lifetime hoặc max_age) ngắn hơn phiên SSO tổng thể, buộc người dùng xác thực lại MFA khi truy cập ứng dụng nhạy cảm hoặc sau một khoảng thời gian cố định (ví dụ 1 đến 4 giờ). Với tác vụ đặc biệt nhạy cảm, yêu cầu xác thực lại tức thì bất chấp trạng thái phiên SSO."
         knowledge: "Phiên SSO kéo dài cả ngày cải thiện trải nghiệm nhưng không phù hợp cho mọi mức độ dữ liệu; nếu một lần MFA buổi sáng có hiệu lực quá lâu, nguy cơ lạm dụng phiên trên máy không khóa tăng cao. Các tiêu chuẩn xác thực phân tách rõ thời hạn phiên đăng nhập chung với chu kỳ xác thực lại (re-authentication interval) theo mức đảm bảo (AAL)."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân:** Hệ thống gộp chung thời hạn phiên SSO (ví dụ `12 giờ` hoặc `24 giờ` để tiện làm việc cả ngày) với thời hạn hiệu lực của yếu tố MFA (*MFA Re-authentication Interval*). Một lần hoàn thành MFA lúc `08:00` sáng cho phép mở khóa toàn bộ dữ liệu nhạy cảm lúc `17:00` chiều dù máy trạm có thể đã bị bỏ quên hoặc phiên bị lạm dụng trong ngày.
+          - **Phản ví dụ gây lỗi:**
+            - Nhân viên hoàn thành MFA lúc `08:00` (`auth_time = 08:00`), `16:45` mở cổng xuất dữ liệu khách hàng (AAL3) và vào thẳng mà không bị hỏi MFA lại vì phiên SSO 12 giờ vẫn còn hạn.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Chính sách Tách Thời hạn Phiên SSO vs Chu kỳ Xác thực lại MFA theo AAL)
+
+          ```yaml
+          # BEFORE (Vulnerable):
+          # sso_session_policy:
+          #   sso_lifetime_hours: 12
+          #   mfa_reauth_interval_hours: 12   # Bằng luôn phiên SSO!
+
+          # AFTER (Fixed - Phân tách rõ theo NIST SP 800-63B Re-authentication Intervals):
+          tiered_session_and_reauth_policy:
+            general_sso_session_lifetime_hours: 10
+            application_tiers:
+              tier_standard_aal1_aal2:   # Email, Wiki, Chấm công
+                mfa_reauth_interval_seconds: 14400   # 4 giờ
+              tier_sensitive_data_aal2_high:   # CRM PII, HR, Kế toán
+                mfa_reauth_interval_seconds: 3600    # 1 giờ (gửi OIDC max_age=3600)
+              tier_critical_privileged_aal3:   # Cloud Production Admin, Chuyển tiền lớn
+                mfa_reauth_interval_seconds: 0       # Tức thì (max_age=0) mỗi khi mở phiên hoặc thực thi thao tác nhạy cảm
+                require_fido2_reauth: true
+          ```
+
+          **Quy tắc kiểm tra khoảng thời gian xác thực lại (`mfa_reauth_window.rego`):**
+
+          ```rego
+          package auth.sso.reauth_window
+
+          max_allowed_age_by_tier := {
+            "standard": 14400,
+            "sensitive": 3600,
+            "critical": 0
+          }
+
+          default allow_without_reauth := false
+
+          allow_without_reauth {
+            limit := max_allowed_age_by_tier[input.app_tier]
+            limit > 0
+            (input.now_epoch - input.session.last_mfa_auth_time) <= limit
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm thử chính sách bằng `opa eval` ở thời điểm 8 giờ sau đăng nhập sáng (`28800s`):**
+            ```bash
+            # Truy cập app "sensitive" (trần 3600s) sau 28800s -> kỳ vọng FALSE (ép xác thực lại MFA)
+            echo '{"app_tier":"sensitive","now_epoch":1780328800,"session":{"last_mfa_auth_time":1780300000}}' \
+              | opa eval -I -d mfa_reauth_window.rego "data.auth.sso.reauth_window.allow_without_reauth"
+            ```
+          - **Case biên mở rộng để tự thử:** Đảm bảo luồng re-authentication dùng đúng tham số OIDC `max_age` + kiểm chứng `auth_time` trả về trong ID token, chứ không dùng `prompt=none` (vốn bỏ qua tương tác người dùng và trả về lỗi nếu chưa đủ mới).
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Trong lúc dịch vụ MFA bên ngoài gặp sự cố, một hệ thống tự động bỏ qua thử thách MFA cho mọi người dùng để duy trì khả năng đăng nhập."
         resolve: "Thay đổi cấu hình từ fail-open sang fail-closed cho mọi tài khoản đặc quyền, tài khoản nhạy cảm và truy cập từ ngoài mạng tin cậy; để duy trì khả năng vận hành khi nhà cung cấp MFA lỗi, triển khai phương thức MFA dự phòng độc lập nội bộ (như TOTP dự phòng cục bộ hoặc tài khoản break-glass có kiểm soát) thay vì tắt MFA."
         knowledge: "Cơ chế fail-open khi dịch vụ MFA gặp sự cố biến lỗi khả dụng (availability) thành lỗ hổng bỏ qua xác thực toàn diện (authentication bypass), thậm chí kẻ tấn công có thể cố tình gây nghẽn dịch vụ MFA để đăng nhập chỉ bằng mật khẩu. Thiết kế an toàn kết hợp fail-closed với dự phòng đa phương thức độc lập."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân:** Dịch vụ xác thực cấu hình `mfa_provider_failure_mode: fail_open` ("nếu API nhà cung cấp Push MFA bên ngoài timeout hoặc trả 503 thì cho người dùng đăng nhập luôn bằng mật khẩu"). Thiết kế này mở ra lỗ hổng **Authentication Bypass**: kẻ tấn công chỉ cần chờ lúc dịch vụ MFA ngoài gián đoạn (hoặc chủ động gây nghẽn/chặn kết nối tới nhà cung cấp MFA) để đăng nhập hàng loạt tài khoản chỉ với mật khẩu.
+          - **Phản ví dụ gây lỗi:**
+            - Cấu hình PAM/Gateway: `failmode=safe` (trên một số sản phẩm tức là *fail-open*) -> khi dịch vụ Push cloud mất kết nối 20 phút, toàn bộ cổng VPN và Admin Portal tự động cho phép đăng nhập không cần MFA.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After + Kiến trúc Fail-Closed & Dự phòng Độc lập Nội bộ)
+
+          **1) Cấu hình Fail-Closed kết hợp Dự phòng Đa phương thức Độc lập (Before -> After):**
+
+          ```yaml
+          # BEFORE (Vulnerable - Fail-Open Authentication Bypass):
+          # mfa_resilience_policy:
+          #   on_external_mfa_outage: "fail_open_allow_password_only"
+
+          # AFTER (Fixed - Fail-Closed + Independent Local Backup Factor):
+          mfa_resilience_policy:
+            default_failure_mode: "FAIL_CLOSED"   # Tuyệt đối CẤM bỏ qua MFA cho đặc quyền, nhạy cảm & truy cập từ ngoài
+            on_external_push_provider_outage:
+              action_1: "Chuyển tự động sang phương thức MFA ĐỘC LẬP lưu trữ/kiểm chứng cục bộ trên IdP nội bộ (Local TOTP RFC 6238 hoặc Local FIDO2/WebAuthn)"
+              action_2: "Nếu toàn bộ hạ tầng IdP/MFA không khả dụng -> chỉ cho phép truy cập cứu hộ qua tài khoản Break-Glass có kiểm toán"
+              siem_alert: "Cảnh báo P1 ngay khi có chuyển mạch dự phòng hoặc lỗi kết nối nhà cung cấp MFA"
+          ```
+
+          **2) Ví dụ cấu hình PAM/SSH Linux chuyển từ Fail-Open (`safe`) sang Fail-Closed (`secure`) + Local Backup (`pam_oath`):**
+
+          ```ini
+          # BEFORE (Vulnerable trên Duo/External MFA PAM):
+          # auth requisite pam_unix.so
+          # auth sufficient pam_external_mfa.so failmode=safe   # RỦI RO: Bỏ qua MFA nếu cloud MFA sập!
+
+          # AFTER (Fixed): Chuyển failmode=secure (Fail-Closed), nếu dịch vụ ngoài lỗi thì fallback sang Local OATH TOTP (pam_oath.so) chứ KHÔNG BAO GIỜ bỏ qua MFA!
+          auth required pam_unix.so
+          auth [success=1 default=ignore] pam_external_mfa.so failmode=secure
+          auth required pam_oath.so usersfile=/etc/users.oath window=1
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng kịch bản Fail-Closed khi giả lập ngắt kết nối tới nhà cung cấp MFA ngoài:**
+            ```bash
+            # Kiểm tra cấu hình không tồn tại từ khóa failmode=safe / fail_open:
+            grep -rnE "failmode\s*=\s*safe|fail_open" /etc/pam.d/ /etc/sso/ && echo "VULNERABLE_FAIL_OPEN_FOUND" || echo "FAIL_CLOSED_OK"
+            ```
+          - **Case biên mở rộng để tự thử:** Kiểm tra quy trình diễn tập mất kết nối nhà cung cấp MFA ngoài (*MFA Provider Failover Drill*) định kỳ hàng quý để xác nhận nhân sự có thể chuyển sang dùng Local FIDO2/TOTP ngay lập tức mà không bị gián đoạn hoạt động kinh doanh và không phải tắt MFA.
         readmeRelated:
           anchorList: []
       - index: 3
         situation: "Nhân viên làm việc tại khu vực không có kết nối mạng cần sử dụng TOTP ngoại tuyến, nhưng thiết bị và máy chủ thường xuyên lệch thời gian."
         resolve: "Sử dụng phương thức xác thực ngoại tuyến không phụ thuộc đồng bộ đồng hồ chặt chẽ cho kịch bản mất mạng dài ngày như HOTP dựa trên bộ đếm (kèm cửa sổ look-ahead và quy trình tái đồng bộ) hoặc khóa phần cứng FIDO2/chứng thư cục bộ; nếu vẫn dùng TOTP, phải đồng bộ thời gian chính xác trước khi vào vùng mất mạng và không mở rộng cửa sổ lệch giờ quá mức an toàn."
         knowledge: "TOTP dựa hoàn toàn vào việc đồng hồ thiết bị và máy chủ khớp nhau trong bước thời gian 30 giây; khi thiết bị ngoại tuyến lâu ngày không có NTP hay sóng mạng, hiện tượng trôi đồng hồ (clock drift) tất yếu làm hỏng mã. Với môi trường cô lập mạng kéo dài, HOTP theo bộ đếm hoặc mật mã bất đối xứng cục bộ ổn định hơn."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân:** Ở các khu vực cô lập mạng dài ngày (tàu biển, giàn khoan, trạm biến áp, phòng lab air-gapped), đồng hồ thạch anh trên thiết bị không có sóng GPS/NTP sẽ bị trôi dần (*Clock Drift*) vài giây mỗi ngày — sau vài tuần độ lệch vượt quá cửa sổ chấp nhận `±30s` của TOTP (RFC 6238), làm mã TOTP hỏng hoàn toàn.
+          - **Phản ví dụ gây lỗi:**
+            - Kỹ sư đi công tác khu vực mất mạng 3 tuần; đồng hồ token/điện thoại trôi `+110 giây` -> toàn bộ mã TOTP sinh ra lệch `3–4 bước` so với máy chủ tại trạm/máy chủ nội bộ.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After + Chính sách Chọn Yếu tố Độc lập Thời gian cho Air-Gapped)
+
+          ```yaml
+          # BEFORE (Unreliable in long-term offline zones):
+          # offline_zone_mfa:
+          #   method: "totp_with_wide_window_20"   # Vừa thiếu ổn định khi trôi >10p, vừa yếu vì replay window rộng
+
+          # AFTER (Fixed - Chọn thuật toán KHÔNG phụ thuộc đồng hồ cho môi trường cô lập dài ngày):
+          air_gapped_offline_mfa_policy:
+            recommended_methods:
+              tier_1_asymmetric: "FIDO2 Hardware Security Key / Smartcard PKI (Challenge-Response cục bộ, KHÔNG cần đồng hồ trên token)"
+              tier_2_symmetric_counter: "HOTP (RFC 4226) dùng bộ đếm tăng đơn điệu thay vì thời gian thực"
+            hotp_air_gapped_parameters:
+              look_ahead_window: 10
+              resync_two_consecutive_codes: true
+            if_totp_temporarily_unavoidable:
+              pre_departure_ntp_sync_check: true
+              keep_tight_skew_window: 1   # KHÔNG nới lỏng cửa sổ TOTP quá +-1 bước
+          ```
+
+          **Kiểm chứng tính độc lập thời gian của HOTP so với TOTP bằng `oathtool`:**
+
+          ```bash
+          # Dù đồng hồ máy trạm lệch 10 ngày hay 10 năm, HOTP với cùng counter C=5 LUÔN cho cùng một mã hợp lệ:
+          oathtool --hotp --base32 "JBSWY3DPEHPK3PXP" -c 5
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng cấu hình chính sách air-gapped và sinh mã HOTP ổn định:**
+            ```bash
+            python3 -c "
+            import yaml
+            p = yaml.safe_load(open('air_gapped_offline_mfa_policy.yaml'))['air_gapped_offline_mfa_policy']
+            assert 'HOTP' in p['recommended_methods']['tier_2_symmetric_counter']
+            assert p['if_totp_temporarily_unavoidable']['keep_tight_skew_window'] == 1
+            print('OFFLINE_MFA_POLICY_VERIFIED')
+            "
+            oathtool --hotp --base32 "JBSWY3DPEHPK3PXP" -c 5
+            ```
+          - **Case biên mở rộng để tự thử:** Trong môi trường *hoàn toàn không kết nối về máy chủ trung tâm* (local workstation login ngoài mạng), sử dụng **Smartcard/PIV hoặc FIDO2 HMAC-Secret / PAM U2F local verification** để máy trạm tự xác minh chữ ký khóa công khai đã đăng ký cục bộ mà không cần tra cứu máy chủ xác thực từ xa.
         readmeRelated:
           anchorList: []
       - index: 4
         situation: "Phiên enrollment MFA được mở ngay sau khi đặt lại mật khẩu và kẻ tấn công đang chiếm phiên trình duyệt đó để đăng ký thiết bị của họ."
         resolve: "Siết chặt điều kiện tại luồng enrollment MFA: không cho phép tự do đăng ký thiết bị MFA đầu tiên chỉ dựa vào phiên sau reset mật khẩu nếu thiếu bằng chứng xác minh bổ sung (như mã kích hoạt tạm thời cấp qua kênh độc lập của quản lý/HR hoặc xác minh danh tính trước). Gửi thông báo tức thời khi có thiết bị mới đăng ký và thu hồi phiên nghi ngờ."
         knowledge: "Giai đoạn đăng ký MFA lần đầu (onboarding/enrollment) là điểm nhạy cảm vì tài khoản chưa có yếu tố thứ hai bảo vệ: kẻ chiếm được liên kết đặt lại mật khẩu hoặc phiên trình duyệt có thể tự gắn thiết bị MFA của mình để chiếm quyền lâu dài. Do đó luồng enrollment phải được bảo vệ bằng chứng thực ngoài băng hoặc quyền cấp phát có kiểm soát."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân:** Tài khoản mới tạo hoặc vừa reset mật khẩu nằm trong trạng thái **chưa có yếu tố MFA nào (Unenrolled)**. Nếu ứng dụng mở cửa tự do cho phép chính phiên vừa đặt lại mật khẩu (hoặc phiên đăng nhập lần đầu chỉ bằng mật khẩu) tự động đi thẳng vào trang `/mfa/enroll`, kẻ tấn công chiếm được link reset mật khẩu hoặc phiên trình duyệt đó sẽ nhanh tay gắn thiết bị MFA của riêng mình vào tài khoản nạn nhân để khóa chân nạn nhân vĩnh viễn.
+          - **Phản ví dụ gây lỗi:**
+            - Kẻ tấn công đánh cắp email/link reset mật khẩu -> đặt mật khẩu mới -> giao diện hiện *"Thiết lập MFA cho tài khoản của bạn"* -> kẻ tấn công quét QR TOTP vào điện thoại của mình và chiếm quyền lâu dài.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After + Chính sách Bảo vệ Luồng Enrollment MFA)
+
+          ```yaml
+          # BEFORE (Vulnerable):
+          # mfa_enrollment_policy:
+          #   allow_self_enroll_after_password_reset: true
+          #   require_out_of_band_activation_code: false
+
+          # AFTER (Fixed - Bảo vệ điểm yếu Bootstrapping Enrollment):
+          mfa_enrollment_policy:
+            forbid_unenrolled_self_setup_from_password_reset_session: true
+            require_before_first_enrollment:
+              - "Temporary Activation Code (TAP) TTL <= 30m cấp qua kênh độc lập (Manager/HR hoặc eKYC định danh)"
+              - "Hoặc đăng ký trực tiếp lần đầu trong mạng tin cậy / thiết bị công ty đã cấp phát (MDM enrolled)"
+            post_enrollment_controls:
+              notify_original_channels_immediately: true
+              revoke_all_other_sessions_on_enroll: true
+              cooling_off_hours_for_sensitive_actions_after_first_enroll: 24
+          ```
+
+          **Quy tắc OPA/Rego bảo vệ API đăng ký thiết bị MFA lần đầu (`mfa_enrollment_guard.rego`):**
+
+          ```rego
+          package auth.mfa.enrollment
+
+          default allow_first_mfa_enrollment := false
+
+          allow_first_mfa_enrollment {
+            not input.session.originated_from_password_reset
+            input.activation.out_of_band_tap_verified == true
+            input.activation.tap_age_minutes <= 30
+          }
+
+          allow_first_mfa_enrollment {
+            not input.session.originated_from_password_reset
+            input.device.mdm_managed == true
+            input.device.corp_onboarding_verified == true
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm thử chính sách bằng `opa eval` với phiên vừa đi qua luồng Password Reset:**
+            ```bash
+            # Phiên xuất phát từ password reset cố tự enroll thiết bị -> phải trả về FALSE
+            echo '{"session":{"originated_from_password_reset":true},"activation":{"out_of_band_tap_verified":false},"device":{"mdm_managed":false}}' \
+              | opa eval -I -d mfa_enrollment_guard.rego "data.auth.mfa.enrollment.allow_first_mfa_enrollment"
+            ```
+          - **Case biên mở rộng để tự thử:** Theo dõi cảnh báo SIEM khi có **tài khoản chưa bật MFA quá 24h sau onboarding** hoặc tài khoản đăng ký thiết bị MFA từ IP/quốc gia khác với vị trí làm việc chuẩn của nhân sự đó.
         readmeRelated:
           anchorList: []
       - index: 5
         situation: "Người dùng có thể xóa yếu tố MFA hiện tại chỉ bằng một phiên đã đăng nhập lâu ngày mà không cần xác thực lại hoặc xác minh yếu tố thay thế."
         resolve: "Bắt buộc xác thực lại tươi mới bằng yếu tố MFA mạnh hiện có (hoặc một phương thức dự phòng hợp lệ khác) ngay trước khi cho phép thêm, sửa hoặc xóa bất kỳ yếu tố MFA nào; đồng thời thu hồi các phiên đang hoạt động khác sau khi thay đổi và gửi thông báo xác nhận ngay đến người dùng."
         knowledge: "Thay đổi cấu hình yếu tố MFA là hành động quản trị bảo mật cốt lõi của tài khoản: nếu cookie phiên cũ đủ quyền xóa MFA, kẻ chiếm phiên có thể hạ cấp hoặc thay thế hoàn toàn quyền kiểm soát tài khoản. Nguyên lý Re-authentication và Step-up yêu cầu xác minh lại tức thời cho mọi thay đổi liên quan đến xác thực."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân:** Các endpoint quản lý thiết bị bảo mật (`POST /mfa/factors`, `DELETE /mfa/factors/{id}`) chỉ kiểm tra người dùng đã đăng nhập (`session.authenticated == true`) mà không yêu cầu **Fresh Step-Up MFA Re-authentication** ngay lúc thao tác. Nếu kẻ tấn công chiếm được cookie phiên cũ (hoặc người dùng mở máy không khóa), kẻ tấn công có thể xóa khóa FIDO2 của nạn nhân và thêm thiết bị của mình.
+          - **Phản ví dụ gây lỗi:**
+            - Phiên đăng nhập từ `08:30` sáng; lúc `14:00` kẻ chiếm được cookie gọi `DELETE /api/v1/mfa/factors/fido-01` -> hệ thống xóa ngay khóa FIDO2 mà không hỏi lại bất kỳ OTP/chữ ký MFA nào.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After + Chính sách Step-Up Tức thời cho Quản trị MFA)
+
+          ```yaml
+          # BEFORE (Vulnerable):
+          # mfa_management_endpoints:
+          #   delete_or_add_factor_auth: "any_valid_session_cookie"
+
+          # AFTER (Fixed - Bắt buộc Fresh Step-Up MFA + Thu hồi phiên khác):
+          mfa_management_endpoints:
+            protected_operations: ["ADD_FACTOR", "DELETE_FACTOR", "REGENERATE_RECOVERY_CODES"]
+            required_step_up:
+              require_fresh_existing_mfa_within_seconds: 120   # Phải xác thực bằng yếu tố MFA HIỆN CÓ trong vòng <= 2 phút
+              disallow_downgraded_factor_for_step_up: true     # Không cho dùng yếu tố yếu hơn để xóa yếu tố mạnh (vd không dùng SMS để xóa FIDO2)
+            post_change_actions:
+              revoke_all_other_active_sessions: true
+              send_security_alert_to_all_channels: true
+          ```
+
+          **Quy tắc OPA/Rego bảo vệ API xóa/thay đổi yếu tố MFA (`mfa_crud_stepup.rego`):**
+
+          ```rego
+          package auth.mfa.management
+
+          default allow_modify_mfa_factor := false
+
+          allow_modify_mfa_factor {
+            input.session.valid == true
+            input.step_up.verified_with_existing_strong_factor == true
+            (input.now_epoch - input.step_up.verified_at_epoch) <= 120
+            # Không được xóa yếu tố cuối cùng nếu chính sách bắt buộc MFA
+            not input.operation.would_leave_zero_mfa_factors
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm thử chính sách bằng `opa eval` với cookie phiên cũ (`verified_at` cách đây 30 phút = 1800s):**
+            ```bash
+            echo '{"now_epoch":1780301800,"session":{"valid":true},"step_up":{"verified_with_existing_strong_factor":true,"verified_at_epoch":1780300000},"operation":{"would_leave_zero_mfa_factors":false}}' \
+              | opa eval -I -d mfa_crud_stepup.rego "data.auth.mfa.management.allow_modify_mfa_factor"
+            # Kết quả bắt buộc: false
+            ```
+          - **Case biên mở rộng để tự thử:** Kiểm tra quy tắc **ngăn tự xóa yếu tố cuối cùng (`would_leave_zero_mfa_factors`)** — khi tài khoản thuộc nhóm bắt buộc MFA, giao diện chỉ cho phép *thêm mới trước rồi mới xóa cũ* (hoặc thay thế nguyên tử) để không bao giờ rơi vào trạng thái không còn yếu tố MFA nào.
         readmeRelated:
           anchorList: []
       - index: 6
         situation: "Một tổ chức triển khai MFA bắt buộc trong một ngày cho toàn bộ nhân viên, bao gồm người làm việc từ xa và người chưa kịp đăng ký yếu tố dự phòng."
         resolve: "Chuyển sang kế hoạch triển khai theo từng giai đoạn (phased rollout): truyền thông trước, mở giai đoạn đăng ký ân hạn (grace period) với hướng dẫn tự phục vụ cho nhân viên từ xa, yêu cầu đăng ký tối thiểu hai phương thức (chính và dự phòng) trước khi bật chế độ bắt buộc (enforcement), ưu tiên áp dụng trước cho nhóm đặc quyền rồi mới mở rộng toàn tổ chức."
         knowledge: "Áp dụng MFA bắt buộc đột ngột toàn công ty (big-bang cutover) dễ gây khóa hàng loạt (mass lockout), làm quá tải bộ phận hỗ trợ và dẫn đến việc cấp ngoại lệ tắt MFA tràn lan gây mất an toàn. Triển khai theo pha kèm thời gian chuẩn bị và yếu tố dự phòng bảo đảm vừa nâng chuẩn bảo mật vừa duy trì vận hành ổn định."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân:** Lãnh đạo ra lệnh bật cứng `require_mfa_for_all = true` chỉ trong 1 ngày (*Big-Bang Cutover*) mà chưa khảo sát mức độ sẵn sàng thiết bị, chưa cấp khóa cứng cho nhân viên từ xa không có smartphone và chưa có giai đoạn đăng ký ân hạn. Hệ quả tất yếu là khóa hàng loạt nhân viên (*Mass Lockout*), tổng đài IT sập vì quá tải và buộc phải cấp ngoại lệ tắt MFA tràn lan.
+          - **Phản ví dụ gây lỗi:**
+            - `08:00` Thứ Hai bật bắt buộc MFA toàn bộ 2.000 nhân viên trong khi 45% chưa đăng ký yếu tố nào -> 900 người không làm việc được, IT tắt MFA tạm cho 500 người để kịp tiến độ.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Kế hoạch Triển khai Theo Pha & Truy vấn Đánh giá Sẵn sàng Trước Enforcement)
+
+          **1) Lộ trình Triển khai MFA Theo Pha (`mfa-phased-rollout-plan.yaml`):**
+
+          ```yaml
+          mfa_phased_rollout:
+            phase_1_privileged_and_pilot:
+              duration_weeks: 2
+              target: "IT Admins, Cloud Admins, Finance, InfoSec (bắt buộc FIDO2 N+1)"
+              enforcement_mode: "ENFORCED"
+            phase_2_self_service_grace_period:
+              duration_weeks: 3
+              target: "Toàn bộ nhân viên & nhân sự từ xa"
+              enforcement_mode: "SOFT_PROMPT_WITH_DEADLINE (cho đăng ký trong 21 ngày + cấp phát hardware key cho người không có smartphone)"
+              readiness_exit_criteria: ">= 98% nhân sự đã đăng ký >= 2 yếu tố (1 chính + 1 dự phòng)"
+            phase_3_full_enforcement:
+              target: "100% tổ chức (sau khi đạt readiness_exit_criteria)"
+              enforcement_mode: "ENFORCED_WITH_AUDIT_ONLY_FOR_ZERO_REGRESSION"
+              support_surge_readiness: "Bố trí đội trực Helpdesk tăng cường kèm quy trình TAP xác minh video trong 72h đầu cutover"
+          ```
+
+          **2) Truy vấn SQL kiểm tra mức độ sẵn sàng trước khi bật công tắc `ENFORCED` (`rollout_readiness_check.sql`):**
+
+          ```sql
+          CREATE TABLE employee_mfa_readiness (
+              emp_id VARCHAR(20) PRIMARY KEY,
+              is_remote BOOLEAN,
+              enrolled_factors_count INT
+          );
+          INSERT INTO employee_mfa_readiness VALUES
+          ('E01', FALSE, 2), ('E02', TRUE, 2), ('E03', TRUE, 1), ('E04', TRUE, 0);
+
+          -- Chỉ bật Enforcement Phase 3 khi 0 nhân sự có enrolled_factors_count == 0 (hoặc đạt ngưỡng >= 98% & đã cấp TAP)
+          SELECT COUNT(*) AS total_staff,
+                 SUM(CASE WHEN enrolled_factors_count >= 2 THEN 1 ELSE 0 END) AS ready_with_backup,
+                 SUM(CASE WHEN enrolled_factors_count = 0 THEN 1 ELSE 0 END) AS will_be_locked_out_now
+          FROM employee_mfa_readiness;
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm tra tỷ lệ sẵn sàng trước giờ G trên SQLite:**
+            ```bash
+            sqlite3 :memory: < rollout_readiness_check.sql
+            ```
+            Nếu `will_be_locked_out_now > 0`, chưa được phép bật cưỡng bức đại trà mà phải gửi thông báo nhắm mục tiêu tới riêng nhóm chưa đăng ký (`E04`) và nhắc nhóm thiếu yếu tố dự phòng (`E03`).
+          - **Case biên mở rộng để tự thử:** Kiểm tra nhóm **Tài khoản dịch vụ / Non-Human Identities (Service Accounts / CI/CD Bots)** trước khi bật MFA bắt buộc — nếu không tách nhóm tài khoản máy sang xác thực bằng Workload Identity / OIDC / mTLS / API Certificate trước ngày cutover, chính sách MFA tương tác sẽ làm gãy toàn bộ pipeline tự động hóa.
         readmeRelated:
           anchorList: []
   - groupID: 9
@@ -296,48 +2320,421 @@ caseStudy:
         situation: "Nhiều nhân viên dùng chung một tài khoản vận hành tại phòng điều khiển, khiến mỗi người không có yếu tố MFA và dấu vết xác thực riêng."
         resolve: "Loại bỏ cơ chế dùng chung tài khoản vận hành; cấp cho mỗi nhân viên một tài khoản định danh cá nhân gắn yếu tố MFA riêng và phân quyền theo vai trò (RBAC), hoặc triển khai hệ thống quản lý truy cập đặc quyền (PAM) để cấp quyền truy cập tạm thời có gắn danh tính cá nhân vào tài khoản nền."
         knowledge: "Tài khoản dùng chung (shared account) phá vỡ nguyên lý định danh duy nhất và tính không chối bỏ (non-repudiation), khiến người dùng phải chia sẻ thiết bị MFA hoặc tắt MFA và audit log không xác định được ai đã thực hiện thao tác. MFA chỉ phát huy đúng bản chất khi gắn chặt với một cá nhân riêng biệt."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân:** Nhiều nhân viên vận hành dùng chung một tài khoản `ctrl-room-operator`. Tài khoản dùng chung phá vỡ hoàn toàn hai trụ cột của xác thực hiện đại: (1) Không thể gắn yếu tố MFA riêng cho từng cá nhân (buộc phải tắt MFA hoặc truyền tay điện thoại/mã OTP), và (2) Mất tính không chối bỏ (*Non-Repudiation*) trong audit log — khi xảy ra thao tác sai hoặc sự cố, không biết ai là người đã thực hiện.
+          - **Phản ví dụ gây lỗi:**
+            - 6 kỹ sư trực ca cùng dùng `operator@ctrl-room`; một người đặt lệnh ngắt hệ thống lúc `03:15` nhưng log chỉ ghi `user=operator`, và yếu tố TOTP bị chụp lại dán lên bảng vì cả 6 người cùng cần đăng nhập.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After + Mô hình PAM Just-in-Time Gắn Danh tính Cá nhân)
+
+          ```yaml
+          # BEFORE (Vulnerable):
+          # control_room_access:
+          #   shared_login: "ctrl-room-operator"
+          #   mfa: "shared_totp_seed_on_wall"
+
+          # AFTER (Fixed - Định danh cá nhân 1-1 hoặc PAM Session Checkout):
+          control_room_access_standard:
+            rule_1_individual_identities: "Cấp tài khoản định danh cá nhân (op.an, op.binh...) kèm FIDO2/TOTP riêng cho 100% nhân sự."
+            rule_2_pam_for_legacy_root_accounts:
+              enabled: true
+              workflow:
+                - "Nhân viên đăng nhập cổng PAM bằng tài khoản cá nhân + MFA FIDO2 cá nhân"
+                - "Yêu cầu checkout phiên tạm thời (TTL 1–2h) kèm lý do/ticket công việc"
+                - "PAM tự động bơm mật khẩu xoay vòng (không lộ mật khẩu thật cho người dùng) và ghi hình toàn bộ phiên thao tác gắn với human_actor_id"
+          ```
+
+          **Truy vấn truy vết định danh cá nhân từ tài khoản nền qua PAM Audit Log (`pam_non_repudiation.sql`):**
+
+          ```sql
+          CREATE TABLE pam_session_audit (
+              pam_session_id VARCHAR(25) PRIMARY KEY,
+              human_actor_id VARCHAR(30) NOT NULL,
+              personal_mfa_factor VARCHAR(20) NOT NULL,
+              target_shared_account VARCHAR(30) NOT NULL,
+              started_at TIMESTAMP NOT NULL,
+              ticket_ref VARCHAR(25) NOT NULL
+          );
+
+          INSERT INTO pam_session_audit VALUES
+          ('PAM-881', 'op.nguyen.an', 'FIDO2_KEY_04', 'ctrl-room-root', '2026-06-01 03:10:00', 'INC-902');
+
+          -- Truy vết chính xác cá nhân đã thực hiện thao tác trên tài khoản nền lúc 03:15
+          SELECT pam_session_id, human_actor_id, personal_mfa_factor, target_shared_account, ticket_ref
+          FROM pam_session_audit
+          WHERE target_shared_account = 'ctrl-room-root'
+            AND started_at <= '2026-06-01 03:15:00';
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm chứng truy vết danh tính cá nhân trên SQLite:**
+            ```bash
+            sqlite3 :memory: < pam_non_repudiation.sql
+            ```
+          - **Case biên mở rộng để tự thử:** Kiểm tra kịch bản khẩn cấp khi hệ thống phòng điều khiển mất kết nối tới máy chủ PAM trung tâm — thiết lập chính sách xoay vòng mật khẩu Break-Glass cục bộ và yêu cầu xuất nhật ký truy cập cá nhân qua thẻ thông minh/FIDO2 gắn trực tiếp trên trạm vận hành để vẫn giữ định danh cá nhân.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Người dùng khiếm thính không thể sử dụng phương thức OTP qua cuộc gọi thoại, trong khi cổng hỗ trợ chưa cung cấp lựa chọn MFA thay thế phù hợp."
         resolve: "Bổ sung các phương thức MFA không phụ thuộc thính giác như khóa bảo mật phần cứng FIDO2 (chạm nút vật lý), ứng dụng TOTP/push hiển thị trực quan trên màn hình hoặc hỗ trợ trình đọc màn hình cho thiết bị trợ giúp. Bảo đảm mọi phương thức thay thế đều giữ mức an toàn tương đương hoặc cao hơn kênh thoại."
         knowledge: "Chính sách xác thực cần bảo đảm khả năng tiếp cận (accessibility) cho mọi nhóm người dùng mà không tạo ra ngoại lệ tắt MFA hay hạ cấp bảo mật. Cung cấp đa dạng yếu tố sở hữu độc lập về giác quan (vật lý, thị giác) giúp dung hòa giữa yêu cầu hòa nhập và mức đảm bảo an toàn."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân:** Hệ thống xác thực chỉ cấu hình kênh Voice OTP (hoặc đọc CAPTCHA âm thanh bắt buộc) mà không cung cấp phương thức MFA thay thế phù hợp với người khiếm thính. Khi gặp phản ánh về khả năng tiếp cận (*Accessibility*), bộ phận vận hành lại xử lý sai bằng cách tắt MFA cho tài khoản đó thay vì cung cấp yếu tố tương đương hoặc mạnh hơn.
+          - **Phản ví dụ gây lỗi:**
+            - Cổng hỗ trợ chỉ có nút *"Gọi điện đọc mã OTP"*; người dùng khiếm thính không thể nghe cuộc gọi nên nhân viên hỗ trợ gán cờ `disable_mfa = true` cho tài khoản.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After + Chính sách MFA Đáp ứng Khả năng Tiếp cận WCAG/NIST)
+
+          ```yaml
+          # BEFORE (Inaccessible & Unsafe Fallback):
+          # accessibility_mfa_policy:
+          #   available_methods: ["voice_call_otp"]
+          #   accommodation_if_hearing_impaired: "disable_mfa_exemption"
+
+          # AFTER (Fixed - Đa dạng giác quan, mức bảo mật TƯƠNG ĐƯƠNG HOẶC CAO HƠN):
+          accessibility_mfa_policy:
+            mfa_exemption_not_allowed: true
+            accessible_factors_matrix:
+              hearing_impairment:
+                - factor: "fido2_hardware_security_key"
+                  interaction: "Xúc giác & Thị giác (đèn LED nhấp nháy + chạm nút vật lý)"
+                  security_level: "AAL3 (Cao hơn Voice OTP)"
+                - factor: "totp_or_push_number_matching_app"
+                  interaction: "Hiển thị trực quan + hỗ trợ rung thiết bị + nhãn ARIA cho Screen Reader"
+                  security_level: "AAL2 (Cao hơn Voice OTP)"
+              visual_impairment:
+                - factor: "fido2_usb_key_with_tactile_button"
+                  interaction: "Chạm nút vật lý + phản hồi âm thanh trình đọc màn hình cho giao diện web chuẩn WCAG 2.1 AA"
+            ui_requirements:
+              - "Không dùng giới hạn thời gian OTP quá ngắn gây cản trở thiết bị trợ giúp; cho phép nhập mã TOTP trong cửa sổ chuẩn kèm thông báo ARIA rõ ràng"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra cấu hình đa yếu tố tiếp cận không hạ cấp bảo mật:**
+            ```bash
+            python3 -c "
+            import yaml
+            p = yaml.safe_load(open('accessibility_mfa_policy.yaml'))['accessibility_mfa_policy']
+            assert p['mfa_exemption_not_allowed'] is True
+            assert len(p['accessible_factors_matrix']['hearing_impairment']) >= 2
+            print('ACCESSIBLE_MFA_POLICY_VERIFIED')
+            "
+            ```
+          - **Case biên mở rộng để tự thử:** Kiểm tra giao diện đăng ký/nhập TOTP bằng công cụ kiểm định WCAG (`axe-core` / keyboard-only navigation) để đảm bảo người dùng chỉ dùng bàn phím và trình đọc màn hình có thể hoàn tất bước thiết lập FIDO2 hoặc đọc mã số Push Number Matching mà không cần chuột hay âm thanh.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Một tài khoản bị khóa sau nhiều lần nhập sai OTP và kẻ tấn công có thể cố tình kích hoạt khóa tài khoản của các nhân viên khác."
         resolve: "Tách biệt cơ chế khóa theo từng thử thách/mã OTP hoặc áp dụng làm chậm lũy tiến (rate limiting và exponential backoff theo IP, thiết bị và phiên thử thách) thay vì khóa cứng hoàn toàn tài khoản người dùng chỉ vì nhập sai OTP vô danh. Đồng thời phân biệt rõ nguồn tin cậy của người dùng thật với lưu lượng tấn công từ bên ngoài."
         knowledge: "Ngưỡng khóa tài khoản quá nhạy tại bước xác minh OTP tạo ra lỗ hổng từ chối dịch vụ (Account Lockout DoS), đặc biệt khi kẻ tấn công biết trước danh sách tài khoản hoặc mật khẩu đã lộ. Kiểm soát chống brute-force hiệu quả phải cô lập khả năng thử của nguồn tấn công và vô hiệu hóa từng mã OTP thay vì làm gián đoạn toàn bộ tài khoản."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân:** Hệ thống gắn bộ đếm sai OTP trực tiếp vào trạng thái `account.locked = true` vĩnh viễn (hoặc khóa 60 phút toàn tài khoản). Nếu kẻ tấn công biết tên đăng nhập (hoặc có danh sách mật khẩu cũ) và cố tình gửi 5 mã OTP sai hàng loạt cho 200 nhân viên lúc `08:30` sáng, toàn bộ công ty bị khóa tài khoản (*Account Lockout Denial-of-Service*).
+          - **Phản ví dụ gây lỗi:**
+            - Script tấn công lặp qua danh sách `emp001..emp200@corp.example` gửi 5 lần `OTP=000000` -> 200 nhân viên thật đang làm việc không thể đăng nhập.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After + Thiết kế Chống Lockout DoS bằng Cô lập Challenge & Nguồn Tấn công)
+
+          Lưu file dưới tên `otp_anti_lockout_dos.sql`:
+
+          ```sql
+          CREATE TABLE accounts (
+              account_id VARCHAR(20) PRIMARY KEY,
+              status VARCHAR(20) NOT NULL -- ACTIVE | LOCKED
+          );
+          CREATE TABLE mfa_challenges (
+              challenge_id VARCHAR(25) PRIMARY KEY,
+              account_id VARCHAR(20) NOT NULL,
+              source_ip VARCHAR(45) NOT NULL,
+              failed_attempts INT NOT NULL DEFAULT 0,
+              status VARCHAR(25) NOT NULL -- ACTIVE | INVALIDATED_CHALLENGE
+          );
+          CREATE TABLE ip_rate_limits (
+              source_ip VARCHAR(45) PRIMARY KEY,
+              failed_count INT NOT NULL,
+              blocked_until_epoch INT NOT NULL
+          );
+
+          INSERT INTO accounts VALUES ('emp_01', 'ACTIVE');
+          INSERT INTO mfa_challenges VALUES ('CHL-ATTACKER', 'emp_01', '198.51.100.99', 4, 'ACTIVE');
+
+          -- AFTER (Fixed): Lần sai thứ 5 từ IP tấn công CHỈ hủy challenge 'CHL-ATTACKER' và chặn/làm chậm IP nguồn,
+          -- TUYỆT ĐỐI KHÔNG khóa tài khoản 'emp_01' của người dùng thật!
+          BEGIN TRANSACTION;
+          UPDATE mfa_challenges
+          SET failed_attempts = failed_attempts + 1,
+              status = CASE WHEN failed_attempts + 1 >= 5 THEN 'INVALIDATED_CHALLENGE' ELSE status END
+          WHERE challenge_id = 'CHL-ATTACKER';
+
+          INSERT INTO ip_rate_limits VALUES ('198.51.100.99', 5, 1780303600)
+          ON CONFLICT(source_ip) DO UPDATE SET failed_count = failed_count + 1, blocked_until_epoch = 1780303600;
+          COMMIT;
+
+          -- Kiểm chứng: emp_01 vẫn ACTIVE (không bị DoS), nhưng CHL-ATTACKER đã bị hủy và IP 198.51.100.99 bị chặn!
+          SELECT a.account_id, a.status AS account_status, c.status AS challenge_status, r.blocked_until_epoch
+          FROM accounts a
+          JOIN mfa_challenges c ON a.account_id = c.account_id
+          JOIN ip_rate_limits r ON c.source_ip = r.source_ip;
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm chứng cô lập challenge & chống Lockout DoS trên SQLite:**
+            ```bash
+            sqlite3 :memory: < otp_anti_lockout_dos.sql
+            ```
+            Kết quả: `account_status = ACTIVE`, `challenge_status = INVALIDATED_CHALLENGE`, `blocked_until_epoch = 1780303600`.
+          - **Case biên mở rộng để tự thử:** Nếu kẻ tấn công phân tán qua hàng nghìn IP botnet khác nhau để tránh ngưỡng theo từng IP -> áp dụng **Tách Token Phiên Tin cậy của Thiết bị Quen thuộc (Known Device Cookie)** để luôn cho phép thiết bị công ty/thiết bị quen thuộc của nạn nhân đăng nhập bằng FIDO2 bình thường trong khi áp exponential backoff + CAPTCHA/Proof-of-Work cho lưu lượng từ IP/thiết bị lạ.
         readmeRelated:
           anchorList: []
       - index: 3
         situation: "Nhóm vận hành phát hiện nhiều lần từ chối push MFA và đăng nhập thất bại nhưng audit log không ghi loại yếu tố, thiết bị hoặc kết quả thử thách."
         resolve: "Chuẩn hóa cấu trúc audit log xác thực để ghi đầy đủ: định danh tài khoản, thời gian, IP nguồn, loại yếu tố MFA được thử thách (FIDO2, TOTP, Push, SMS), thông tin thiết bị/trình duyệt, kết quả chi tiết (thành công, sai mã, từ chối push, quá hạn) và chính sách đã kích hoạt; đẩy log tập trung về SIEM để phát hiện sớm hành vi tấn công."
         knowledge: "Thiếu dữ liệu chi tiết ở tầng xác thực khiến đội bảo mật không phân biệt được lỗi thao tác thông thường của người dùng với các chiến dịch tấn công như credential stuffing hay MFA fatigue. Khả năng quan sát (observability) ở lớp MFA là nền tảng bắt buộc cho điều tra sự cố và phát hiện sớm chiếm đoạt tài khoản."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân:** Log xác thực chỉ ghi một dòng văn bản chung chung (`"Auth failed for user alice"`), không ghi lại phương thức MFA nào được thử thách (`FIDO2`, `TOTP`, `PUSH`, `SMS`), lý do thất bại cụ thể (`USER_DENIED_PUSH`, `INVALID_OTP`, `CHALLENGE_TIMEOUT`, `ORIGIN_MISMATCH`), thông tin thiết bị hay tên chính sách Conditional Access đã kích hoạt. Đội SOC hoàn toàn mù thông tin, không thể viết rule phát hiện tấn công MFA Fatigue hay hạ cấp yếu tố.
+          - **Phản ví dụ gây lỗi:**
+            - `2026-06-01 02:15:00 WARN Auth failed user=alice` (lặp lại 25 lần) -> SOC không biết đây là sai mật khẩu bình thường hay 25 lần user bấm `Deny` trong một cuộc tấn công Push Bombing.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Chuẩn Structured MFA Audit Log JSON & Rule SIEM Phát hiện MFA Fatigue)
+
+          **1) Mẫu Structured Audit Log cho mọi sự kiện MFA (`mfa_audit_event.json`):**
+
+          ```json
+          {
+            "timestamp_utc": "2026-06-01T02:15:12Z",
+            "event_type": "mfa_challenge_outcome",
+            "user_id": "alice@corp.example",
+            "session_id": "sess_881a",
+            "source_ip": "198.51.100.77",
+            "source_country": "DE",
+            "device_info": {
+              "user_agent": "Mozilla/5.0 ...",
+              "mdm_managed": false,
+              "device_id": "unknown"
+            },
+            "mfa_details": {
+              "factor_type": "PUSH_NUMBER_MATCH",
+              "factor_id": "push_dev_01",
+              "outcome": "USER_DENIED_UNSOLICITED",
+              "policy_triggered": "POL-ADAPTIVE-UNSEEN-COUNTRY"
+            }
+          }
+          ```
+
+          **2) Quy tắc SIEM (Sigma) phát hiện MFA Fatigue và nhiều lần thử OTP sai (`sigma-mfa-fatigue-detection.yml`):**
+
+          ```yaml
+          title: MFA Fatigue / Push Bombing Attack Detected
+          status: production
+          logsource:
+            category: authentication
+            product: idp
+          detection:
+            selection:
+              event_type: "mfa_challenge_outcome"
+              mfa_details.factor_type|startswith: "PUSH"
+              mfa_details.outcome:
+                - "USER_DENIED_UNSOLICITED"
+                - "USER_DENIED"
+                - "CHALLENGE_TIMEOUT"
+            timeframe: 15m
+            condition: selection | count() by user_id >= 3
+          level: high
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra schema log chuẩn và truy vấn sự kiện MFA Fatigue bằng `jq`:**
+            ```bash
+            python3 -c "import json; d=json.load(open('mfa_audit_event.json')); assert d['mfa_details']['factor_type'] and d['mfa_details']['outcome'] and d['mfa_details']['policy_triggered']"
+            jq 'select(.mfa_details.outcome == "USER_DENIED_UNSOLICITED") | {timestamp_utc, user_id, source_ip, factor: .mfa_details.factor_type}' mfa_audit_event.json
+            ```
+          - **Case biên mở rộng để tự thử:** Đảm bảo **không bao giờ ghi giá trị mã OTP, secret seed hay cookie phiên** vào audit log xác thực (chỉ ghi `factor_id` và `outcome`) để tránh chính kho log SIEM trở thành nơi rò rỉ thông tin xác thực.
         readmeRelated:
           anchorList: []
       - index: 4
         situation: "Một nhân viên mất đồng thời điện thoại, khóa bảo mật và recovery codes trong chuyến công tác, nhưng vẫn cần truy cập dữ liệu phục vụ hoạt động khẩn cấp."
         resolve: "Kích hoạt quy trình cấp quyền khẩn cấp có kiểm soát: bộ phận hỗ trợ hoặc quản lý trực tiếp xác minh danh tính đa kênh (như video call đối chiếu trực tiếp kết hợp xác nhận từ quản lý), sau đó cấp mã truy cập tạm thời một lần (Temporary Access Pass) có thời hạn rất ngắn đủ để nhân viên thiết lập lại yếu tố MFA mới và thực hiện công việc khẩn với phạm vi quyền tối thiểu."
         knowledge: "Khi toàn bộ yếu tố sở hữu và mã khôi phục bị mất cùng lúc, cơ chế tự phục vụ thông thường không còn dùng được và không được phép tắt MFA trực tiếp. Giải pháp an toàn là quy trình xác minh danh tính có sự tham gia của người xác nhận tin cậy (out-of-band identity proofing) kết hợp token tạm thời TTL ngắn để tái thiết lập MFA."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân:** Khi nhân viên bị mất sạch cả ba (điện thoại + khóa cứng + recovery codes) trong lúc công tác, mọi luồng tự phục vụ (*Self-Service*) đều không dùng được. Nếu IT xử lý vội bằng cách tắt MFA toàn bộ 7 ngày cho nhân viên đó để làm việc tạm, tài khoản sẽ phơi nhiễm không có MFA trên Internet suốt chuyến đi.
+          - **Phản ví dụ gây lỗi:**
+            - Helpdesk tắt MFA trên tài khoản `traveler@corp.example` trong 5 ngày chỉ sau một cuộc gọi thoại không xác minh hình ảnh -> lộ tài khoản khi nhân viên dùng Wi-Fi khách sạn.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Quy trình Cấp Mã Truy cập Tạm thời Một lần - Temporary Access Pass & Least-Privilege Scope)
+
+          ```yaml
+          # AFTER (Fixed - Out-of-Band Identity Proofing + Short-TTL One-Time TAP + Least Privilege):
+          lost_all_factors_emergency_sop:
+            prohibited_action: "TUYỆT ĐỐI KHÔNG tắt MFA trên tài khoản"
+            step_1_multi_channel_identity_proofing:
+              - "Video call trực tiếp giữa IT Security + Nhân viên (đối chiếu khuôn mặt & hộ chiếu/CCCD)"
+              - "Xác nhận đồng thuận từ Quản lý trực tiếp qua kênh nội bộ (Manager Co-Sign)"
+            step_2_issue_temporary_access_pass:
+              tap_type: "ONE_TIME_USE_ONLY"
+              ttl_minutes: 30
+              allowed_purpose: "Chỉ đủ để đăng nhập thiết lập yếu tố MFA mới trên thiết bị thay thế (tự động hủy ngay sau 1 lần dùng)"
+            step_3_post_recovery_least_privilege:
+              - "Thu hồi toàn bộ credential cũ (điện thoại mất, khóa FIDO2 mất, recovery codes cũ)"
+              - "Áp dụng quyền truy cập tối thiểu (chỉ dữ liệu phục vụ công việc khẩn) và giám sát phiên chặt chẽ trong 48h"
+          ```
+
+          **Kiểm soát vòng đời Temporary Access Pass trên máy chủ (`tap_lifecycle.sql`):**
+
+          ```sql
+          CREATE TABLE temporary_access_passes (
+              tap_id VARCHAR(20) PRIMARY KEY,
+              user_id VARCHAR(30) NOT NULL,
+              approved_by_security VARCHAR(50) NOT NULL,
+              approved_by_manager VARCHAR(50) NOT NULL,
+              expires_at_epoch INT NOT NULL,
+              used BOOLEAN NOT NULL DEFAULT FALSE
+          );
+          INSERT INTO temporary_access_passes VALUES
+          ('TAP-901', 'traveler@corp.example', 'sec@corp.example', 'mgr@corp.example', 1780301800, FALSE);
+
+          -- Chỉ tiêu thụ đúng 1 lần trong cửa sổ 30 phút (1800s)
+          UPDATE temporary_access_passes
+          SET used = TRUE
+          WHERE tap_id = 'TAP-901' AND used = FALSE AND 1780300500 <= expires_at_epoch;
+
+          SELECT tap_id, used FROM temporary_access_passes WHERE tap_id = 'TAP-901';
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm chứng tiêu thụ TAP một lần trên SQLite và xác thực quy trình YAML:**
+            ```bash
+            sqlite3 :memory: < tap_lifecycle.sql
+            python3 -c "import yaml; s=yaml.safe_load(open('lost_all_factors_emergency_sop.yaml'))['lost_all_factors_emergency_sop']; assert s['step_2_issue_temporary_access_pass']['ttl_minutes'] <= 30"
+            ```
+          - **Case biên mở rộng để tự thử:** Sau khi nhân viên dùng TAP thiết lập lại MFA tạm thời trên laptop công ty (ví dụ Windows Hello / TouchID / Platform Passkey trên máy tính đang mang theo), đảm bảo TAP tự động hết hiệu lực ngay lập tức để không ai có thể dùng lại mã TAP đó.
         readmeRelated:
           anchorList: []
       - index: 5
         situation: "Ứng dụng ngân hàng cho phép dùng SMS làm phương thức dự phòng dù khách hàng đã đăng ký passkey chống phishing và số điện thoại có nguy cơ bị chiếm."
         resolve: "Loại bỏ SMS khỏi danh sách phương thức dự phòng cho những tài khoản đã kích hoạt passkey/FIDO2; thay phương thức dự phòng bằng một passkey thứ hai trên thiết bị khác, khóa bảo mật phần cứng dự phòng, hoặc quy trình xác minh danh tính trực tiếp/eKYC sinh trắc học nghiêm ngặt khi khách hàng mất toàn bộ thiết bị."
         knowledge: "Mức độ an toàn thực tế của tài khoản luôn bị giới hạn bởi phương thức xác thực yếu nhất còn đang bật (downgrade to weakest factor). Nếu SMS vẫn tồn tại như kênh dự phòng mở khóa hoặc đăng nhập, kẻ tấn công chỉ cần thực hiện SIM swap để bỏ qua hoàn toàn khả năng chống phishing của passkey."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân:** Tài khoản đã nâng cấp lên **Passkey/FIDO2** chống phishing nhưng hệ thống vẫn giữ tùy chọn *"Đăng nhập bằng phương thức khác -> Gửi SMS OTP"* (hoặc cho phép mở khóa tài khoản bằng SMS). Theo nguyên lý **Mắt xích yếu nhất (Downgrade to Weakest Factor)**, toàn bộ lợi ích chống phishing và chống SIM swap của Passkey bị vô hiệu hóa ngay lập tức.
+          - **Phản ví dụ gây lỗi:**
+            - Khách hàng VIP đã đăng ký Passkey trên iPhone; kẻ tấn công thực hiện SIM swap -> bấm *"Thử cách khác"* trên màn hình đăng nhập ngân hàng -> chọn nhận SMS OTP -> vượt qua xác thực mà không cần chạm tới Passkey.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After + Quy tắc OPA Chặn Hạ cấp Về SMS Khi Đã Có Passkey)
+
+          ```yaml
+          # BEFORE (Vulnerable - Weakest-Link Fallback):
+          # banking_fallback_policy:
+          #   if_passkey_enrolled: "still_allow_sms_otp_fallback"
+
+          # AFTER (Fixed - Ratchet Up / Cấm hạ cấp sang SMS):
+          banking_fallback_policy:
+            when_passkey_or_fido2_enrolled:
+              auto_disable_sms_otp_fallback: true
+              allowed_recovery_paths_only:
+                - "secondary_passkey_on_another_device"
+                - "backup_hardware_fido2_key"
+                - "live_ekyc_biometric_document_check_or_branch_visit"
+          ```
+
+          **Quy tắc OPA/Rego ngăn chọn phương thức SMS yếu hơn khi tài khoản đã bật Passkey (`no_weakest_link_fallback.rego`):**
+
+          ```rego
+          package bank.auth.no_downgrade
+
+          default allow_factor_challenge := false
+
+          allow_factor_challenge {
+            input.presented_factor in {"fido2_passkey", "hardware_fido2"}
+          }
+
+          # Chỉ cho phép SMS nếu tài khoản CHƯA đăng ký passkey/FIDO2 và giao dịch không nhạy cảm
+          allow_factor_challenge {
+            input.presented_factor == "sms_otp"
+            not input.account.has_phishing_resistant_factor
+            not input.action.is_sensitive
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm thử chính sách bằng `opa eval` khi tài khoản đã có Passkey nhưng có request thử hạ cấp sang `sms_otp`:**
+            ```bash
+            echo '{"presented_factor":"sms_otp","account":{"has_phishing_resistant_factor":true},"action":{"is_sensitive":false}}' \
+              | opa eval -I -d no_weakest_link_fallback.rego "data.bank.auth.no_downgrade.allow_factor_challenge"
+            # Kết quả bắt buộc: false
+            ```
+          - **Case biên mở rộng để tự thử:** Thực hiện tương tự cho luồng **"Quên mật khẩu / Mở khóa tài khoản"** — kiểm tra toàn bộ các màn hình tự phục vụ để đảm bảo nút `"Gửi mã qua SMS"` biến mất hoàn toàn một khi khách hàng đã kích hoạt Passkey/FIDO2.
         readmeRelated:
           anchorList: []
       - index: 6
         situation: "Nhân viên đã đăng ký nhiều yếu tố MFA nhưng chính sách không xác định yếu tố nào được phép dùng cho tài khoản đặc quyền và thao tác nhạy cảm."
         resolve: "Xây dựng chính sách phân tầng độ mạnh xác thực (Authentication Strength / AAL tiers): bắt buộc sử dụng yếu tố chống phishing (FIDO2/WebAuthn phần cứng hoặc chứng thư số lưu trên thiết bị quản lý) cho tài khoản quản trị, hạ tầng trọng yếu và thao tác nhạy cảm; chỉ cho phép TOTP hoặc push ở nhóm ứng dụng rủi ro thấp hoặc trung bình."
         knowledge: "Các yếu tố MFA không có khả năng chống chịu tấn công ngang nhau (ví dụ SMS yếu hơn TOTP/Push, và TOTP/Push yếu hơn FIDO2/WebAuthn chống phishing). Theo mô hình phân tầng mức đảm bảo (như NIST AAL2 và AAL3), hệ thống phải ánh xạ rõ từng cấp độ đặc quyền và độ nhạy cảm thao tác với nhóm yếu tố được phép."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân:** Chính sách MFA chỉ đặt một cờ nhị phân `require_mfa = true`, coi mọi phương thức MFA (SMS, Email OTP, TOTP, Push, FIDO2 phần cứng) có giá trị ngang nhau. Kết quả là quản trị viên Cloud Production dù đã đăng ký FIDO2 vẫn có thể chọn SMS OTP hoặc TOTP để đăng nhập vào bảng điều khiển hạ tầng trọng yếu, dễ dàng bị đánh bại qua SIM swap hoặc AiTM phishing.
+          - **Phản ví dụ gây lỗi:**
+            - Tài khoản `prod-k8s-admin` đăng ký cả 3 yếu tố `[SMS, TOTP, FIDO2]`. Khi nhận email phishing AiTM, admin nhập TOTP trên trang giả -> kẻ tấn công chiếm quyền cụm Kubernetes sản xuất vì hệ thống không ép mức *Authentication Strength (AAL3)*.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Ma trận Phân tầng Độ mạnh Xác thực & Chính sách OPA AAL Tiers)
+
+          **1) Bảng Ánh xạ Cấp độ Đặc quyền / Nhạy cảm -> Nhóm Yếu tố MFA Được phép:**
+
+          | Phân tầng Tài nguyên / Vai trò | Mức Đảm bảo (NIST AAL) | Yếu tố MFA Bắt buộc (Allowed) | Yếu tố Bị Cấm (Prohibited) |
+          | :--- | :---: | :--- | :--- |
+          | **Tài khoản Đặc quyền / Hạ tầng Core / Phê duyệt Tài chính** | **AAL3 (Phishing-Resistant)** | `FIDO2 Hardware Security Key`, `Device-Bound Passkey`, `mTLS TPM Smartcard` | Cấm SMS, Voice, Email OTP, TOTP, Push thường |
+          | **Ứng dụng Nội bộ Nhạy cảm (CRM PII, HR, ERP)** | **AAL2 High** | `FIDO2/Passkey`, `TOTP`, `Signed Push + Number Matching` | Cấm SMS, Voice, Email OTP, KBV |
+          | **Ứng dụng Phổ thông Rủi ro Thấp (Wiki, Tin nội bộ)** | **AAL2 Standard** | `FIDO2/Passkey`, `TOTP`, `Push` | Cấm KBV, Cấm mật khẩu đơn |
+
+          **2) Quy tắc OPA/Rego thực thi Authentication Strength theo phân tầng (`aal_strength_policy.rego`):**
+
+          ```rego
+          package auth.mfa.strength
+
+          aal3_factors := {"fido2_hardware_key", "device_bound_passkey", "mtls_tpm_cert"}
+          aal2_factors := aal3_factors | {"totp_app", "signed_push_number_match"}
+
+          default allow_access := false
+
+          allow_access {
+            input.target.tier == "privileged_or_sensitive"
+            input.verified_factor in aal3_factors
+          }
+
+          allow_access {
+            input.target.tier == "internal_standard"
+            input.verified_factor in aal2_factors
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm thử chính sách phân tầng bằng `opa eval` với tài khoản đặc quyền dùng `totp_app` vs `fido2_hardware_key`:**
+            ```bash
+            # Đặc quyền dùng TOTP -> bị từ chối (FALSE)
+            echo '{"target":{"tier":"privileged_or_sensitive"},"verified_factor":"totp_app"}' \
+              | opa eval -I -d aal_strength_policy.rego "data.auth.mfa.strength.allow_access"
+
+            # Đặc quyền dùng FIDO2 phần cứng -> được phép (TRUE)
+            echo '{"target":{"tier":"privileged_or_sensitive"},"verified_factor":"fido2_hardware_key"}' \
+              | opa eval -I -d aal_strength_policy.rego "data.auth.mfa.strength.allow_access"
+            ```
+          - **Case biên mở rộng để tự thử:** Kiểm tra trường hợp một người dùng phổ thông đột ngột được gán thêm vai trò quản trị (*Privilege Elevation / PIM JIT*): tại đúng thời điểm nâng quyền quản trị, hệ thống bắt buộc kiểm tra lại yếu tố hiện tại phải đạt `AAL3` (nếu trước đó đăng nhập sáng bằng TOTP thì ép bước Step-Up FIDO2 trước khi cấp quyền Admin).
         readmeRelated:
           anchorList: []

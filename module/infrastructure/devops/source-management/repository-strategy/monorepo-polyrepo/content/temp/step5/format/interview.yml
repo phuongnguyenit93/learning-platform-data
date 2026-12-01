@@ -5,19 +5,98 @@ interviewQuestion:
       - index: 0
         question: "Một tổ chức có nhiều nhóm sở hữu hàng chục dịch vụ triển khai độc lập nhưng cùng sử dụng thư viện nội bộ, bạn sẽ đánh giá những yếu tố nào về mức độ phụ thuộc, quyền sở hữu, tần suất thay đổi và năng lực CI/CD để lựa chọn monorepo hay polyrepo?"
         knowledge: "Cần nắm khung tiêu chí đánh đổi giữa monorepo và polyrepo gắn với cấu trúc tổ chức: tần suất thay đổi liên dịch vụ (cần atomic commit hay phát hành qua versioned package), ranh giới quyền sở hữu và kiểm soát truy cập đọc, mức độ độc lập của chu kỳ phát hành và năng lực đầu tư hạ tầng CI/CD (công cụ affected-target, remote cache). Hiểu rõ monorepo tối ưu phối hợp thay đổi chéo nhưng đòi hỏi kỷ luật và công cụ build cao hơn."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi không chọn monorepo hay polyrepo theo trào lưu, mà đánh giá trên **4 trục kỹ thuật và tổ chức**: (1) **tần suất thay đổi nguyên tử xuyên thư viện–dịch vụ**, (2) **yêu cầu cách ly quyền đọc mã nguồn (read access)**, (3) **tính độc lập trong vòng đời phát hành**, và (4) **năng lực đầu tư công cụ CI/CD & build graph**. Monorepo thắng khi thay đổi liên vùng xảy ra hàng ngày và đội ngũ đủ sức đầu tư build tooling; Polyrepo thắng khi các domain tách biệt rõ, cần phân quyền đọc chặt hoặc dùng hệ sinh thái build quá khác biệt.
+
+          #### 2. Bảng đối chiếu Monorepo vs Polyrepo theo 4 yếu tố quyết định
+
+          | Yếu tố đánh giá | Nghiêng về **Monorepo** | Nghiêng về **Polyrepo** |
+          | --- | --- | --- |
+          | **Mức độ phụ thuộc & Tần suất sửa chéo** | Thư viện nội bộ sửa liên tục và cần **1 atomic PR** cập nhật đồng bộ cả thư viện lẫn mọi service dùng nó | Thư viện nội bộ ít biến động, giao tiếp qua **SemVer package** hoặc API ổn định rõ ràng |
+          | **Quyền sở hữu & Bảo mật đọc** | Mọi kỹ sư nội bộ có thể **đọc toàn bộ mã nguồn** (inner-source); kiểm soát ghi qua `CODEOWNERS` | Cần **cách ly quyền đọc (read-level isolation)** theo đối tác ngoài, compliance (PCI/fintech) hoặc team riêng |
+          | **Nhịp phát hành (Release Cadence)** | Vẫn triển khai độc lập từng dịch vụ được *nếu* đầu tư pipeline lọc path/affected; thuận lợi cho đồng bộ phiên bản | Mỗi dịch vụ có CI/CD, Git tag, quy trình phát hành cực kỳ gọn nhẹ, độc lập hoàn toàn từ gốc |
+          | **Năng lực hạ tầng CI/CD** | Tổ chức sẵn sàng vận hành **Affected Graph, Remote Build Cache, Merge Queue** | Đội nhỏ/Platform mỏng, chỉ muốn dùng CI mặc định đơn giản của GitHub/GitLab mà không tốn công tối ưu |
+
+          #### 3. Ví dụ minh họa (Thay đổi thư viện nội bộ trong Monorepo vs Polyrepo)
+          ```text
+          - Monorepo: Sửa chữ ký hàm `calcTax()` ở `libs/billing` + cập nhật `apps/checkout` và `apps/invoice`
+            -> 1 PR duy nhất (Atomic Commit), CI chạy unit/integration test cho cả 3 cùng lúc trước khi merge.
+          - Polyrepo: Sửa `billing-lib` -> release `v2.0.0` lên Registry -> mở 2 PR nâng version ở 2 repo khác
+            -> Mất nhiều vòng chờ CI/review và dễ gặp tình trạng "version skew" (1 repo dùng v1, 1 repo dùng v2).
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Hiểu nhầm phổ biến: "Monorepo đồng nghĩa Monolith deploy chung"**: Sai! Monorepo là chiến lược **lưu trữ mã nguồn**, hoàn toàn có thể (và nên) kết hợp với **triển khai từng microservice độc lập** bằng CI lọc theo đồ thị ảnh hưởng.
+          - **Bẫy phỏng vấn (Vùng lai Hybrid / Multi-Monorepo):** Với doanh nghiệp vài trăm lập trình viên, câu trả lời thực tế nhất thường không phải cực đoan "1 repo duy nhất" hay "100 repo nhỏ", mà là **Multi-Monorepo theo Business Domain / Tech Stack** (ví dụ 1 monorepo cho cụm Frontend/NodeJS, 1 monorepo cho Core Backend, và các kho tách riêng cho phần tuân thủ bảo mật đặc thù).
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Khi thiết kế monorepo chứa ứng dụng frontend, backend và các gói dùng chung, bạn sẽ tổ chức thư mục, quy tắc phụ thuộc và ranh giới module như thế nào để hạn chế phụ thuộc vòng và tránh việc mọi nhóm chỉnh sửa mã của nhau tùy ý?"
         knowledge: "Cần hiểu nguyên tắc phân lớp thư mục trong monorepo (`apps/`, `libs/` hoặc `services/`, `packages/`) gắn với ranh giới domain và hợp đồng public API của từng module. Để ngăn phụ thuộc vòng và sửa chéo tùy tiện, phải vận dụng quy tắc phụ thuộc một chiều (DAG), kiểm tra ranh giới module tự động trong CI và thiết lập `CODEOWNERS` bắt buộc chủ sở hữu phê duyệt khi sửa gói của nhóm khác."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi phân tách cấu trúc monorepo thành **các tầng ứng dụng (`apps/`) và thư viện dùng chung (`libs/`/`packages/`) theo domain**, buộc mọi gói chỉ giao tiếp qua **Public API entrypoint (`index.ts` / module boundary)**, thiết lập **quy tắc phụ thuộc một chiều (DAG)** được kiểm tra tự động trong CI (như Nx module boundaries / Bazel visibility), và gắn **`CODEOWNERS` + Branch Protection** để chặn mọi chỉnh sửa chéo trái phép không qua chủ sở hữu duyệt.
+
+          #### 2. Bốn nguyên tắc giữ kỷ luật ranh giới trong Monorepo
+
+          | Trụ cột thiết kế | Cách triển khai cụ thể | Ngăn chặn vấn đề gì |
+          | --- | --- | --- |
+          | **1. Phân lớp thư mục rõ ràng** | Chia `apps/` (deployable: `web`, `api-orders`) và `libs/` chia theo domain & scope (`libs/orders/domain`, `libs/shared/ui`, `libs/shared/types`) | Tránh đặt lẫn code dùng chung vào trong app rồi import chéo lung tung |
+          | **2. Chiều phụ thuộc một chiều (DAG)** | `apps/*` → `libs/<domain>/*` → `libs/shared/*`; cấm `libs/shared` import ngược `libs/<domain>` hay `apps/*`; cấm `domain-A` chọc thẳng vào code nội bộ `domain-B` | **Chặn tuyệt đối phụ thuộc vòng (circular dependency)** và coupling chéo ("Big Ball of Mud") |
+          | **3. Ép Public API & Lint tự động** | Chỉ export qua file entrypoint công khai; chạy `nx lint` / `eslint-plugin-boundaries` / Bazel `visibility` trong CI | Ngăn lập trình viên import sâu kiểu `../../libs/payments/src/internal/helper` |
+          | **4. Quyền sở hữu ghi bằng `CODEOWNERS`** | Ánh xạ từng thư mục tới team sở hữu + bật *Require review from Code Owners* | Team khác có thể đề xuất PR (inner-source) nhưng **không thể tự merge** vào module của bạn |
+
+          #### 3. Ví dụ minh họa (Ràng buộc hướng phụ thuộc theo Tag bằng Nx + `CODEOWNERS`)
+          ```json
+          {
+            "sourceTag": "scope:shared",
+            "onlyDependOnLibsWithTags": ["scope:shared"]
+          }
+          ```
+          ```text
+          # .github/CODEOWNERS — Bảo vệ ranh giới phê duyệt theo từng thư mục
+          /apps/checkout-web/   @frontend-checkout-team
+          /libs/payments/       @payments-platform-team
+          /libs/shared-ui/      @design-system-team
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Thảm họa "Monorepo Spaghetti" khi thiếu quy tắc Visibility:** Điểm chết của nhiều đội khi mới chuyển sang monorepo là cho phép mọi gói import trực tiếp vào file nội bộ của nhau; chỉ sau 6 tháng, sửa một hàm nhỏ ở `orders` kéo theo build lại cả `billing`, `warehouse`, mất sạch tính mô-đun.
+          - **Bẫy phỏng vấn (Dùng `CODEOWNERS` quá cứng nhắc cho `libs/shared`):** Nếu thư mục `libs/shared/types` thuộc quyền duy nhất 1 team platform bận rộn, mọi PR của 10 team sản phẩm đều kẹt chờ duyệt → giải pháp tốt hơn là chia nhỏ thư viện theo **tính chất sở hữu** (chỉ giữ kernel lõi ở `shared`, đẩy logic nghiệp vụ về từng `domain` lib tự chủ) và chỉ dùng `CODEOWNERS` chặt cho phần public API hoặc core thật sự quan trọng.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Trong polyrepo, một thay đổi hợp đồng API buộc nhiều dịch vụ cập nhật theo các lịch phát hành khác nhau, bạn sẽ phối hợp phiên bản giao diện, kiểm thử tương thích và thứ tự triển khai như thế nào để không làm gián đoạn hệ thống?"
         knowledge: "Cần hiểu thách thức phối hợp trong polyrepo khi các kho phát hành lệch pha: phải quản lý phiên bản hợp đồng API tách biệt (contract repo hoặc package SemVer), áp dụng kiểm thử hợp đồng (consumer-driven contract testing) và nguyên tắc tương thích ngược (expand-and-contract). Đồng thời nắm quy tắc thứ tự triển khai an toàn: nâng cấp producer hỗ trợ song song cả cũ và mới trước khi nâng cấp consumer."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Trong polyrepo, vì không thể phát hành đồng loạt nhiều repository cùng lúc (lockstep deploy), tôi quản lý hợp đồng API ở một **Contract/Schema Repo trung tâm có đánh SemVer** (hoặc OpenAPI/Protobuf artifact riêng), áp dụng quy tắc **thay đổi tương thích ngược (Expand-and-Contract)** kết hợp **Consumer-Driven Contract Testing (Pact / Buf)** trong CI của từng repo, và luôn triển khai **Producer hỗ trợ song song cả hợp đồng cũ–mới trước khi nâng cấp từng Consumer**.
+
+          #### 2. Quy trình 3 bước phối hợp phát hành lệch pha giữa nhiều Polyrepo
+
+          | Bước phối hợp | Hành động kỹ thuật | Kiểm soát an toàn |
+          | --- | --- | --- |
+          | **1. Quản lý phiên bản hợp đồng & Check tương thích** | Định nghĩa OpenAPI/Protobuf tại repo hợp đồng (xuất bản SDK/schema qua registry); chạy **`buf breaking`** hoặc OpenAPI diff chặn các sửa đổi phá vỡ tương thích (xóa field, đổi kiểu dữ liệu) | Không ai có thể vô tình đẩy breaking change lên nhánh chính của contract repo |
+          | **2. Kiểm thử hợp đồng đa repo (CDCT)** | Consumer đẩy *contract expectation* (Pact) lên Pact Broker; mỗi khi **Producer** build CI sẽ kéo toàn bộ contract của các Consumer đang chạy trên prod về kiểm chứng | Phát hiện đứt gãy giao tiếp giữa 2 repo **trước khi deploy**, không cần dựng toàn bộ cụm E2E khổng lồ |
+          | **3. Thứ tự triển khai (`Producer → Consumers → Cleanup`)** | 1) Deploy **Producer** phục vụ song song v1 & v2 (hoặc điền cả field cũ + field mới). 2) Từng **Consumer** nâng cấp độc lập sang bản mới theo lịch của mỗi team. 3) Chỉ xóa v1 khi telemetry xác nhận `traffic(v1) == 0` | Nếu Consumer A bị lỗi và phải rollback về bản cũ, Producer vẫn đáp ứng bình thường |
+
+          #### 3. Ví dụ minh họa (Tiến hóa tương thích ngược trên Protobuf/gRPC + kiểm tra `buf breaking`)
+          ```protobuf
+          message OrderCreated {
+            string order_id = 1;
+            int64 amount = 2;       // Giữ nguyên field cũ cho các consumer chưa nâng cấp
+            Money total_money = 3;  // Mở rộng thêm field mới dạng optional/mới
+          }
+          ```
+          ```bash
+          # Chạy trong CI của contract repo trước khi cho phép merge
+          buf breaking --against "https://git.example.com/org/contracts.git#branch=main"
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Rủi ro phát hành hợp đồng qua NPM/Maven SDK mà quên `Contract Test`:** Nếu bạn đóng gói client SDK từ contract repo rồi đẩy lên registry nhưng không dùng Consumer-Driven Contract Test, Producer có thể deploy một hành vi runtime khác (ví dụ đổi mã lỗi HTTP hoặc định dạng chuỗi ngày tháng) làm Consumer sập dù cả hai đều compile xanh với SDK.
+          - **Bẫy phỏng vấn (Dùng `Can-I-Deploy` với Pact Broker trước khi deploy):** Trong polyrepo có hàng chục dịch vụ, làm sao biết phiên bản mới của Service B có tương thích với đúng bộ phiên bản các Service khác **đang chạy trên Production** hay không? Giải pháp chuẩn là tích hợp bước **`pact-broker can-i-deploy`** vào pipeline CD trước khi nhấn deploy.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -26,19 +105,97 @@ interviewQuestion:
       - index: 0
         question: "Bạn sẽ xây dựng cơ chế xác định các mục tiêu build và bộ kiểm thử bị ảnh hưởng trong monorepo dựa trên đồ thị phụ thuộc như thế nào, đặc biệt khi thay đổi thư viện chung, công cụ build hoặc cấu hình toàn cục?"
         knowledge: "Cần nắm cơ chế tính toán mục tiêu bị ảnh hưởng (affected graph): xây dựng đồ thị phụ thuộc giữa các dự án, đối chiếu tệp thay đổi qua `git diff` để suy ra tập nút tác động trực tiếp và bắc cầu (transitive). Phải hiểu ngoại lệ với tệp cấu hình toàn cục (root toolchain, lockfile, cấu hình CI) vì chúng ảnh hưởng toàn đồ thị nên cần fallback chạy kiểm tra diện rộng hoặc toàn bộ repo."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Thay vì lọc đường dẫn thư mục thô sơ (path filtering dễ bỏ sót phụ thuộc bắc cầu), tôi sử dụng **công cụ phân tích đồ thị phụ thuộc (như Nx, Turborepo, Bazel hoặc Pants)** để lấy danh sách file thay đổi qua **`git diff <base>..<head>`**, ánh xạ ngược ra các node bị sửa trực tiếp rồi **duyệt ngược đồ thị phụ thuộc (reverse dependency traversal)** để tìm toàn bộ dịch vụ/test bị ảnh hưởng bắc cầu; đồng thời gán quy tắc **Global Invalidation** khi sửa lockfile hoặc cấu hình toàn cục.
+
+          #### 2. Cơ chế tính toán Affected Graph và Xử lý Ngoại lệ Toàn cục
+
+          | Tình huống thay đổi trong PR | Cơ chế xác định mục tiêu chạy CI | Kết quả tối ưu |
+          | --- | --- | --- |
+          | **Sửa 1 ứng dụng lá** (`apps/web/...`) | Chỉ node `web` bị đánh dấu affected | Chỉ build & test `web` (tiết kiệm 80–90% thời gian CI) |
+          | **Sửa thư viện dùng chung** (`libs/auth`) | Duyệt ngược đồ thị: tìm mọi app/lib phụ thuộc trực tiếp và bắc cầu vào `libs/auth` | Chạy `libs/auth` + `apps/api` + `apps/admin`, **bỏ qua** `apps/docs` không dùng `auth` |
+          | **Sửa tài liệu / README** (`docs/**`) | Không ánh xạ vào project node nào | Chạy mỗi lint docs, skip toàn bộ build/test code |
+          | **Sửa cấu hình toàn cục** (`package-lock.json`, `Dockerfile.base`, `.github/workflows/`, root `tsconfig.json`) | Xem là **Global Input (implicit dependency)** ảnh hưởng 100% node | Tự động **fallback chạy kiểm tra toàn bộ repo** (hoặc phân tách lockfile/toolchain nếu công cụ hỗ trợ fine-grained parsing) |
+
+          #### 3. Ví dụ minh họa (Chạy test/build có chọn lọc theo đồ thị với Nx & danh sách file toàn cục)
+          ```bash
+          # Chỉ chạy lint, test, build cho các project bị ảnh hưởng so với nhánh gốc của PR
+          npx nx affected -t lint test build --base=origin/main --head=HEAD --parallel=4
+          ```
+          Trong `nx.json`, khai báo các tệp toàn cục ép chạy lại toàn bộ đồ thị khi thay đổi:
+          ```json
+          {
+            "namedInputs": {
+              "sharedGlobals": ["{workspaceRoot}/.github/workflows/*", "{workspaceRoot}/tsconfig.base.json"]
+            }
+          }
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy "Path Filtering thuần túy bằng `dorny/paths-filter`" trong GitHub Actions:** Nếu bạn chỉ cấu hình `if changes in apps/orders/** -> test orders`, thì khi ai đó sửa thư viện `libs/currency` mà `orders` đang dùng, CI **không chạy lại test của `orders`** và để lọt lỗi ngầm vào nhánh `main`! Đồ thị phụ thuộc bắc cầu là bắt buộc.
+          - **Phụ thuộc ngầm (Implicit Dependencies):** Những thay đổi không thể hiện qua câu lệnh `import` (như chỉnh biến môi trường dùng chung, sửa file protobuf chung hoặc đổi version tool trong `.tool-versions`) phải được khai báo rõ vào `implicitDependencies` hoặc `sharedGlobals` của công cụ build để tránh bỏ sót bài test.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Nếu nhiều repository được phát hành độc lập nhưng cần kiểm thử tích hợp cùng nhau, bạn sẽ xác định phiên bản của từng dịch vụ, dựng môi trường thử nghiệm và phân biệt lỗi tương thích với lỗi của một repository riêng lẻ ra sao?"
         knowledge: "Cần hiểu cách kiểm chứng tích hợp giữa nhiều kho độc lập: dùng bảng kê tổ hợp phiên bản (environment manifest/BOM) xác định bộ artifact thử nghiệm, dựng môi trường tích hợp tạm thời hoặc dùng chung, kết hợp contract tests và e2e tests. Phải nắm cách khoanh vùng nguyên nhân lỗi qua đối chiếu thay đổi gần nhất của từng kho và distributed trace để phân biệt lỗi nội bộ với lỗi tương thích."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi tránh dựng một cụm E2E khổng lồ chạy cho mọi commit rời rạc vì rất chậm và dễ gãy (flaky); thay vào đó tôi quản lý tổ hợp phiên bản bằng **Environment Manifest / BOM (Bill of Materials) trên GitOps repo** (ghim chính xác tag/digest của từng dịch vụ), dùng **Consumer-Driven Contract Tests** để chặn sớm lỗi tương thích ở cấp từng repo, rồi mới chạy **E2E trên môi trường Integration dùng chung hoặc Ephemeral Namespace**, và dựa vào **Component Isolation + Distributed Trace** để phân định lỗi nội bộ hay lỗi tương thích liên repo.
+
+          #### 2. Phương pháp kiểm thử tích hợp đa Repo & Khoanh vùng lỗi
+
+          | Giai đoạn / Vấn đề | Giải pháp triển khai | Tác dụng chính |
+          | --- | --- | --- |
+          | **1. Xác định bộ phiên bản thử nghiệm** | Dùng **Environment Manifest / GitOps Repo** (ví dụ `env/integration/bom.yaml`) ghim phiên bản cụ thể: `auth@v1.4.2`, `orders@sha-9a2b`, `billing@v2.1.0` | Tránh tình trạng môi trường test trôi nổi tag `:latest` không tái lập được lỗi |
+          | **2. Dựng môi trường thử nghiệm** | **Ephemeral Preview** (override duy nhất 1 service đang mở PR trỏ vào cụm integration ổn định) kết hợp với cụm Integration chạy **baseline ổn định** | Nhanh, rẻ hơn dựng mới toàn bộ 20 microservice cho mỗi PR |
+          | **3. Phân biệt lỗi nội bộ vs lỗi tương thích** | Chạy trước **Unit/Mocked Integration** nội bộ từng repo → sau đó chạy **Contract Test & Cross-service Trace** | Nếu test nội bộ xanh nhưng E2E fail ở bước gọi API sang service khác + trace báo HTTP `400/422`/serialization error → **lỗi tương thích hợp đồng**; nếu lỗi ngay trong span nội bộ → **lỗi riêng repo mới đổi** |
+
+          #### 3. Ví dụ minh họa (Environment BOM ghim digest đa repo & phân định lỗi qua Distributed Trace)
+          ```yaml
+          # env/integration/services-bom.yaml (quản lý bằng GitOps / Argo CD)
+          services:
+            auth-service: "registry.internal/auth@sha256:11aa..."
+            orders-service: "registry.internal/orders@sha256:22bb..." # PR cần test chỉ override dòng này
+            billing-service: "registry.internal/billing@sha256:33cc..."
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Hội chứng "Môi trường Staging/Integration bị đầu độc lẫn nhau":** Khi 5 đội cùng lúc đẩy các phiên bản thử nghiệm dở dang lên cùng 1 cụm Integration chung, chỉ 1 service hỏng là 4 service kia đều thất bại E2E và không ai biết commit nào làm gãy! Giải pháp là chỉ nâng phiên bản lên BOM Integration sau khi **PR đã pass Unit + Contract Test**, và ưu tiên dùng **Namespace/Traffic routing cô lập (như header routing theo PR)** nếu nhiều team test song song.
+          - **Bẫy phỏng vấn:** Đừng dùng full E2E đa repo làm chốt chặn đồng bộ ở mọi commit của 20 repo (thời gian chờ và tỷ lệ flaky sẽ bóp nghẹt tốc độ giao hàng); hãy tuân thủ tháp kiểm thử: **Contract Test chạy nhanh ở PR từng repo**, còn **Integration E2E chạy theo nhịp promotion trên BOM xác định**.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Khi thời gian CI tăng mạnh theo kích thước monorepo, bạn sẽ thiết kế cache build cục bộ và từ xa, khóa cache, điều kiện vô hiệu hóa cùng kiểm soát tính toàn vẹn như thế nào để vừa tăng tốc vừa tránh dùng lại kết quả không hợp lệ?"
         knowledge: "Cần nắm nguyên lý content-addressable build cache (khóa cache băm từ đầu vào mã nguồn, phụ thuộc, cờ build và phiên bản công cụ) áp dụng cho cả local và remote cache. Phải hiểu điều kiện vô hiệu hóa cache đối với đầu vào ẩn (biến môi trường, OS, toolchain), đảm bảo tính xác định (hermeticity) và phân tách quyền ghi remote cache (chỉ CI tin cậy mới được ghi) nhằm tránh đầu độc cache."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi triển khai kiến trúc **Content-Addressable Remote Build Cache** (như Bazel Remote Cache, Turborepo hoặc Nx Cloud): mọi đầu ra build/test được lưu theo **mã băm mật mã (hash) của toàn bộ đầu vào xác định** (source files, dependency lockfile, compiler flags, toolchain version, env vars), đồng thời **chỉ cho phép CI tin cậy trên nhánh chính/bảo vệ có quyền ghi (`read-write`) vào Remote Cache** còn lập trình viên và PR ngoài chỉ được đọc (`read-only`) để ngăn chặn rủi ro đầu độc cache (Cache Poisoning).
+
+          #### 2. Bốn nguyên tắc thiết kế Build Cache nhanh, đúng và an toàn
+
+          | Thành phần | Thiết kế chuẩn | Tránh sai lầm gì |
+          | --- | --- | --- |
+          | **1. Khóa Cache (Content-Addressable Key)** | Băm toàn bộ **inputs thực tế** của target (`src/**`, `lockfile`, `NODE_ENV`, `OS/Arch`, phiên bản SDK/JDK), không đặt tên khóa thủ công đơn giản theo tên nhánh | Tránh *false cache hit* khi đổi phiên bản compiler hoặc đổi biến cấu hình mà vẫn lấy nhầm artifact cũ |
+          | **2. Kiểm soát đầu vào ẩn (Hermeticity)** | Khai báo tường minh env vars, cờ build (`namedInputs` / Bazel toolchain) vào hash; tắt nhúng timestamp/đường dẫn tuyệt đối vào artifact | Ngăn việc máy dev Windows/macOS tạo artifact khác với Linux CI nhưng lại dùng chung hash |
+          | **3. Vô hiệu hóa thông minh (Invalidation)** | Sửa `libs/ui` chỉ làm mất hiệu lực cache của `libs/ui` và các node phụ thuộc, **không xóa trắng toàn bộ cache**; tách cache của `test` với `build` | Tỷ lệ cache hit giữ ở mức 70–90% ngay cả khi repo tăng trưởng lớn |
+          | **4. Bảo mật & Tính toàn vẹn (Anti-Poisoning)** | **PR / Fork / Local dev chỉ có `read-only` remote cache**; chỉ pipeline nhánh `main` (hoặc protected runner) mới được `push` lên remote cache + xác minh checksum/chữ ký | Ngăn kẻ tấn công từ PR sửa build script để bơm mã độc vào artifact cached rồi lây sang bản build production |
+
+          #### 3. Ví dụ minh họa (Khai báo inputs chuẩn xác + phân quyền `read-only` cho PR trên Remote Cache)
+          ```yaml
+          # Ví dụ trong CI: nhánh main được quyền ghi cache; PR chỉ được phép đọc cache (chống Cache Poisoning)
+          - name: Build & Test with Remote Cache
+            env:
+              TURBO_REMOTE_ONLY: "true"
+              TURBO_TEAM: "platform"
+            run: npx turbo run build test --filter=...[origin/main]
+          ```
+          Trong `turbo.json` (hoặc `nx.json`), khai báo rõ `env: ["NEXT_PUBLIC_API_URL"]` và `inputs: ["$TURBO_DEFAULT$", ".env.production"]` để hễ thay đổi biến môi trường build-time là khóa cache tự động đổi theo.
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Lỗi kinh điển: Quên đưa biến môi trường build-time (`API_URL`, `FEATURE_ENABLE`) vào cache key:** Khiến bản build cho `production` lấy nhầm bundle từ cache đã build trước đó cho `staging`! Mọi biến môi trường ảnh hưởng đầu ra bắt buộc phải nằm trong công thức băm khóa cache.
+          - **Bẫy phỏng vấn (Phân biệt Dependency Cache của CI runner với Content-Addressable Task Cache):** `actions/cache` theo lockfile chỉ lưu lại thư mục tải thư viện (`node_modules`, `.m2`) mang tính best-effort; trong khi **Build System Cache (Bazel/Nx/Turbo)** lưu cả **kết quả biên dịch và kết quả unit test** của từng module nhỏ — cần giải thích rõ sự kết hợp của cả hai lớp này.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -47,25 +204,133 @@ interviewQuestion:
       - index: 0
         question: "Nếu monorepo có cả mã nguồn công khai nội bộ và thành phần cần hạn chế quyền truy cập, bạn sẽ phân biệt khả năng của CODEOWNERS, branch protection và phân quyền ở cấp repository ra sao để quyết định khi nào phải tách riêng kho mã?"
         knowledge: "Cần phân biệt ranh giới kiểm soát ghi và kiểm soát đọc trong Git: `CODEOWNERS` và branch protection chỉ kiểm soát quyền phê duyệt và hợp nhất thay đổi, trong khi quyền đọc Git áp dụng ở cấp toàn repository (người có quyền clone đọc được mọi thư mục). Do đó khi có thành phần nhạy cảm yêu cầu cách ly quyền đọc (need-to-know hoặc tuân thủ bảo mật), bắt buộc phải tách kho mã riêng hoặc phân phối dạng artifact biên dịch."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Trong Git chuẩn (GitHub/GitLab/Bitbucket), **quyền đọc (`read`/`clone`) được cấp ở mức toàn bộ Repository**, còn **`CODEOWNERS` và Branch Protection chỉ kiểm soát quyền ghi/phê duyệt hợp nhất (`merge`)**. Vì vậy, nếu có thành phần yêu cầu cách ly quyền đọc (như bí mật thuật toán, dữ liệu tuân thủ PCI/SOX, mã nguồn cho nhà thầu ngoài), tôi bắt buộc **tách thành kho mã riêng** hoặc chỉ đưa vào monorepo dưới dạng **package/artifact đã biên dịch**, chứ không thể dùng `CODEOWNERS` để che giấu mã nguồn.
+
+          #### 2. Bảng phân biệt Cơ chế Phân quyền Git & Quyết định Tách Repo
+
+          | Cơ chế | Kiểm soát Đọc (`git clone`) | Kiểm soát Ghi (`merge` / `push`) | Khi nào dùng / Giới hạn cốt lõi |
+          | --- | --- | --- | --- |
+          | **`CODEOWNERS` + Branch Protection** | **Không** (mọi người xem được repo đều đọc/tìm kiếm được hết các thư mục) | **Có** (bắt buộc đúng nhóm chủ sở hữu duyệt PR trước khi merge vào nhánh bảo vệ) | Dùng cho mô hình *Inner-Source*: khuyến khích đọc/góp ý tự do, chỉ khóa quyền duyệt sửa đổi |
+          | **Repository Permissions** | **Có** (chọn đúng team/user được clone và xem code) | **Có** (Read / Triage / Write / Maintain / Admin) | Dùng khi cần tuân thủ nguyên tắc *Need-to-Know* hoặc ngăn nhà thầu ngoài nhìn thấy logic lõi công ty |
+          | **Pre-built Package Registry** | Chỉ công khai interface/SDK đã biên dịch | Kiểm soát bởi quyền publish của CI | Cho phép team ngoài/app khác dùng lại kết quả của module nhạy cảm mà không lộ mã nguồn gốc trong monorepo |
+
+          #### 3. Ví dụ minh họa (Phân tách module tuân thủ PCI ra kho riêng, giữ monorepo Inner-Source)
+          ```text
+          - `core-monorepo` (Mọi dev công ty có quyền Read): `apps/web`, `apps/orders`, `libs/ui` (bảo vệ ghi bằng CODEOWNERS).
+          - `pci-vault-repo` (Chỉ 5 kỹ sư Security/Payments có quyền Read+Write): Xuất bản SDK chuẩn hóa (`@internal/vault-client`)
+            lên Private Package Registry để `core-monorepo` cài qua lockfile mà không đọc được mã nguồn mã hóa bên trong.
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Lầm tưởng nguy hiểm về `sparse-checkout` như một công cụ bảo mật:** `git sparse-checkout` chỉ là tính năng **tối ưu hiệu năng client** giúp không tải hết cây thư mục xuống ổ cứng — người dùng vẫn có đủ quyền gọi Git server tải bất kỳ blob/file nào khác trong monorepo!
+          - **Bẫy phỏng vấn (Vấn đề của Submodules khi cố ghép kho bảo mật vào monorepo):** Gắn một kho hạn chế quyền đọc làm **Git Submodule** bên trong monorepo chung thường làm đứt gãy trải nghiệm CI và IDE cho các lập trình viên không có quyền đọc submodule; thay vào đó, **Private Package (hoặc API/Service ranh giới rõ)** sạch sẽ và dễ vận hành hơn nhiều.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Trong một monorepo có nhiều pull request đồng thời sửa thư viện nền tảng, bạn sẽ thiết kế quy tắc review, kiểm thử trước khi merge và cơ chế quản lý hàng đợi hợp nhất như thế nào để giảm xung đột và tránh làm hỏng nhánh chính?"
         knowledge: "Cần hiểu rủi ro xung đột ngữ nghĩa (semantic conflict) khi nhiều PR cùng sửa thư viện nền tảng dù từng PR qua CI riêng lẻ trên nhánh gốc cũ. Phải biết phối hợp Merge Queue (kiểm thử tuần tự hoặc theo lô trên trạng thái tích hợp mới nhất trước khi vào nhánh chính), bắt buộc review từ `CODEOWNERS` nền tảng, và khuyến khích chia nhỏ thay đổi kết hợp feature flag."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Khi nhiều PR cùng sửa thư viện nền tảng, từng PR có thể chạy CI xanh trên commit gốc cũ nhưng khi gộp chung lên `main` lại gây **xung đột ngữ nghĩa (semantic conflict)** làm gãy build toàn công ty. Để chặn triệt để, tôi kết hợp **Merge Queue** (tái kiểm thử trên trạng thái hợp nhất giả định mới nhất theo lô/tuần tự trước khi fast-forward `main`), bắt buộc **phê duyệt từ `CODEOWNERS` nền tảng**, và yêu cầu **chia nhỏ thay đổi kèm Feature Flag / Branch by Abstraction**.
+
+          #### 2. Thiết kế quy trình Review, Kiểm thử và Merge Queue cho Thư viện Nền tảng
+          - **Review & Chia nhỏ thay đổi:**
+            - Mọi PR chạm vào `libs/core/*` phải được nhóm Platform trong `CODEOWNERS` phê duyệt; đồng thời áp giới hạn kích thước PR (tránh "mega-PR" thay chữ ký hàm chạm 400 file một lúc gây xung đột dây chuyền).
+            - Nếu refactor lớn, dùng **Branch by Abstraction** (giữ cả hàm cũ `@deprecated` và hàm mới song song) để các app chuyển dịch dần qua nhiều PR nhỏ an toàn.
+          - **Chống Semantic Conflict bằng Merge Queue (Merge Train):**
+            - Bật quy tắc *"Require branches to be up to date before merging"* thủ công sẽ khiến 20 PR chen nhau rebase lặp đi lặp lại vô tận ("rebase hell").
+            - **Merge Queue** giải quyết bằng cách tự động xếp hàng các PR đã được approve, tạo nhánh tạm `merge(main + PR1)`, `merge(main + PR1 + PR2)` chạy **affected CI tests theo lô (batching)** song song hoặc tuần tự; lô xanh mới được đẩy vào `main`, nếu PR2 gây lỗi chỉ loại PR2 ra khỏi hàng đợi mà không làm đỏ `main`!
+
+          #### 3. Ví dụ minh họa (Cấu hình Merge Queue kèm Batching & `CODEOWNERS`)
+          ```json
+          {
+            "type": "merge_queue",
+            "parameters": {
+              "merge_method": "SQUASH",
+              "grouping_strategy": "ALLGREEN",
+              "max_entries_to_build": 5,
+              "min_entries_to_merge": 1,
+              "check_response_timeout_minutes": 30
+            }
+          }
+          ```
+          Kết hợp trong CI của nhánh `merge_group`: chạy **fast affected unit/integration tests** (~5–10 phút) nhờ Remote Build Cache để hàng đợi không bị dồn ứ vào giờ cao điểm cuối ngày.
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy bật Merge Queue nhưng CI mất 45 phút mà không có Affected Graph & Remote Cache:** Nếu hàng đợi chạy lại toàn bộ test 45 phút cho từng PR một, throughput tối đa chỉ đạt ~1–2 PR mỗi giờ và hàng đợi sẽ tắc cứng! Phải kết hợp **Merge Queue Batching + Affected Test Graph + Remote Cache** để đẩy tốc độ lên hàng chục PR/giờ.
+          - **Xử lý khi 1 PR độc hại làm fail cả Batch 5 PR:** Nền tảng Merge Queue hỗ trợ **Binary Search / Bisect** (hoặc fallback chia nhỏ lô khi batch fail) để cô lập đúng PR gây lỗi mà không phạt oan 4 PR vô tội còn lại phải chờ lại từ đầu.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Khi các thư viện dùng chung được phát hành từ nhiều repository, bạn sẽ quản lý semantic versioning, dependency lockfile, nâng cấp tự động và thông báo thay đổi không tương thích như thế nào để giảm nguy cơ phụ thuộc lệch phiên bản?"
         knowledge: "Cần nắm thực hành quản trị thư viện dùng chung đa kho: tuân thủ Semantic Versioning nghiêm ngặt (tách breaking change ở phiên bản major), dùng lockfile giữ tính tái lập cho ứng dụng, cấu hình công cụ tạo PR nâng cấp tự động (như Renovate/Dependabot) và lộ trình thông báo deprecation trước khi gỡ API. Kết hợp changelog chuẩn hóa và kiểm thử tương thích giúp phát hiện sớm lệch phiên bản."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Trong mô hình polyrepo, để tránh ác mộng **"dependency hell / version skew"** (mỗi service kẹt ở một phiên bản thư viện nội bộ khác nhau), tôi chuẩn hóa **4 cơ chế kỷ luật**: (1) tuân thủ **SemVer nghiêm ngặt** kèm **Conventional Commits** tự động phát hành changelog, (2) **khóa cứng dependency lockfile** ở tầng ứng dụng (không commit lockfile ở tầng thư viện), (3) **tự động mở PR nâng cấp theo lịch gom nhóm bằng Renovate/Dependabot**, và (4) áp dụng **chu kỳ Deprecation có cảnh báo trước** cho mọi breaking change.
+
+          #### 2. Bảng phối hợp 4 cơ chế quản trị Dependency trong Polyrepo
+
+          | Cơ chế | Quy chuẩn cho Thư viện (`Library Repo`) | Quy chuẩn cho Ứng dụng (`Service Repo`) |
+          | --- | --- | --- |
+          | **1. SemVer & Changelog tự động** | Breaking change **bắt buộc tăng MAJOR** (`1.x → 2.0`), sinh release notes & migration guide tự động từ Conventional Commits (`feat!:` / `BREAKING CHANGE:`) | Pin `^` hoặc exact version trong manifest; không dùng wildcard `*` |
+          | **2. Lockfile & Tái lập** | Kiểm thử trên dải version hỗ trợ (không phân phối lockfile để tránh khóa chặt consumer) | **Bắt buộc commit `package-lock.json` / `poetry.lock` / `go.sum`** và dùng `npm ci` / `--frozen-lockfile` trong CI |
+          | **3. Tự động nâng cấp (Renovate/Dependabot)** | Phát hành package đều đặn kèm release notes rõ ràng | Cấu hình Renovate **gom nhóm (group)** các bản `minor`/`patch` nội bộ thành 1 PR hàng tuần và **auto-merge nếu CI xanh** (với bản patch an toàn) |
+          | **4. Lộ trình Deprecation** | Đánh dấu `@deprecated` ở bản `1.x`, phát log cảnh báo runtime & thông báo trước N tuần trước khi xóa hẳn ở `2.0` | Có cửa sổ di trú rõ ràng thay vì bị ép nâng cấp đột ngột vào ngày release |
+
+          #### 3. Ví dụ minh họa (Cấu hình `renovate.json` gom PR thư viện nội bộ và tự merge bản patch)
+          ```json
+          {
+            "packageRules": [
+              {
+                "matchPackagePatterns": ["^@company/"],
+                "groupName": "internal-packages",
+                "schedule": ["before 9am on monday"],
+                "automerge": true,
+                "matchUpdateTypes": ["minor", "patch"]
+              }
+            ]
+          }
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy quên giữ Lockfile dẫn đến "Hôm qua build xanh, hôm nay build gãy không ai sửa code":** Nếu CI dùng `npm install` (thay vì `npm ci`) hoặc không commit lockfile, một bản `patch` của thư viện cấp 3 (transitive dependency) mới publish sáng nay có thể âm thầm kéo vào production và gây lỗi không tái lập được.
+          - **Bẫy "Tất cả PR Renovate mở rời rạc 20 PR/ngày làm ngập kênh review":** Nếu bật Dependabot/Renovate mặc định không nhóm gói và không thiết lập lịch/auto-merge cho các bản patch đã qua bộ test tin cậy, đội phát triển sẽ bị bão PR và tắt hẳn công cụ — khiến các thư viện cũ tụt hậu hàng năm và tích tụ lỗ hổng bảo mật.
         readmeRelated:
           anchorList: []
       - index: 3
         question: "Nếu monorepo chứa nhiều dịch vụ phát hành theo nhịp khác nhau, bạn sẽ thiết kế pipeline chọn lọc, phiên bản và tag theo thành phần, tạo artifact và truy vết commit đã triển khai như thế nào để tránh phát hành lại các dịch vụ không thay đổi?"
         knowledge: "Cần nắm mô hình phát hành độc lập trong monorepo: dùng lọc đường dẫn và đồ thị ảnh hưởng để chỉ build/phát hành dịch vụ có thay đổi, đặt quy ước phiên bản và Git tag theo tiền tố thành phần (như `<service>-vX.Y.Z`) hoặc công cụ release per-package. Đồng thời gắn metadata truy vết giữa artifact digest, dịch vụ, thư mục nguồn và commit SHA triển khai để kiểm toán chính xác bản chạy."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Monorepo **không hề ép mọi dịch vụ phải phát hành chung một phiên bản**; tôi thiết kế mô hình **Independent Component Releases**: dùng công cụ xác định thay đổi theo **đồ thị ảnh hưởng (affected graph)** để chỉ build/đóng gói các dịch vụ thực sự đổi mã (hoặc đổi thư viện phụ thuộc), gắn **version và Git tag theo tiền tố từng thành phần (`<service>-vX.Y.Z`)** qua công cụ như `release-please` / `semantic-release` / Changesets, và lưu **Artifact Digest kèm nhãn truy vết (`service`, `path`, `commit_sha`)** cho từng môi trường.
+
+          #### 2. Kiến trúc phát hành độc lập từng dịch vụ trong Monorepo
+
+          | Thành phần thiết kế | Cách triển khai chuẩn | Giải quyết bài toán gì |
+          | --- | --- | --- |
+          | **1. Selective Release Pipeline** | Khi merge lên `main`, tính `affected` so với **tag phát hành gần nhất của CHÍNH dịch vụ đó** (`orders-v1.4.0..HEAD`), không chỉ so với `HEAD~1` | Nếu 2 commit gộp vào `main` mà lần deploy trước của `billing` lỗi, lần sau vẫn biết `billing` có thay đổi chưa phát hành |
+          | **2. Phiên bản & Tag theo tiền tố** | Dùng quy ước `<service>-v<semver>` (ví dụ `orders-v2.3.1`, `auth-v1.9.0`) tự động tính từ commit chạm tới thư mục/dependency của service đó | Cho phép `orders` phát hành 5 lần/ngày trong khi `auth` cả tháng chỉ phát hành 1 lần mà không nhảy số version vô nghĩa |
+          | **3. Truy vết bản đang chạy** | Đẩy image riêng từng service (`registry/orders@sha256:...`), gắn OCI labels (`org.opencontainers.image.source`, `revision=$CI_COMMIT_SHA`, `component=orders`) và ghi vào GitOps manifest (`env/prod/orders.yaml`) | Từ cụm production nhìn vào biết ngay mỗi dịch vụ đang chạy bản tag nào, từ commit nào của monorepo |
+
+          #### 3. Ví dụ minh họa (Pipeline kiểm tra thay đổi từ tag phát hành gần nhất của từng dịch vụ)
+          ```bash
+          # So sánh trạng thái hiện tại với tag release gần nhất của RIÊNG dịch vụ `orders`
+          LAST_TAG=$(git describe --tags --match "orders-v*" --abbrev=0)
+          npx nx affected -t build package-image --base="$LAST_TAG" --head=HEAD --projects=orders
+          ```
+          ```yaml
+          # GitOps repo ghi nhận độc lập version/digest từng dịch vụ từ cùng 1 monorepo
+          service: orders-api
+          version: orders-v2.3.1
+          source_commit: "9f3a1c2d"
+          image: "registry.internal/orders@sha256:8c7e..."
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy chết người khi so sánh `HEAD~1..HEAD` trong pipeline release:** Giả sử commit A sửa `orders` và `billing`; khi merge lên `main`, job release của `orders` chạy xong nhưng job của `billing` gặp lỗi mạng tạm thời nên chưa deploy. Đến commit B chỉ sửa `docs`, nếu pipeline release so `HEAD~1..HEAD` thì `billing` bị coi là "không đổi" và **bản sửa lỗi ở commit A của `billing` bị bỏ rơi mãi mãi!** So sánh theo **tag phát hành gần nhất của từng dịch vụ (`<service>-v*`)** hoặc đọc trạng thái từ **GitOps/Deployment registry** giải quyết triệt để lỗi này.
+          - **Quản lý Release Notes tập trung:** Tách Changelog riêng theo từng thư mục `apps/<service>/CHANGELOG.md` để mỗi team sản phẩm theo dõi lịch sử phát hành dịch vụ của mình gọn gàng, không bị nhiễu bởi hàng trăm commit của các team khác.
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -74,12 +339,63 @@ interviewQuestion:
       - index: 0
         question: "Khi một monorepo phát triển đến mức thao tác Git, tìm kiếm mã và chạy kiểm thử trên máy lập trình viên trở nên chậm, bạn sẽ đánh giá sparse checkout, partial clone, công cụ build theo mục tiêu và khả năng chia tách repository dựa trên số liệu nào?"
         knowledge: "Cần nắm các điểm nghẽn hiệu năng của monorepo quy mô lớn và bộ chỉ số đo lường thực tế (thời gian `git clone`/`status`, dung lượng cây làm việc, độ trễ IDE, thời gian phản hồi build/test cục bộ và hàng đợi CI). Từ đó biết đánh giá hiệu quả của `partial clone` (`--filter=blob:none`), `sparse-checkout`, nền tảng build phân tán/cache từ xa trước khi quyết định chia tách kho theo ranh giới domain ít tương tác."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Khi monorepo chậm đi, tôi **không chia tách kho mã ngay theo cảm tính** mà đo bộ số liệu thực tế ở hai phía (**Developer Experience trên máy trạm** và **CI Throughput**), sau đó áp dụng theo bậc thang tối ưu từ ít tốn kém nhất đến thay đổi cấu trúc: **(1) Bật Git Partial Clone + Sparse Checkout + FSMonitor**, **(2) Nâng cấp Remote Build Cache & Remote Execution**, và chỉ **(3) Chia tách repository (Domain Split)** khi dữ liệu chứng minh một cụm domain có độ tương tác chéo rất thấp nhưng lại tạo gánh nặng kích thước/bảo mật không tương xứng.
+
+          #### 2. Bộ chỉ số đo lường & Ma trận lựa chọn giải pháp tối ưu
+
+          | Chỉ số đo lường thực tế | Ngưỡng cảnh báo điển hình | Giải pháp tương ứng & Khi nào chọn |
+          | --- | --- | --- |
+          | **Git client (`git clone`, `git status`, `checkout`)** | `clone > 5 phút`, `.git > vài GB`, `git status > 2–3s` | Bật **`partial clone` (`--filter=blob:none`)** (không tải lịch sử blob cũ), **`sparse-checkout` (cone mode)** (chỉ checkout thư mục team mình làm), và **`git config core.fsmonitor true`** + `commit-graph` |
+          | **Độ trễ IDE & Tìm kiếm mã** | Index IDE treo, CPU 100% khi mở workspace | Dùng `sparse-checkout` thu hẹp workspace IDE hoặc tách profile workspace theo domain; dùng công cụ tìm kiếm code index trên server (như Sourcegraph/Zoekt) |
+          | **Build/Test cục bộ & Hàng đợi CI** | Dev build/test cục bộ `> 5–10 phút`; CI queue wait time `> 10 phút` | Đầu tư **Targeted Build + Remote Build Cache** (đẩy 80% build artifact từ cache về thay vì biên dịch lại) và **Remote Test Execution / Sharding** |
+          | **Tỷ lệ Cross-PR & Chi phí bảo trì** | Một phân hệ chiếm > 40% dung lượng/binary nhưng `< 2%` PR chạm chung với phần còn lại | **Tách repository theo Domain/Stack** (ví dụ tách bộ Mobile app hoặc ML data/assets nặng ra kho riêng giao tiếp qua API/SDK) |
+
+          #### 3. Ví dụ minh họa (Lệnh tối ưu máy trạm cho Monorepo hàng trăm nghìn file)
+          ```bash
+          # 1. Partial clone: chỉ tải commit/tree trước, tải blob khi thực sự cần -> giảm 70-90% dung lượng tải ban đầu
+          git clone --filter=blob:none --no-checkout https://git.example.com/org/monorepo.git
+          cd monorepo
+          # 2. Sparse-checkout (cone mode): chỉ checkout đúng app và thư viện team phụ trách
+          git sparse-checkout set --cone apps/orders libs/shared-types
+          git checkout main
+          git config core.fsmonitor true
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Lưu ý không để file nhị phân lớn (assets, model ML, dataset) vào lịch sử Git của Monorepo:** Nhiều trường hợp monorepo bị chậm không phải vì số dòng code mà vì commit nhầm vài GB file nhị phân/media — cần chặn bằng pre-receive hook/size limit và đẩy ra **Git LFS** hoặc Object Storage trước khi đổ lỗi cho mô hình monorepo.
+          - **Bẫy phỏng vấn (So sánh `shallow clone` vs `partial clone` trên máy dev):** Trên CI có thể dùng `--depth=1` (shallow clone), nhưng trên **máy lập trình viên**, `shallow clone` làm mất lịch sử `git blame`/`git log`/`git bisect` và gây lỗi khi merge/rebase; chuẩn cho máy dev là **`--filter=blob:none` (blobless partial clone)** kết hợp `sparse-checkout --cone`.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Nếu quyết định chuyển từ polyrepo sang monorepo để giảm chi phí phối hợp, bạn sẽ lập kế hoạch di chuyển lịch sử Git, pipeline, quyền sở hữu, dependency và quy trình phát hành như thế nào, đồng thời đặt tiêu chí đánh giá thành công và phương án quay lui ra sao?"
         knowledge: "Cần nắm lộ trình chuyển đổi từ polyrepo sang monorepo theo từng giai đoạn: ghép lịch sử Git vào thư mục con mà vẫn giữ nguyên commit (filter-repo/subtree), chuyển phụ thuộc nội bộ từ package registry sang tham chiếu mã nguồn trực tiếp, chuẩn hóa pipeline chọn lọc và `CODEOWNERS`. Phải đặt trước chỉ số đánh giá thành công (thời gian CI, tốc độ thay đổi chéo), chạy thí điểm theo nhóm và giữ kho cũ ở trạng thái chỉ đọc để có phương án quay lui."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi thực hiện chuyển đổi từ polyrepo sang monorepo theo **lộ trình cuốn chiếu (strangler/pilot approach)** thay vì "Big Bang" đóng băng toàn công ty một ngày: bắt đầu từ **1 cụm 3–5 repo liên kết chặt nhất** làm thí điểm, ghép nguyên lịch sử Git vào thư mục con bằng **`git filter-repo`**, chuyển dần dependency nội bộ từ Registry sang **workspace source reference**, chuẩn hóa **Affected CI + `CODEOWNERS`**, đo bằng **chỉ số trước–sau định lượng**, và giữ các kho cũ ở trạng thái **archive read-only** kèm kế hoạch quay lui trong giai đoạn đầu.
+
+          #### 2. Kế hoạch di chuyển 5 hạng mục cốt lõi + Tiêu chí đánh giá & Quay lui
+
+          | Hạng mục di chuyển | Cách thực hiện kỹ thuật | Lưu ý vận hành |
+          | --- | --- | --- |
+          | **1. Lịch sử Git** | Dùng **`git filter-repo --to-subdirectory-filter apps/<svc>`** (kèm prefix tag `<svc>-v*`) rồi merge lịch sử từng repo vào monorepo | Giữ nguyên vẹn `git blame`, tác giả và lịch sử commit cho điều tra sự cố về sau |
+          | **2. Dependency nội bộ** | Chuyển từ cài package qua registry (`@org/lib: ^1.2.0`) sang **workspace protocol (`workspace:*` / local path / Bazel target)** | Thống nhất phiên bản của các thư viện bên thứ ba (`React`, `Spring`, `Go`) về cùng một phiên bản chuẩn |
+          | **3. Pipeline & Phát hành** | Dựng sẵn **Affected Build/Test + Remote Cache + Merge Queue + Tag theo component (`<svc>-v*`)** *trước* ngày cắt chuyển | Bảo đảm thời gian phản hồi PR trong monorepo không chậm hơn repo cũ |
+          | **4. Quyền sở hữu & Bảo mật** | Sinh file **`CODEOWNERS`** ánh xạ tự động từ danh sách maintainer của các repo cũ; kiểm tra rà soát quyền đọc trước khi gộp | Không đưa các kho cần cách ly quyền đọc (compliance) vào monorepo chung |
+          | **5. Đo lường & Quay lui** | Chốt baseline trước khi chuyển: **PR lead time, CI duration, số ngày hoàn tất thay đổi liên dịch vụ, tỷ lệ main đỏ** | Trong 2–4 tuần thí điểm đầu, **kho cũ đặt `read-only` (không xóa)**; giữ script xuất ngược thư mục con (`git filter-repo --path`) hoặc mở khóa lại kho cũ nếu metric CI tụt dốc không đạt ngưỡng |
+
+          #### 3. Ví dụ minh họa (Ghép lịch sử Git của repo cũ vào thư mục con trong Monorepo không mất `git blame`)
+          ```bash
+          # Trên bản clone tạm của repo dịch vụ cũ `orders-service`: đưa toàn bộ file vào thư mục `apps/orders`
+          git filter-repo --to-subdirectory-filter apps/orders --tag-rename '':'orders-'
+          # Trong monorepo mới: thêm remote tạm và ghép nhánh chính kèm lịch sử
+          git remote add old-orders ../orders-service
+          git fetch old-orders && git merge --allow-unrelated-histories old-orders/main
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Thất bại lớn nhất khi migrate là "Gộp code vào trước, tối ưu CI sau":** Nếu bạn đổ 20 repo vào cùng một chỗ rồi vẫn chạy CI theo kiểu test toàn bộ mất 50 phút và chưa có Merge Queue, lập trình viên sẽ mất niềm tin ngay tuần đầu tiên và đòi quay lại polyrepo! **Công cụ build graph, cache và merge queue phải chạy thông suốt trên bản thử nghiệm trước khi mời team di chuyển**.
+          - **Bẫy phỏng vấn (Xung đột phiên bản thư viện bên thứ ba khi gộp Workspace):** Trong polyrepo, Service A có thể đang dùng `typescript 4.9` còn Service B dùng `typescript 5.4`. Khi gộp vào cùng monorepo theo mô hình *Single Version Policy*, cần có bước **nâng cấp/căn chỉnh phiên bản dùng chung trước** (hoặc cô lập toolchain riêng theo target) trước ngày cắt chuyển chính thức.
         readmeRelated:
           anchorList: []

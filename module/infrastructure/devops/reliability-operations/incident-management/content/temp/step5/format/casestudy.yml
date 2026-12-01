@@ -6,14 +6,103 @@ caseStudy:
         situation: "Một nền tảng thanh toán xử lý 18.000 giao dịch mỗi phút có SLO thành công 99,95%; lúc 09:12 tỷ lệ thanh toán thất bại tăng từ 0,03% lên 8% ở một ngân hàng đối tác, trong khi các phương thức thanh toán khác vẫn hoạt động và cảnh báo CPU của toàn hệ thống bình thường. Đội trực ban đầu coi đây là lỗi phía đối tác và chưa mở sự cố, nhưng sau 12 phút tổng đài ghi nhận hàng trăm khách bị trừ tiền mà chưa nhận xác nhận đơn hàng. Nhóm vận hành cần đánh giá tín hiệu phát hiện, phạm vi ảnh hưởng và mức độ nghiêm trọng, thời điểm kích hoạt quy trình ứng phó, cách huy động người phụ trách giao dịch và đối tác, cùng tiêu chí hạ cấp hoặc kết thúc sự cố khi dữ liệu thanh toán còn chưa được đối soát."
         resolve: "Mở sự cố mức nghiêm trọng cao ngay khi tỷ lệ lỗi giao dịch ở kênh ngân hàng tăng đột biến lên 8% thay vì chờ báo cáo từ tổng đài, bởi sự cố gây trừ tiền nhưng chưa xác nhận đơn là lỗi tính toàn vẹn tài chính nghiêm trọng bất kể nguyên nhân gốc nằm ở đối tác hay nội bộ và dù CPU hệ thống vẫn bình thường. Triệu tập ngay đầu mối thanh toán, đầu mối kỹ thuật của ngân hàng đối tác và bộ phận chăm sóc khách hàng; triển khai biện pháp giảm thiểu tức thì như tạm ẩn/chuyển hướng phương thức thanh toán gặp lỗi hoặc bật cơ chế kiểm tra trạng thái giao dịch bất đồng bộ để chặn phát sinh thêm trường hợp trừ tiền treo. Chỉ hạ cấp mức độ sự cố khi luồng thanh toán mới đã ổn định hoặc được cô lập hoàn toàn, và chỉ đóng sự cố sau khi hoàn tất đối soát toàn bộ giao dịch treo để hoàn tiền hoặc xác nhận đơn cho khách hàng."
         knowledge: "Trong quản lý sự cố, mức độ nghiêm trọng (severity) được phân loại dựa trên tác động tới khách hàng và tính toàn vẹn nghiệp vụ, không phụ thuộc vào việc nguyên nhân thuộc nội bộ hay nhà cung cấp bên thứ ba và không dựa vào chỉ số tài nguyên thô như CPU. Nguyên tắc 'khi nghi ngờ hãy mở sự cố' (declare early) giúp tập trung điều phối và chặn thiệt hại dây chuyền trước khi người dùng gọi lên tổng đài. Việc tách biệt mốc giảm thiểu tác động (mitigation) khỏi mốc đóng hoàn toàn sự cố (resolution) bảo đảm các hệ quả dữ liệu còn tồn đọng như giao dịch cần đối soát được theo dõi tới cùng."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Ba sai lầm nghiêm trọng trong phát hiện và phân cấp sự cố:**
+            1. **Bỏ qua lỗi vì nguyên nhân ở bên thứ ba & CPU bình thường:** CPU bình thường chỉ chứng minh máy chủ rảnh (đang chờ I/O hoặc nhận lỗi nhanh từ ngân hàng), không phản ánh sức khỏe nghiệp vụ. Dù lỗi từ ngân hàng đối tác, khách hàng của bạn vẫn mất tiền và không có đơn hàng -> thuộc trách nhiệm ứng phó SEV-1 của nền tảng.
+            2. **Tín hiệu phát hiện bị pha loãng bởi chỉ số tổng toàn cục:** Với SLO `99,95%` (ngân sách lỗi chỉ `0,05%` = `~9 giao dịch/phút` trên 18.000 tx/phút!), ngay cả khi kênh ngân hàng này chỉ chiếm 15% tổng lưu lượng, `8%` lỗi trên kênh đó tương đương **`1,2%` tổng giao dịch toàn sàn (~216 lỗi/phút = đốt Error Budget nhanh gấp 24 lần bình thường!)**.
+            3. **Chờ 12 phút tới khi tổng đài báo:** Trong 12 phút đó phát sinh thêm hàng nghìn giao dịch treo tài chính cần đối soát thủ công.
+          - **Phản ví dụ cảnh báo:** Chỉ đặt alert `CPU > 85%` hoặc `global_payment_error_rate > 5%` không tách theo `bank_code` và `failure_type="debited_unconfirmed"`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (SLO Per-Bank Alert Rule + Runbook SEV-1 theo mốc thời gian)
+          **Bước A — Alert Prometheus tách theo từng `bank_code` & cảnh báo ngay khi có sai lệch tài chính:**
+          ```yaml
+          groups:
+            - name: payment-integrity-slo
+              rules:
+                - alert: PaymentBankChannelErrorSpike
+                  expr: |
+                    sum by (bank_code) (rate(payment_tx_total{status="failed"}[2m]))
+                    / clamp_min(sum by (bank_code) (rate(payment_tx_total[2m])), 1) > 0.02
+                  for: 1m
+                  labels:
+                    severity: sev1
+                  annotations:
+                    summary: "Ngân hàng {{ $labels.bank_code }} lỗi {{ $value | humanizePercentage }} — kích hoạt ngay quy trình SEV-1"
+          ```
+
+          **Bước B — Runbook Ứng phó SEV-1 & Tách mốc Mitigation vs Resolution (`09:12` mở sự cố tức thì):**
+          ```text
+          T+0m  (09:12): Phát hiện lỗi > 2% trên kênh bank_code=X -> Declare SEV-1 ngay (KHÔNG chờ CSKH).
+                         Chỉ định IC -> Trang triệu tập Payment Tech Lead + Partner Bank Liaison + CSKH Lead.
+          T+3m  (09:15): Giảm thiểu thiệt hại tài chính tức thì (Mitigation):
+                         1. Bật Circuit Breaker / tạm ẩn kênh ngân hàng X trên màn hình checkout (hoặc chuyển tuyến dự phòng).
+                         2. Thông báo CSKH kịch bản phản hồi chuẩn cho khách gọi tới ("giao dịch đang được đối soát tự động").
+          T+15m (09:27): Tỷ lệ lỗi luồng thanh toán mới về < 0,05% -> Đánh dấu trạng thái "MITIGATED" (Hạ áp lực khẩn cấp, CHƯA ĐÓNG sự cố!).
+          T+2h+        : Chạy đối soát batch với file sao kê ngân hàng X (hoàn tiền hoặc xác nhận đơn cho 100% giao dịch treo)
+                         -> Chỉ chuyển sang "RESOLVED / CLOSED" khi số giao dịch lệch trạng thái = 0!
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng:**
+            ```bash
+            promtool check rules payment-slo-alerts.yml
+            # Truy vấn đối soát bắt buộc trước khi được phép đóng sự cố từ MITIGATED -> RESOLVED:
+            # SELECT count(*) FROM payment_transactions WHERE bank_code = 'BANK_X' AND status = 'DEBITED_PENDING_ORDER' AND created_at >= '2026-03-10 09:10:00+07'; --> PHẢI = 0!
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử tính bài toán **Error Budget Burn Rate** nếu ngân hàng X chỉ chiếm `2%` lưu lượng sàn: lúc đó lỗi `8%` ở ngân hàng X chỉ làm lỗi toàn sàn tăng `0,16%` (vẫn gấp 3,2 lần trần SLO `0,05%`!), nên tách alert `by (bank_code)` là bắt buộc để không bỏ sót sự cố cục bộ.
+            2. Tách biệt rạch ròi quyền hạ cấp từ `SEV-1` xuống `SEV-2` (khi đã chặn phát sinh lỗi mới) với quyền đóng hẳn incident (`RESOLVED`, cần chữ ký xác nhận đối soát xong từ Payment Owner).
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một sàn thương mại điện tử có 45 vi dịch vụ gặp sự cố lúc mở bán khi API đặt hàng trả lỗi 503 cho 35% người dùng; đội ứng dụng, cơ sở dữ liệu, mạng và hạ tầng đều vào cùng kênh hội thoại và cùng lúc thay đổi cấu hình để khắc phục, khiến không ai xác định được thay đổi nào gây tác dụng phụ. Giám đốc kinh doanh yêu cầu báo cáo mỗi mười phút, nhà cung cấp hạ tầng đang điều tra độc lập và kỹ sư có kinh nghiệm nhất lại bận xử lý một thành phần kỹ thuật. Doanh nghiệp cần tổ chức chỉ huy sự cố, phân công quyền quyết định, phối hợp các nhóm xử lý, kiểm soát thay đổi trong thời gian khẩn cấp và duy trì một nhật ký diễn biến đáng tin cậy mà không cản trở việc giảm ảnh hưởng tới khách hàng."
         resolve: "Kích hoạt ngay cấu trúc chỉ huy sự cố (Incident Command System) tách biệt rõ các vai trò: chỉ định một Incident Commander (IC) điều phối tổng thể và giữ quyền phê duyệt thay đổi, một Operations Lead điều hành các nhóm kỹ thuật (tách kỹ sư giàu kinh nghiệm tập trung xử lý chuyên sâu mà không phải kiêm trả lời báo cáo), một Scribe ghi nhận mốc thời gian và một Communications Lead phụ trách cập nhật cho giám đốc kinh doanh theo nhịp 10 phút và làm việc với nhà cung cấp hạ tầng. Thiết lập lệnh đóng băng thay đổi không liên quan và áp dụng quy tắc 'một thay đổi tại một thời điểm' (hoặc phân tách rõ theo phân hệ độc lập) có sự xác nhận của IC trước khi chỉnh sửa cấu hình để kiểm soát tác dụng phụ. Mọi giả thuyết, hành động thử nghiệm và kết quả đều được Scribe chốt vào một luồng nhật ký sự cố duy nhất làm nguồn sự thật chung."
         knowledge: "Mô hình Incident Command System (ICS) giải quyết tình trạng hỗn loạn khi nhiều nhóm cùng ứng cứu bằng nguyên tắc phân tách trách nhiệm giữa điều phối quyết định (Incident Commander), thực thi kỹ thuật (Operations), truyền thông nội bộ/đối ngoại (Communications) và ghi chép dòng thời gian (Scribe). Duy trì phạm vi kiểm soát (span of control) và cơ chế điều phối thay đổi trong thời gian sự cố ngăn các sửa đổi chồng chéo tự phá lẫn nhau. Tách luồng cập nhật cho lãnh đạo khỏi kỹ sư đang điều tra giúp giảm gián đoạn nhận thức (context switching) và đẩy nhanh thời gian giảm thiểu sự cố."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Bốn nguyên nhân gây hỗn loạn (*Hero Syndrome & War-Room Chaos*):**
+            1. **Không có Incident Commander (IC):** 4 nhóm cùng sửa cấu hình song song trên 45 microservice -> thay đổi của nhóm mạng che mất tác dụng/làm hỏng thử nghiệm của nhóm DB, không biết thay đổi nào gây hồi quy thêm!
+            2. **Quá tải nhận thức lên kỹ sư giỏi nhất:** Kỹ sư chuyên sâu vừa debug vừa phải trả lời CEO mỗi 10 phút khiến thời gian MTTR kéo dài gấp bội.
+            3. **Thiếu Single Source of Truth:** Giả thuyết và lệnh đã chạy trôi mất trong 300 tin nhắn chat hỗn loạn.
+          - **Phản ví dụ tổ chức:** Đợi mọi nhóm đồng thuận mới đổi IC, hoặc cấm mọi thay đổi cần thiết một cách quan liêu làm chậm việc cứu hệ thống.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (ICS Role Charter + Change Coordination Protocol + 10-Min Exec Template)
+          **Bước A — Sơ đồ phân công ICS & Quyền quyết định (kích hoạt trong 3 phút đầu):**
+          ```text
+          +-----------------------------------------------------------------------+
+          | INCIDENT COMMANDER (IC): Điều phối tổng thể, giữ quyền "GO / NO-GO"   |
+          | cho mọi thay đổi production, kích hoạt Change Freeze các deploy khác. |
+          +-----------------------------------------------------------------------+
+             |                          |                              |
+             v                          v                              v
+          [OPS LEAD]               [COMMS LEAD]                   [SCRIBE]
+          - Điều hành 4 sub-teams  - Gửi update 10p/lần cho CEO   - Ghi timeline 1 luồng
+            (App / DB / Net / Infra) - Làm việc với Cloud Vendor    duy nhất (UTC, ai làm gì)
+          - Để Senior SME tập trung - KHÔNG cho lãnh đạo ping SME - Chốt giả thuyết -> kết quả
+          ```
+
+          **Bước B — Quy tắc kiểm soát thay đổi khẩn cấp ("One Change at a Time" / Phân tách vùng độc lập) & Mẫu Nhật ký duy nhất:**
+          ```markdown
+          ### Quy tắc Change Control trong War Room
+          1. **Change Freeze:** Hủy/hoãn toàn bộ PR/release không liên quan tới sự cố trên cả 45 dịch vụ.
+          2. **Đăng ký trước khi bấm nút:** Bất kỳ nhóm nào muốn đổi cấu hình (ví dụ tăng DB connection pool, đổi timeout API) phải khai báo vào luồng chính: `[ĐỀ XUẤT] + [Phân hệ] + [Tiêu chí thành công/quay lui trong 3p] -> Chờ IC gõ "APPROVED"`.
+          3. **Không xếp chồng giả thuyết:** Chỉ thử 1 thay đổi trên luồng đặt hàng tại một thời điểm; nếu sau 3 phút metric `503` không giảm -> **Rollback ngay thay đổi đó** trước khi thử giả thuyết tiếp theo!
+
+          ### Mẫu Scribe Log & Executive Update (nhịp 10 phút bởi Comms Lead)
+          - **Thời điểm:** 12:20 UTC | **Trạng thái:** INVESTIGATING (SEV-1)
+          - **Tác động:** ~35% checkout API trả 503; thanh toán thẻ không mất dữ liệu.
+          - **Đã xác minh:** Đã loại trừ lỗi DNS; đang kiểm tra nghẽn pool DB đơn hàng (Ops) & theo dõi ticket Cloud Provider (#9912).
+          - **Hành động kế tiếp & ETA cập nhật:** Thử tăng pool + circuit breaker cho service gợi ý phụ trợ; cập nhật tiếp lúc 12:30 UTC.
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng:**
+            - Rà soát lại **Scribe Timeline** sau 20 phút: mọi thay đổi cấu hình trên hệ thống phải khớp 1:1 với dòng `APPROVED` của IC và có kết quả đo `503` trước/sau trong 3 phút.
+            - Đảm bảo **0 tin nhắn trực tiếp từ lãnh đạo làm gián đoạn Senior SME** (mọi câu hỏi đi qua Comms Lead).
+          - **Case biên cần tự thử:**
+            1. Trường hợp **kỹ sư giàu kinh nghiệm nhất ban đầu lỡ làm IC**: thực hiện *IC Handoff* ngay trong 2 phút cho một người điều phối chuyên trách để kỹ sư đó lui về làm Tech SME toàn thời gian.
+            2. Nếu sự cố kéo dài > 2–4 giờ, thiết lập **Shift Handoff Protocol** chuẩn bị sẵn IC/Ops/Scribe ca kế tiếp bàn giao bằng văn bản tóm tắt hiện trạng.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -23,21 +112,161 @@ caseStudy:
         situation: "Một hệ thống đặt vé phát hành phiên bản mới lúc 14:00, sau đó độ trễ tăng gấp năm lần và 7% yêu cầu đặt chỗ bị treo; phiên bản trước có thể triển khai lại nhanh nhưng cấu trúc dữ liệu mới đã được ghi vào cơ sở dữ liệu và không tương thích hoàn toàn với mã cũ. Một kỹ sư đề xuất rollback ngay, người khác muốn tăng số máy, còn bộ phận kinh doanh yêu cầu không mất những vé đã thanh toán. Nhóm xử lý sự cố phải đánh giá cách thu thập bằng chứng về nguyên nhân và ảnh hưởng, cân nhắc các phương án giảm thiểu trong khi dữ liệu có thể đang thay đổi, phân quyền phê duyệt hành động rủi ro cao và xác minh không tạo thêm giao dịch trùng hoặc mất trạng thái sau khi dịch vụ hoạt động trở lại."
         resolve: "Ưu tiên thu thập nhanh bằng chứng khoanh vùng trong vài phút đầu (so sánh thay đổi phát hành lúc 14:00, truy vấn chậm, khóa bảng cơ sở dữ liệu và luồng lỗi đặt chỗ bị treo) thay vì phản xạ rollback mù quáng hay tăng số máy vốn có thể làm trầm trọng thêm nghẽn khóa cơ sở dữ liệu. Vì cấu trúc dữ liệu mới không tương thích ngược hoàn toàn, yêu cầu Incident Commander cùng trưởng nhóm dữ liệu và nghiệp vụ đánh giá rủi ro trước khi phê duyệt một trong hai hướng: tạm vô hiệu hóa tính năng mới qua feature flag/vá nóng (roll-forward), hoặc nếu buộc phải rollback mã thì chuyển ngay luồng tương thích dữ liệu/tạm đóng ghi các trường mới và giữ nguyên bản ghi vé đã thanh toán. Khi áp dụng giảm thiểu, kiểm tra tính lũy đẳng của giao dịch đặt chỗ (idempotency key), chạy đối chiếu hàng đợi thanh toán và xác minh không phát sinh đặt vé trùng hoặc mất trạng thái trước khi xác nhận ổn định."
         knowledge: "Khôi phục phiên bản (rollback) không phải lúc nào cũng là biện pháp an toàn mặc định nếu thay đổi bao gồm di trú lược đồ dữ liệu bất tương thích ngược (non-backward-compatible schema migration) hoặc dữ liệu trạng thái đã biến đổi. Nguyên tắc giảm thiểu dựa trên bằng chứng đòi hỏi kiểm chứng nút thắt cổ chai (như khóa cơ sở dữ liệu hay lỗi logic) trước khi thực hiện hành động tốn kém hoặc rủi ro cao như mở rộng máy chủ hay hạ cấp mã. Mọi thao tác can thiệp chạm tới dữ liệu tài chính cần có cơ chế phê duyệt rõ ràng và đối soát tính toàn vẹn sau khi dịch vụ chạy lại."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Tại sao cả hai phản xạ tự nhiên ("Rollback ngay" và "Scale-out thêm máy") đều nguy hiểm lúc này:**
+            1. **Rollback mù quáng:** Dữ liệu mới (cột/trạng thái mới) đã ghi vào DB từ lúc 14:00; mã cũ không hiểu cấu trúc này sẽ ném lỗi deserialize/SQL hàng loạt hoặc làm mất thông tin vé vừa thanh toán!
+            2. **Scale-out thêm máy vô tội vạ:** Nếu nguyên nhân gốc gây treo 7% và chậm 5x là **Database Lock Contention / N+1 Query / Missing Index** do bản phát hành 14:00 gây ra, tăng gấp 3 số Pod chỉ làm **gấp 3 lần số truy vấn xếp hàng tranh chấp cùng lock**, làm sập hoàn toàn DB!
+          - **Phản ví dụ phê duyệt:** Để một kỹ sư tự ý chạy `ALTER TABLE` sửa ngược hoặc `kubectl rollout undo` khi chưa có đánh giá tác động dữ liệu từ DBA và Business Owner.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (5-Minute Evidence Triage + High-Risk Mitigation Decision Matrix + Reconciliation SQL)
+          **Bước A — Thu thập bằng chứng khoanh vùng trong 5 phút đầu (KHÔNG đoán mò):**
+          ```bash
+          # 1. Đối chiếu các thay đổi thực tế vừa deploy lúc 14:00 (code + DB migration + config)
+          git log --oneline <PREV_RELEASE_SHA>..HEAD
+          # 2. Kiểm tra liệu các luồng treo 7% có đang kẹt trên DB Lock hoặc External Call không:
+          # Trên PostgreSQL: xem ngay query nào đang chặn (blocking) các giao dịch đặt chỗ:
+          psql -h <DB_HOST> -U readonly_oncall -c "
+            SELECT blocked.pid AS blocked_pid, blocking.pid AS blocking_pid,
+                   now() - blocked.query_start AS wait_duration, left(blocking.query, 120) AS blocking_query
+            FROM pg_stat_activity blocked
+            JOIN pg_locks bl ON bl.pid = blocked.pid AND NOT bl.granted
+            JOIN pg_locks kl ON kl.locktype = bl.locktype AND kl.relation = bl.relation AND kl.pid != bl.pid AND kl.granted
+            JOIN pg_stat_activity blocking ON kl.pid = blocking.pid;"
+          ```
+
+          **Bước B — Ma trận quyết định & Phê duyệt High-Risk (IC + Data Owner + Business Owner đồng thuận):**
+          ```text
+          | Phương án giảm thiểu | Điều kiện áp dụng | Rủi ro dữ liệu | Người phê duyệt |
+          |----------------------|--------------------|----------------|-----------------|
+          | 1. Tắt Feature Flag  | Lỗi nằm ở luồng tính năng mới 14:00 | Rất thấp (giữ nguyên schema mới) | IC + Feature Owner |
+          | 2. Roll-Forward Hotfix | Lỗi là thiếu index / query lock | Thấp nếu `CREATE INDEX CONCURRENTLY` | IC + DBA + Tech Lead |
+          | 3. Controlled Rollback | Không có flag/hotfix nhanh được | Cao -> Bắt buộc đặt DB view/adapter tương thích hoặc đóng băng ghi trường mới trước | IC + Data Lead + Business Owner |
+          ```
+
+          **Bước C — Truy vấn đối soát bắt buộc sau khi dịch vụ ổn định (đảm bảo 0 mất vé đã trả tiền & 0 đặt trùng):**
+          ```sql
+          -- 1. Kiểm tra vé đã thanh toán thành công nhưng bị treo ở trạng thái đặt chỗ chưa hoàn tất
+          SELECT payment_id, booking_id, status, updated_at
+          FROM bookings
+          WHERE updated_at >= '2026-03-10 14:00:00+07' AND payment_status = 'CAPTURED' AND booking_status != 'CONFIRMED';
+
+          -- 2. Kiểm tra phát sinh đặt trùng do client retry trong lúc treo 7% (theo idempotency_key / seat_id)
+          SELECT event_id, seat_id, count(*)
+          FROM bookings
+          WHERE created_at >= '2026-03-10 14:00:00+07' AND booking_status = 'CONFIRMED'
+          GROUP BY event_id, seat_id HAVING count(*) > 1;
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng:**
+            - Kiểm thử giải pháp trên bản sao staging/shadow DB có dữ liệu giống schema sau 14:00 trước khi áp dụng diện rộng.
+            - Xác nhận cả hai câu SQL đối soát trên trả về **`0 rows`** (hoặc xử lý bù hoàn toàn cho từng dòng lệch) trước khi thông báo khôi phục hoàn toàn cho kinh doanh.
+          - **Case biên cần tự thử:**
+            1. Nếu buộc phải tạo index khẩn cấp trên PostgreSQL để gỡ lock/chậm lúc 14:00, **tuyệt đối dùng `CREATE INDEX CONCURRENTLY`** (không khóa ghi bảng `bookings` trong lúc tạo index!).
+            2. Rút kinh nghiệm đưa vào quy trình release: mọi migration DB bắt buộc tuân thủ **Expand-and-Contract** để mã cũ và mã mới luôn tương thích 2 chiều trong tối thiểu 1 chu kỳ phát hành.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một công ty logistics nhận hàng qua API của ba đối tác vận tải; vào buổi tối một đối tác trả lỗi ngắt quãng khiến hàng đợi đồng bộ tăng lên 150.000 sự kiện, nhưng API tiếp nhận đơn vẫn phản hồi 200 và dashboard tổng thể hiển thị xanh. Sau hai giờ, khách hàng phát hiện nhãn vận chuyển chưa phát hành và trung tâm hỗ trợ mở nhiều phiếu riêng lẻ; các nhóm ứng dụng và tích hợp tranh luận liệu sự cố thuộc trách nhiệm bên nào. Nhóm trực cần xác định phạm vi ảnh hưởng theo hành trình nghiệp vụ, điều kiện tuyên bố sự cố ngay cả khi dịch vụ kỹ thuật chưa sập, cách phối hợp với đối tác và bộ phận hỗ trợ, phương thức thông tin trạng thái cho khách hàng và tiêu chí xác nhận đơn tồn đọng đã được xử lý đúng."
         resolve: "Tuyên bố sự cố dựa trên sự đứt gãy của hành trình nghiệp vụ đầu cuối (khách hàng không nhận được nhãn vận chuyển đúng hạn) ngay cả khi API tiếp nhận vẫn trả mã 200 và chỉ số hạ tầng hiển thị xanh. Thiết lập ngay kênh phối hợp chung giữa nhóm ứng dụng, nhóm tích hợp và bộ phận hỗ trợ khách hàng để gom các phiếu lẻ vào một sự cố duy nhất thay vì tranh luận trách nhiệm; đồng thời liên hệ đối tác vận tải để xác định thời gian khắc phục hoặc tạm thời chuyển tuyến đơn hàng sang hai đối tác còn lại nếu hợp đồng cho phép. Thông báo chủ động cho khách hàng về tình trạng chậm phát hành nhãn vận chuyển (giải thích rõ đơn đã được tiếp nhận an toàn và không cần gửi lại), và chỉ xác nhận hoàn tất khôi phục khi toàn bộ 150.000 sự kiện tồn đọng được xả hết theo đúng thứ tự mà không tạo nhãn trùng hoặc bỏ sót đơn."
         knowledge: "Một hệ thống có thể gặp 'hỏng hóc thầm lặng' (silent failure) ở lớp nghiệp vụ dù các dịch vụ biên vẫn trả HTTP 200 nhờ cơ chế xử lý bất đồng bộ qua hàng đợi. Do đó điều kiện kích hoạt sự cố phải bám vào SLO của hành trình người dùng đầu cuối (như độ trễ phát hành nhãn vận chuyển), không chỉ dựa vào trạng thái sống/chết của API tiếp nhận. Quy trình quản lý sự cố hiệu quả đòi hỏi lấy khách hàng làm trung tâm (customer-first ownership) khi điều phối nội bộ và đối tác, kết hợp kiểm chứng xả tồn đọng (backlog drain verification) trước khi đóng sự cố."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc (Silent Failure & Vanity Green Dashboard):**
+            1. **Giám sát sai tầng:** Dashboard chỉ đo tỷ lệ `HTTP 200` của API tiếp nhận đơn đồng bộ (`intake-api`) mà bỏ qua **End-to-End Business Journey SLO** (thời gian từ lúc nhận đơn tới lúc phát hành xong nhãn vận chuyển!). Khi hàng đợi tồn tới `150.000` sự kiện, toàn bộ hệ thống nhìn "xanh" giả tạo trong 2 giờ!
+            2. **Silo Blame Game:** Nhóm Ứng dụng và Tích hợp đổ lỗi cho nhau trong khi CSKH tự mở hàng chục ticket lẻ rời rạc mà không biết đây là cùng một sự cố hệ thống.
+            3. **Nguy cơ nhân đôi thiệt hại:** Khách hàng không thấy nhãn liền bấm gửi lại đơn mới -> tăng thêm backlog và nguy cơ giao trùng!
+          - **Phản ví dụ đóng sự cố:** Đóng sự cố ngay khi API của đối tác vận tải xanh trở lại mà không kiểm soát tốc độ xả `150.000` sự kiện tồn (gây thắt cổ chai tiếp) hoặc không kiểm tra đơn bị sót/trùng nhãn.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Business Journey Alert + Unified Incident Coordination + Controlled Backlog Drain)
+          **Bước A — Alert phát hiện sớm Hỏng hóc Thầm lặng theo độ tuổi thông điệp & SLO hành trình:**
+          ```yaml
+          groups:
+            - name: logistics-e2e-journey
+              rules:
+                - alert: ShippingLabelIssuanceDelayed
+                  expr: |
+                    max by (carrier) (queue_oldest_unprocessed_message_age_seconds{queue="label-sync"}) > 300
+                  for: 2m
+                  labels:
+                    severity: sev2
+                  annotations:
+                    summary: "Hành trình phát hành nhãn cho đối tác {{ $labels.carrier }} đang trễ > 5 phút (backlog tích tụ)"
+          ```
+
+          **Bước B — Quy trình phối hợp & Thông báo khách hàng chuẩn (Customer-First Runbook):**
+          ```markdown
+          1. **Gom ticket & Lập kênh chung:** Mở 1 Master Incident, gắn toàn bộ phiếu CSKH vào cùng Master Incident; App + Integration + CSKH cùng họp 1 kênh (cấm tranh luận đổ lỗi trong lúc ứng cứu).
+          2. **Giảm thiểu (Mitigation):**
+             - Liên hệ đối tác vận tải lấy ETA sửa lỗi.
+             - Nếu hợp đồng/tuyến cho phép: bật cấu hình chuyển tuyến đơn mới sang 2 đối tác còn lại để chặn tăng backlog.
+          3. **Thông báo chủ động cho khách hàng (Banner / Email / Status Page):**
+             - *"Hệ thống đã tiếp nhận an toàn đơn hàng của quý khách; hiện việc phát hành nhãn vận chuyển với đối tác [X] đang chậm trễ tạm thời. Quý khách KHÔNG cần tạo lại đơn để tránh trùng lặp; nhãn sẽ tự động cập nhật ngay khi xử lý xong tồn đọng."*
+          4. **Xả tồn đọng có kiểm soát (Rate-Limited Backlog Drain):** Điều chỉnh concurrency worker ở mức đối tác chịu được (tránh xả 150.000 msg một lúc làm sập lại API đối tác!).
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng hoàn tất xử lý 150.000 tồn đọng trước khi đóng sự cố:**
+            ```bash
+            promtool check rules logistics-e2e-alerts.yml
+            # Kiểm tra 3 tiêu chí đóng sự cố:
+            # (1) queue depth == 0 và DLQ count được xử lý sạch;
+            # (2) SELECT count(*) FROM shipments WHERE created_at >= '<INCIDENT_START>' AND label_status = 'PENDING'; --> = 0
+            # (3) SELECT order_id, count(*) FROM shipping_labels WHERE created_at >= '<INCIDENT_START>' GROUP BY order_id HAVING count(*) > 1; --> = 0 (không trùng nhãn!)
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử trường hợp **đối tác vẫn giới hạn rate limit thấp sau khi phục hồi**: tính toán thời gian xả `150.000` sự kiện (`150.000 / rate_per_sec`) để thông báo ETA chính xác cho CSKH và khách hàng thay vì hứa mơ hồ.
+            2. Phân tách hàng đợi theo **từng đối tác (`label-sync-carrierA`, `carrierB`, `carrierC`)** để lỗi của một đối tác không gây tắc nghẽn đầu hàng đợi (*head-of-line blocking*) cho hai đối tác khỏe mạnh.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Một dịch vụ quản lý bệnh án phát hiện khóa truy cập dịch vụ lưu trữ bị lộ trong kho mã nguồn công khai, sau đó xuất hiện hoạt động tải dữ liệu bất thường từ một tài khoản ứng dụng; đồng thời hệ thống khám bệnh phải tiếp tục phục vụ các phòng cấp cứu và chưa rõ có dữ liệu bệnh nhân bị lấy đi hay không. Nhóm an ninh muốn cách ly tài khoản ngay, đội vận hành lo việc thu hồi khóa sẽ chặn toàn bộ quá trình truy xuất hồ sơ, còn bộ phận pháp chế cần thông tin chính xác để quyết định nghĩa vụ thông báo. Đội ứng phó phải tổ chức phối hợp giữa chỉ huy sự cố vận hành và điều tra bảo mật, đánh giá các phương án khoanh vùng an toàn, bảo vệ bằng chứng kỹ thuật, duy trì dịch vụ thiết yếu và quản lý việc truyền đạt những điều đã xác minh so với những điều còn chưa chắc chắn."
         resolve: "Thiết lập mô hình đồng chỉ huy giữa Incident Commander vận hành và Trưởng nhóm ứng phó sự cố bảo mật, ưu tiên song song hai mục tiêu: chặn ngay đường truy cập trái phép từ khóa bị lộ mà không làm gián đoạn hồ sơ cho phòng cấp cứu. Thực hiện xoay vòng khóa có kiểm soát (tạo cặp khóa mới an toàn cho ứng dụng cấp cứu, xác nhận dịch vụ chuyển sang khóa mới thành công rồi lập tức thu hồi khóa cũ bị lộ và chặn IP/phiên tải bất thường), đồng thời tạo bản sao lưu nhật ký truy cập ở chế độ chỉ đọc (immutable audit log) và ảnh chụp phiên làm việc để bảo vệ bằng chứng điều tra pháp y số. Trong truyền thông nội bộ và báo cáo cho bộ phận pháp chế, tách bạch rạch ròi giữa các dữ kiện đã xác minh từ nhật ký (thời điểm lộ khóa, khối lượng tải bất thường từ tài khoản nào) với các giả định chưa kết luận về việc dữ liệu bệnh nhân cụ thể nào đã bị trích xuất để tránh suy đoán sai lệch nghĩa vụ pháp lý."
         knowledge: "Sự cố an ninh mạng gắn với hạ tầng thiết yếu (security + availability incident) đòi hỏi cân bằng giữa tốc độ cô lập mối đe dọa (containment) và tính liên tục của dịch vụ sinh tử thông qua kỹ thuật xoay khóa không gián đoạn (zero-downtime credential rotation). Bảo toàn bằng chứng kỹ thuật (evidence preservation / chain of custody) yêu cầu đóng băng nhật ký và hiện vật trước khi xóa hoặc ghi đè cấu hình. Nguyên tắc truyền thông khủng hoảng với pháp chế và điều hành là chỉ công bố sự thật đã được kiểm chứng, gắn nhãn rõ phạm vi chưa chắc chắn cùng mốc thời gian cập nhật tiếp theo."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Thế tiến thoái lưỡng nan (Availability vs Security Containment):**
+            - Nếu làm theo phản xạ cực đoan *"Xóa ngay tài khoản / thu hồi ngay khóa hiện hành khi chưa cấp khóa thay thế"*: làm **tê liệt truy xuất bệnh án tại phòng cấp cứu** (rủi ro trực tiếp tới an toàn người bệnh!).
+            - Nếu chậm trễ vì chờ duyệt hoặc chỉnh sửa trực tiếp xóa commit/ghi đè log: kẻ tấn công tiếp tục hút dữ liệu bệnh nhân và mất sạch bằng chứng pháp y số (*chain of custody*).
+          - **Phản ví dụ truyền thông:** Báo ngay cho pháp chế *"chắc chắn dữ liệu X nghìn bệnh nhân đã bị lộ"* (hoặc *"không có gì nghiêm trọng"*) khi chưa kiểm tra xong access logs của dịch vụ lưu trữ.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Dual-Command Containment Runbook + Zero-Downtime Rotation + Legal Fact/Unknown Matrix)
+          **Bước A — Quy trình đồng chỉ huy Ops IC + SecOps IR Lead (`T+0` đến `T+20m`, bảo vệ tính mạng cấp cứu & khóa lỗ rò):**
+          ```text
+          T+0m : Kích hoạt Dual-Command (Ops IC lo vận hành cấp cứu; SecOps Lead lo điều tra & containment).
+                 Cảnh báo pháp chế kích hoạt luồng chuẩn bị đánh giá tuân thủ.
+          T+2m : BẢO TOÀN BẰNG CHỨNG TRƯỚC KHI ĐỤNG HỆ THỐNG:
+                 - Sao lưu bất biến (WORM / Object Lock) Storage Access Logs, CloudTrail, Git commit logs & network flows.
+                 - Không xóa repo bằng force-push trước khi chụp hash commit; dùng GitHub/GitLab secret scanning + lưu hash.
+          T+5m : XOAY KHÓA KHÔNG GIÁN ĐOẠN (Zero-Downtime Containment):
+                 1. Tạo IAM role/khóa truy cập MỚI (ràng buộc IP/VPC Endpoint riêng của cụm cấp cứu!) nạp vào Secrets Manager.
+                 2. Rolling update cụm ứng dụng cấp cứu sang khóa mới & xác nhận phòng cấp cứu truy xuất bình thường 100%.
+                 3. THU HỒI NGAY LẬP TỨC khóa cũ bị lộ + chặn IP nguồn tải bất thường tại WAF/Bucket Policy!
+          ```
+
+          **Bước B — Khung báo cáo cho Pháp chế & Lãnh đạo (Tách rạch ròi `Verified Facts` vs `Unverified / Investigating`):**
+          ```markdown
+          ### Báo cáo Tình trạng An ninh & Vận hành (Cập nhật lúc 11:30 UTC — Chu kỳ tiếp theo: 12:00 UTC)
+          - **Trạng thái dịch vụ cấp cứu:** Hoạt động liên tục 100%, đã chuyển sang credential mới giới hạn theo VPC Endpoint.
+          - **Dữ kiện ĐÃ XÁC MINH (Verified Facts):**
+            - Khóa `<KEY_ID_REDACTED>` bị lộ trong repo công khai lúc `08:15 UTC` và đã bị **vô hiệu hóa hoàn toàn lúc `08:42 UTC`**.
+            - Phát hiện `14.200` lệnh `GetObject` bất thường từ dải IP `198.51.100.x` trong khoảng `08:22–08:42 UTC`.
+          - **Phạm vi ĐANG ĐIỀU TRA (Chưa kết luận — Không suy đoán):**
+            - Đang đối chiếu từng `object_key` trong Storage Access Logs để xác định chính xác tập hồ sơ bệnh nhân nào đã bị tải xuống thành công và liệu có chứa PII/PHI hay chỉ tệp metadata không nhạy cảm.
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng:**
+            ```bash
+            # 1. Xác nhận khóa cũ bị từ chối 100% (AccessDenied) và không còn request `200 OK` nào phát sinh sau mốc 08:42 UTC:
+            # Truy vấn access log: eventTime > '08:42:00Z' AND accessKeyId == '<OLD_KEY_ID>' AND httpStatus == 200 --> PHẢI = 0!
+            # 2. Xác nhận tính toàn vẹn bằng chứng pháp y số (SHA-256 checksum của gói log đã khóa WORM):
+            sha256sum evidence_storage_access_logs.tar.gz > evidence.sha256
+            ```
+          - **Case biên cần tự thử:**
+            1. Kịch bản kẻ tấn công đã dùng khóa lộ để **tạo thêm một backdoor IAM user / access key thứ hai** trong khoảng 20 phút chiếm giữ: kiểm tra bắt buộc mọi sự kiện `CreateAccessKey`, `CreateUser`, `PutBucketPolicy` trong audit log suốt cửa sổ thời gian lộ khóa!
+            2. Đưa **Automated Secret Scanning + Pre-receive Hook + VPC Endpoint Condition (`aws:SourceVpce`)** vào Bucket Policy để ngay cả khi khóa có lỡ lộ ra Internet, kẻ tấn công từ IP ngoài VPC vẫn không thể đọc bất kỳ file bệnh án nào!
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -47,14 +276,85 @@ caseStudy:
         situation: "Một ứng dụng ngân hàng số được triển khai tại hai vùng địa lý, nhưng khi vùng chính mất kết nối với cơ sở dữ liệu, cơ chế chuyển lưu lượng sang vùng dự phòng khiến 12% khách hàng vẫn nhìn thấy số dư cũ và một số lệnh chuyển tiền có trạng thái không rõ ràng. Sau 25 phút tỷ lệ HTTP 5xx đã trở lại bình thường, đội hạ tầng đề nghị đóng sự cố, trong khi bộ phận thanh toán chưa đối chiếu xong các giao dịch và các phiên người dùng ở vùng dự phòng còn lỗi. Nhóm điều hành sự cố phải phân tích tiêu chí xác nhận khôi phục theo chức năng nghiệp vụ, kiểm tra tính toàn vẹn và độ mới của dữ liệu, quản lý nguy cơ khi chuyển lưu lượng trở lại và xác định trách nhiệm giám sát trong giai đoạn ổn định sau phục hồi."
         resolve: "Từ chối đóng sự cố dựa trên chỉ số hạ tầng HTTP 5xx; thiết lập bộ tiêu chí xác nhận khôi phục theo chức năng nghiệp vụ ngân hàng gồm: độ trễ đồng bộ dữ liệu giữa hai vùng về ngưỡng an toàn, 12% người dùng hết nhìn thấy số dư cũ, các phiên đăng nhập ở vùng dự phòng hoạt động ổn định và toàn bộ giao dịch chuyển tiền có trạng thái bất định được đối soát xong. Chỉ chuyển lưu lượng trở lại vùng chính (failback) theo từng bước tăng dần sau khi vùng chính đã đồng bộ đầy đủ dữ liệu phát sinh ở vùng phụ và vượt qua kiểm thử sức khỏe nghiệp vụ, nhằm tránh lặp lại xung đột dữ liệu hoặc quá tải đột ngột. Sau khi xác nhận khôi phục, chuyển sự cố sang giai đoạn theo dõi tăng cường (hypercare/stabilization) với phân công rõ người trực giám sát độ trễ nhân bản và hàng đợi đối soát trong những giờ đầu."
         knowledge: "Phục hồi kỹ thuật (hết lỗi HTTP 5xx hoặc máy chủ hoạt động lại) không đồng nghĩa với phục hồi nghiệp vụ (business recovery), đặc biệt ở hệ thống tài chính nhạy cảm với tính nhất quán dữ liệu và trạng thái phiên. Chuyển vùng dự phòng (failover) và chuyển ngược lại vùng chính (failback) đều tiềm ẩn rủi ro mất dữ liệu chưa kịp nhân bản (replication lag) hoặc trạng thái tách đôi (split-brain) nếu thiếu kiểm tra tính toàn vẹn trước khi chuyển hướng lưu lượng. Giai đoạn ổn định sau sự cố (post-recovery monitoring) bảo đảm phát hiện sớm tái phát trước khi tuyên bố kết thúc hoàn toàn."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Tại sao đề nghị đóng sự cố ở phút 25 (chỉ vì hết HTTP 5xx) là sai lầm nguy hiểm:**
+            1. **Nhầm lẫn *Technical Green* với *Business Recovery*:** HTTP 200 trả về **số dư cũ** (`12%` user dính *stale read* do replication lag hoặc đọc replica chưa đồng bộ) và session lỗi vẫn là trải nghiệm hỏng nghiêm trọng của ngân hàng số!
+            2. **Rủi ro Split-Brain & Mất giao dịch khi Failback vội vàng:** Nếu chuyển lưu lượng ngược về vùng chính khi dữ liệu vừa phát sinh ở vùng dự phòng chưa đồng bộ đầy đủ về vùng chính, khách hàng sẽ mất lịch sử giao dịch hoặc bị chi tiêu trùng (*double-spend*).
+          - **Phản ví dụ vận hành:** Bấm nút đổi DNS `100%` từ vùng dự phòng về vùng chính ngay lập tức khi vừa thấy DB vùng chính khởi động xong (làm mất toàn bộ giao dịch phát sinh trong 25 phút qua và gây sốc cold cache!).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Business Recovery Gate + Safe Staged Failback Runbook + Hypercare)
+          **Bước A — Bảng Cổng xác nhận Khôi phục Nghiệp vụ (Bắt buộc PASS 100% trước khi hạ cấp/đóng sự cố):**
+          ```text
+          | Tiêu chí nghiệm thu nghiệp vụ | Ngưỡng đạt (Pass Gate) | Công cụ / Nguồn xác minh |
+          |------------------------------|------------------------|--------------------------|
+          | 1. Độ mới dữ liệu (Replication Lag) | Lag <= 1s; tỷ lệ đọc số dư cũ = 0% | DB Lag Metric + Read-your-own-writes probe |
+          | 2. Sức khỏe Phiên đăng nhập | Tỷ lệ lỗi auth/session ở vùng DR < 0.05% | Synthetic login + JWT/Redis session check |
+          | 3. Giao dịch bất định (In-doubt transfers) | 100% giao dịch treo đã đối soát hoàn tất | Payment Ledger Reconciliation Report == 0 |
+          ```
+
+          **Bước B — Quy trình Failback từng bước an toàn (chỉ thực hiện trong cửa sổ thấp điểm có IC + DBA duyệt):**
+          ```text
+          1. Đóng băng ghi ngắn / Đồng bộ ngược (Reverse Replication): Đồng bộ toàn bộ delta dữ liệu từ Vùng Phụ -> Vùng Chính; xác nhận replication lag == 0 và checksum bảng giao dịch khớp 100%.
+          2. Làm ấm Cache & Smoke Test tại Vùng Chính: Chạy synthetic transactions nội bộ trên Vùng Chính xác minh số dư & session hợp lệ.
+          3. Chuyển lưu lượng lũy tiến (Weighted DNS / Traffic Shift): 10% (theo dõi 15p) -> 50% (theo dõi 15p) -> 100% về Vùng Chính.
+          4. Giai đoạn Hypercare (4–6 giờ sau failback): Phân công rõ DBA + Payment On-Call trực theo dõi `replication_lag`, `session_error_rate` và `reconciliation_queue` mỗi 15 phút trước khi chuyển trạng thái RESOLVED chính thức.
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng:**
+            ```bash
+            # Kiểm tra giả lập luồng Read-Your-Own-Writes (nạp/chuyển tiền rồi đọc lại số dư ngay phải thấy số mới):
+            # 1. POST /transfers (amount=100000) -> 2. GET /accounts/balance -> Xác nhận balance giảm đúng 100000 trong <= 1s!
+            # Kiểm tra 0 giao dịch trạng thái UNKNOWN còn sót từ cửa sổ sự cố:
+            # SELECT count(*) FROM transfers WHERE status = 'UNKNOWN' AND created_at >= '<INCIDENT_START>'; --> PHẢI = 0!
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử thiết kế **Fencing Token / Epoch Guard** ở tầng DB Proxy để khi Vùng Chính tỉnh dậy sau sự cố mạng, nó không bao giờ nhận ghi song song với Vùng Phụ (*chống split-brain*).
+            2. Đảm bảo Redis/Session Store ở hai vùng có chiến lược đồng bộ hoặc sử dụng **Stateless Signed Token + Short Revocation List** để người dùng không bị văng đăng nhập hàng loạt lúc chuyển vùng.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một dịch vụ SaaS phục vụ 900 doanh nghiệp gặp sự cố đăng nhập kéo dài 50 phút, ảnh hưởng chủ yếu tới khách hàng ở khu vực châu Á; nhóm kỹ thuật đã phát hiện lỗi sớm nhưng thông báo đầu tiên trên trang trạng thái lại khẳng định toàn bộ người dùng không thể đăng nhập và sau đó cập nhật rằng sự cố đã được khắc phục khi một số khách vẫn gặp lỗi. Đội hỗ trợ, nhân viên kinh doanh và lãnh đạo liên tục yêu cầu các mốc thời gian khác nhau, làm kỹ sư điều tra bị ngắt quãng. Công ty cần xác định quy trình và người chịu trách nhiệm truyền thông nội bộ, đối tác và khách hàng, tần suất cập nhật, cách diễn đạt phạm vi ảnh hưởng và mức độ chắc chắn, cùng bằng chứng cần thu thập trước khi thông báo dịch vụ đã khôi phục."
         resolve: "Chỉ định một Communications Lead độc lập đóng vai trò nguồn phát ngôn duy nhất (single source of truth) cho cả kênh nội bộ (CSKH, kinh doanh, lãnh đạo) và trang trạng thái công khai, thiết lập lịch cập nhật cố định (ví dụ mỗi 15–20 phút) để các bộ phận không hỏi dồn làm gián đoạn kỹ sư điều tra. Chuẩn hóa mẫu thông báo theo nguyên tắc trung thực và chính xác phạm vi: nêu rõ sự cố ảnh hưởng chủ yếu tới luồng đăng nhập của khách hàng khu vực châu Á (thay vì phóng đại thành toàn cầu), tách biệt những gì đã xác minh với giả định đang điều tra, và nêu rõ hành động khách hàng có thể tạm dùng nếu có. Tuyệt đối không đăng thông báo 'đã khắc phục hoàn toàn' chỉ dựa trên cảm tính; chỉ chuyển trạng thái sang khôi phục sau khi có bằng chứng định lượng từ số liệu đăng nhập thành công tại châu Á và kết quả kiểm thử tổng hợp xác nhận tỷ lệ lỗi đã trở về mức nền ổn định."
         knowledge: "Truyền thông trong sự cố (incident communication) nhằm xây dựng niềm tin qua tính minh bạch, nhịp độ dự đoán được (predictable cadence) và thông tin chính xác về phạm vi tác động, tránh hai sai lầm phổ biến là phóng đại phạm vi ban đầu và tuyên bố khôi phục quá sớm (premature all-clear). Tách vai trò điều phối truyền thông ra khỏi nhóm kỹ sư khắc phục giúp bảo vệ sự tập trung của đội xử lý sự cố và ngăn thông điệp mâu thuẫn giữa đội hỗ trợ, kinh doanh và trang trạng thái. Mọi thông báo kết thúc sự cố phải gắn liền với bằng chứng xác minh khách quan từ hành trình người dùng bị ảnh hưởng."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Ba sai lầm truyền thông làm mất uy tín với 900 khách hàng doanh nghiệp:**
+            1. **Phóng đại phạm vi (*Overstating scope*):** Ghi *"Toàn bộ người dùng toàn cầu không đăng nhập được"* trong khi chỉ khu vực châu Á bị ảnh hưởng -> gây hoảng loạn không cần thiết cho khách hàng châu Âu/Mỹ và đẩy làn sóng ticket giả về CSKH.
+            2. **Tuyên bố khôi phục quá sớm (*Premature All-Clear*):** Đăng *"Đã khắc phục"* khi chưa có bằng chứng kiểm chứng ở khu vực châu Á -> khách hàng thử lại vẫn lỗi làm sụp đổ niềm tin vào trang trạng thái!
+            3. **Thiếu Single Source of Truth & Cadence:** Sales, CSKH, Lãnh đạo hỏi trực tiếp kỹ sư mỗi người một kiểu gây ngắt quãng điều tra và phát ngôn mâu thuẫn ra bên ngoài.
+          - **Before (Thông báo sai lệch trên Status Page):**
+            *"09:10 UTC: All users are unable to log in. | 09:35 UTC: Resolved! Everything is working."*
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Comms Lead Protocol + Cadence 15p + After Status Page Templates)
+          **Bước A — Cơ chế Truyền thông Tập trung (Single Source of Truth):**
+          - **Người chịu trách nhiệm duy nhất:** **Communications Lead (CL)** — nhận tóm tắt kỹ thuật từ Incident Commander/Scribe, biên tập và đồng bộ phát hành cùng một thông điệp lên **3 kênh**: (1) Public Status Page, (2) Kênh `#inc-internal-updates` cho CSKH/Sales, (3) Tóm tắt cho Lãnh đạo.
+          - **Nhịp độ cố định (Cadence):** Cập nhật bắt buộc mỗi **15 phút** cho SEV-1/2 (dù chưa có tiến triển kỹ thuật mới vẫn đăng xác nhận đang điều tra vào đúng phút thứ 15 để giữ niềm tin và chặn tin nhắn hỏi dồn!).
+
+          **Bước B — After (Bộ 3 mẫu thông báo chính xác phạm vi, mức độ chắc chắn & điều kiện All-Clear):**
+          ```markdown
+          ### [1] Investigating (T+5m — Định vị đúng phạm vi APAC, không phóng đại toàn cầu)
+          - **Component:** Authentication / Login (APAC Region) — **Status:** Degraded Performance
+          - **Nội dung:** Từ 09:05 UTC, một tỷ lệ khách hàng tại khu vực Châu Á gặp lỗi timeout khi đăng nhập. Khách hàng tại các khu vực khác (EU/US) và các phiên đã đăng nhập trước đó không bị ảnh hưởng. Đội kỹ thuật đã xác định hiện tượng tại cụm APAC và đang điều tra nguyên nhân. Cập nhật tiếp theo lúc 09:25 UTC.
+
+          ### [2] Monitoring (T+35m — Đã áp dụng sửa lỗi, CHƯA vội báo Resolved!)
+          - **Nội dung:** Chúng tôi đã triển khai bản sửa cấu hình trên cụm xác thực APAC và tỷ lệ đăng nhập thành công đang phục hồi. Hiện đội kỹ thuật đang theo dõi liên tục trong 15 phút để xác nhận ổn định hoàn toàn cho mọi tenant APAC. Cập nhật tiếp theo lúc 09:50 UTC.
+
+          ### [3] Resolved (T+50m — CHỈ đăng sau khi đủ 2 bằng chứng định lượng!)
+          - **Bằng chứng bắt buộc trước khi bấm Resolve:**
+            1. Tỷ lệ `login_success_rate{region="apac"}` đạt >= 99,9% liên tục tối thiểu 10–15 phút.
+            2. Synthetic login probes từ các điểm nút tại Châu Á (Singapore, Tokyo, Hà Nội) PASS 100% (0 tenant báo lỗi).
+          - **Nội dung:** Sự cố đăng nhập khu vực Châu Á (09:05–09:55 UTC) đã được khắc phục hoàn toàn. Toàn bộ hệ thống hoạt động bình thường. Báo cáo nguyên nhân (RFO) sẽ được gửi trong vòng 48 giờ.
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng:**
+            - Kiểm tra trong bảng câu hỏi hậu sự cố: `100%` câu hỏi từ Sales/Support đều được trả lời bằng link dẫn về cùng 1 bản tin nội bộ của Comms Lead; `0` gián đoạn trực tiếp vào kỹ sư điều tra.
+            - Xác minh Status Page có tách riêng component theo vùng (`Auth - APAC`, `Auth - EU`, `Auth - US`) để không bao giờ phải gắn trạng thái đỏ toàn cầu cho lỗi một vùng.
+          - **Case biên cần tự thử:**
+            1. Nếu sự cố ảnh hưởng riêng một nhóm **Enterprise VIP Tenant** cụ thể trong châu Á, chuẩn bị sẵn danh sách Account Manager nhận thông báo riêng (Targeted Advisory) đồng thời với Status Page công khai.
+            2. Chuẩn bị sẵn **công cụ Status Page dự phòng độc lập** (không phụ thuộc vào chính hệ thống đăng nhập SSO đang gặp sự cố!) để Comms Lead luôn đăng bài được khi SSO sập.
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -64,20 +364,162 @@ caseStudy:
         situation: "Một nền tảng phân phối video bị gián đoạn 72 phút sau thay đổi quy tắc mạng, nhưng trong cuộc họp sau sự cố các quản lý tập trung hỏi ai đã bấm nút triển khai và yêu cầu cấm người đó thao tác sản xuất; thực tế thay đổi đã được phê duyệt, hệ thống kiểm tra tự động không bao phủ kết nối từ một vùng và cảnh báo đầu tiên bị gửi đến nhóm không trực. Nhật ký từ CI/CD, công cụ giám sát và hội thoại có thời điểm ghi nhận khác nhau, còn khách hàng yêu cầu báo cáo nguyên nhân và biện pháp tránh lặp lại. Nhóm cần xây dựng phương pháp tái dựng dòng thời gian và các quyết định dựa trên bằng chứng, đánh giá yếu tố hệ thống thay vì quy trách nhiệm cá nhân, ghi nhận tác động thực tế và xác định hành động cải tiến có chủ sở hữu, thời hạn và cách kiểm chứng hiệu quả."
         resolve: "Tổ chức phiên họp postmortem theo văn hóa không đổ lỗi (blameless) dưới sự điều phối trung lập: chuyển câu hỏi từ 'ai đã bấm nút' sang 'hệ thống kiểm duyệt, kiểm thử và cảnh báo đã thiếu rào chắn nào khiến một thay đổi đã phê duyệt gây gián đoạn 72 phút'. Chuẩn hóa múi giờ (UTC) và đối chiếu chéo dấu thời gian giữa nhật ký CI/CD, dữ liệu giám sát, lịch sử thay đổi mạng và kênh hội thoại để tái dựng dòng thời gian khách quan kèm tác động thực tế (số lượng người xem ảnh hưởng, thời gian gián đoạn theo vùng, ngân sách lỗi tiêu hao). Từ các lỗ hổng hệ thống đã chỉ ra (thiếu độ phủ kiểm thử vùng, định tuyến cảnh báo sai nhóm trực, thiếu cơ chế hoàn tác mạng an toàn), lập danh sách hành động cải tiến cụ thể (mỗi mục có một người chịu trách nhiệm chính, hạn hoàn thành rõ ràng và tiêu chí kiểm chứng thực tế), đồng thời biên soạn bản tóm tắt nguyên nhân hướng khách hàng tập trung vào biện pháp gia cố hệ thống."
         knowledge: "Postmortem không đổ lỗi (blameless postmortem) xem sự cố là kết quả của nhiều điểm yếu hệ thống cộng hưởng chứ không phải lỗi đạo đức hay năng lực cá nhân; tâm lý quy trách nhiệm khiến kỹ sư giấu thông tin, làm mất dữ liệu quý giá để sửa hệ thống. Dòng thời gian chuẩn xác (aligned timeline) cần đồng bộ múi giờ giữa các nguồn nhật ký và ghi nhận cả bối cảnh ra quyết định tại thời điểm xảy ra sự cố (tránh thiên kiến nhận thức muộn – hindsight bias). Một tài liệu postmortem chỉ thực sự tạo giá trị khi các hành động khắc phục (action items) được theo dõi như công việc kỹ thuật ưu tiên với chủ sở hữu, thời hạn và phương thức nghiệm thu rõ ràng."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Tại sao câu hỏi *"Ai đã bấm nút & cấm người đó thao tác"* phá hủy an toàn hệ thống:**
+            1. Người bấm nút đã làm **đúng quy trình phê duyệt hiện hành**! Nếu trừng phạt cá nhân, lần sau kỹ sư sẽ giấu lỗi, chậm báo cáo và không dám nhận trách nhiệm triển khai, trong khi **3 lỗ hổng hệ thống thật sự** vẫn nguyên vẹn: (a) bộ test tự động thiếu độ phủ một vùng mạng, (b) cảnh báo gửi nhầm nhóm không trực làm mất hàng chục phút MTTA, (c) thiếu cơ chế auto-rollback mạng khi probe vùng lỗi.
+            2. **Nhiễu múi giờ & Hindsight Bias:** Ghép log CI (UTC), monitoring (UTC+7), chat (giờ máy cá nhân) mà không chuẩn hóa về **UTC** khiến dòng thời gian sai lệch thứ tự nhân quả.
+          - **Phản ví dụ Postmortem:** Viết *"Nguyên nhân gốc: Kỹ sư A cấu hình nhầm rule mạng. Hành động: Nhắc nhở team cẩn thận hơn khi review."* (Vô tác dụng hoàn toàn!).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Blameless Postmortem Template: UTC Timeline + Systemic Root Causes + Verifiable Action Items)
+          ```markdown
+          # Postmortem: Gián đoạn phân phối Video 72 phút (INC-2026-0412)
+          - **Mức độ:** SEV-1 | **Thời lượng:** 72 phút (10:00–11:12 UTC)
+          - **Tác động định lượng:** ~185.000 người xem tại Vùng C bị lỗi phát video (`error_rate = 100%` ở Vùng C); tiêu hao 45% Error Budget tháng.
+
+          ## 1. Dòng thời gian chuẩn hóa (100% quy đổi về UTC)
+          | Thời gian (UTC) | Nguồn log | Sự kiện & Bối cảnh quyết định tại thời điểm đó |
+          |---|---|---|
+          | `10:00:12` | CI/CD (`pipeline #8841`) | Áp dụng rule mạng đã được Peer Review & Change Approval duyệt (không có lỗi đỏ từ bộ test CI vì thiếu probe Vùng C). |
+          | `10:01:40` | Prometheus Alertmanager | Cảnh báo `RegionC_Origin_Unreachable` bắn vào kênh `#net-legacy` (nhóm không trực) -> bỏ lỡ 28 phút. |
+          | `10:30:05` | Support / Slack | Tổng đài báo khách hàng Vùng C không xem được -> Mở SEV-1 chính thức. |
+          | `10:55:10` | Ops + Network | Đối chiếu diff CI lúc 10:00 -> xác định rule chặn cổng origin Vùng C -> thực hiện rollback rule mạng. |
+          | `11:12:00` | Synthetic Video Probe | Tỷ lệ phát video thành công Vùng C đạt 99,98% ổn định -> Đánh dấu Resolved. |
+
+          ## 2. Phân tích Hệ thống (Systemic Contributing Factors — Không đổ lỗi cá nhân)
+          - **Vì sao lỗi lọt qua kiểm duyệt?** Bộ kiểm thử mạng sau thay đổi chỉ chạy probe từ Vùng A & B, bỏ sót Vùng C.
+          - **Vì sao kéo dài 72 phút?** Cảnh báo định tuyến sai kênh không trực (mất 28 phút phát hiện thụ động từ khách hàng) và thiếu tự động hoàn tác mạng khi mất health check đa vùng.
+
+          ## 3. Kế hoạch Hành động Khắc phục (Action Items có Owner + Deadline + Cách kiểm chứng)
+          | ID | Hành động kỹ thuật | Chủ sở hữu | Hạn chót | Tiêu chí nghiệm thu (Verification) |
+          |---|---|---|---|---|
+          | `AI-1` | Bổ sung Synthetic Network Probe từ TẤT CẢ các vùng (A, B, C) vào cổng CI/CD gate | `@net-lead` | `2026-04-20` | Chạy thử PR chặn nhầm Vùng C trên staging -> CI phải fail đỏ tự động trong < 2 phút |
+          | `AI-2` | Rà soát & chuyển toàn bộ Alertmanager routing sang PagerDuty/lịch trực hợp lệ kèm Dead-Man's Switch | `@sre-oncall` | `2026-04-17` | Diễn tập test alert `RegionC_Origin_Unreachable` -> chuông reo tới đúng người trực trong < 60s |
+          | `AI-3` | Thiết lập Auto-Rollback cho thay đổi firewall/NACL nếu mất kết nối probe > 3 phút | `@platform` | `2026-04-28` | GameDay test trên staging xác nhận tự động quay lui sau 3 phút mất probe |
+          ```
+          *(Kèm bản RFO gửi khách hàng tóm tắt ngắn gọn: thời lượng ảnh hưởng ở Vùng C, nguyên nhân kỹ thuật từ cập nhật định tuyến mạng, và 3 cam kết gia cố hệ thống ở trên — tuyệt đối không nêu tên cá nhân.)*
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng:**
+            - Theo dõi **100% Action Items** (`AI-1`, `AI-2`, `AI-3`) dưới dạng ticket Jira/GitHub Issue gắn nhãn `postmortem-p0`, kiểm tra tỷ lệ hoàn thành đúng hạn trong buổi *Weekly Reliability Review*.
+            - Xác minh cuộc họp postmortem do **Facilitator trung lập** chủ trì có sự tham gia đầy đủ mà không ai bị quy chụp cá nhân.
+          - **Case biên cần tự thử:**
+            1. Kiểm tra đồng bộ **NTP (`chrony`/`timedatectl`)** trên các máy chủ CI và node giám sát nếu phát hiện log bị lệch giây/phút ngay cả sau khi quy đổi về UTC.
+            2. Áp dụng nguyên tắc **"Fix the system, not the human"**: bất cứ khi nào một tài liệu postmortem đề xuất *"train/nhắc nhở nhân viên cẩn thận hơn"*, hãy chuyển nó thành **kiểm soát kỹ thuật tự động (automation/guardrail)**.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một nền tảng xử lý đơn hàng đã ba lần gặp sự cố đầy dung lượng lưu trữ trong hai tháng; mỗi lần đội trực nhận cảnh báo muộn, thực hiện một chuỗi lệnh thủ công theo kinh nghiệm và khôi phục trong khoảng 40 phút, nhưng tài liệu runbook không phản ánh cấu trúc mới của hệ thống và không chỉ rõ bước nào có thể xóa dữ liệu cần giữ lại. Người mới trực ca đêm không đủ quyền chạy một số lệnh, còn lần áp dụng gần nhất đã vô tình xóa tệp phục vụ đối soát. Đội vận hành phải đánh giá những thông tin cần bổ sung vào runbook, điều kiện cho phép từng thao tác, phương án xác minh và chuyển cấp, cách thử quy trình an toàn trên môi trường đại diện và cơ chế cập nhật tài liệu từ bài học sau sự cố."
         resolve: "Cấu trúc lại runbook theo quy trình vận hành an toàn và khớp kiến trúc hiện tại: bổ sung mục xác minh nhanh phạm vi đầy đĩa (phân biệt rõ thư mục nhật ký tạm được phép dọn với thư mục dữ liệu đối soát tuyệt đối không được xóa), điều kiện tiền đề để thực hiện từng bước, danh sách quyền truy cập hợp lệ cho tài khoản trực ca đêm (hoặc đóng gói thao tác dọn dẹp an toàn thành tác vụ tự động có kiểm tra ràng buộc), lệnh kiểm chứng kết quả sau mỗi bước và điều kiện chuyển cấp nếu dung lượng không giảm. Hạ ngưỡng cảnh báo dung lượng sớm hơn kèm xu hướng dự báo đầy đĩa để đội trực có thời gian xử lý trước khi hệ thống nghẽn ghi. Thiết lập quy định kiểm thử runbook trên môi trường mô phỏng đại diện ngay sau khi cập nhật từ postmortem, và gắn bước rà soát runbook vào danh mục kiểm tra khi thay đổi kiến trúc lưu trữ."
         knowledge: "Runbook lỗi thời hoặc thiếu ranh giới an toàn còn nguy hiểm hơn không có runbook vì nó dẫn người trực mới thực hiện thao tác phá hủy dữ liệu hoặc mất thời gian tìm quyền truy cập giữa đêm. Một runbook chất lượng cao phải có tính xác định (safe/idempotent commands), chỉ rõ vùng dữ liệu cấm chạm, điều kiện kiểm chứng trước-sau và phương án chuyển cấp rõ ràng. Kết hợp tự động hóa các bước xử lý lặp lại (như xoay vòng/nén nhật ký) và kiểm chứng tài liệu trên môi trường đại diện giúp biến bài học từ sự cố lặp lại thành cải tiến bền vững."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Bốn lỗi cấu trúc khiến sự cố đầy đĩa lặp lại 3 lần trong 2 tháng & gây mất tệp đối soát:**
+            1. **Cảnh báo quá muộn:** Đặt ngưỡng tĩnh `disk > 95%` (hoặc không có dự báo tốc độ tăng) -> khi chuông reo chỉ còn vài phút trước khi nghẽn ghi.
+            2. **Runbook lỗi thời & thiếu ranh giới cấm (`DO NOT TOUCH`):** Runbook cũ viết `rm -rf /var/order-data/*.tmp` trong khi kiến trúc mới đổi đường dẫn lưu tệp đối soát vào chính thư mục đó -> người trực mới xóa nhầm dữ liệu tài chính!
+            3. **Bẫy phân quyền ca đêm:** Người trực mới không có quyền `sudo` chạy lệnh dọn dẹp nên bị kẹt giữa đêm không xử lý được.
+            4. **Chữa triệu chứng bằng lệnh tay 40 phút:** Không tự động hóa log rotation/retention nên lặp lại tới lần thứ 3.
+          - **Phản ví dụ Runbook:** Viết hướng dẫn chung chung *"Vào server xóa bớt file cũ cho trống đĩa rồi restart service"*.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Predictive Disk Alert + Hardened Idempotent Runbook v2)
+          **Bước A — Cảnh báo sớm dựa trên tốc độ đầy đĩa (`predict_linear` báo trước 4 tiếng khi đĩa sắp đầy):**
+          ```yaml
+          groups:
+            - name: disk-predictive-alerts
+              rules:
+                - alert: OrderDiskFillingUpSoon
+                  expr: |
+                    (node_filesystem_avail_bytes{mountpoint="/var/lib/orders"} / node_filesystem_size_bytes{mountpoint="/var/lib/orders"} < 0.25)
+                    and
+                    (predict_linear(node_filesystem_avail_bytes{mountpoint="/var/lib/orders"}[6h], 4 * 3600) <= 0)
+                  for: 10m
+                  labels: { severity: sev2 }
+                  annotations:
+                    summary: "Ổ đĩa /var/lib/orders dự báo đầy trong < 4 giờ — chạy Runbook RB-DISK-02"
+          ```
+
+          **Bước B — Runbook Chuẩn An toàn (`RB-DISK-02`, đã kiểm thử trên Staging và cấp sẵn quyền hợp lệ cho nhóm trực):**
+          ```markdown
+          # Runbook RB-DISK-02: Xử lý đầy dung lượng trên cụm Order Processing (v2.1)
+          - **Quyền yêu cầu:** Nhóm `oncall-l1` có sẵn quyền chạy script chuẩn hóa `sudo /usr/local/bin/safe-clean-order-logs.sh` (tự kiểm tra điều kiện an toàn, không cần full root!).
+          - **RANH GIỚI CẤM TUYỆT ĐỐI (DO NOT DELETE):**
+            - `/var/lib/orders/reconciliation/` -> **CẤM XÓA/SỬA!** Chứa tệp đối soát giao dịch tài chính chưa đẩy sang kho dữ liệu.
+            - Chỉ được phép dọn dẹp `/var/log/orders/archive/` (log đã nén xoay vòng > 3 ngày).
+
+          ## Các bước thực hiện & Xác minh trước–sau:
+          1. **Chẩn đoán an toàn (Read-only — chạy trước mọi thao tác xóa):**
+             `df -h /var/lib/orders && du -xhd2 /var/lib/orders /var/log/orders | sort -hr | head -n 10`
+             - *Điều kiện đi tiếp:* Nếu top thư mục chiếm dụng là `/var/log/orders/archive`, thực hiện Bước 2. Nếu top là `/var/lib/orders/reconciliation` -> **DỪNG NGAY và chuyển cấp (Escalate) cho L2 Data On-Call!**
+          2. **Dọn dẹp an toàn có kiểm tra ràng buộc (Idempotent):**
+             `sudo /usr/local/bin/safe-clean-order-logs.sh --older-than-days 3`
+             *(Bên trong script khóa cứng `TARGET="/var/log/orders/archive"` và từ chối chạy nếu không khớp đường dẫn).*
+          3. **Xác minh sau xử lý:**
+             `df -h /var/lib/orders` (phải giảm xuống `< 70%` và service ghi bình thường trong 5 phút).
+          4. **Điều kiện Escalation:** Nếu đĩa vẫn `> 85%` sau Bước 2 hoặc bị `Deleted open file` (`lsof +L1`), chuyển cấp ngay cho `@platform-l2`.
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng:**
+            ```bash
+            promtool check rules disk-predictive-alerts.yml
+            # Diễn tập bắt buộc trên môi trường Staging mô phỏng cấu trúc thư mục giống Prod bằng tài khoản junior L1 on-call:
+            # 1. Tạo file log giả > 3 ngày + file đối soát trong /reconciliation/ -> chạy runbook -> xác nhận đĩa trống lại và 100% file /reconciliation/ nguyên vẹn!
+            ```
+          - **Case biên cần tự thử:**
+            1. Trường hợp **Deleted Open File** (`rm` file log đang được JVM giữ File Descriptor -> `df` vẫn báo 100% đầy dù `du` nhỏ!): bổ sung bước kiểm tra `lsof +L1` vào Runbook (dùng `truncate -s 0` hoặc `logrotate copytruncate` / restart êm thay vì `rm`!).
+            2. Đặt **PR Review Checklist** cho mọi thay đổi đường dẫn lưu trữ: sửa kiến trúc lưu trữ phải cập nhật kèm `RB-DISK-02` trong cùng PR, đồng thời giải quyết tận gốc bằng `logrotate` + đẩy log lên kho tập trung để không bao giờ lặp lại sự cố lần thứ 4.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Một doanh nghiệp cung cấp API hoạt động 24/7 với ba nhóm trực tại Việt Nam, châu Âu và Mỹ muốn diễn tập tình huống mất hệ thống định danh trung tâm vào cuối tuần; trong lần diễn tập trước thông báo khẩn cấp đến đúng người nhưng ca trực tiếp theo không biết ai đang giữ vai trò chỉ huy, còn sự cố giả lập vô tình kích hoạt thông điệp thật gửi khách hàng. Công ty cần kiểm tra khả năng phát hiện, phân loại, huy động lực lượng, chuyển giao quyền chỉ huy, liên lạc dự phòng và xác nhận phục hồi mà không làm gián đoạn sản xuất. Nhóm quản lý sự cố phải thiết kế phạm vi diễn tập, giả định thất bại, tiêu chí quan sát và dừng an toàn, cách thu thập mốc thời gian cùng kế hoạch khắc phục những điểm yếu được phát hiện sau diễn tập."
         resolve: "Thiết kế kịch bản diễn tập (GameDay) trong phạm vi cô lập (trên môi trường mô phỏng tương đương sản xuất hoặc phân đoạn canary tách biệt hoàn toàn với kênh trang trạng thái và bộ gửi thông báo khách hàng thật), mô phỏng tình huống mất hệ thống định danh trung tâm kéo dài qua ranh giới chuyển ca giữa hai múi giờ. Xác định rõ danh sách giả định thất bại cần kiểm nghiệm (khả năng phát hiện sự cố, kích hoạt kênh liên lạc dự phòng khi hệ thống đăng nhập nội bộ cũng bị ảnh hưởng, quy trình bàn giao vai trò Incident Commander chính thức kèm ghi nhận vào nhật ký sự cố) và thiết lập nút dừng khẩn cấp (abort criteria) nếu xuất hiện bất kỳ dấu hiệu ảnh hưởng tới lưu lượng sản xuất hoặc rò rỉ thông báo ra ngoài. Bố trí người quan sát độc lập ghi lại chính xác từng mốc thời gian (phát hiện, nhận ca, bàn giao chỉ huy, thực hiện phương án dự phòng và xác nhận khôi phục), sau đó tổ chức tổng kết tìm các điểm nghẽn để đưa thành kế hoạch khắc phục có thời hạn trước kỳ diễn tập tiếp theo."
         knowledge: "Diễn tập ứng phó sự cố (incident response drill / GameDay) kiểm chứng không chỉ độ bền kỹ thuật của hệ thống mà còn năng lực phối hợp con người, quy trình bàn giao chỉ huy xuyên múi giờ (follow-the-sun handoff) và tính khả dụng của kênh liên lạc dự phòng khi hạ tầng định danh gặp sự cố. Để diễn tập an toàn, bắt buộc phải thiết lập ranh giới cô lập kênh truyền thông khách hàng (blast radius containment) và điều kiện dừng tức thì (abort trigger). Đo lường thực nghiệm các mốc thời gian phản ứng qua diễn tập giúp phát hiện điểm mù quy trình trước khi khủng hoảng thật xảy ra."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Hai lỗ hổng nghiêm trọng lộ ra từ lần diễn tập trước:**
+            1. **Không cô lập kênh thông báo khách hàng (Blast Radius Containment Failure):** Hệ thống diễn tập nối chung với webhook Status Page / email khách hàng thật -> gây báo động giả ra bên ngoài!
+            2. **Rơi quyền chỉ huy lúc chuyển ca & Điểm mù liên lạc phụ thuộc SSO:** Nếu mất hệ thống định danh trung tâm (IdP/SSO), nhân sự ca trực mới thậm chí **không đăng nhập được Slack/Jira/PagerDuty/Cloud Console** để nhận bàn giao IC nếu thiếu kênh liên lạc và tài khoản break-glass độc lập với IdP!
+          - **Phản ví dụ diễn tập:** Chọn làm *"tabletop talk"* ngồi nói suông trên slide (không phát hiện được lỗi đăng nhập SSO hay bàn giao ca thực tế), hoặc tiêm lỗi trực tiếp vào IdP production không có nút ngắt khẩn cấp.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Isolated Follow-the-Sun GameDay Runbook: IdP Failure + Handoff + Abort Gate)
+          ```markdown
+          # Kế hoạch Diễn tập GameDay: Mất Hệ thống Định danh Trung tâm (Follow-the-Sun VN -> EU)
+          - **Phạm vi cô lập (Blast Radius Containment):**
+            - Thực thi trên **Môi trường Sandbox/Staging cô lập hoàn toàn** (sử dụng cờ `GAMEDAY_COMMS_DRY_RUN=true`: mọi webhook Status Page/Customer Email trỏ tới Slack kênh `#gameday-comms-sandbox`, CẤM chạm endpoint production).
+          - **Giả định thất bại cần kiểm nghiệm (Failure Injection):**
+            - Chặn kết nối tới dịch vụ IdP mô phỏng tại `13:45 ICT` (15 phút trước giờ chuyển ca VN -> EU lúc `14:00 ICT`).
+            - Đồng thời kiểm nghiệm kịch bản công cụ chat/dashboard chính dùng chung SSO đó cũng không đăng nhập mới được!
+          - **Kênh liên lạc & Truy cập Dự phòng (Out-of-Band Fallback):**
+            - Kênh gọi khẩn cấp dự phòng độc lập với IdP (ví dụ cầu hội nghị điện thoại / Mattermost cục bộ với tài khoản local break-glass lưu trong password manager offline).
+
+          ## Tiêu chí Dừng Khẩn cấp (Immediate Abort Criteria — Bất kỳ ai đều được hô STOP):
+          1. Phát hiện bất kỳ alert, metric bất thường hoặc lưu lượng lỗi nào chạm tới cụm **Production API thật**.
+          2. Phát hiện bất kỳ thông báo giả lập nào rò rỉ ra kênh khách hàng hoặc kênh trực thật ngoài `#gameday-comms-sandbox`.
+          3. Có sự cố thật xảy ra song song trên Production trong lúc diễn tập -> Hủy diễn tập ngay lập tức!
+
+          ## Checklist Bàn giao Chỉ huy Xuyên Múi giờ (VN IC -> EU IC lúc 14:00 ICT):
+          1. IC cũ (VN) đọc bản tóm tắt 4 dòng trên kênh sự cố & Out-of-Band Bridge: *[Tác động hiện tại] - [Giả thuyết đang kiểm chứng] - [Hành động đang chạy] - [Rủi ro mở]*.
+          2. IC mới (EU) xác nhận công khai trong Scribe Log: **`"EU IC (@name) officially takes command at 07:00 UTC"`** và cập nhật trường `Incident Commander` trên công cụ điều phối trước khi IC cũ rời cầu hội nghị.
+
+          ## Bảng Ghi nhận Mốc Thời gian Quan sát (Observer Log):
+          | Mốc cần đo | Mục tiêu (Target) | Thực tế đo được | Khoảng trống phát hiện (Gaps) |
+          |---|---|---|---|
+          | `MTTD` (Phát hiện mất IdP) | `<= 3 phút` | `...` | |
+          | `MTTA` (Huy động đủ IC + Ops + Comms) | `<= 5 phút` | `...` | |
+          | Thời gian mở kênh dự phòng Out-of-Band | `<= 5 phút` | `...` | |
+          | Thời gian bàn giao IC VN -> EU rõ ràng | `<= 5 phút` | `...` | |
+          | Thời gian xác nhận phục hồi IdP giả lập | `<= 25 phút` | `...` | |
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng trước & sau diễn tập:**
+            ```bash
+            # Pre-flight check trước giờ G (bắt buộc PASS mới được bấm tiêm lỗi):
+            # 1. Xác nhận `STATUS_PAGE_ENDPOINT` trên môi trường diễn tập trỏ về mock sandbox (không phải production API).
+            # 2. Xác nhận tài khoản break-glass ngoài IdP của cả 3 nhóm (VN, EU, US) đều đăng nhập được bridge dự phòng.
+            ```
+          - **Case biên cần tự thử:**
+            1. Trong buổi tổng kết *Hotwash* ngay sau GameDay (30 phút), chuyển toàn bộ các mục vượt ngưỡng trong bảng Observer Log thành **Action Items có Owner & Deadline** (ví dụ cập nhật bot Slack tự động nhắc chuyển giao IC đúng phút đổi ca và ghim danh tính IC hiện tại ở tiêu đề kênh).
+            2. Nâng cấp định kỳ từ môi trường staging sang **Controlled Production GameDay** cho từng phần nhỏ (như diễn tập chuyển giao IC và mở bridge dự phòng không tiêm lỗi hạ tầng) vào giờ thấp điểm khi đã chứng minh an toàn 100% qua 2 kỳ diễn tập staging.
         readmeRelated:
           anchorList: []

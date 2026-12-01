@@ -6,28 +6,218 @@ caseStudy:
         situation: "Một mạng xã hội lưu người dùng và mối quan hệ theo dõi trong Neo4j; truy vấn danh sách người mà tài khoản A đang theo dõi lại trả cả những người chỉ theo dõi A sau khi đội phát triển thay đổi cách mô hình hóa chiều relationship."
         resolve: "Kiểm tra lại hướng mũi tên trong mẫu Cypher và thống nhất một quy ước chiều duy nhất trên toàn bộ dịch vụ (ví dụ (:User)-[:FOLLOWS]->(:User) mang nghĩa người đi theo dõi trỏ tới người được theo dõi), sử dụng mẫu có hướng tường minh MATCH (a:User {id: $id})-[:FOLLOWS]->(b:User) thay cho mẫu vô hướng -[:FOLLOWS]-. Nếu dữ liệu đã bị ghi lẫn lộn hai chiều, chạy script kiểm tra và đảo lại các relationship sai chiều trước khi triển khai truy vấn mới."
         knowledge: "Trong Property Graph của Neo4j, mọi relationship ở tầng lưu trữ đều bắt buộc có hướng xác định từ start node tới end node, nhưng Cypher cho phép viết mẫu không hướng để khớp cả chiều đi lẫn chiều đến. Khi bỏ quên ký hiệu hướng mũi tên hoặc thay đổi quy ước chiều mà không đồng bộ lại truy vấn, hệ thống sẽ trả về cả tập quan hệ đối nghịch."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Trong Neo4j, mọi relationship vật lý đều có hướng (`startNode -> endNode`). Tuy nhiên, truy vấn lỗi hoặc bỏ mũi tên (`-[:FOLLOWS]-`) hoặc giữ nguyên truy vấn cũ sau khi đội phát triển đảo quy ước chiều (từ `(follower)-[:FOLLOWS]->(target)` thành `(target)<-[:FOLLOWS]-(follower)` hoặc ghi lẫn lộn cả hai kiểu vào đồ thị).
+          - **Phản ví dụ:** Giả sử quy ước chuẩn là `(follower)-[:FOLLOWS]->(followed)`. Nếu chỉ có `B` theo dõi `A` (`(B)-[:FOLLOWS]->(A)`), câu truy vấn vô hướng `MATCH (a:User {id: 'u_a'})-[:FOLLOWS]-(b:User)` vẫn trả về `B` trong danh sách "người mà A đang theo dõi", gây sai lệch nghiệp vụ hoàn toàn.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Script Cypher dựng dữ liệu tái hiện lỗi hỗn hợp hai chiều, kiểm chứng lỗi mẫu vô hướng, chuẩn hóa dữ liệu và truy vấn đúng quy ước:
+
+          ```cypher
+          // 1. Khởi tạo constraint định danh và dữ liệu mẫu bị ghi lẫn chiều
+          CREATE CONSTRAINT user_id_unique IF NOT EXISTS
+          FOR (u:User) REQUIRE u.id IS UNIQUE;
+
+          MERGE (a:User {id: 'u_a', name: 'An'})
+          MERGE (b:User {id: 'u_b', name: 'Binh'})
+          MERGE (c:User {id: 'u_c', name: 'Chi'})
+          // Đúng quy ước: An đang theo dõi Chi
+          MERGE (a)-[:FOLLOWS {createdAt: datetime('2026-11-01T08:00:00Z'), fixed: true}]->(c)
+          // Binh theo dõi An (không phải An theo dõi Binh)
+          MERGE (b)-[:FOLLOWS {createdAt: datetime('2026-11-02T09:00:00Z'), fixed: true}]->(a)
+          // Dữ liệu lỗi từ code cũ ghi ngược chiều kèm thuộc tính legacyReversed = true: ý nghĩa thực là An theo dõi Binh nhưng lại vẽ Binh -> An
+          CREATE (b)-[:FOLLOWS {createdAt: datetime('2026-11-03T10:00:00Z'), legacyReversed: true}]->(a);
+
+          // 2. PHẢN VÍ DỤ (Sai): Dùng mẫu vô hướng trả nhầm cả người theo dõi A
+          MATCH (:User {id: 'u_a'})-[:FOLLOWS]-(u:User)
+          RETURN DISTINCT u.id AS wrongFollowingList;
+          // Kết quả sai trả cả u_b dù u_b là follower của u_a
+
+          // 3. KHẮC PHỤC DỮ LIỆU: Đảo chiều các relationship bị ghi ngược theo tiêu chí kiểm chứng (ví dụ legacyReversed = true)
+          MATCH (wrongStart:User)-[r:FOLLOWS {legacyReversed: true}]->(wrongEnd:User)
+          CALL {
+            WITH wrongStart, r, wrongEnd
+            MERGE (wrongEnd)-[fixedRel:FOLLOWS]->(wrongStart)
+            ON CREATE SET fixedRel.createdAt = r.createdAt, fixedRel.migratedAt = datetime()
+            DELETE r
+          } IN TRANSACTIONS OF 1000 ROWS;
+
+          // 4. TRUY VẤN CHUẨN: Dùng mũi tên có hướng tường minh
+          // Danh sách tài khoản mà A đang theo dõi (following)
+          MATCH (:User {id: $userId})-[:FOLLOWS]->(following:User)
+          RETURN following.id AS followingId, following.name AS followingName
+          ORDER BY followingId;
+
+          // Danh sách người đang theo dõi A (followers)
+          MATCH (follower:User)-[:FOLLOWS]->(:User {id: $userId})
+          RETURN follower.id AS followerId, follower.name AS followerName
+          ORDER BY followerId;
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Chạy script trong `cypher-shell` với tham số `:param userId => 'u_a';`. Xác nhận truy vấn chuẩn `following` chỉ trả về `u_c` và `u_b` (sau khi đảo cạnh lỗi), còn cạnh hợp lệ `(b)-[:FOLLOWS {fixed: true}]->(a)` chỉ xuất hiện ở truy vấn `follower`.
+          - **Case biên cần tự thử:** Kiểm tra trường hợp hai người theo dõi chéo lẫn nhau (`A->B` và `B->A`); đảm bảo thao tác đảo chiều có bước `MERGE` để không sinh ra hai cạnh trùng giữa cùng cặp `(A, B)`.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Ứng dụng quản lý chuỗi cung ứng cần biểu diễn nhà cung cấp, linh kiện, nhà máy và hợp đồng trong property graph; cùng một nhà cung cấp có nhiều hợp đồng với thời gian hiệu lực khác nhau nhưng mô hình hiện tại chỉ giữ một thuộc tính giá trên node nhà cung cấp."
         resolve: "Tách khái niệm hợp đồng thành một node trung gian riêng (ví dụ :Contract lưu đơn giá, ngày bắt đầu, ngày kết thúc và điều khoản) liên kết tới :Supplier, :Part và :Factory, thay vì đặt thuộc tính giá lên node :Supplier hay nhồi nhiều giá trị vào một relationship đơn lẻ. Khi truy vấn giá áp dụng tại một thời điểm, lọc trực tiếp theo khoảng ngày hiệu lực trên các node :Contract."
         knowledge: "Node thực thể chính hoặc một cạnh hai đầu mút không thể mô hình hóa trọn vẹn mối quan hệ bậc nhiều bên (n-ary) hay lịch sử nhiều thỏa thuận song song theo thời gian. Việc hiện thực hóa hợp đồng thành node trung gian (reification) cho phép gắn thuộc tính theo từng phiên bản hợp đồng và kết nối đồng thời tới nhiều đối tượng liên quan."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Đặt thuộc tính `unitPrice` trực tiếp trên node `:Supplier` vi phạm tính đa chiều của chuỗi cung ứng: giá không chỉ phụ thuộc vào nhà cung cấp mà còn phụ thuộc vào **linh kiện**, **nhà máy nhận hàng** và **hiệu lực hợp đồng theo thời gian** (quan hệ bậc nhiều bên / n-ary). Cập nhật giá mới sẽ ghi đè mất lịch sử giá cũ và không phân biệt được hai hợp đồng khác nhau cho hai nhà máy.
+          - **Phản ví dụ:** Khi `Supplier S1` vừa ký hợp đồng `HĐ-2026-Q4` bán chip cho `Factory F1` giá `12.5 USD`, vừa còn hiệu lực `HĐ-2026-Q3` cho `Factory F2` giá `13.0 USD`, việc lưu `s.unitPrice = 12.5` trên `:Supplier` làm sai toàn bộ tính toán chi phí của `F2` và các đơn hàng lịch sử.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Script Cypher áp dụng kỹ thuật **Reification** biến hợp đồng thành node trung gian `:Contract` gắn đồng thời tới `:Supplier`, `:Part`, `:Factory`:
+
+          ```cypher
+          // 1. Thiết lập schema & index phục vụ tra cứu hợp đồng theo hiệu lực
+          CREATE CONSTRAINT supplier_code_unique IF NOT EXISTS FOR (s:Supplier) REQUIRE s.code IS UNIQUE;
+          CREATE CONSTRAINT part_sku_unique IF NOT EXISTS FOR (p:Part) REQUIRE p.sku IS UNIQUE;
+          CREATE CONSTRAINT factory_code_unique IF NOT EXISTS FOR (f:Factory) REQUIRE f.code IS UNIQUE;
+          CREATE CONSTRAINT contract_no_unique IF NOT EXISTS FOR (c:Contract) REQUIRE c.contractNo IS UNIQUE;
+          CREATE INDEX contract_effective_range IF NOT EXISTS FOR (c:Contract) ON (c.validFrom, c.validTo);
+
+          // 2. Tạo thực thể gốc và các node trung gian :Contract theo từng kỳ hiệu lực
+          MERGE (s:Supplier {code: 'SUP-01', name: 'Apex Components'})
+          MERGE (p:Part {sku: 'CHIP-X9', name: 'Microcontroller X9'})
+          MERGE (f1:Factory {code: 'FAC-HN', name: 'Ha Noi Plant'})
+          MERGE (f2:Factory {code: 'FAC-HCM', name: 'HCM Plant'})
+
+          MERGE (c1:Contract {contractNo: 'CTR-2026-001'})
+          SET c1.unitPrice = 13.00, c1.currency = 'USD',
+              c1.validFrom = date('2026-07-01'), c1.validTo = date('2026-12-31'),
+              c1.paymentTerms = 'NET30'
+          MERGE (s)-[:SIGNED]->(c1)
+          MERGE (c1)-[:FOR_PART]->(p)
+          MERGE (c1)-[:DELIVERS_TO]->(f2)
+
+          MERGE (c2:Contract {contractNo: 'CTR-2026-002'})
+          SET c2.unitPrice = 12.50, c2.currency = 'USD',
+              c2.validFrom = date('2026-10-01'), c2.validTo = date('2027-03-31'),
+              c2.paymentTerms = 'NET45'
+          MERGE (s)-[:SIGNED]->(c2)
+          MERGE (c2)-[:FOR_PART]->(p)
+          MERGE (c2)-[:DELIVERS_TO]->(f1);
+
+          // 3. Truy vấn giá hợp đồng hợp lệ tại ngày đặt hàng $orderDate cho cặp (Supplier, Part, Factory)
+          MATCH (s:Supplier {code: $supplierCode})-[:SIGNED]->(c:Contract)-[:FOR_PART]->(p:Part {sku: $partSku}),
+                (c)-[:DELIVERS_TO]->(f:Factory {code: $factoryCode})
+          WHERE c.validFrom <= date($orderDate) AND c.validTo >= date($orderDate)
+          RETURN c.contractNo AS contractNo,
+                 c.unitPrice AS unitPrice,
+                 c.validFrom AS validFrom,
+                 c.validTo AS validTo
+          ORDER BY c.validFrom DESC;
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Chạy truy vấn với `:param {supplierCode: 'SUP-01', partSku: 'CHIP-X9', factoryCode: 'FAC-HN', orderDate: '2026-11-30'}` để xác nhận trả đúng `CTR-2026-002` giá `12.50`, trong khi với `FAC-HCM` trả đúng `CTR-2026-001` giá `13.00`.
+          - **Case biên cần tự thử:** Trường hợp hai hợp đồng gối đầu thời gian cho cùng `(Supplier, Part, Factory)`; bổ sung quy tắc nghiệp vụ `ORDER BY c.validFrom DESC LIMIT 1` hoặc thêm bước kiểm tra overlap trước khi lưu hợp đồng mới.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Hệ thống quản lý nhân sự có một nhân viên đồng thời thuộc nhiều nhóm dự án và từng đổi người quản lý; báo cáo sơ đồ tổ chức ở thời điểm quá khứ bị sai vì relationship hiện tại ghi đè lịch sử."
         resolve: "Giữ lại các relationship lịch sử (như :REPORTS_TO và :ASSIGNED_TO) kèm thuộc tính validFrom và validTo (hoặc tách thành node trạng thái phân công theo thời gian) thay vì xóa hay ghi đè relationship cũ khi thay đổi người quản lý. Khi dựng báo cáo sơ đồ tổ chức tại mốc thời gian quá khứ, lọc r.validFrom <= $atDate AND (r.validTo IS NULL OR r.validTo > $atDate), đồng thời có thể dùng loại relationship hoặc cờ riêng cho trạng thái hiện hành để tối ưu truy vấn hiện tại."
         knowledge: "Property Graph mặc định chỉ phản ánh trạng thái hiện tại nếu thao tác cập nhật xóa hoặc ghi đè trực tiếp các cạnh cũ. Mô hình hóa đồ thị theo dòng thời gian (temporal graph) bằng cách đóng dấu khoảng hiệu lực trên từng relationship hoặc node sự kiện giúp bảo toàn cấu trúc tổ chức tại bất kỳ thời điểm quá khứ nào."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Khi nhân viên chuyển người quản lý hoặc đổi dự án, thao tác `MATCH (e)-[r:REPORTS_TO]->(oldMgr) DELETE r CREATE (e)-[:REPORTS_TO]->(newMgr)` phá hủy hoàn toàn dấu vết quá khứ. Tương tự, dùng `MERGE (e)-[r:REPORTS_TO]->(mgr)` không gắn khoảng hiệu lực làm mất dữ liệu khi nhân viên quay lại báo cáo cho quản lý cũ lần thứ hai.
+          - **Phản ví dụ:** Nhân viên `E01` báo cáo cho `M1` từ `2025-01-01` đến `2026-05-31`, từ `2026-06-01` chuyển sang `M2`. Nếu xóa cạnh cũ tới `M1`, báo cáo sơ đồ tổ chức ngày `2026-03-15` sẽ báo `E01` thuộc về `M2` — sai hoàn toàn cho kiểm toán nhân sự.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Script Cypher triển khai mô hình **Temporal Relationship** cho lịch sử báo cáo và phân công nhiều dự án:
+
+          ```cypher
+          // 1. Setup schema & dữ liệu nhân sự ban đầu
+          CREATE CONSTRAINT emp_id_unique IF NOT EXISTS FOR (e:Employee) REQUIRE e.empId IS UNIQUE;
+          CREATE CONSTRAINT proj_code_unique IF NOT EXISTS FOR (p:Project) REQUIRE p.code IS UNIQUE;
+
+          MERGE (e1:Employee {empId: 'E01', name: 'Lan'})
+          MERGE (m1:Employee {empId: 'M01', name: 'Minh'})
+          MERGE (m2:Employee {empId: 'M02', name: 'Hoa'})
+          MERGE (p1:Project {code: 'PRJ-CORE'})
+          MERGE (p2:Project {code: 'PRJ-AI'})
+
+          // Giai đoạn 1: Lan báo cáo Minh và tham gia cả 2 dự án
+          CREATE (e1)-[:REPORTS_TO {validFrom: date('2025-01-01'), validTo: null, isCurrent: true}]->(m1)
+          CREATE (e1)-[:ASSIGNED_TO {role: 'Backend', allocationPct: 60, validFrom: date('2025-01-01'), validTo: null}]->(p1)
+          CREATE (e1)-[:ASSIGNED_TO {role: 'Data', allocationPct: 40, validFrom: date('2026-01-01'), validTo: null}]->(p2);
+
+          // 2. Nghiệp vụ chuyển quản lý tại ngày $changeDate: KHÔNG xóa cạnh cũ, chỉ đóng mốc validTo và tạo cạnh mới
+          MATCH (e:Employee {empId: 'E01'})-[oldRel:REPORTS_TO {isCurrent: true}]->(oldMgr:Employee)
+          MATCH (newMgr:Employee {empId: 'M02'})
+          WITH e, oldRel, newMgr, date('2026-06-01') AS changeDate
+          SET oldRel.validTo = changeDate,
+              oldRel.isCurrent = false
+          CREATE (e)-[:REPORTS_TO {validFrom: changeDate, validTo: null, isCurrent: true}]->(newMgr);
+
+          // 3. Truy vấn sơ đồ tổ chức tại thời điểm bất kỳ $atDate (ví dụ 2026-03-15 vs 2026-08-01)
+          MATCH (e:Employee {empId: 'E01'})-[r:REPORTS_TO]->(mgr:Employee)
+          WHERE r.validFrom <= date($atDate)
+            AND (r.validTo IS NULL OR r.validTo > date($atDate))
+          OPTIONAL MATCH (e)-[a:ASSIGNED_TO]->(p:Project)
+          WHERE a.validFrom <= date($atDate)
+            AND (a.validTo IS NULL OR a.validTo > date($atDate))
+          RETURN e.empId AS empId,
+                 mgr.empId AS managerAtDate,
+                 collect({project: p.code, role: a.role, pct: a.allocationPct}) AS projectsAtDate;
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Chạy truy vấn (3) với `:param atDate => '2026-03-15';` -> trả về `managerAtDate: 'M01'` và đủ 2 dự án; đổi `:param atDate => '2026-06-01';` -> trả về `managerAtDate: 'M02'` vì điều kiện nửa mở `[validFrom, validTo)` tránh trùng lặp đúng ngày chuyển giao.
+          - **Case biên cần tự thử:** Nhân viên quay lại báo cáo cho `M01` vào `2027-01-01`; kiểm tra truy vấn hiện hành dùng thuộc tính `{isCurrent: true}` (hoặc tách thêm loại relationship `:CURRENT_REPORTS_TO`) để không quét lại toàn bộ lịch sử cũ.
         readmeRelated:
           anchorList: []
       - index: 3
         situation: "Nền tảng học trực tuyến lưu học viên, khóa học và quan hệ đăng ký; nhóm đang cân nhắc đặt tiến độ học trên node khóa học hay trên relationship để phản ánh tiến độ riêng của từng học viên."
         resolve: "Đặt các thuộc tính tiến độ học tập (như tỷ lệ hoàn thành, trạng thái, ngày bắt đầu và lần truy cập cuối) lên relationship :ENROLLED_IN nối giữa :Student và :Course, hoặc chuyển sang node trung gian :Enrollment nếu tiến độ cần liên kết thêm tới từng bài học hay chứng chỉ; không đặt lên node :Course. Cách làm này giữ cho thông tin khóa học dùng chung độc lập với tiến độ cá nhân hóa của từng học viên."
         knowledge: "Trong mô hình Property Graph, thuộc tính mô tả đặc điểm cố hữu dùng chung của một thực thể thuộc về node, còn thuộc tính phát sinh từ sự tương tác riêng biệt giữa hai thực thể phải nằm trên relationship nối giữa chúng. Nếu lưu tiến độ trên node :Course, dữ liệu của mọi học viên đăng ký cùng khóa học sẽ ghi đè lẫn nhau."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Nhầm lẫn giữa **thuộc tính của thực thể dùng chung** (`Course.title`, `Course.totalLessons`) và **thuộc tính của mối quan hệ tương tác** (tiến độ học của học viên X trong khóa học Y). Node `:Course` chỉ có một bản thể dùng chung cho hàng nghìn học viên.
+          - **Phản ví dụ:** Nếu cập nhật `SET c.progressPct = 80` trên `:Course {id: 'NEO4J-101'}` khi học viên An hoàn thành 80%, thì ngay lập tức học viên Bình mới đăng ký cũng thấy tiến độ khóa học của mình là 80%.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Script Cypher minh họa thiết kế chuẩn với tiến độ trên relationship `:ENROLLED_IN` và nâng cấp sang node `:Enrollment` khi cần gắn kết tới từng bài học/chứng chỉ:
+
+          ```cypher
+          // 1. Setup schema & dữ liệu dùng chung tách bạch khỏi tiến độ cá nhân
+          CREATE CONSTRAINT student_id_unique IF NOT EXISTS FOR (s:Student) REQUIRE s.studentId IS UNIQUE;
+          CREATE CONSTRAINT course_code_unique IF NOT EXISTS FOR (c:Course) REQUIRE c.code IS UNIQUE;
+
+          MERGE (s1:Student {studentId: 'STU-01', name: 'An'})
+          MERGE (s2:Student {studentId: 'STU-02', name: 'Binh'})
+          MERGE (c:Course {code: 'NEO4J-101', title: 'Neo4j Fundamentals', totalLessons: 10});
+
+          // 2. Cách chuẩn cấp 1: Lưu tiến độ tổng quan ngay trên relationship :ENROLLED_IN
+          MERGE (s1)-[e1:ENROLLED_IN]->(c)
+          SET e1.progressPct = 80, e1.status = 'IN_PROGRESS',
+              e1.startedAt = datetime('2026-11-01T08:00:00Z'), e1.lastAccessedAt = datetime('2026-11-29T20:00:00Z')
+
+          MERGE (s2)-[e2:ENROLLED_IN]->(c)
+          SET e2.progressPct = 10, e2.status = 'IN_PROGRESS',
+              e2.startedAt = datetime('2026-11-28T09:00:00Z'), e2.lastAccessedAt = datetime('2026-11-29T10:00:00Z');
+
+          // 3. Truy vấn bảng tiến độ độc lập theo từng học viên
+          MATCH (s:Student)-[r:ENROLLED_IN]->(c:Course {code: 'NEO4J-101'})
+          RETURN s.studentId AS student, c.title AS course, r.progressPct AS progressPct, r.status AS status
+          ORDER BY s.studentId;
+
+          // 4. Mẫu mở rộng khi cần liên kết chi tiết tới từng Bài học (:Lesson) & Chứng chỉ (:Certificate):
+          // Reify thành node trung gian :Enrollment thay vì nhồi mảng lessonId vào relationship
+          MERGE (l1:Lesson {lessonId: 'L1', title: 'Property Graph'})-[:PART_OF]->(c)
+          MERGE (enr:Enrollment {enrollmentId: 'STU-01_NEO4J-101'})
+          SET enr.progressPct = 80, enr.status = 'IN_PROGRESS'
+          MERGE (s1)-[:HAS_ENROLLMENT]->(enr)-[:FOR_COURSE]->(c)
+          MERGE (enr)-[:COMPLETED_LESSON {completedAt: datetime()}]->(l1);
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Chạy script trên để xác nhận truy vấn (3) trả `STU-01` có `progressPct = 80` và `STU-02` có `progressPct = 10` trên cùng một khóa `NEO4J-101` không hề ghi đè nhau.
+          - **Case biên cần tự thử:** Học viên học lại khóa học theo từng kỳ/lớp khác nhau (nhiều lần đăng ký); kiểm chứng việc chuyển sang node `:Enrollment` (với `enrollmentId` duy nhất theo từng đợt) hỗ trợ lưu nhiều lịch sử đăng ký cho cùng cặp `(Student, Course)`.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -37,56 +227,359 @@ caseStudy:
         situation: "Ứng dụng tìm bạn chung chỉ muốn đề xuất các tài khoản cách người dùng hai bước kết nối và chưa kết bạn trực tiếp; kết quả Cypher có hàng loạt bản ghi trùng do hai người có nhiều bạn chung."
         resolve: "Áp dụng DISTINCT trên node ứng viên được đề xuất (hoặc gom nhóm theo ứng viên và dùng count(DISTINCT friend) để xếp hạng theo số bạn chung) kết hợp điều kiện phủ định NOT (me)-[:FRIEND]-(candidate) và candidate <> me. Nên đặt điều kiện loại trừ bạn trực tiếp ngay sau bước tìm kiếm để tránh xử lý thừa trên các dòng trùng."
         knowledge: "Cypher khớp mẫu dựa trên đẳng cấu relationship (relationship isomorphism), nghĩa là mỗi đường đi qua một người bạn chung khác nhau được tính là một kết quả khớp hợp lệ riêng lẻ. Vì thế nếu hai người có nhiều bạn chung, ứng viên đó sẽ lặp lại nhiều lần trong tập kết quả nếu thiếu DISTINCT hoặc hàm gom nhóm."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Cypher sử dụng ngữ nghĩa **relationship isomorphism**: mỗi đường đi dài 2 bước `(me)-[:FRIEND]-(mutual)-[:FRIEND]-(candidate)` đi qua một người bạn chung `mutual` khác nhau tạo thành một dòng khớp riêng biệt. Nếu `me` và `candidate` có 3 bạn chung, `candidate` xuất hiện 3 lần nếu không dùng `DISTINCT` hoặc `count(DISTINCT mutual)`. Ngoài ra, thiếu điều kiện `NOT (me)-[:FRIEND]-(candidate)` sẽ gợi ý lại cả người đã là bạn trực tiếp (khi 2 người cũng nằm trong cùng tam giác bạn bè).
+          - **Phản ví dụ:** `An` kết bạn với `Binh`, `Chi`, `Dung`; cả `Binh`, `Chi`, `Dung` đều kết bạn với `Em` (nhưng `An` chưa kết bạn với `Em`), và `Binh` kết bạn với `Chi`. Câu truy vấn ngây thơ `MATCH (me:User {id:'an'})-[:FRIEND]-()-[:FRIEND]-(c) RETURN c.id` vừa lặp `em` 3 lần, vừa trả về cả `binh` và `chi` dù đã là bạn trực tiếp của `An`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          ```cypher
+          // 1. Dựng dữ liệu mạng bạn bè mẫu
+          CREATE CONSTRAINT user_id_unique IF NOT EXISTS FOR (u:User) REQUIRE u.id IS UNIQUE;
+          MERGE (an:User {id: 'an'}) MERGE (binh:User {id: 'binh'})
+          MERGE (chi:User {id: 'chi'}) MERGE (dung:User {id: 'dung'}) MERGE (em:User {id: 'em'})
+          MERGE (an)-[:FRIEND]-(binh) MERGE (an)-[:FRIEND]-(chi) MERGE (an)-[:FRIEND]-(dung)
+          MERGE (binh)-[:FRIEND]-(chi) // Tạo tam giác bạn trực tiếp
+          MERGE (binh)-[:FRIEND]-(em) MERGE (chi)-[:FRIEND]-(em) MERGE (dung)-[:FRIEND]-(em);
+
+          // 2. PHẢN VÍ DỤ (Sai): Trả trùng 3 dòng 'em' và lẫn cả 'binh', 'chi', 'an'
+          MATCH (me:User {id: 'an'})-[:FRIEND]-(mutual)-[:FRIEND]-(candidate)
+          RETURN candidate.id AS badSuggestion;
+
+          // 3. TRUY VẤN CHUẨN: Loại trừ bản thân & bạn trực tiếp, gom theo ứng viên để đếm số bạn chung và xếp hạng
+          MATCH (me:User {id: 'an'})-[:FRIEND]-(mutual:User)-[:FRIEND]-(candidate:User)
+          WHERE candidate <> me
+            AND NOT (me)-[:FRIEND]-(candidate)
+          RETURN candidate.id AS suggestedUserId,
+                 count(DISTINCT mutual) AS mutualFriendsCount,
+                 collect(DISTINCT mutual.id)[0..5] AS sampleMutualFriends
+          ORDER BY mutualFriendsCount DESC, suggestedUserId ASC
+          LIMIT 20;
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Chạy câu (2) sẽ thấy khoảng 7–8 dòng trùng lặp gồm cả `an`, `binh`, `chi`, `em`. Chạy câu (3) xác nhận chỉ trả duy nhất 1 dòng `suggestedUserId = 'em'` với `mutualFriendsCount = 3`.
+          - **Case biên cần tự thử:** Chạy `PROFILE` trên câu (3) và thử đặt `WITH DISTINCT me, candidate, mutual` hoặc kiểm tra hiệu năng khi có supernode (người có 5.000 bạn) kết hợp giới hạn `mutual`.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một kho kiến thức lưu tài liệu, chủ đề và quan hệ trích dẫn; truy vấn đường đi liên quan từ tài liệu gốc vượt qua nhiều chủ đề trung gian khiến số đường đi trả về tăng đột biến khi dữ liệu lớn lên."
         resolve: "Giới hạn chặt cận trên số bước duyệt trong mẫu độ dài biến thiên (ví dụ [:CITES|BELONGS_TO*1..3]), chỉ định rõ các loại relationship và hướng hợp lệ thay vì duyệt mọi cạnh, đồng thời ưu tiên lấy tập node đích duy nhất (RETURN DISTINCT target) hoặc dùng shortestPath thay vì liệt kê toàn bộ đường đi. Với Neo4j 5+, sử dụng Quantified Path Patterns để ràng buộc điều kiện lọc ngay trên từng bước mở rộng."
         knowledge: "Số lượng đường đi trong đồ thị tăng theo cấp số nhân theo độ sâu duyệt và bậc kết nối của các node trung gian (đặc biệt là các node chủ đề có nhiều liên kết). Truy vấn độ dài biến thiên không cận trên hoặc thu thập mọi tổ hợp đường đi sẽ nhanh chóng gây bùng nổ tổ hợp khi dữ liệu tăng trưởng."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Dùng độ dài biến thiên không giới hạn cận trên (`[*]`) và không lọc hướng/nhãn node trung gian cho phép truy vấn mở rộng xuyên qua các node chủ đề (`:Topic`) vốn là các hub kết nối hàng trăm/nghìn tài liệu. Kết quả là số lượng đường đi bùng nổ theo cấp số nhân `O(b^d)` và động cơ thực thi liệt kê toàn bộ tổ hợp đường đi thay vì chỉ tìm các tài liệu đích liên quan.
+          - **Phản ví dụ:** Tài liệu `Doc1` nối qua `:Topic {name: 'GraphDB'}` nối tiếp tới 500 tài liệu khác có trích dẫn chéo nhau; mẫu `MATCH (d:Doc {id:'D1'})-[*]-(related:Doc)` sẽ sinh hàng triệu đường đi lặp lại qua node `'GraphDB'`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          ```cypher
+          // 1. Dữ liệu kho kiến thức mẫu có node hub :Topic
+          CREATE CONSTRAINT doc_id_unique IF NOT EXISTS FOR (d:Doc) REQUIRE d.id IS UNIQUE;
+          CREATE CONSTRAINT topic_name_unique IF NOT EXISTS FOR (t:Topic) REQUIRE t.name IS UNIQUE;
+
+          MERGE (t:Topic {name: 'Neo4j'})
+          MERGE (d1:Doc {id: 'D1', title: 'Intro Graph'})
+          MERGE (d2:Doc {id: 'D2', title: 'Cypher Tuning'})
+          MERGE (d3:Doc {id: 'D3', title: 'GDS Algorithms'})
+          MERGE (d4:Doc {id: 'D4', title: 'JVM GC'})
+          MERGE (d1)-[:CITES]->(d2)-[:CITES]->(d3)
+          MERGE (d1)-[:BELONGS_TO]->(t)
+          MERGE (d2)-[:BELONGS_TO]->(t)
+          MERGE (d3)-[:BELONGS_TO]->(t)
+          MERGE (d4)-[:CITES]->(d3);
+
+          // 2. PHẢN VÍ DỤ (Nguy hiểm trên đồ thị lớn): Không cận trên, không chỉ định loại cạnh
+          // MATCH (src:Doc {id: 'D1'})-[*..10]-(target:Doc) RETURN src, target;
+
+          // 3. TRUY VẤN CHUẨN A: Giới hạn cận trên chặt, chỉ rõ hướng & loại cạnh trích dẫn, chỉ lấy DISTINCT node đích
+          MATCH (src:Doc {id: 'D1'})-[:CITES*1..3]->(related:Doc)
+          WHERE related <> src
+          RETURN DISTINCT related.id AS docId, related.title AS title
+          LIMIT 50;
+
+          // 4. TRUY VẤN CHUẨN B (Neo4j 5+ Quantified Path Pattern): Kiểm soát đường đi theo cấu trúc bước rõ ràng
+          MATCH p = (src:Doc {id: 'D1'})
+                    (()-[:CITES]->(mid:Doc WHERE coalesce(mid.archived, false) = false)){1,3}
+          WITH DISTINCT last(nodes(p)) AS target, min(length(p)) AS minHops
+          WHERE target <> src
+          RETURN target.id AS docId, target.title AS title, minHops
+          ORDER BY minHops ASC
+          LIMIT 50;
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Chạy câu (3) và (4) với `PROFILE` để xác nhận số `db hits` được chặn ở độ sâu `<= 3` và không mở rộng qua các cạnh `:BELONGS_TO` nối với `:Topic`.
+          - **Case biên cần tự thử:** So sánh tốc độ khi dùng `shortestPath((src)-[:CITES*..4]->(target))` nếu giao diện chỉ cần tìm đường liên kết ngắn nhất giữa 2 tài liệu cụ thể thay vì gợi ý toàn bộ lân cận.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Dịch vụ giao hàng tìm lộ trình ít chặng nhất giữa hai điểm kho; kết quả Cypher chọn tuyến có ba chặng nhưng tổng thời gian di chuyển lại lâu hơn tuyến có bốn chặng vì thời lượng nằm trên từng relationship."
         resolve: "Không dùng hàm shortestPath() mặc định của Cypher cho bài toán tối ưu thời gian di chuyển mà chuyển sang thuật toán tìm đường đi ngắn nhất có trọng số như Dijkstra hoặc A* trong Neo4j Graph Data Science (gds.shortestPath.dijkstra với relationshipWeightProperty là thuộc tính thời lượng). Nếu đồ thị con rất nhỏ và chưa cài GDS, có thể duyệt đường đi có giới hạn số chặng tối đa rồi cộng trọng số bằng reduce() và sắp xếp tăng dần."
         knowledge: "Hàm shortestPath() tích hợp sẵn trong Cypher chỉ thực hiện tìm kiếm theo chiều rộng (BFS) không trọng số, nên luôn chọn đường đi có số lượng relationship ít nhất và bỏ qua hoàn toàn thuộc tính chi phí hay thời gian trên cạnh. Để tối ưu tổng trọng số cạnh như thời gian hoặc quãng đường, cần thuật toán có trọng số như Dijkstra."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** `shortestPath()` của Cypher thuần chạy thuật toán BFS **không trọng số**, chỉ tối thiểu hóa số lượng cạnh (`length(p)`), hoàn toàn phớt lờ thuộc tính `durationMin` trên từng relationship `:ROUTE`.
+          - **Phản ví dụ:** Tuyến 3 chặng `WH_A -> H1 -> H2 -> WH_B` có tổng thời gian `60 + 60 + 60 = 180 phút`, trong khi tuyến 4 chặng cao tốc `WH_A -> X1 -> X2 -> X3 -> WH_B` chỉ mất `20 + 25 + 25 + 20 = 90 phút`. `shortestPath()` vẫn trả về tuyến 180 phút vì ít hơn 1 chặng!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          ```cypher
+          // 1. Dựng dữ liệu mạng lưới kho vận minh họa nghịch lý 3 chặng (180p) vs 4 chặng (90p)
+          CREATE CONSTRAINT hub_code_unique IF NOT EXISTS FOR (h:Hub) REQUIRE h.code IS UNIQUE;
+          MERGE (a:Hub {code: 'WH_A'}) MERGE (b:Hub {code: 'WH_B'})
+          MERGE (h1:Hub {code: 'H1'}) MERGE (h2:Hub {code: 'H2'})
+          MERGE (x1:Hub {code: 'X1'}) MERGE (x2:Hub {code: 'X2'}) MERGE (x3:Hub {code: 'X3'})
+
+          MERGE (a)-[:ROUTE {durationMin: 60}]->(h1)-[:ROUTE {durationMin: 60}]->(h2)-[:ROUTE {durationMin: 60}]->(b)
+          MERGE (a)-[:ROUTE {durationMin: 20}]->(x1)-[:ROUTE {durationMin: 25}]->(x2)-[:ROUTE {durationMin: 25}]->(x3)-[:ROUTE {durationMin: 20}]->(b);
+
+          // 2. PHẢN VÍ DỤ (Sai cho bài toán tối ưu thời gian): shortestPath() chọn tuyến 3 chặng 180 phút
+          MATCH p = shortestPath((:Hub {code: 'WH_A'})-[:ROUTE*..10]->(:Hub {code: 'WH_B'}))
+          RETURN [n IN nodes(p) | n.code] AS pathHops,
+                 length(p) AS hopCount,
+                 reduce(total = 0, r IN relationships(p) | total + r.durationMin) AS totalMinutes;
+
+          // 3. GIẢI PHÁP A (Khi đồ thị con nhỏ, chưa cài GDS): Duyệt giới hạn chặng và cộng trọng số bằng reduce()
+          MATCH p = (:Hub {code: 'WH_A'})-[:ROUTE*1..6]->(:Hub {code: 'WH_B'})
+          WITH p, reduce(total = 0, r IN relationships(p) | total + r.durationMin) AS totalMinutes
+          RETURN [n IN nodes(p) | n.code] AS bestRoute,
+                 length(p) AS hopCount,
+                 totalMinutes
+          ORDER BY totalMinutes ASC
+          LIMIT 1;
+
+          // 4. GIẢI PHÁP B (Chuẩn cho đồ thị lớn - Neo4j GDS Dijkstra có trọng số):
+          // CALL gds.graph.project('delivery-net', 'Hub', {
+          //   ROUTE: {properties: 'durationMin'}
+          // });
+          // MATCH (src:Hub {code: 'WH_A'}), (dst:Hub {code: 'WH_B'})
+          // CALL gds.shortestPath.dijkstra.stream('delivery-net', {
+          //   sourceNode: src,
+          //   targetNode: dst,
+          //   relationshipWeightProperty: 'durationMin'
+          // })
+          // YIELD totalCost, nodeIds
+          // RETURN totalCost AS totalMinutes, [nid IN nodeIds | gds.util.asNode(nid).code] AS bestRoute;
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Chạy câu (2) sẽ thấy `hopCount = 3, totalMinutes = 180`. Chạy câu (3) (hoặc câu (4) nếu đã cài plugin Neo4j GDS) sẽ xác nhận kết quả tối ưu trả về tuyến 4 chặng `['WH_A', 'X1', 'X2', 'X3', 'WH_B']` với `totalMinutes = 90`.
+          - **Case biên cần tự thử:** Kiểm tra đồ thị có chu trình (vòng lặp) bằng cách thêm cạnh `(x2)-[:ROUTE {durationMin: 5}]->(x1)` và đảm bảo đường đi không lặp cạnh/node gây kẹt.
         readmeRelated:
           anchorList: []
       - index: 3
         situation: "Ứng dụng chỉ đường cần tránh các đoạn đường đang bảo trì và chỉ đi qua tuyến hợp lệ theo loại phương tiện; kết quả tìm đường hiện tại vẫn bao gồm relationship đã bị đánh dấu ngừng sử dụng."
         resolve: "Bổ sung vị ngữ kiểm tra toàn bộ các cạnh dọc đường đi bằng all(r IN relationships(p) WHERE r.active = true AND $vehicleType IN r.allowedVehicles) ngay trong mệnh đề WHERE của mẫu đường đi (hoặc đặt điều kiện lọc trực tiếp bên trong Quantified Path Pattern trên Neo4j 5+). Nếu chạy qua Neo4j GDS, chỉ chiếu các relationship đang hoạt động phù hợp loại xe vào graph projection."
         knowledge: "Điều kiện lọc đặt trên biến node đầu cuối hoặc trên một cạnh đơn lẻ không áp dụng lên các relationship trung gian của mẫu độ dài biến thiên [*1..N]. Hàm vị ngữ all(r IN relationships(p) WHERE ...) hoặc bộ lọc nội tuyến trong Quantified Path Pattern giúp đánh giá điều kiện trên từng cạnh xuyên suốt toàn bộ lộ trình."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Trong mẫu đường đi có độ dài biến thiên (`*1..N` hoặc `shortestPath`), người viết thường chỉ lọc node đầu/cuối hoặc dùng biến cạnh sai ngữ nghĩa thay vì kiểm tra từng phần tử trong `relationships(p)`. Kết quả là những đoạn đường có `active = false` hoặc cấm loại xe `$vehicleType` ở chặng giữa vẫn lọt vào lộ trình trả về.
+          - **Phản ví dụ:** Tuyến `A -> B -> C` ngắn hơn tuyến `A -> D -> C`, nhưng đoạn `B -> C` đang bảo trì (`active = false`) hoặc cấm xe tải (`allowedVehicles = ['CAR']`). Nếu không kiểm tra trên toàn bộ `relationships(p)`, `shortestPath` vẫn dẫn xe tải đi vào đường cấm `B -> C`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          ```cypher
+          // 1. Setup mạng đường bộ minh họa trạng thái bảo trì & phân luồng loại xe
+          CREATE CONSTRAINT inter_id_unique IF NOT EXISTS FOR (i:Intersection) REQUIRE i.id IS UNIQUE;
+          MERGE (a:Intersection {id: 'A'}) MERGE (b:Intersection {id: 'B'})
+          MERGE (c:Intersection {id: 'C'}) MERGE (d:Intersection {id: 'D'})
+
+          MERGE (a)-[:ROAD {active: true,  allowedVehicles: ['CAR', 'TRUCK'], distanceM: 500}]->(b)
+          MERGE (b)-[:ROAD {active: false, allowedVehicles: ['CAR', 'TRUCK'], distanceM: 400}]->(c) // Đang bảo trì
+          MERGE (a)-[:ROAD {active: true,  allowedVehicles: ['CAR'],          distanceM: 600}]->(d) // Cấm TRUCK
+          MERGE (d)-[:ROAD {active: true,  allowedVehicles: ['CAR', 'TRUCK'], distanceM: 700}]->(c);
+
+          // 2. TRUY VẤN CHUẨN A (Tương thích mọi bản Neo4j với shortestPath): Kiểm tra toàn bộ relationships(p)
+          MATCH p = shortestPath((src:Intersection {id: 'A'})-[:ROAD*1..10]->(dst:Intersection {id: 'C'}))
+          WHERE all(r IN relationships(p) WHERE r.active = true AND $vehicleType IN r.allowedVehicles)
+          RETURN [n IN nodes(p) | n.id] AS validRoute,
+                 [r IN relationships(p) | r.distanceM] AS segmentDistances;
+
+          // 3. TRUY VẤN CHUẨN B (Neo4j 5+ Quantified Path Pattern): Cắt tỉa nhánh sai NGAY trong từng bước duyệt
+          MATCH p = (:Intersection {id: 'A'})
+                    (()-[r:ROAD WHERE r.active = true AND $vehicleType IN r.allowedVehicles]->()){1,10}
+                    (:Intersection {id: 'C'})
+          RETURN [n IN nodes(p) | n.id] AS validRoute, length(p) AS hops
+          ORDER BY hops ASC
+          LIMIT 1;
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Thử `:param vehicleType => 'CAR';` -> tìm thấy đường hợp lệ `['A', 'D', 'C']` (tránh `B -> C` đang bảo trì). Thử `:param vehicleType => 'TRUCK';` -> trả rỗng vì mọi tuyến khả dĩ đều vướng bảo trì hoặc đường cấm xe tải.
+          - **Case biên cần tự thử:** So sánh kế hoạch thực thi `PROFILE` giữa `all(r IN relationships(p) ...)` trong `shortestPath` và Quantified Path Pattern khi đồ thị lớn có nhiều tuyến đường cụt bảo trì.
         readmeRelated:
           anchorList: []
       - index: 4
         situation: "Nhóm phát hiện gian lận muốn tìm vòng chuyển tiền quay lại tài khoản ban đầu trong một khoảng thời gian, nhưng truy vấn đường đi không giới hạn số bước khiến thời gian chạy tăng mạnh trên nhóm tài khoản giao dịch dày đặc."
         resolve: "Giới hạn cận trên độ sâu chu trình hợp lý (ví dụ [:TRANSFER*2..5]), lọc chặt khoảng thời gian giao dịch r.timestamp >= $from AND r.timestamp <= $to và ràng buộc thứ tự thời gian tăng dần giữa các bước chuyển tiền liên tiếp để cắt tỉa nhánh phi logic ngay từ sớm. Nên xuất phát từ các tài khoản có dấu hiệu rủi ro cụ thể thay vì quét toàn bộ đồ thị giao dịch dày đặc."
         knowledge: "Tìm chu trình không giới hạn bước trên vùng đồ thị có mật độ cạnh cao buộc bộ thực thi liệt kê số lượng đường đi khổng lồ tăng theo lũy thừa độ sâu. Áp đặt giới hạn số bước cùng ràng buộc đơn điệu thời gian trên chuỗi relationship giúp thu hẹp không gian tìm kiếm theo cấp số nhân."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Khi tìm vòng rửa tiền `(a)-[:TRANSFER*]->(a)` không đặt cận trên số bước, Cypher phải liệt kê toàn bộ các đường đi có thể quay lại `a` qua hàng chục trung gian. Nghiêm trọng hơn, nếu thiếu **ràng buộc thứ tự thời gian tăng dần** (`t1 <= t2 <= t3`), hệ thống còn kết hợp cả các giao dịch diễn ra từ tháng trước nối với giao dịch hôm nay thành các "vòng quay ngược thời gian" phi thực tế.
+          - **Phản ví dụ:** Giao dịch `T1 (A->B lúc 10:00)` nối với `T2 (B->A lúc 08:00 trước đó 2 tiếng)` về mặt đồ thị vẫn tạo thành chu trình 2 bước, nhưng về mặt dòng tiền thì `T2` không thể chuyển tiếp số tiền phát sinh từ `T1`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          ```cypher
+          // 1. Setup dữ liệu giao dịch tài khoản có mốc thời gian
+          CREATE CONSTRAINT acc_id_unique IF NOT EXISTS FOR (a:Account) REQUIRE a.id IS UNIQUE;
+          MERGE (a1:Account {id: 'ACC-1', riskFlag: true})
+          MERGE (a2:Account {id: 'ACC-2'})
+          MERGE (a3:Account {id: 'ACC-3'})
+
+          // Chu trình hợp lệ theo chiều thời gian: 10:00 -> 10:15 -> 10:30
+          CREATE (a1)-[:TRANSFER {txId: 'TX1', amount: 5000, ts: datetime('2026-11-30T10:00:00Z')}]->(a2)
+          CREATE (a2)-[:TRANSFER {txId: 'TX2', amount: 4900, ts: datetime('2026-11-30T10:15:00Z')}]->(a3)
+          CREATE (a3)-[:TRANSFER {txId: 'TX3', amount: 4850, ts: datetime('2026-11-30T10:30:00Z')}]->(a1)
+          // Giao dịch ngược thời gian (nhiễu): 08:00 diễn ra trước TX1
+          CREATE (a2)-[:TRANSFER {txId: 'TX_OLD', amount: 5000, ts: datetime('2026-11-30T08:00:00Z')}]->(a1);
+
+          // 2. TRUY VẤN CHUẨN: Xuất phát từ tài khoản rủi ro, giới hạn 2..5 bước, lọc khung giờ & đơn điệu thời gian
+          MATCH (start:Account {riskFlag: true})
+          MATCH p = (start)-[rels:TRANSFER*2..5]->(start)
+          WHERE all(r IN rels WHERE r.ts >= datetime($fromTs) AND r.ts <= datetime($toTs))
+            AND all(i IN range(0, size(rels) - 2) WHERE rels[i].ts <= rels[i + 1].ts)
+          RETURN start.id AS originAccount,
+                 [n IN nodes(p) | n.id] AS cycleAccounts,
+                 [r IN rels | {tx: r.txId, amount: r.amount, ts: r.ts}] AS transferChain
+          LIMIT 50;
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Chạy truy vấn (2) với `:param {fromTs: '2026-11-30T00:00:00Z', toTs: '2026-11-30T23:59:59Z'}`: xác nhận trả về đúng vòng 3 bước `['ACC-1', 'ACC-2', 'ACC-3', 'ACC-1']` (`TX1 -> TX2 -> TX3`) và loại bỏ hoàn toàn vòng giả `TX1 -> TX_OLD`.
+          - **Case biên cần tự thử:** Bổ sung thêm điều kiện trượt số tiền hợp lý (ví dụ `rels[i+1].amount >= rels[i].amount * 0.8`) hoặc tách truy vấn theo từng bước 2-hop, 3-hop, 4-hop nếu muốn cắt tỉa nhánh ngay ở tầng trung gian trên Neo4j phiên bản trước QPP.
         readmeRelated:
           anchorList: []
       - index: 5
         situation: "Hệ thống quan hệ đối tác coi hợp tác hai chiều là hai relationship có hướng; quá trình nhập dữ liệu đôi khi tạo cả hai chiều, đôi khi chỉ một chiều, khiến thống kê số đối tác giữa các đơn vị không thống nhất."
         resolve: "Chuẩn hóa mô hình bằng cách chỉ lưu một relationship duy nhất đại diện cho quan hệ đối tác đối xứng và truy vấn bằng mẫu vô hướng (a)-[:PARTNER_WITH]-(b), hoặc nếu bắt buộc giữ hai chiều thì chuẩn hóa dữ liệu bổ sung đủ cặp cạnh ở bước ETL và dùng count(DISTINCT partner) trên mẫu vô hướng khi thống kê. Chạy kiểm tra đối soát định kỳ để loại bỏ trạng thái chỉ tồn tại một chiều."
         knowledge: "Khi mô hình hóa quan hệ đối xứng bằng hai cạnh ngược chiều nhưng quy trình nhập liệu không đảm bảo tính nguyên tử cho cả hai cạnh, dữ liệu sẽ rơi vào trạng thái bất nhất. Với quan hệ hoàn toàn đối xứng, lưu một relationship duy nhất kết hợp mẫu duyệt vô hướng trong Cypher giúp loại bỏ dư thừa và đảm bảo kết quả thống kê đồng nhất."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Lưu quan hệ đối xứng hoàn toàn (`PARTNER_WITH`) bằng 2 cạnh ngược chiều dễ mất đồng bộ khi ETL/nhập liệu tạo thiếu 1 chiều, đồng thời nếu truy vấn viết mẫu vô hướng `-[:PARTNER_WITH]-` sẽ đếm đúp những cặp có đủ cả 2 chiều!
+          - **Phản ví dụ:** `OrgA` có cạnh `->` tới `OrgB` và `OrgB` có cạnh `->` tới `OrgA` (cả 2 chiều), còn `OrgA` tới `OrgC` chỉ có 1 chiều. Khi thống kê bằng `MATCH (o:Org {code:'A'})-[r:PARTNER_WITH]-(p) RETURN count(r)`, hệ thống trả về 3 đối tác dù thực tế chỉ có 2 (`B` và `C`), trong khi truy vấn theo chiều đi từ `C` lại ra `0` đối tác.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          ```cypher
+          // 1. Setup dữ liệu bất nhất giữa 1 chiều và 2 chiều
+          CREATE CONSTRAINT org_code_unique IF NOT EXISTS FOR (o:Org) REQUIRE o.code IS UNIQUE;
+          MERGE (a:Org {code: 'ORG-A'}) MERGE (b:Org {code: 'ORG-B'}) MERGE (c:Org {code: 'ORG-C'})
+          CREATE (a)-[:PARTNER_WITH {since: date('2024-01-01')}]->(b)
+          CREATE (b)-[:PARTNER_WITH {since: date('2024-01-01')}]->(a)
+          CREATE (a)-[:PARTNER_WITH {since: date('2025-06-01')}]->(c);
+
+          // 2. ĐỐI SOÁT (Audit): Tìm các cặp đang tồn tại 2 cạnh trùng/ngược chiều nhau
+          MATCH (x:Org)-[r1:PARTNER_WITH]->(y:Org)
+          WHERE elementId(x) < elementId(y)
+          OPTIONAL MATCH (y)-[r2:PARTNER_WITH]->(x)
+          WITH x, y, collect(r1) + collect(r2) AS rels
+          WHERE size(rels) > 1
+          RETURN x.code AS org1, y.code AS org2, size(rels) AS duplicateEdgeCount;
+
+          // 3. CHUẨN HÓA VỀ 1 RELATIONSHIP DUY NHẤT cho mỗi cặp đối xứng (giữ cạnh đầu, xóa cạnh dư)
+          MATCH (x:Org)-[r:PARTNER_WITH]-(y:Org)
+          WHERE elementId(x) < elementId(y)
+          WITH x, y, collect(r) AS rels
+          WHERE size(rels) > 1
+          FOREACH (dup IN rels[1..] | DELETE dup);
+
+          // 4. TRUY VẤN THỐNG KÊ CHUẨN: Dùng mẫu vô hướng + DISTINCT partner
+          MATCH (o:Org)-[:PARTNER_WITH]-(partner:Org)
+          RETURN o.code AS orgCode, count(DISTINCT partner) AS partnerCount
+          ORDER BY orgCode;
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Trước khi chạy bước (3), câu thống kê không có `DISTINCT` đếm `ORG-A` ra 3 cạnh. Sau khi chuẩn hóa (3) và chạy câu (4), xác nhận `ORG-A` có đúng `2` đối tác (`ORG-B`, `ORG-C`), còn `ORG-B` và `ORG-C` đều có `1` đối tác bất kể hướng cạnh vật lý quay về phía nào.
+          - **Case biên cần tự thử:** Trường hợp hai công ty có 2 hợp đồng đối tác khác loại/vai trò cần phân biệt hướng (ví dụ `A` là nhà phân phối cho `B` không đối xứng với `B` cho `A`); khi đó đổi tên relationship mang ngữ nghĩa có hướng rõ ràng (`:SUPPLIES_TO`) thay vì gộp chung `:PARTNER_WITH`.
         readmeRelated:
           anchorList: []
       - index: 6
         situation: "Báo cáo danh sách khách hàng cần hiển thị cả người chưa có đơn hàng; sau khi bổ sung điều kiện lọc thuộc tính của đơn hàng trong Cypher, các khách hàng không có quan hệ mua hàng biến mất khỏi kết quả."
         resolve: "Đưa điều kiện lọc thuộc tính của đơn hàng vào mệnh đề WHERE đi liền ngay sau OPTIONAL MATCH (ví dụ OPTIONAL MATCH (c:Customer)-[:PLACED]->(o:Order) WHERE o.status = 'PAID'), tách biệt hoàn toàn với điều kiện lọc khách hàng ở MATCH (c:Customer) phía trước. Tránh đặt điều kiện lọc trên biến o ở mệnh đề WHERE của một MATCH khác hoặc sau WITH không bảo toàn dòng null."
         knowledge: "OPTIONAL MATCH giữ nguyên dòng bên trái và gán null cho biến bên phải nếu không tìm thấy khớp mẫu, tương tự LEFT OUTER JOIN trong SQL. Tuy nhiên, nếu điều kiện lọc thuộc tính của biến bên phải nằm sai phạm vi (thuộc một MATCH bắt buộc hay WHERE lọc hậu kiểm sau đó), các dòng có o IS NULL sẽ bị đánh giá không thỏa và bị loại khỏi tập kết quả."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Trong Cypher, phạm vi của mệnh đề `WHERE` gắn với mệnh đề `MATCH`/`OPTIONAL MATCH`/`WITH` ngay phía trước nó. Nếu đặt `WHERE o.status = 'PAID'` ở **sau `WITH`** (lọc hậu kiểm cả dòng), khi `o` là `NULL` (khách chưa mua hàng), biểu thức `NULL.status = 'PAID'` trả về `NULL` (falsy) và **xóa sổ toàn bộ khách hàng chưa có đơn** — biến `OPTIONAL MATCH` thành `INNER JOIN` ngoài ý muốn.
+          - **Phản ví dụ:** Khách hàng `C02` chưa từng mua hàng (`o IS NULL`), hoặc `C03` chỉ có 1 đơn đã hủy (`status = 'CANCELLED'`). Viết `OPTIONAL MATCH (c)-[:PLACED]->(o) WITH c, o WHERE o.status = 'PAID'` sẽ làm cả `C02` lẫn `C03` biến mất khỏi báo cáo khách hàng.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          ```cypher
+          // 1. Setup dữ liệu 3 khách hàng: C01 (có đơn PAID), C02 (chưa có đơn nào), C03 (chỉ có đơn CANCELLED)
+          CREATE CONSTRAINT cust_id_unique IF NOT EXISTS FOR (c:Customer) REQUIRE c.id IS UNIQUE;
+          MERGE (c1:Customer {id: 'C01', name: 'An', active: true})
+          MERGE (c2:Customer {id: 'C02', name: 'Binh', active: true})
+          MERGE (c3:Customer {id: 'C03', name: 'Chi', active: true})
+          MERGE (o1:Order {orderNo: 'O-101', status: 'PAID', amount: 200})
+          MERGE (o2:Order {orderNo: 'O-102', status: 'CANCELLED', amount: 150})
+          MERGE (c1)-[:PLACED]->(o1)
+          MERGE (c3)-[:PLACED]->(o2);
+
+          // 2. PHẢN VÍ DỤ (Sai): Đặt WHERE o.status = 'PAID' sau WITH làm mất C02 và C03
+          MATCH (c:Customer {active: true})
+          OPTIONAL MATCH (c)-[:PLACED]->(o:Order)
+          WITH c, o
+          WHERE o.status = 'PAID'
+          RETURN c.id AS lostCustomersReport, count(o) AS paidOrders;
+
+          // 3. TRUY VẤN CHUẨN: Đặt điều kiện lọc o ngay trong phạm vi OPTIONAL MATCH
+          MATCH (c:Customer {active: true})
+          OPTIONAL MATCH (c)-[:PLACED]->(o:Order)
+          WHERE o.status = 'PAID'
+          RETURN c.id AS customerId,
+                 c.name AS customerName,
+                 count(o) AS paidOrderCount,
+                 coalesce(sum(o.amount), 0) AS totalPaidAmount
+          ORDER BY customerId;
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Chạy câu (2) chỉ trả về duy nhất `C01`. Chạy câu (3) xác nhận trả về đủ cả 3 khách hàng: `C01` (`paidOrderCount=1, totalPaidAmount=200`), `C02` (`0, 0`), `C03` (`0, 0`).
+          - **Case biên cần tự thử:** Thêm điều kiện lọc theo ngày đơn hàng `AND o.createdAt >= datetime($from)` ngay bên trong `WHERE` của `OPTIONAL MATCH` (chú ý KHÔNG bọc bằng `WITH ... WHERE` phía sau).
         readmeRelated:
           anchorList: []
       - index: 7
         situation: "Dashboard tính tổng doanh thu theo khu vực bằng cách nối khách hàng, đơn hàng và mặt hàng; một đơn hàng có nhiều dòng chi tiết làm doanh thu bị cộng lặp so với số liệu ở hệ thống nguồn."
         resolve: "Tách bước tổng hợp theo từng cấp bằng mệnh đề WITH: gom duy nhất từng đơn hàng (WITH region, o) trước khi cộng sum(o.totalAmount) để mỗi đơn chỉ được tính một lần, hoặc tính tổng trực tiếp từ thành tiền của từng mặt hàng/dòng chi tiết (item.price * item.qty) mà không cộng kèm tổng đơn. Có thể tách hai nhánh truy vấn tổng hợp độc lập nếu cần đồng thời cả thông số cấp đơn hàng và cấp mặt hàng."
         knowledge: "Khi mẫu MATCH nối qua liên kết một-nhiều từ đơn hàng sang nhiều mặt hàng, mỗi mặt hàng sinh ra một dòng kết quả riêng chứa lặp lại toàn bộ thuộc tính của đơn hàng cha. Gọi hàm sum(o.totalAmount) trực tiếp trên tập kết quả đã mở rộng này dẫn tới cộng lặp N lần giá trị của cùng một đơn hàng."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Hiện tượng **fan-out / join multiplication**: một câu `MATCH` đi qua `(:Region)<-[:IN_REGION]-(:Customer)-[:PLACED]->(o:Order)-[li:CONTAINS]->(p:Product)` sẽ nhân bản dòng của đơn hàng `o` lên `K` lần nếu đơn đó có `K` mặt hàng. Cộng `sum(o.totalAmount)` ở cuối truy vấn làm `totalAmount` bị nhân lên `K` lần!
+          - **Phản ví dụ:** Đơn hàng `O-100` ở khu vực `NORTH` có tổng tiền `500` và chứa 3 mặt hàng (`200 + 200 + 100`). Truy vấn gộp 1 mạch `RETURN r.name, sum(o.totalAmount)` sẽ báo doanh thu khu vực `NORTH` là `500 × 3 = 1500` (sai lệch gấp 3 lần).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          ```cypher
+          // 1. Setup dữ liệu mẫu minh họa fan-out 1 đơn hàng có 3 dòng mặt hàng
+          MERGE (reg:Region {name: 'NORTH'})
+          MERGE (cust:Customer {id: 'C1'})-[:IN_REGION]->(reg)
+          MERGE (o:Order {orderNo: 'O-100', totalAmount: 500})
+          MERGE (cust)-[:PLACED]->(o)
+          MERGE (p1:Product {sku: 'P1'}) MERGE (p2:Product {sku: 'P2'}) MERGE (p3:Product {sku: 'P3'})
+          MERGE (o)-[:CONTAINS {qty: 1, unitPrice: 200}]->(p1)
+          MERGE (o)-[:CONTAINS {qty: 2, unitPrice: 100}]->(p2)
+          MERGE (o)-[:CONTAINS {qty: 1, unitPrice: 100}]->(p3);
+
+          // 2. PHẢN VÍ DỤ (Sai): Cộng tổng đơn hàng sau khi đã mở rộng tới từng mặt hàng -> ra 1500
+          MATCH (reg:Region)<-[:IN_REGION]-(:Customer)-[:PLACED]->(o:Order)-[li:CONTAINS]->(:Product)
+          RETURN reg.name AS region, sum(o.totalAmount) AS inflatedRevenue, count(li) AS lineItems;
+
+          // 3. TRUY VẤN CHUẨN: Tổng hợp riêng cấp dòng mặt hàng trước bằng WITH DISTINCT / gom cấp Order
+          // Cách A: Nếu vừa muốn thống kê số mặt hàng vừa muốn tổng hợp chính xác tiền cấp Order
+          MATCH (reg:Region)<-[:IN_REGION]-(:Customer)-[:PLACED]->(o:Order)
+          OPTIONAL MATCH (o)-[li:CONTAINS]->(:Product)
+          WITH reg, o, coalesce(sum(li.qty), 0) AS orderUnits
+          RETURN reg.name AS region,
+                 count(o) AS totalOrders,
+                 sum(orderUnits) AS totalUnitsSold,
+                 sum(o.totalAmount) AS exactOrderRevenue;
+
+          // Cách B (Nếu cần lọc theo thuộc tính sản phẩm cụ thể rồi vẫn lấy chính xác tiền dòng hàng đó):
+          MATCH (reg:Region)<-[:IN_REGION]-(:Customer)-[:PLACED]->(o:Order)-[li:CONTAINS]->(p:Product)
+          RETURN reg.name AS region,
+                 count(DISTINCT o) AS distinctOrders,
+                 sum(li.qty * li.unitPrice) AS exactItemRevenue;
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Chạy câu (2) trả về `inflatedRevenue = 1500` (sai). Chạy câu (3A) xác nhận trả về `exactOrderRevenue = 500, totalUnitsSold = 4, totalOrders = 1`; câu (3B) trả về `exactItemRevenue = 500`.
+          - **Case biên cần tự thử:** Trường hợp đơn hàng có phí ship hoặc mã giảm giá nằm ở cấp `Order` (nên `o.totalAmount` khác `sum(li.qty * li.unitPrice)`); kiểm chứng việc tách rõ chỉ số doanh thu cấp đơn hàng (3A) và doanh thu cấp dòng sản phẩm (3B) tránh lệch sổ sách.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -96,42 +589,314 @@ caseStudy:
         situation: "Hai luồng đồng thời nhập cùng một khách hàng từ các hệ thống khác nhau; dù đều dùng MERGE, Neo4j xuất hiện nhiều node có cùng mã khách hàng vì cơ sở dữ liệu chưa áp dụng ràng buộc định danh phù hợp."
         resolve: "Dọn sạch các node trùng mã khách hàng hiện có rồi tạo UNIQUENESS constraint (hoặc NODE KEY constraint trên bản Enterprise nếu cần bắt buộc không null) cho :Customer(customerCode). Trong câu lệnh nạp, chỉ đặt đúng thuộc tính khóa định danh bên trong MERGE (c:Customer {customerCode: $code}) và cập nhật các thuộc tính khác bằng ON CREATE SET / ON MATCH SET."
         knowledge: "Lệnh MERGE chỉ có tính nguyên tử chống trùng lặp khi đi kèm với UNIQUENESS constraint trên thuộc tính định danh. Khi thiếu constraint, hai giao dịch song song cùng kiểm tra thấy node chưa tồn tại (do giao dịch kia chưa commit) và đều tạo node mới, dẫn tới race condition sinh dữ liệu trùng."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** `MERGE` không tự tạo khóa loại trừ (exclusive lock) trên một giá trị chưa tồn tại nếu thiếu **Uniqueness Constraint** (hoặc **Node Key Constraint**). Khi 2 luồng ETL đồng thời chạy `MERGE (c:Customer {customerCode: 'KH01'})`, cả 2 đều đọc thấy `'KH01'` chưa tồn tại rồi cùng tạo node mới — dẫn tới trùng lặp dữ liệu. Lỗi còn nặng hơn nếu đặt cả các thuộc tính hay thay đổi (`name`, `email`) vào bên trong mẫu `MERGE {customerCode: $code, name: $name}` vì chỉ khác 1 ký tự `name` là `MERGE` sẽ cố tạo node thứ hai.
+          - **Phản ví dụ:** Hai giao dịch T1 và T2 từ CRM và ERP cùng đẩy `KH01` ở mili-giây `t=0`: thiếu `IS UNIQUE`, T1 tạo node `#101`, T2 tạo node `#102`. Sau đó mọi cạnh đơn hàng gắn vào `#101` và `#102` bị phân mảnh thành hai khách hàng khác nhau.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          ```cypher
+          // 1. Dọn dẹp node trùng đã phát sinh (nếu có) trước khi cài constraint
+          MATCH (c:Customer)
+          WHERE c.customerCode IS NOT NULL
+          WITH c.customerCode AS code, collect(c) AS nodes
+          WHERE size(nodes) > 1
+          // Giữ lại node đầu tiên, hợp nhất các relationship từ node trùng (hoặc dùng apoc.refactor.mergeNodes nếu có APOC)
+          CALL {
+            WITH nodes
+            WITH nodes[0] AS keeper, nodes[1..] AS dups
+            UNWIND dups AS d
+            DETACH DELETE d // Lưu ý: chỉ chạy nếu dups chưa có cạnh quan trọng, hoặc chuyển cạnh sang keeper trước khi xóa
+          } IN TRANSACTIONS OF 500 ROWS;
+
+          // 2. Tạo UNIQUENESS constraint (bắt buộc để MERGE nguyên tử chống race condition)
+          CREATE CONSTRAINT customer_code_unique IF NOT EXISTS
+          FOR (c:Customer) REQUIRE c.customerCode IS UNIQUE;
+          // Trên Neo4j Enterprise (chặn cả null): REQUIRE (c.customerCode) IS NODE KEY;
+
+          // 3. CÂU LỆNH NẠP CHUẨN: Chỉ đặt khóa định danh trong MERGE, tách thuộc tính khác sang ON CREATE / ON MATCH
+          UNWIND $batch AS row
+          MERGE (c:Customer {customerCode: row.customerCode})
+          ON CREATE SET
+            c.name = row.name,
+            c.sourceSystem = row.sourceSystem,
+            c.createdAt = datetime()
+          ON MATCH SET
+            c.name = coalesce(row.name, c.name),
+            c.updatedAt = datetime();
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Chạy `SHOW CONSTRAINTS;` để xác nhận `customer_code_unique` đạt trạng thái `ONLINE`. Sau đó bắn đồng thời 2 thread chạy câu lệnh (3) với cùng `$batch = [{customerCode: 'KH-999', name: 'An', sourceSystem: 'CRM'}]` từ Java Driver: Neo4j giữ khóa chỉ mục trên giá trị `'KH-999'` đảm bảo chỉ có đúng **1** node được tạo (`MATCH (c:Customer {customerCode: 'KH-999'}) RETURN count(c)` = `1`).
+          - **Case biên cần tự thử:** Thử nạp bản ghi có `row.customerCode = null` khi mới dùng `IS UNIQUE` (không chặn `null`) so với `IS NODE KEY` / `IS NOT NULL` để hiểu rõ phạm vi bảo vệ của từng loại constraint.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Dữ liệu sản phẩm có mã sản phẩm trùng hoặc thiếu ở một số bản ghi lịch sử; nhóm chuẩn bị thêm uniqueness constraint nhưng việc triển khai schema thất bại trên dữ liệu đang tồn tại."
         resolve: "Chạy truy vấn kiểm kê tìm các nhóm node trùng giá trị mã sản phẩm (dùng collect(p) theo p.code và kiểm tra size > 1) cùng các node thiếu mã (p.code IS NULL) để hợp nhất relationship về một node chuẩn hoặc chuyển bản ghi lịch sử lỗi sang nhãn khác (như :LegacyProduct). Chỉ sau khi dữ liệu trên nhãn :Product đã sạch mới thực thi lệnh CREATE CONSTRAINT."
         knowledge: "Neo4j kiểm tra toàn bộ dữ liệu hiện có thuộc nhãn mục tiêu tại thời điểm tạo constraint và từ chối triển khai schema nếu tồn tại bất kỳ vi phạm nào. Ràng buộc UNIQUENESS chặn các giá trị không null bị trùng lặp, trong khi ràng buộc NOT NULL hoặc NODE KEY còn từ chối cả các node bị thiếu thuộc tính khóa."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Khi chạy `CREATE CONSTRAINT FOR (p:Product) REQUIRE p.code IS UNIQUE` (hoặc `IS NODE KEY`), Neo4j quét toàn bộ dữ liệu `:Product` hiện có. Nếu tồn tại bất kỳ cặp node nào trùng `p.code` (đối với `UNIQUE` và `NODE KEY`) hoặc thiếu `p.code` (đối với `NODE KEY` / `IS NOT NULL`), thao tác tạo constraint sẽ thất bại ngay lập tức (`Unable to create Constraint`).
+          - **Phản ví dụ:** Kho có 1 triệu `:Product`, trong đó 2 node cùng mang `code = 'SKU-OLD-1'` và 5 node lịch sử có `code = null`. Lệnh tạo `NODE KEY` thất bại dù 999.993 node còn lại đều sạch.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Script Cypher gồm 4 bước kiểm kê vi phạm, cô lập/hợp nhất dữ liệu lịch sử và áp đặt constraint an toàn:
+
+          ```cypher
+          // 1. Setup dữ liệu tái hiện lỗi trùng mã và thiếu mã trên :Product
+          CREATE (:Product {code: 'SKU-01', name: 'Ban phim v1', legacy: false})
+          CREATE (:Product {code: 'SKU-01', name: 'Ban phim v1 (dup)', legacy: true})
+          CREATE (:Product {name: 'San pham thieu ma', legacy: true});
+
+          // 2. KIỂM KÊ VI PHẠM: Liệt kê toàn bộ mã trùng và bản ghi null
+          MATCH (p:Product)
+          WHERE p.code IS NOT NULL
+          WITH p.code AS dupCode, collect(p) AS nodes
+          WHERE size(nodes) > 1
+          RETURN 'DUPLICATE_CODE' AS issueType, dupCode AS code, size(nodes) AS count
+          UNION ALL
+          MATCH (p:Product)
+          WHERE p.code IS NULL
+          RETURN 'MISSING_CODE' AS issueType, null AS code, count(p) AS count;
+
+          // 3. XỬ LÝ LÀM SẠCH: Gỡ nhãn :Product khỏi bản ghi lỗi lịch sử chuyển sang :LegacyProduct (bảo toàn lịch sử & relationship)
+          // 3a. Cô lập bản ghi thiếu mã
+          MATCH (p:Product)
+          WHERE p.code IS NULL
+          REMOVE p:Product
+          SET p:LegacyProduct, p.migrationNote = 'missing_product_code';
+
+          // 3b. Với bản ghi trùng mã: giữ 1 node chuẩn (legacy = false hoặc tạo sớm nhất), chuyển node thừa sang :LegacyProduct
+          MATCH (p:Product)
+          WITH p.code AS code, collect(p) AS nodes
+          WHERE size(nodes) > 1
+          WITH code, [n IN nodes WHERE coalesce(n.legacy, false) = false][0] AS preferred, nodes
+          WITH coalesce(preferred, nodes[0]) AS keeper, nodes
+          UNWIND [x IN nodes WHERE x <> keeper] AS dup
+          REMOVE dup:Product
+          SET dup:LegacyProduct, dup.duplicateOfCode = keeper.code;
+
+          // 4. TRIỂN KHAI CONSTRAINT SAU KHI ĐÃ LÀM SẠCH
+          CREATE CONSTRAINT product_code_unique IF NOT EXISTS
+          FOR (p:Product) REQUIRE p.code IS UNIQUE;
+          CALL db.awaitIndexes(300);
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Chạy bước (2) trước khi dọn -> thấy 1 nhóm `DUPLICATE_CODE` và 1 nhóm `MISSING_CODE`. Sau bước (3), chạy lại bước (2) xác nhận trả về **0 dòng**, rồi chạy bước (4) và kiểm tra `SHOW CONSTRAINTS` thấy `ONLINE`.
+          - **Case biên cần tự thử:** Trước khi gắn nhãn `:LegacyProduct` ở bước (3b), kiểm tra xem các `dup` node đã có relationship `:CONTAINS` từ `:Order` hay chưa; nếu có, dùng `apoc.refactor.mergeNodes([keeper, dup], {mergeRels: true})` hoặc chuyển hướng relationship về `keeper` trước khi gỡ `:Product`.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Một lô nhập hàng triệu node có thuộc tính ngày tháng dưới nhiều kiểu dữ liệu và định dạng khác nhau; truy vấn lọc theo khoảng thời gian trả kết quả thiếu và không ổn định giữa các nguồn."
         resolve: "Chuẩn hóa toàn bộ trường ngày tháng về đúng một kiểu temporal thống nhất của Cypher (như date() hoặc datetime() chuẩn ISO) ngay trong bước ETL/LOAD CSV trước khi ghi, đồng thời chạy batch chuyển đổi lại các giá trị chuỗi không đồng nhất đã lưu trong đồ thị qua CALL { ... } IN TRANSACTIONS. Trên Neo4j 5+, thiết lập thêm PROPERTY TYPE constraint và RANGE index cho thuộc tính ngày tháng."
         knowledge: "Neo4j áp dụng kiểu dữ liệu động ở mức từng thuộc tính nên chuỗi văn bản định dạng khác nhau và kiểu date/datetime không cùng thang so sánh thứ tự; phép so sánh lớn hơn/nhỏ hơn khác kiểu trả về rỗng hoặc sai lệch. Chuẩn hóa về một kiểu dữ liệu temporal duy nhất giúp lọc khoảng thời gian chính xác và sử dụng được Range Index."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Neo4j là schema-optional và kiểm tra kiểu linh hoạt theo từng thuộc tính. Nếu nguồn A ghi `e.occurredAt = '30/11/2026'` (String `DD/MM/YYYY`), nguồn B ghi `'2026-11-30T10:00:00Z'` (String ISO), nguồn C ghi `datetime('2026-11-30T10:00:00Z')` (kiểu temporal `ZonedDateTime`), thì trong Cypher các kiểu dữ liệu khác nhau **không so sánh thứ tự lẫn nhau được** (`String > ZonedDateTime` trả về `false`/`null` chứ không ép kiểu ngầm). Ngoài ra so sánh chuỗi `'30/11/2026' > '01/12/2026'` theo từ điển cũng sai hoàn toàn.
+          - **Phản ví dụ:** Truy vấn `WHERE e.occurredAt >= datetime('2026-11-01T00:00:00Z')` âm thầm bỏ sót toàn bộ hàng trăm nghìn node từ nguồn A và B vì chúng lưu dưới dạng `String`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          ```cypher
+          // 1. Tạo dữ liệu hỗn tạp kiểu thời gian tái hiện lỗi
+          CREATE (:AuditEvent {id: 'E1', occurredAt: datetime('2026-11-15T08:00:00Z')})
+          CREATE (:AuditEvent {id: 'E2', occurredAt: '2026-11-20T09:30:00Z'})
+          CREATE (:AuditEvent {id: 'E3', occurredAt: '25/11/2026'});
+
+          // 2. PHẢN VÍ DỤ: Lọc theo datetime() bị sót E2 và E3
+          MATCH (e:AuditEvent)
+          WHERE e.occurredAt >= datetime('2026-11-01T00:00:00Z')
+          RETURN e.id AS incompleteMatch;
+
+          // 3. CHUẨN HÓA DỮ LIỆU ĐÃ LƯU theo lô IN TRANSACTIONS (tương thích Neo4j 5+)
+          MATCH (e:AuditEvent)
+          WHERE valueType(e.occurredAt) STARTS WITH 'STRING'
+          CALL {
+            WITH e
+            WITH e, toString(e.occurredAt) AS rawTs
+            SET e.occurredAt = CASE
+              // Định dạng DD/MM/YYYY
+              WHEN rawTs =~ '\\d{2}/\\d{2}/\\d{4}' THEN
+                datetime({date: date({
+                  year: toInteger(split(rawTs, '/')[2]),
+                  month: toInteger(split(rawTs, '/')[1]),
+                  day: toInteger(split(rawTs, '/')[0])
+                }), timezone: 'UTC'})
+              // Định dạng ISO-8601 String
+              ELSE datetime(rawTs)
+            END
+          } IN TRANSACTIONS OF 1000 ROWS;
+
+          // 4. ÉP RÀNG BUỘC KIỂU DỮ LIỆU (Neo4j 5.9+ Property Type Constraint) + RANGE INDEX
+          CREATE CONSTRAINT audit_ts_type IF NOT EXISTS
+          FOR (e:AuditEvent) REQUIRE e.occurredAt IS :: ZONED DATETIME;
+
+          CREATE INDEX audit_ts_range IF NOT EXISTS
+          FOR (e:AuditEvent) ON (e.occurredAt);
+
+          // 5. Truy vấn chuẩn sau khi đồng nhất kiểu dữ liệu
+          MATCH (e:AuditEvent)
+          WHERE e.occurredAt >= datetime('2026-11-01T00:00:00Z')
+            AND e.occurredAt <  datetime('2026-12-01T00:00:00Z')
+          RETURN e.id AS eventId, e.occurredAt AS occurredAt
+          ORDER BY e.occurredAt;
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Chạy bước (2) chỉ trả về `E1`. Sau bước (3) và (4), chạy lại bước (5) xác nhận trả về đủ `E1`, `E2`, `E3` theo đúng thứ tự thời gian, đồng thời thử chạy lệnh `CREATE (:AuditEvent {id: 'BAD', occurredAt: '2026-11-30'})` để kiểm chứng constraint `IS :: ZONED DATETIME` chặn ngay dữ liệu sai kiểu tại tầng DB.
+          - **Case biên cần tự thử:** Trên Neo4j bản cũ hơn 5.9 (chưa có `valueType()` và Property Type Constraint), thay điều kiện kiểm tra chuỗi bằng `toString(e.occurredAt) = e.occurredAt` hoặc `apoc.meta.cypher.type(e.occurredAt) = 'STRING'`.
         readmeRelated:
           anchorList: []
       - index: 3
         situation: "Trang tra cứu khách hàng thường lọc node theo mã tài khoản, nhưng profile truy vấn cho thấy quét phần lớn node trước khi trả một kết quả dù tập dữ liệu có hàng chục triệu bản ghi."
         resolve: "Tạo RANGE index hoặc UNIQUENESS constraint cho :Customer(accountCode), đồng thời kiểm tra câu Cypher đảm bảo không bọc hàm biến đổi lên thuộc tính (như toLower(c.accountCode)) và truyền tham số đúng kiểu dữ liệu với thuộc tính lưu trữ. Chạy lại PROFILE để xác nhận bộ lập kế hoạch đã chuyển từ NodeByLabelScan sang NodeIndexSeek hoặc NodeUniqueIndexSeek."
         knowledge: "Khi thiếu index trên cặp (Label, property) hoặc viết biểu thức làm mất khả năng dùng index tại vế so sánh, trình thực thi bắt buộc dùng NodeByLabelScan duyệt qua toàn bộ node mang nhãn đó. Tạo index phù hợp giúp tra cứu trực tiếp theo khóa với độ phức tạp logarit, giảm đáng kể db hits trên tập dữ liệu hàng chục triệu bản ghi."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Hoặc chưa tồn tại index/constraint trên `:Customer(accountCode)`, hoặc câu Cypher phá vỡ khả năng dùng Range Index bằng cách bọc hàm biến đổi lên thuộc tính (`toLower(c.accountCode) = ...`, `toString(c.accountCode) = ...`) hoặc dùng phép so sánh không tương thích index (như `<>` hay `=~ '.*abc.*'`). Lúc đó planner buộc phải chọn `NodeByLabelScan` quét toàn bộ hàng chục triệu node `:Customer`.
+          - **Phản ví dụ:** Dù đã có index trên `c.accountCode`, câu `MATCH (c:Customer) WHERE toUpper(c.accountCode) = toUpper($code) RETURN c` vẫn quét toàn nhãn (`NodeByLabelScan`) với hàng triệu `db hits` vì giá trị đã index là bản gốc, không phải bản `toUpper`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          ```cypher
+          // 1. Tạo dữ liệu mẫu & Uniqueness Constraint (tự động tạo backing Unique Range Index)
+          CREATE CONSTRAINT customer_account_unique IF NOT EXISTS
+          FOR (c:Customer) REQUIRE c.accountCode IS UNIQUE;
+          CALL db.awaitIndexes(300);
+
+          UNWIND range(1, 1000) AS i
+          MERGE (c:Customer {accountCode: 'ACC-' + toString(i)})
+          SET c.accountCodeNormalized = 'acc-' + toString(i);
+
+          // 2. PHẢN VÍ DỤ (Sai): Bọc hàm toLower() khiến planner bỏ qua index -> NodeByLabelScan
+          PROFILE
+          MATCH (c:Customer)
+          WHERE toLower(c.accountCode) = toLower($inputCode)
+          RETURN c;
+
+          // 3. KHẮC PHỤC CHUẨN: So sánh trực tiếp trên thuộc tính đã index (chuẩn hóa $inputCode ở tầng ứng dụng/tham số)
+          PROFILE
+          MATCH (c:Customer {accountCode: $canonicalCode})
+          RETURN c;
+
+          // Hoặc nếu bắt buộc tìm không phân biệt hoa thường: chuẩn hóa sẵn thuộc tính riêng + tạo index trên thuộc tính đó
+          CREATE INDEX customer_account_norm_idx IF NOT EXISTS
+          FOR (c:Customer) ON (c.accountCodeNormalized);
+          CALL db.awaitIndexes(300);
+
+          PROFILE
+          MATCH (c:Customer)
+          WHERE c.accountCodeNormalized = toLower($inputCode)
+          RETURN c;
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - So sánh kế hoạch thực thi `PROFILE` giữa bước (2) và bước (3): ở bước (2), toán tử gốc là `NodeByLabelScan` với `db hits` tỷ lệ thuận toàn bộ tập node; ở bước (3), toán tử gốc chuyển thành `NodeUniqueIndexSeek` (hoặc `NodeIndexSeek`) với chỉ ~`2–3 db hits`.
+          - **Case biên cần tự thử:** Truyền `$canonicalCode` ở dạng số nguyên `12345` trong khi thuộc tính lưu là chuỗi `'12345'`; kiểm tra `NodeIndexSeek` vẫn chạy nhưng không tìm thấy bản ghi do khác kiểu dữ liệu, tránh nhầm tưởng index bị hỏng.
         readmeRelated:
           anchorList: []
       - index: 4
         situation: "Đội vận hành đã tạo index cho thuộc tính trạng thái đơn hàng, song truy vấn vẫn chậm khi hầu hết đơn hàng có cùng trạng thái và phần tiếp theo phải mở rộng nhiều relationship."
         resolve: "Ưu tiên bắt đầu truy vấn từ điều kiện khác có độ chọn lọc cao hơn (như mã khách hàng, mốc thời gian hẹp qua composite index (status, createdAt)), hoặc gắn thêm nhãn phụ chuyên biệt cho tập nhỏ cần xử lý thường xuyên (ví dụ nhãn :ActiveOrder chỉ gắn lên đơn chưa hoàn tất và gỡ đi khi đóng đơn) để thu nhỏ tập khởi đầu. Không phụ thuộc vào index trên thuộc tính có ít giá trị phân biệt làm điểm vào chính."
         knowledge: "Hiệu quả của index phụ thuộc vào độ chọn lọc (selectivity): nếu 95% số đơn hàng mang cùng trạng thái, việc tìm theo index vẫn trả về gần như toàn bộ bảng và kéo theo chi phí mở rộng hàng triệu relationship ở bước sau. Dùng composite index hoặc tách tập con hiếm gặp thành nhãn phụ giúp giảm mạnh lượng node phải duyệt."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Thuộc tính `status` có **độ chọn lọc (selectivity) cực thấp** (ví dụ 95% đơn hàng là `COMPLETED`, 5% là `PENDING`). Nếu tạo single-property index `ON (o.status)` rồi lọc kết hợp ngày tạo (`WHERE o.status = 'COMPLETED' AND o.createdAt >= ...`), index trên `status` gần như vô dụng vì trả về 95% tập node rồi mới lọc tiếp ngày và mở rộng cạnh. Ngược lại, khi cần xử lý tập nhỏ `PENDING`, hoặc dùng composite index, hoặc dùng **nhãn phụ (secondary label)** `:PendingOrder`.
+          - **Phản ví dụ:** Hệ thống có 10 triệu `:Order` (9,5 triệu `COMPLETED`). Truy vấn `MATCH (o:Order {status: 'COMPLETED'})-[:CONTAINS]->(p) WHERE o.createdAt >= $today` dù trúng `NodeIndexSeek` trên `status` nhưng vẫn lôi ra 9,5 triệu node rồi mới kiểm tra `createdAt`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          ```cypher
+          // 1. Tạo Composite Range Index cho cặp (status, createdAt) thay cho index đơn trên status
+          DROP INDEX order_status_only IF EXISTS;
+          CREATE INDEX order_status_created_idx IF NOT EXISTS
+          FOR (o:Order) ON (o.status, o.createdAt);
+          CALL db.awaitIndexes(300);
+
+          // 2. Mẫu dữ liệu minh họa độ chọn lọc: dùng thêm nhãn phụ :PendingOrder cho tập nhỏ đang xử lý
+          UNWIND range(1, 100) AS i
+          CREATE (o:Order {
+            orderNo: 'ORD-' + toString(i),
+            status: CASE WHEN i <= 95 THEN 'COMPLETED' ELSE 'PENDING' END,
+            createdAt: datetime('2026-11-30T10:00:00Z')
+          })
+          FOREACH (_ IN CASE WHEN i > 95 THEN [1] ELSE [] END | SET o:PendingOrder);
+
+          // 3. TRUY VẤN CHUẨN A (Lọc tập lớn theo khoảng thời gian): Tận dụng Composite Index
+          PROFILE
+          MATCH (o:Order)
+          WHERE o.status = 'COMPLETED'
+            AND o.createdAt >= datetime('2026-11-30T00:00:00Z')
+            AND o.createdAt <  datetime('2026-12-01T00:00:00Z')
+          RETURN count(o) AS completedInWindow;
+
+          // 4. TRUY VẤN CHUẨN B (Xử lý hàng đợi đơn đang chờ): Quét nhãn phụ cực nhỏ :PendingOrder
+          // Khi đơn hoàn tất thì gỡ nhãn phụ để tập :PendingOrder luôn nhỏ gọn:
+          MATCH (o:PendingOrder {orderNo: 'ORD-96'})
+          REMOVE o:PendingOrder
+          SET o.status = 'COMPLETED', o.completedAt = datetime();
+
+          PROFILE
+          MATCH (o:PendingOrder)
+          RETURN o.orderNo AS pendingOrder;
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Chạy `PROFILE` ở bước (3) để kiểm tra toán tử `NodeIndexSeek` dùng `order_status_created_idx` với cả 2 vế `status` và `createdAt` (chứ không còn `Filter` hậu kiểm trên `createdAt`). Chạy `PROFILE` ở bước (4) xác nhận `NodeByLabelScan` trên `:PendingOrder` chỉ đọc đúng số node đang chờ (~4 node thay vì toàn bộ 100 hay 10 triệu `:Order`).
+          - **Case biên cần tự thử:** Nhớ rằng trong Neo4j Composite Index `(status, createdAt)`, điều kiện bằng/khoảng phải bám từ trái sang phải; thử truy vấn chỉ lọc `createdAt` mà bỏ qua `status` để quan sát planner không thể dùng index đó (cần index riêng nếu có nhu cầu lọc độc lập theo `createdAt`).
         readmeRelated:
           anchorList: []
       - index: 5
         situation: "Cổng tìm kiếm kiến thức yêu cầu tra cứu gần đúng theo tên bài viết tiếng Việt, còn truy vấn hiện tại dùng điều kiện chứa chuỗi trên hàng triệu node khiến độ trễ tăng theo kích thước kho dữ liệu."
         resolve: "Khởi tạo FULLTEXT index trên :Article(title) (kèm thuộc tính tên không dấu được chuẩn hóa nếu cần tìm kiếm tiếng Việt không dấu/có dấu linh hoạt) và chuyển truy vấn CONTAINS sang CALL db.index.fulltext.queryNodes('articleSearch', $term) YIELD node, score. Có thể cấu hình analyzer phù hợp và chỉ trả về top K kết quả theo điểm tương đồng cao nhất."
         knowledge: "RANGE index truyền thống chỉ tối ưu so sánh bằng, khoảng giá trị hoặc tiền tố chuỗi, không thể tăng tốc phép tìm kiếm chuỗi con ở giữa (CONTAINS) hay tìm kiếm mờ theo từ khóa trên hàng triệu node. FULLTEXT index sử dụng Apache Lucene lập chỉ mục theo từng token từ khóa, hỗ trợ truy vấn gần đúng và xếp hạng độ phù hợp với độ trễ ổn định."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Toán tử `CONTAINS` (và `ENDS WITH`, regex `=~ '.*từ_khóa.*'`) không thể sử dụng Range Index truyền thống mà buộc phải quét toàn bộ node (hoặc quét toàn bộ index `NodeIndexContainsScan`). Ngoài ra, người dùng gõ tiếng Việt thường thiếu dấu hoặc sai thứ tự từ, khiến so khớp chuỗi con chính xác bỏ sót kết quả và chậm dần tuyến tính khi kho bài viết tăng lên hàng triệu node.
+          - **Phản ví dụ:** Truy vấn `MATCH (a:Article) WHERE toLower(a.title) CONTAINS 'tối ưu đồ thị' RETURN a` vừa không dùng được tìm kiếm theo từ khóa/mờ, vừa duyệt tuần tự toàn bộ `:Article`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          ```cypher
+          // 1. Tạo dữ liệu bài viết tiếng Việt có cả bản gốc (title) và bản không dấu chuẩn hóa (titleAscii)
+          CREATE CONSTRAINT article_id_unique IF NOT EXISTS FOR (a:Article) REQUIRE a.id IS UNIQUE;
+
+          MERGE (a1:Article {id: 'ART-1'})
+          SET a1.title = 'Tối ưu truy vấn đồ thị Neo4j với Index',
+              a1.titleAscii = 'Toi uu truy van do thi Neo4j voi Index',
+              a1.published = true
+
+          MERGE (a2:Article {id: 'ART-2'})
+          SET a2.title = 'Thiết kế Property Graph cho chuỗi cung ứng',
+              a2.titleAscii = 'Thiet ke Property Graph cho chuoi cung ung',
+              a2.published = true;
+
+          // 2. Tạo FULLTEXT INDEX trên cả title và titleAscii với analyzer chuẩn Lucene
+          CREATE FULLTEXT INDEX article_title_fulltext IF NOT EXISTS
+          FOR (a:Article) ON EACH [a.title, a.titleAscii]
+          OPTIONS {
+            indexConfig: {
+              `fulltext.analyzer`: 'standard-folding',
+              `fulltext.eventually_consistent`: true
+            }
+          };
+          CALL db.awaitIndexes(300);
+
+          // 3. PHẢN VÍ DỤ (Chậm, không xếp hạng độ liên quan, không khớp mờ):
+          // MATCH (a:Article) WHERE a.title CONTAINS $term RETURN a LIMIT 10;
+
+          // 4. TRUY VẤN CHUẨN: Dùng Fulltext Index + Fuzzy search (~) + lọc hậu kiểm & giới hạn top K
+          CALL db.index.fulltext.queryNodes('article_title_fulltext', $luceneQuery)
+          YIELD node, score
+          WHERE node.published = true
+          RETURN node.id AS articleId,
+                 node.title AS title,
+                 score
+          ORDER BY score DESC
+          LIMIT 10;
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Thực thi bước (4) với `:param luceneQuery => 'toi uu đồ thị~1';` (hoặc `'neo4j index~'`, tìm mờ sai tối đa 1 ký tự nhờ toán tử `~1` của Lucene và `standard-folding` hỗ trợ bỏ dấu tiếng Việt). Xác nhận `ART-1` đứng đầu với điểm `score` cao nhất và `PROFILE` sử dụng toán tử `NodeFulltextIndexSeek`.
+          - **Case biên cần tự thử:** Nhập ký tự đặc biệt của Lucene như `+`, `-`, `:`, `/`, `~` từ ô tìm kiếm người dùng; đảm bảo tầng ứng dụng thoát (escape) ký tự Lucene hoặc tách câu truy vấn an toàn để tránh lỗi cú pháp `QueryParser`.
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -141,42 +906,274 @@ caseStudy:
         situation: "Một node đại diện cho tài khoản quản trị được kết nối với hàng triệu sự kiện; truy vấn thống kê các sự kiện gần đây phải duyệt lượng relationship quá lớn và chậm hơn nhiều so với tài khoản thường."
         resolve: "Tái cấu trúc mô hình kết nối của tài khoản nhiều sự kiện theo mẫu phân cụm thời gian (time-tree/bucketing), ví dụ chèn node trung gian theo ngày hoặc tháng (:Account)-[:HAS_DAY]->(:EventDay {date})-[:LOGGED]->(:Event) để truy vấn sự kiện gần đây chỉ mở rộng đúng bucket ngày cần thiết. Ngoài ra, có thể kết hợp relationship index trên thuộc tính thời gian (Neo4j 5+) hoặc đẩy log sự kiện mật độ cực cao sang kho lưu trữ chuyên dụng nếu không cần duyệt đồ thị."
         knowledge: "Node có hàng triệu cạnh (supernode) làm mỗi thao tác mở rộng trực tiếp từ node đó phải duyệt qua danh sách cạnh khổng lồ nếu không phân tách theo loại/hướng relationship. Chèn tầng node trung gian phân nhóm theo thời gian (bucketing) giúp giới hạn số cạnh trên mỗi node ở mức nhỏ và định vị trực tiếp lát cắt sự kiện mới nhất."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Node quản trị đóng vai trò **Supernode** (dense node) nối trực tiếp hàng triệu cạnh `:TRIGGERED` cùng loại tới `:Event`. Khi cần lấy 50 sự kiện trong ngày hôm nay bằng `MATCH (:Account {id:'admin'})-[:TRIGGERED]->(e:Event) WHERE e.ts >= $today`, Neo4j vẫn phải giải nén và kiểm tra toàn bộ hàng triệu cạnh `:TRIGGERED` của supernode đó trước khi lọc ngày.
+          - **Phản ví dụ:** Tài khoản thường có 200 cạnh nên truy vấn mất `2 ms`, còn tài khoản `admin` có `5.000.000` cạnh `:TRIGGERED` nối trực tiếp nên cùng một câu truy vấn bị phình lên hàng giây.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          ```cypher
+          // 1. Setup mô hình Time-Bucket (phân cụm theo ngày) thay cho nối thẳng tới Event
+          CREATE CONSTRAINT acc_id_unique IF NOT EXISTS FOR (a:Account) REQUIRE a.id IS UNIQUE;
+          CREATE CONSTRAINT evday_key_unique IF NOT EXISTS FOR (d:EventDay) REQUIRE d.bucketKey IS UNIQUE;
+          CREATE INDEX event_ts_idx IF NOT EXISTS FOR (e:Event) ON (e.occurredAt);
+          CALL db.awaitIndexes(300);
+
+          MERGE (admin:Account {id: 'admin'})
+          WITH admin, date('2026-11-30') AS d
+          MERGE (dayBucket:EventDay {bucketKey: admin.id + '_' + toString(d), date: d})
+          MERGE (admin)-[:HAS_EVENT_DAY]->(dayBucket)
+          CREATE (ev:Event {id: 'EV-9001', action: 'LOGIN', occurredAt: datetime('2026-11-30T15:10:00Z')})
+          CREATE (dayBucket)-[:LOGGED]->(ev);
+
+          // 2. PHẢN VÍ DỤ (Chậm trên Supernode nếu nối thẳng):
+          // MATCH (:Account {id: 'admin'})-[:TRIGGERED]->(e:Event)
+          // WHERE e.occurredAt >= datetime('2026-11-30T00:00:00Z') RETURN e LIMIT 50;
+
+          // 3. TRUY VẤN CHUẨN A (Mô hình Time-Bucket): Chỉ mở rộng đúng các bucket ngày nằm trong cửa sổ lọc
+          MATCH (a:Account {id: $accountId})-[:HAS_EVENT_DAY]->(d:EventDay)
+          WHERE d.date >= date($fromDate) AND d.date <= date($toDate)
+          MATCH (d)-[:LOGGED]->(e:Event)
+          WHERE e.occurredAt >= datetime($fromTs) AND e.occurredAt <= datetime($toTs)
+          RETURN e.id AS eventId, e.action AS action, e.occurredAt AS occurredAt
+          ORDER BY e.occurredAt DESC
+          LIMIT 50;
+
+          // 4. BỔ SUNG (Neo4j 5+ Relationship Index): Nếu giữ cạnh trực tiếp cho vài trường hợp đơn giản,
+          // có thể dùng Relationship Range Index để tìm cạnh theo khoảng thời gian:
+          // CREATE INDEX rel_triggered_ts IF NOT EXISTS FOR ()-[r:TRIGGERED]-() ON (r.occurredAt);
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Chạy `PROFILE` ở bước (3) với `:param {accountId: 'admin', fromDate: '2026-11-30', toDate: '2026-11-30', fromTs: '2026-11-30T00:00:00Z', toTs: '2026-11-30T23:59:59Z'}`: xác nhận số `EventDay` duyệt qua chỉ bằng số ngày trong khoảng truy vấn (`1` ngày), tách biệt hoàn toàn khỏi hàng triệu sự kiện của 3 năm trước đó.
+          - **Case biên cần tự thử:** Nếu trong 1 ngày tài khoản `admin` vẫn phát sinh hơn 100.000 sự kiện, nâng độ chi tiết bucket từ `EventDay` xuống `EventHour` (`yyyy-MM-ddTHH`), hoặc tách sang kho log/time-series chuyên dụng và chỉ giữ liên kết tổng hợp ở Neo4j.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Truy vấn gợi ý sản phẩm duyệt nhiều lớp khách hàng, lượt mua và sản phẩm; khi tăng độ sâu tìm kiếm từ hai lên năm bước, số kết quả trung gian và mức dùng bộ nhớ tăng mạnh dù chỉ lấy 20 gợi ý cuối cùng."
         resolve: "Giữ độ sâu mở rộng ở mức vừa đủ (thường 2 đến 3 bước), áp dụng lọc điều kiện, gom nhóm loại trùng (DISTINCT) và xếp hạng cắt bớt bằng WITH ... ORDER BY ... LIMIT ngay giữa các bước mở rộng thay vì đợi tới tận cuối truy vấn mới đặt LIMIT 20. Bổ sung lọc loại bỏ sớm các sản phẩm quá phổ biến hoặc sản phẩm người dùng đã sở hữu."
         knowledge: "Mệnh đề LIMIT 20 ở cuối câu Cypher chỉ cắt giảm tập đầu ra sau khi động cơ thực thi đã mở rộng toàn bộ các đường đi qua 5 bước kết nối và thực hiện sắp xếp trong bộ nhớ. Với bậc liên kết lớn, độ sâu 5 bước gây bùng nổ số lượng dòng trung gian và dễ tràn bộ nhớ heap trước khi chạm tới bước LIMIT."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** `LIMIT 20` đặt ở cuối truy vấn sau mẫu mở rộng 5 bước (`User -> Order -> Product <- Order <- User -> Order -> Product`) không hề giới hạn quá trình duyệt trước đó: Neo4j phải mở rộng hết toàn bộ hàng triệu đường đi trung gian, đưa qua phép sắp xếp `ORDER BY score DESC` tốn RAM rồi mới cắt lấy 20 dòng đầu.
+          - **Phản ví dụ:** Mỗi khách hàng mua 10 sản phẩm, mỗi sản phẩm có 200 người khác từng mua -> chỉ qua 4–5 bước mở rộng đã sinh `10 × 200 × 10 × 200 = 4.000.000` hàng trung gian trước khi chạm tới `LIMIT 20`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          ```cypher
+          // 1. Setup dữ liệu cộng tác lọc (Collaborative Filtering) mẫu
+          MERGE (uMe:Customer {id: 'C-ME'})
+          MERGE (pA:Product {sku: 'P-A', name: 'Laptop'})
+          MERGE (pB:Product {sku: 'P-B', name: 'Chuot khong day'})
+          MERGE (pC:Product {sku: 'P-C', name: 'Ban phim co'})
+          MERGE (u1:Customer {id: 'C-1'}) MERGE (u2:Customer {id: 'C-2'})
+          MERGE (uMe)-[:BOUGHT]->(pA)
+          MERGE (u1)-[:BOUGHT]->(pA) MERGE (u1)-[:BOUGHT]->(pB)
+          MERGE (u2)-[:BOUGHT]->(pA) MERGE (u2)-[:BOUGHT]->(pB) MERGE (u2)-[:BOUGHT]->(pC);
+
+          // 2. PHẢN VÍ DỤ (Nguy hiểm trên đồ thị lớn): Mở rộng 5 bước không giới hạn trung gian, chỉ LIMIT ở cuối
+          // MATCH (me:Customer {id: 'C-ME'})-[:BOUGHT]->(:Product)<-[:BOUGHT]-(:Customer)-[:BOUGHT]->(:Product)<-[:BOUGHT]-(:Customer)-[:BOUGHT]->(rec:Product)
+          // WHERE NOT (me)-[:BOUGHT]->(rec)
+          // RETURN rec.sku, count(*) AS score ORDER BY score DESC LIMIT 20;
+
+          // 3. TRUY VẤN CHUẨN: Giới hạn 3 bước hợp lý + Cắt tỉa ứng viên ngay ở mỗi tầng WITH ... ORDER BY ... LIMIT
+          MATCH (me:Customer {id: $customerId})-[:BOUGHT]->(seedProd:Product)
+          // Bước 1: Chỉ lấy tối đa 200 đồng-mua (co-buyers) có nhiều sản phẩm chung nhất, tránh mở rộng qua sản phẩm quá đại trà
+          MATCH (seedProd)<-[:BOUGHT]-(peer:Customer)
+          WHERE peer <> me
+          WITH me, peer, count(DISTINCT seedProd) AS sharedSeedCount
+          ORDER BY sharedSeedCount DESC
+          LIMIT 200
+
+          // Bước 2: Từ top 200 peers mới mở rộng sang sản phẩm gợi ý và loại sản phẩm đã mua
+          MATCH (peer)-[:BOUGHT]->(rec:Product)
+          WHERE NOT (me)-[:BOUGHT]->(rec)
+          RETURN rec.sku AS sku,
+                 rec.name AS productName,
+                 sum(sharedSeedCount) AS weightedScore,
+                 count(DISTINCT peer) AS peerCount
+          ORDER BY weightedScore DESC, peerCount DESC
+          LIMIT 20;
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Chạy `PROFILE` câu (3) với `:param customerId => 'C-ME';` -> xác nhận bước trung gian bị kẹp trần tối đa `200` `peer` trước khi mở rộng tiếp, và trả về `P-B` (`peerCount = 2`) đứng trên `P-C` (`peerCount = 1`), không bao giờ gợi ý lại `P-A`.
+          - **Case biên cần tự thử:** Thêm bộ lọc bỏ qua `seedProd` là sản phẩm quá phổ biến (ví dụ túi nilon/phí giao hàng được 90% user mua: `WHERE COUNT { (seedProd)<-[:BOUGHT]-() } < 5000`) để tránh vừa tốn tài nguyên duyệt vừa gây nhiễu gợi ý.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Ứng dụng tìm đường liên hệ giữa các cá nhân nhận nhiều lộ trình có node lặp lại và vòng quay về điểm cũ; người dùng kỳ vọng các đường đi hợp lệ chỉ đi qua mỗi người một lần."
         resolve: "Sử dụng hàm shortestPath() hoặc thêm điều kiện kiểm tra không lặp node trên đường đi (như kiểm tra mọi phần tử trong nodes(p) chỉ xuất hiện một lần qua biểu thức ALL hoặc dùng Quantified Path Pattern/chế độ đường đi đơn nếu phiên bản hỗ trợ) để loại bỏ mọi lộ trình quay vòng qua cùng một cá nhân. Đồng thời giới hạn số bước tối đa để kiểm soát chi phí thực thi."
         knowledge: "Ngữ nghĩa khớp mẫu mặc định của Cypher chỉ cấm đi qua cùng một relationship hai lần trong một MATCH (relationship isomorphism), nhưng vẫn cho phép đường đi quay lại cùng một node thông qua các relationship khác. Để thu được đường đi đơn (simple path) không lặp lại cá nhân, câu truy vấn phải ràng buộc tường minh tính duy nhất của danh sách nodes(p)."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Mặc định Cypher chỉ cấm đi lặp lại cùng **1 relationship** (relationship isomorphism), nhưng hoàn toàn **cho phép đi qua cùng 1 node nhiều lần** miễn là đi bằng các cạnh khác nhau! Nếu mạng lưới có tam giác/vòng lặp giữa `B`, `C`, `D`, mẫu `(a)-[:KNOWS*1..5]->(e)` sẽ sinh ra đường đi vòng vèo kiểu `A -> B -> C -> D -> B -> E` (node `B` bị lặp lại 2 lần).
+          - **Phản ví dụ:** Với đồ thị có vòng `B-C-D-B`, truy vấn liệt kê đường liên hệ 5 bước từ `A` tới `E` trả về `['A', 'B', 'C', 'D', 'B', 'E']`, khiến giao diện hiển thị cùng một nhân sự `B` hai lần trong chuỗi giới thiệu.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          ```cypher
+          // 1. Tạo đồ thị liên hệ cá nhân có vòng lặp B -> C -> D -> B dẫn tới E
+          MERGE (a:Person {id: 'A'}) MERGE (b:Person {id: 'B'})
+          MERGE (c:Person {id: 'C'}) MERGE (d:Person {id: 'D'}) MERGE (e:Person {id: 'E'})
+          MERGE (a)-[:KNOWS]->(b)
+          MERGE (b)-[:KNOWS]->(c)-[:KNOWS]->(d)-[:KNOWS]->(b)
+          MERGE (b)-[:KNOWS]->(e);
+
+          // 2. PHẢN VÍ DỤ (Trả về lộ trình lặp node B):
+          MATCH p = (:Person {id: 'A'})-[:KNOWS*1..5]->(:Person {id: 'E'})
+          RETURN [n IN nodes(p) | n.id] AS pathsWithLoop;
+          // Trả cả ['A','B','E'] lẫn ['A','B','C','D','B','E']
+
+          // 3. TRUY VẤN CHUẨN A (Kiểm tra không lặp node - Simple Path):
+          // Đảm bảo mọi node xuất hiện đúng 1 lần trong nodes(p)
+          MATCH p = (:Person {id: 'A'})-[:KNOWS*1..5]->(:Person {id: 'E'})
+          WHERE all(n IN nodes(p) WHERE size([x IN nodes(p) WHERE x = n]) = 1)
+          RETURN [n IN nodes(p) | n.id] AS simplePath, length(p) AS hops
+          ORDER BY hops ASC;
+
+          // 4. TRUY VẤN CHUẨN B (Dùng chế độ SHORTEST / shortestPath nếu chỉ cần tuyến ngắn nhất):
+          MATCH p = shortestPath((:Person {id: 'A'})-[:KNOWS*1..6]->(:Person {id: 'E'}))
+          RETURN [n IN nodes(p) | n.id] AS shortestSimplePath;
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Chạy câu (2) sẽ thấy xuất hiện đường vòng `['A', 'B', 'C', 'D', 'B', 'E']`. Chạy câu (3) xác nhận chỉ giữ lại đường đi đơn `['A', 'B', 'E']` không lặp bất kỳ cá nhân nào.
+          - **Case biên cần tự thử:** Trên Neo4j 5.x+, dùng cú pháp `apoc.coll.duplicates(nodes(p)) = []` (nếu có APOC) hoặc biểu thức so sánh tập hợp `size(apoc.coll.toSet(nodes(p))) = size(nodes(p))`, hoặc kiểm tra bằng chế độ `SHORTEST 1` / `ANY SHORTEST` (Neo4j 5.21+ Cypher path selectors) tùy phiên bản chạy thực tế.
         readmeRelated:
           anchorList: []
       - index: 3
         situation: "Một truy vấn Cypher ghép hai tập node không có quan hệ liên kết rồi lọc ở phần sau; khi triển khai cho dữ liệu thật, bộ thực thi tạo tích Descartes rất lớn và thời gian phản hồi tăng hàng trăm lần so với dữ liệu thử nghiệm."
         resolve: "Viết lại truy vấn sao cho hai tập node được nối trực tiếp bằng mẫu relationship trong một mệnh đề MATCH thay vì tách hai mẫu rời rồi mới so sánh điều kiện ở phần sau; nếu bắt buộc xử lý hai tập không có cạnh nối trực tiếp, hãy lọc thật chặt từng tập trước khi kết hợp hoặc gom gọn một vế bằng WITH/collect có chọn lọc cao. Dùng EXPLAIN kiểm tra để loại bỏ toán tử CartesianProduct khỏi kế hoạch thực thi."
         knowledge: "Khi hai mẫu trong Cypher không chia sẻ biến liên kết hoặc không có relationship nối nhau, bộ lập kế hoạch sinh ra phép toán CartesianProduct nhân toàn bộ kích thước tập trái với tập phải (M × N). Trên tập dữ liệu thử nghiệm nhỏ sự nhân bội này không lộ rõ, nhưng trên dữ liệu thật kích thước trung gian và số db hits tăng theo cấp số nhân."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Viết hai mẫu rời trong `MATCH (c:Customer), (o:Order)` rồi mới nối bằng thuộc tính kiểu quan hệ (`WHERE c.id = o.customerId`) hoặc viết hai `MATCH` nối tiếp không dùng chung biến sẽ ép Neo4j sinh toán tử **`CartesianProduct`** (`M × N` tổ hợp dòng). Trên môi trường dev có 100 khách và 200 đơn (`20.000` cặp), truy vấn chạy vài mili-giây; lên production với 100.000 khách và 1.000.000 đơn, tích Descartes lên tới **100 tỷ dòng** khiến hệ thống treo cứng.
+          - **Phản ví dụ:** `MATCH (c:Customer {tier: 'GOLD'}), (o:Order {status: 'PAID'}) WHERE (c)-[:PLACED]->(o)` hoặc `WHERE o.customerId = c.id` (không tận dụng duyệt cạnh trực tiếp) dễ tạo kế hoạch `CartesianProduct` nếu planner không tối ưu về mở rộng cạnh được.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          ```cypher
+          // 1. Setup dữ liệu minh họa
+          CREATE CONSTRAINT cust_id_unique IF NOT EXISTS FOR (c:Customer) REQUIRE c.id IS UNIQUE;
+          CREATE CONSTRAINT order_no_unique IF NOT EXISTS FOR (o:Order) REQUIRE o.orderNo IS UNIQUE;
+          MERGE (c:Customer {id: 'C1', tier: 'GOLD'})
+          MERGE (o:Order {orderNo: 'O1', status: 'PAID', customerId: 'C1'})
+          MERGE (c)-[:PLACED]->(o);
+
+          // 2. PHẢN VÍ DỤ (Sinh CartesianProduct khi tách rời hai tập node rồi mới lọc):
+          EXPLAIN
+          MATCH (c:Customer {tier: 'GOLD'}), (o:Order {status: 'PAID'})
+          WHERE o.customerId = c.id
+          RETURN c.id, o.orderNo;
+
+          // 3. TRUY VẤN CHUẨN A: Nối trực tiếp bằng relationship trong một mẫu MATCH duy nhất
+          EXPLAIN
+          MATCH (c:Customer {tier: 'GOLD'})-[:PLACED]->(o:Order {status: 'PAID'})
+          RETURN c.id AS customerId, o.orderNo AS orderNo;
+
+          // 4. TRUY VẤN CHUẨN B (Trường hợp thực sự không có cạnh và phải đối chiếu theo mã):
+          // Lọc cực chặt vế thứ nhất thành một node/tập rất nhỏ hoặc dùng subquery CALL { ... } kết hợp index trên vế hai
+          EXPLAIN
+          MATCH (c:Customer {id: $customerId})
+          CALL {
+            WITH c
+            MATCH (o:Order)
+            WHERE o.customerId = c.id AND o.status = 'PAID'
+            RETURN o
+          }
+          RETURN c.id AS customerId, o.orderNo AS orderNo;
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Chạy `EXPLAIN` trên bước (2): quan sát sự xuất hiện của toán tử **`CartesianProduct`** trong cây kế hoạch. Chạy `EXPLAIN` trên bước (3): xác nhận `CartesianProduct` đã biến mất hoàn toàn, thay bằng `NodeByLabelScan`/`NodeIndexSeek` kết hợp `Expand(All)` dọc theo cạnh `[:PLACED]`.
+          - **Case biên cần tự thử:** Kiểm tra trường hợp viết nhầm hai nhãn hoặc sai tên biến nối giữa hai dòng `MATCH` liên tiếp (ví dụ dòng 1 dùng `c`, dòng 2 viết nhầm `cust`) — tích hợp bước kiểm tra `EXPLAIN` trong CI để chặn mọi truy vấn có `CartesianProduct` trên tập lớn.
         readmeRelated:
           anchorList: []
       - index: 4
         situation: "Nhóm phát triển tối ưu màn hình đề xuất bằng EXPLAIN và PROFILE; truy vấn được kỳ vọng đi từ một node tìm theo khóa duy nhất nhưng kế hoạch thực thi lại bắt đầu bằng quét nhãn có số lượng node rất lớn."
         resolve: "Đọc kỹ đầu ra PROFILE tại bước khởi tạo để kiểm tra nguyên nhân không dùng NodeUniqueIndexSeek/NodeIndexSeek: xác nhận đã tạo constraint/index trên đúng cặp nhãn-thuộc tính, kiểu dữ liệu tham số khớp với giá trị lưu trữ, và không có điều kiện OR hay hàm biến đổi bọc quanh thuộc tính khóa. Nếu thống kê index chưa cập nhật sau nạp lớn hoặc planner vẫn chọn sai hướng, thử tách điểm vào qua WITH hoặc kiểm chứng bằng gợi ý USING INDEX."
         knowledge: "Bộ lập kế hoạch dựa trên chi phí (cost-based planner) của Neo4j quyết định điểm bắt đầu dựa vào sự hiện diện của index, thống kê số lượng bản ghi và cấu trúc biểu thức WHERE. Bất kỳ sự sai khác nào về nhãn, kiểu dữ liệu hoặc biểu thức làm mất tính sargable đều khiến planner rơi về NodeByLabelScan quét toàn bộ nhãn lớn."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Trình lập kế hoạch dựa trên chi phí (cost-based planner) sẽ từ chối `NodeUniqueIndexSeek` và rơi về `NodeByLabelScan` quét toàn bộ nhãn nếu gặp một trong các lỗi phổ biến sau:
+            1. Thiếu nhãn cụ thể ở node điểm vào (`MATCH (u {id: $id})` thay vì `(u:User {id: $id})`), hoặc gõ sai tên nhãn/thuộc tính so với lúc tạo index.
+            2. Biểu thức lọc dùng `OR` xuyên nhiều thuộc tính hoặc bọc hàm (`WHERE u.id = $id OR u.email = $email` khi 1 nhánh không có index) khiến planner không thể seek 1 index đơn giản.
+            3. Thống kê (statistics) sau một đợt bulk load lớn chưa kích hoạt replan nên planner đánh giá nhầm chi phí nhánh xuất phát.
+          - **Phản ví dụ:** Câu `MATCH (u:User)-[:VIEWED]->(p:Product) WHERE u.userId = $uid OR u.legacyId = $uid` (trong đó `legacyId` không có index) buộc toàn bộ vế trái rơi về `NodeByLabelScan(:User)` duyệt hết hàng chục triệu user.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          ```cypher
+          // 1. Setup index chuẩn trên các khóa tra cứu
+          CREATE CONSTRAINT user_id_unique IF NOT EXISTS FOR (u:User) REQUIRE u.userId IS UNIQUE;
+          CREATE INDEX user_legacy_idx IF NOT EXISTS FOR (u:User) ON (u.legacyId);
+          CREATE INDEX prod_cat_idx IF NOT EXISTS FOR (p:Product) ON (p.category);
+          CALL db.awaitIndexes(300);
+
+          // 2. PHẢN VÍ DỤ (Quét nhãn lớn do xuất phát sai hoặc viết biểu thức phá sargable):
+          PROFILE
+          MATCH (u:User)-[:VIEWED]->(p:Product {category: 'TECH'})
+          WHERE toString(u.userId) = $uid
+          RETURN p.sku LIMIT 20;
+
+          // 3. KHẮC PHỤC CHUẨN:
+          // - Đúng kiểu dữ liệu tham số, không bọc hàm lên u.userId
+          // - Tách riêng điểm vào có độ chọn lọc 1 node bằng WITH trước khi mở rộng sang nhãn lớn
+          // - Nếu planner vẫn chọn xuất phát từ :Product {category: 'TECH'} do thống kê lệch, ép bằng USING INDEX
+          PROFILE
+          MATCH (u:User {userId: $uid})
+          USING INDEX u:User(userId)
+          WITH u
+          MATCH (u)-[:VIEWED]->(p:Product)
+          WHERE p.category = 'TECH'
+          RETURN p.sku AS recommendedSku
+          LIMIT 20;
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Kiểm tra đầu ra `PROFILE` bước (3): đảm bảo node lá khởi đầu kế hoạch là `NodeUniqueIndexSeek u:User(userId)` (`1 row`, vài `db hits`), tuyệt đối không thấy `NodeByLabelScan` hay xuất phát ngược từ `Product`.
+          - **Case biên cần tự thử:** Trường hợp vừa dùng `USING INDEX` vừa đổi tham số/dữ liệu sau này — chỉ nên giữ `USING INDEX` khi thật sự chắc chắn điểm vào đó luôn có độ chọn lọc cao nhất; ngoài ra có thể chạy `CALL db.stats.clear()` hoặc sửa câu truy vấn (thêm khoảng trắng/comment) để kiểm tra nếu lỗi do query plan cache cũ.
         readmeRelated:
           anchorList: []
       - index: 5
         situation: "Một tác vụ phân tích cộng đồng gom hàng trăm nghìn đường đi vào một danh sách lớn trong Cypher; truy vấn hết bộ nhớ trong lúc dựng kết quả dù số dòng trả về cho API cuối cùng khá ít."
         resolve: "Tránh dùng collect(p) giữ nguyên cả hàng trăm nghìn đối tượng Path hoặc Node trong danh sách bộ nhớ nếu bước sau chỉ cần đếm, tổng hợp hoặc trích xuất vài trường định danh; thực hiện phép tổng hợp trực tiếp theo luồng hoặc chia nhỏ xử lý theo từng nhóm node gốc bằng CALL { ... } IN TRANSACTIONS. Đối với bài toán phân tích cộng đồng quy mô lớn, chuyển sang thuật toán chuyên dụng trong thư viện Neo4j Graph Data Science (GDS)."
         knowledge: "Hàm collect() buộc máy chủ Neo4j phải cấp phát và giữ toàn bộ cấu trúc đường đi/node trong bộ nhớ transaction memory trước khi chuyển sang toán tử kế tiếp. Khi vượt ngưỡng bộ nhớ giao dịch cấu hình trên server, truy vấn sẽ bị hủy với lỗi OutOfMemory bất kể kết quả sau bước thu gọn cuối cùng nhỏ đến đâu."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** `collect(p)` hoặc `collect(node)` là toán tử **Eager Aggregation** buộc neo giữ toàn bộ hàng trăm nghìn đối tượng `Path` (chứa đầy đủ properties của mọi node và relationship dọc đường đi) cùng lúc trong **Transaction Memory** trên JVM heap trước khi giải phóng. Dù cuối cùng truy vấn chỉ dùng `size(paths)` hoặc lấy 10 cộng đồng lớn nhất, đỉnh bộ nhớ tức thời (peak memory) vẫn chạm ngưỡng `db.memory.transaction.max` và sập OOM.
+          - **Phản ví dụ:** `MATCH p = (a:Account)-[:TRANSFER*1..4]->(b:Account) WITH a, collect(p) AS allPaths RETURN a.id, size(allPaths)` giữ hàng triệu cấu trúc `Path` trong RAM chỉ để đếm số lượng!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          ```cypher
+          // 1. PHẢN VÍ DỤ (Gây bùng nổ Transaction Memory vì giữ cả danh sách Path/Node trong RAM):
+          // MATCH p = (a:Account)-[:TRANSFER*1..4]->(b:Account)
+          // WITH a, collect(p) AS allPaths
+          // RETURN a.id, size(allPaths) AS pathCount
+          // ORDER BY pathCount DESC LIMIT 10;
+
+          // 2. KHẮC PHỤC A (Streaming Aggregation trong Cypher): Không dựng danh sách Path, đếm/tổng hợp trực tiếp trên luồng
+          MATCH (a:Account)
+          CALL {
+            WITH a
+            MATCH p = (a)-[:TRANSFER*1..4]->(b:Account)
+            RETURN count(p) AS pathCount, count(DISTINCT b) AS reachableAccounts
+          }
+          RETURN a.id AS accountId, pathCount, reachableAccounts
+          ORDER BY pathCount DESC
+          LIMIT 10;
+
+          // 3. KHẮC PHỤC B (Khi bắt buộc ghi kết quả trung gian theo lô hoặc phát hiện cộng đồng quy mô lớn):
+          // Chia nhỏ batch theo từng nhóm node gốc với IN TRANSACTIONS hoặc dùng thuật toán GDS (Louvain / WCC):
+          // CALL gds.graph.project('community-graph', 'Account', 'TRANSFER');
+          // CALL gds.louvain.stream('community-graph')
+          // YIELD nodeId, communityId
+          // WITH communityId, count(*) AS memberCount
+          // ORDER BY memberCount DESC
+          // LIMIT 10
+          // RETURN communityId, memberCount;
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Chạy `PROFILE` trên câu (2) để quan sát toán tử `EagerAggregation` chỉ giữ các giá trị đếm `Long` (`count`) thay vì cả mảng `List<Path>`, mức `Estimated Memory / Memory (bytes)` ở phần tóm tắt `PROFILE` giảm hàng trăm đến hàng nghìn lần.
+          - **Case biên cần tự thử:** Khi thực sự cần xuất mẫu đường đi cho API (ví dụ tối đa 5 đường đi đại diện mỗi tài khoản), đặt `LIMIT 5` bên trong subquery `CALL { WITH a MATCH p = ... RETURN [n IN nodes(p) | n.id] AS samplePath LIMIT 5 }` trước khi gọi `collect(samplePath)` để chặn kích thước danh sách ngay từ gốc.
         readmeRelated:
           anchorList: []
   - groupID: 5
@@ -186,35 +1183,252 @@ caseStudy:
         situation: "Pipeline dùng LOAD CSV nhập dữ liệu quan hệ giữa sản phẩm và danh mục; sau lần chạy lại vì mất mạng, số relationship tăng gấp đôi trong khi số node không đổi."
         resolve: "Thay thế CREATE bằng MERGE cho mẫu relationship (ví dụ MERGE (p)-[:IN_CATEGORY]->(c), hoặc gắn mã định danh quan hệ duy nhất vào trong MERGE nếu giữa hai node được phép có nhiều cạnh cùng loại) để pipeline có tính idempotent khi chạy lại. Đồng thời bảo đảm đã có uniqueness constraint trên :Product(id) và :Category(id) trước khi chạy LOAD CSV theo lô với IN TRANSACTIONS."
         knowledge: "Lệnh CREATE luôn tạo thêm một relationship mới mỗi lần thực thi dù giữa hai node đã tồn tại cạnh giống hệt, khiến việc chạy lại pipeline sau sự cố mạng làm nhân đôi số cạnh. Ngược lại, MERGE kiểm tra sự tồn tại của mẫu liên kết trước khi ghi mới nên an toàn khi thực thi lặp lại nhiều lần."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Pipeline `LOAD CSV` dùng `MERGE` cho node `:Product` và `:Category`, nhưng lại dùng **`CREATE (p)-[:IN_CATEGORY]->(c)`** cho relationship. Lệnh `CREATE` luôn chèn một cạnh mới bất kể cạnh đó đã tồn tại hay chưa. Khi mạng đứt ở dòng 600.000 và pipeline chạy lại từ đầu, 600.000 sản phẩm đầu tiên đều bị gắn thêm bản sao relationship thứ hai trong khi số lượng node không đổi.
+          - **Phản ví dụ:** Tệp CSV chứa cặp `('SKU-01', 'CAT-ELEC')`. Chạy `MATCH (p {id:'SKU-01'}), (c {id:'CAT-ELEC'}) CREATE (p)-[:IN_CATEGORY]->(c)` 2 lần liên tiếp tạo ra 2 cạnh `:IN_CATEGORY` song song y hệt nhau giữa cùng 2 node.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          ```cypher
+          // 1. BẮT BUỘC: Tạo uniqueness constraint trước khi chạy LOAD CSV để MATCH/MERGE nhanh theo index
+          CREATE CONSTRAINT product_id_unique IF NOT EXISTS FOR (p:Product) REQUIRE p.id IS UNIQUE;
+          CREATE CONSTRAINT category_id_unique IF NOT EXISTS FOR (c:Category) REQUIRE c.id IS UNIQUE;
+          CALL db.awaitIndexes(300);
+
+          // 2. DỌN CẠNH BỊ NHÂN ĐÔI từ lần chạy lỗi trước (giữ lại đúng 1 cạnh cho mỗi cặp p -> c)
+          MATCH (p:Product)-[r:IN_CATEGORY]->(c:Category)
+          WITH p, c, collect(r) AS rels
+          WHERE size(rels) > 1
+          CALL {
+            WITH rels
+            FOREACH (dup IN rels[1..] | DELETE dup)
+          } IN TRANSACTIONS OF 1000 ROWS;
+
+          // 3. PIPELINE LOAD CSV CHUẨN (Idempotent):
+          // - Nạp từng lô 1.000 dòng bằng IN TRANSACTIONS (Neo4j 5+)
+          // - Dùng MERGE cho cả node lẫn relationship
+          LOAD CSV WITH HEADERS FROM 'https://storage.example.internal/imports/product_categories.csv' AS row
+          CALL {
+            WITH row
+            MERGE (p:Product {id: trim(row.product_id)})
+            ON CREATE SET p.name = trim(row.product_name)
+            MERGE (c:Category {id: trim(row.category_id)})
+            ON CREATE SET c.name = trim(row.category_name)
+            MERGE (p)-[r:IN_CATEGORY]->(c)
+            ON CREATE SET r.assignedAt = datetime()
+            ON MATCH SET r.lastSyncedAt = datetime()
+          } IN TRANSACTIONS OF 1000 ROWS;
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Chạy bước (3) hai lần liên tiếp trên cùng tập CSV, sau đó kiểm tra tổng số node và tổng số relationship `MATCH (:Product)-[r:IN_CATEGORY]->(:Category) RETURN count(r)`: số lượng giữa lần 1 và lần 2 phải bằng nhau tuyệt đối, không còn cặp node nào có `size(rels) > 1`.
+          - **Case biên cần tự thử:** Trường hợp một cặp `(User, BankAccount)` hợp lệ có nhiều giao dịch chuyển tiền (`:TRANSFER`) theo thời gian thì **không** viết `MERGE (a)-[:TRANSFER]->(b)` trần (sẽ gộp mất giao dịch), mà phải đưa khóa định danh giao dịch vào `MERGE (a)-[r:TRANSFER {txId: row.tx_id}]->(b)`.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Hệ thống nạp dữ liệu từ nhiều bảng quan hệ cũ sang Neo4j; một số bản ghi liên kết tham chiếu đến node chưa được nhập, khiến các relationship tương ứng bị thiếu trong đồ thị sau khi đối soát."
         resolve: "Tách quy trình nạp thành hai giai đoạn tuần tự rõ ràng: hoàn tất nạp toàn bộ node từ các bảng thực thể (kèm index/constraint) trước khi chạy các luồng nạp relationship. Bổ sung bước kiểm tra đối soát các khóa ngoại bị thiếu (hoặc ghi ra tệp lỗi để xử lý riêng), và chỉ dùng giải pháp tạo node giữ chỗ (stub node) qua MERGE nếu dữ liệu đến theo luồng bất đồng bộ không đảm bảo thứ tự."
         knowledge: "Khi dùng MATCH (a {id: ...}), (b {id: ...}) để nối relationship trong Cypher, nếu một trong hai node a hoặc b chưa tồn tại thì câu lệnh chỉ trả về rỗng và âm thầm bỏ qua không tạo cạnh mà không báo lỗi. Thiếu phân pha nạp node trước hoặc thiếu kiểm đếm số dòng rơi rụng sẽ làm đồ thị thiếu liên kết sau khi đối soát."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** `MATCH (a:Customer {id: row.cust_id}) MATCH (b:Order {id: row.order_id}) MERGE (a)-[:PLACED]->(b)` sẽ **âm thầm không làm gì và không báo lỗi** nếu `a` hoặc `b` chưa tồn tại trong đồ thị tại thời điểm nạp cạnh! Nếu pipeline chạy song song bảng liên kết khi bảng thực thể chưa xong (hoặc dữ liệu RDBMS cũ có bản ghi mồ côi do từng tắt khóa ngoại), relationship bị rớt mất mà script vẫn kết thúc thành công (`exit code 0`).
+          - **Phản ví dụ:** Tệp `order_items.csv` có `10.000` dòng, trong đó `150` dòng trỏ tới `product_id` chưa được nạp từ `products.csv`. Lệnh `MATCH (o), (p) MERGE (o)-[:CONTAINS]->(p)` chỉ tạo `9.850` cạnh và nuốt mất `150` dòng sai lệch.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Script Cypher minh họa quy trình 2 pha kèm bước **đối soát và gắn cờ bản ghi thiếu tham chiếu** (hoặc tạo node giữ chỗ `:Stub`):
+
+          ```cypher
+          // PHA 1: Nạp toàn bộ thực thể (Nodes) kèm constraint trước
+          CREATE CONSTRAINT order_id_unique IF NOT EXISTS FOR (o:Order) REQUIRE o.id IS UNIQUE;
+          CREATE CONSTRAINT product_id_unique IF NOT EXISTS FOR (p:Product) REQUIRE p.id IS UNIQUE;
+          CALL db.awaitIndexes(300);
+
+          // (Giả sử đã nạp xong orders.csv và products.csv; tái hiện product P-999 bị thiếu)
+          MERGE (:Order {id: 'ORD-01'})
+          MERGE (:Product {id: 'P-01'});
+
+          // PHA 2A (An toàn tuyệt đối - Phát hiện bản ghi mồ côi trước/trong khi nối cạnh):
+          // Dùng OPTIONAL MATCH thay vì MATCH trần để đếm và ghi nhận các khóa ngoại thiếu!
+          UNWIND [
+            {orderId: 'ORD-01', productId: 'P-01', qty: 2},
+            {orderId: 'ORD-01', productId: 'P-999', qty: 1}
+          ] AS row
+          OPTIONAL MATCH (o:Order {id: row.orderId})
+          OPTIONAL MATCH (p:Product {id: row.productId})
+          WITH row, o, p
+          FOREACH (_ IN CASE WHEN o IS NOT NULL AND p IS NOT NULL THEN [1] ELSE [] END |
+            MERGE (o)-[r:CONTAINS]->(p)
+            SET r.qty = row.qty
+          )
+          // Ghi nhận các dòng lỗi tham chiếu vào node kiểm toán :ImportDeadLetter (hoặc trả về ứng dụng ETL ghi log)
+          FOREACH (_ IN CASE WHEN o IS NULL OR p IS NULL THEN [1] ELSE [] END |
+            CREATE (:ImportDeadLetter {
+              entity: 'ORDER_ITEM',
+              orderId: row.orderId,
+              productId: row.productId,
+              missingOrder: o IS NULL,
+              missingProduct: p IS NULL,
+              detectedAt: datetime()
+            })
+          );
+
+          // Kiểm tra đối soát ngay sau pha nạp cạnh:
+          MATCH (dl:ImportDeadLetter {entity: 'ORDER_ITEM'})
+          RETURN dl.orderId AS orderId, dl.productId AS missingProductId, dl.missingProduct AS missingProduct;
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Chạy script trên sẽ tạo được cạnh `(ORD-01)-[:CONTAINS {qty: 2}]->(P-01)` và bắt đúng bản ghi `P-999` vào `:ImportDeadLetter` thay vì âm thầm bỏ rơi. So sánh `count(cạnh đã tạo) + count(DeadLetter)` phải khớp 100% số dòng CSV đầu vào.
+          - **Case biên cần tự thử:** Với luồng sự kiện Kafka không đảm bảo thứ tự (event chi tiết đến trước event sản phẩm), dùng `MERGE (p:Product {id: row.productId}) ON CREATE SET p:PlaceholderStub` ở pha nạp cạnh và gỡ nhãn `:PlaceholderStub` khi sự kiện tạo `:Product` đầy đủ đến sau.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Đội nhập dữ liệu chạy nhiều luồng MERGE cập nhật các node dùng chung, thấy transaction chờ khóa tăng và một số lô bị retry nhiều lần ngay trong giờ người dùng đang truy vấn."
         resolve: "Gom nhóm và sắp xếp dữ liệu đầu vào theo node dùng chung (chẳng hạn các cạnh cùng trỏ vào một node danh mục hoặc tài khoản lớn) để xử lý tuần tự trên một luồng riêng thay vì để nhiều luồng cùng lúc chạm vào một node, đồng thời giảm kích thước mỗi batch ghi (ví dụ 500–2.000 dòng/giao dịch). Nếu có thể, dời tác vụ nhập liệu lớn ra ngoài giờ cao điểm để giảm tranh chấp khóa với truy vấn người dùng."
         knowledge: "Để đảm bảo tính nhất quán cấu trúc danh sách cạnh trong Neo4j, bất kỳ thao tác thêm/xóa relationship hay cập nhật thuộc tính trên một node đều phải lấy khóa ghi (write lock) trên node đó (và cả hai đầu mút khi tạo cạnh). Nhiều luồng đồng thời MERGE vào cùng các node dùng chung sẽ tạo ra lock contention và deadlock khiến driver phải liên tục retry."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Trong Neo4j, thao tác `MERGE (p)-[:IN_CATEGORY]->(c)` buộc phải lấy **write lock trên cả `p` lẫn `c`** trong suốt thời gian giao dịch mở. Nếu chạy 8 worker đa luồng cùng ghi hàng nghìn sản phẩm có các dòng `CAT-DEFAULT` hay `VN` trộn lẫn ngẫu nhiên ở mọi lô:
+            1. Các worker liên tục đứng chờ khóa trên cùng node danh mục `c` (**lock contention**).
+            2. Worker 1 khóa `cA` rồi cần `cB`, trong khi Worker 2 khóa `cB` rồi cần `cA` (**deadlock**), khiến driver văng `TransientException` (`DeadlockDetected`) và retry liên tục.
+            3. Batch quá lớn (`50.000` dòng/tx) giữ khóa hàng chục giây làm nghẽn cả giao dịch người dùng.
+          - **Phản ví dụ:** Batch 1 chứa `[P1->CAT1, P2->CAT2]` và Batch 2 chứa `[P3->CAT2, P4->CAT1]` chạy song song ở 2 thread -> dễ xảy ra vòng chờ khóa trực diện giữa `CAT1` và `CAT2`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Script chuẩn hóa chiến lược **Partitioning theo khóa node dùng chung + Batching nhỏ + Canonical Lock Ordering** để triệt tiêu deadlock và lock contention:
+
+          ```cypher
+          // 1. NẠP SONG SONG AN TOÀN (Partition theo target node dùng chung hoặc nạp cạnh tuần tự 1 luồng theo category):
+          // Ví dụ: Ở tầng ETL, phân hoạch toàn bộ dữ liệu theo categoryId (mọi dòng của CAT-01 vào Worker 1,
+          // mọi dòng của CAT-02 vào Worker 2), và sắp xếp thứ tự khóa tăng dần trước khi tạo cạnh nhiều-nhiều.
+
+          // Câu Cypher nạp batch nhỏ (500-1000 dòng) gom trước theo từng node cha để lấy khóa 1 lần duy nhất cho cả lô:
+          UNWIND $groupedByCategoryBatch AS grp
+          // grp = {categoryId: 'CAT-01', productIds: ['P-001', 'P-002', ..., 'P-500']}
+          MATCH (c:Category {id: grp.categoryId})
+          UNWIND grp.productIds AS pid
+          MATCH (p:Product {id: pid})
+          MERGE (p)-[r:IN_CATEGORY]->(c)
+          ON CREATE SET r.createdAt = datetime();
+          ```
+
+          Kèm cấu hình Java Driver xử lý retry và kiểm tra khóa trực tiếp trong Neo4j:
+
+          ```cypher
+          // 2. Giám sát tranh chấp khóa đang diễn ra khi nhập liệu:
+          SHOW TRANSACTIONS
+          YIELD transactionId, currentQuery, status, activeLockCount, elapsedTimeMillis, waitTimeMillis
+          WHERE waitTimeMillis > 100 OR activeLockCount > 500
+          RETURN transactionId, status, activeLockCount, waitTimeMillis, elapsedTimeMillis, left(currentQuery, 120) AS queryPreview
+          ORDER BY waitTimeMillis DESC;
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Khi chuyển sang gom nhóm theo `categoryId` (`groupedByCategoryBatch`) kết hợp kích thước batch `500–1.000` cạnh/giao dịch và phân mảnh worker theo `hash(categoryId) % numWorkers`, chạy `SHOW TRANSACTIONS` sẽ thấy `waitTimeMillis` giảm về sát `0 ms` và log driver hết lỗi `DeadlockDetectedException`.
+          - **Case biên cần tự thử:** Trường hợp tạo cạnh giữa hai node cùng nhãn có nguy cơ khóa chéo (như chuyển tiền giữa hai tài khoản `A->B` và `B->A`); áp dụng quy tắc khóa theo thứ tự từ điển (`MATCH (first) WHERE id = min(...)`, khóa xong mới khóa node lớn hơn) hoặc gom các giao dịch của supernode vào hàng đợi tuần tự 1 thread.
         readmeRelated:
           anchorList: []
       - index: 3
         situation: "Sản phẩm đang đổi mô hình từ relationship có thuộc tính sang node sự kiện trung gian để lưu lịch sử nhiều lần tương tác; API cũ và API mới cùng ghi dữ liệu trong giai đoạn chuyển đổi, khiến số liệu giữa hai kiểu truy vấn khác nhau."
         resolve: "Áp dụng lộ trình chuyển đổi nhiều bước có kiểm soát: (1) bật ghi kép (dual-write) cho mô hình mới hoặc đồng bộ liên tục từ mô hình cũ sang node sự kiện trung gian kết hợp chạy batch backfill toàn bộ dữ liệu lịch sử một cách idempotent; (2) đối soát số liệu giữa hai mô hình rồi mới chuyển toàn bộ truy vấn đọc sang cấu trúc node sự kiện; (3) tắt luồng ghi cũ và xóa dần các relationship kiểu cũ."
         knowledge: "Neo4j không tự động chuyển đổi cấu trúc cạnh cũ thành node trung gian trong thời gian thực, nên nếu API cũ và mới cùng ghi vào hai mô hình song song thì mỗi bên chỉ thấy một phần dữ liệu. Chỉ có cơ chế ghi kép đồng bộ kết hợp backfill lịch sử và đối soát mới đảm bảo tính nhất quán trước khi cắt chuyển hoàn toàn."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Thực hiện nâng cấp schema kiểu "chuyển nóng không đồng bộ": triển khai API mới ghi sang node sự kiện `(:User)-[:PERFORMED]->(:Interaction)-[:ON_ITEM]->(:Item)` trong khi API cũ vẫn ghi trực tiếp sang relationship `(:User)-[:INTERACTED {count, lastAt}]->(:Item)`. Hai mô hình chạy song song nhưng không đồng bộ với nhau nên báo cáo cũ chỉ thấy lượt ghi của API cũ, báo cáo mới chỉ thấy dữ liệu của API mới.
+          - **Phản ví dụ:** Trong giai đoạn canary 2 ngày, 30% traffic ghi vào cạnh `:INTERACTED`, 70% traffic ghi vào node `:Interaction`; kết quả tổng tương tác ở cả hai dashboard đều bị thiếu hụt 30–70% so với thực tế.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Script Cypher thực thi quy trình **Expand & Contract (Backfill Idempotent -> Đối soát -> Cutover & Dọn cạnh cũ)**:
+
+          ```cypher
+          // BƯỚC 1: Giai đoạn Dual-Write (Trong code ứng dụng, API v1 và v2 cùng ghi vào cả 2 cấu trúc,
+          // hoặc chỉ giữ 1 điểm ghi nguồn rồi dùng backfill idempotent cho dữ liệu cũ chưa có node :Interaction)
+          CREATE CONSTRAINT interaction_id_unique IF NOT EXISTS
+          FOR (i:Interaction) REQUIRE i.eventId IS UNIQUE;
+          CALL db.awaitIndexes(300);
+
+          // BƯỚC 2: Batch Backfill Idempotent chuyển dữ liệu từ cạnh cũ :INTERACTED sang node trung gian :Interaction
+          MATCH (u:User)-[r:INTERACTED]->(item:Item)
+          WHERE coalesce(r.migratedToEvent, false) = false
+          CALL {
+            WITH u, r, item
+            // Sinh khóa idempotent xác định từ (u.id, item.id, legacy) để chạy lại nhiều lần không trùng
+            MERGE (ev:Interaction {eventId: 'LEGACY_' + u.id + '_' + item.id})
+            ON CREATE SET
+              ev.action = coalesce(r.action, 'VIEW'),
+              ev.count = coalesce(r.count, 1),
+              ev.occurredAt = coalesce(r.lastAt, datetime()),
+              ev.source = 'BACKFILL'
+            MERGE (u)-[:PERFORMED]->(ev)
+            MERGE (ev)-[:ON_ITEM]->(item)
+            SET r.migratedToEvent = true
+          } IN TRANSACTIONS OF 1000 ROWS;
+
+          // BƯỚC 3: ĐỐI SOÁT DỮ LIỆU trước khi cắt chuyển hoàn toàn truy vấn đọc sang mô hình mới
+          MATCH (u:User)-[r:INTERACTED]->(item:Item)
+          WITH count(r) AS legacyCount
+          MATCH (:User)-[:PERFORMED]->(ev:Interaction {source: 'BACKFILL'})-[:ON_ITEM]->(:Item)
+          RETURN legacyCount,
+                 count(ev) AS backfilledEventCount,
+                 legacyCount - count(ev) AS diffMustBeZero;
+
+          // BƯỚC 4: SAU KHI toàn bộ API đã đọc/ghi theo :Interaction và tắt hẳn API cũ ghi :INTERACTED -> Xóa dần cạnh cũ
+          MATCH ()-[r:INTERACTED]->()
+          CALL {
+            WITH r
+            DELETE r
+          } IN TRANSACTIONS OF 5000 ROWS;
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Kiểm tra kết quả bước (3): `diffMustBeZero` phải bằng `0` trước khi bật cờ chuyển đổi toàn bộ truy vấn đọc sang `(:User)-[:PERFORMED]->(:Interaction)-[:ON_ITEM]->(:Item)` và trước khi chạy bước (4) xóa cạnh cũ.
+          - **Case biên cần tự thử:** Dữ liệu ghi mới từ API cũ sau đợt backfill lần 1 nhưng trước lúc tắt hẳn API cũ; giải pháp là cập nhật API cũ kích hoạt dual-write ngay từ bước 1 (hoặc bỏ cờ `r.migratedToEvent` mỗi khi API cũ cập nhật cạnh `r`) rồi chạy lại backfill delta trước khi xóa.
         readmeRelated:
           anchorList: []
       - index: 4
         situation: "Khi yêu cầu xóa hồ sơ người dùng theo quy định lưu trữ, thao tác xóa node thất bại vì node còn nhiều relationship; đội phát triển cần xác định phạm vi các liên kết và dữ liệu liên quan phải xử lý."
         resolve: "Kiểm kê trước toàn bộ loại relationship và nhãn node liên kết tới hồ sơ người dùng để phân định rõ các node phụ thuộc cần xóa theo (như phiên đăng nhập, tùy chọn cá nhân), các bản ghi pháp lý cần giữ nhưng ẩn danh hóa thông tin định danh (như hóa đơn), và các liên kết chỉ cần cắt đứt. Sau khi dọn hoặc ẩn danh các thực thể liên quan, xóa node người dùng bằng DETACH DELETE (hoặc xóa theo lô nhỏ nếu node có số lượng cạnh rất lớn)."
         knowledge: "Lệnh DELETE tiêu chuẩn trong Cypher bị từ chối nếu node vẫn còn relationship nhằm ngăn tình trạng relationship mồ côi không có điểm đầu hoặc cuối trong đồ thị. DETACH DELETE tự động gỡ toàn bộ relationship nối với node đó trước khi xóa node, nhưng không tự xóa các node trung gian ở phía bên kia nên cần xác định rõ phạm vi xóa lan truyền theo nghiệp vụ."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Lệnh `MATCH (u:User {id: $uid}) DELETE u` bị Neo4j từ chối bằng lỗi `Cannot delete node<...>, because it still has relationships` để bảo toàn tính toàn vẹn đồ thị. Mặt khác, nếu vội vàng dùng `DETACH DELETE u` mà không kiểm tra các node xung quanh sẽ để lại **node rác phụ thuộc** (ví dụ `:Session`, `:NotificationToken`) hoặc phá hỏng dấu vết kế toán nếu chưa xử lý ẩn danh hóa hóa đơn (`:Invoice`).
+          - **Phản ví dụ:** User `U-10` có 3 `:Session`, 2 `:Address` riêng, và 5 `:Invoice` (bắt buộc giữ 10 năm theo luật thuế). Nếu chỉ `DETACH DELETE u`, 3 node `:Session` bị mồ côi không ai dọn; còn nếu xóa lan cả `:Invoice` thì vi phạm quy định lưu trữ tài chính.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          ```cypher
+          // 1. KIỂM KÊ PHẠM VI QUAN HỆ trước khi xóa một user mẫu
+          MATCH (u:User {id: $userId})-[r]-(neighbor)
+          RETURN type(r) AS relType,
+                 labels(neighbor) AS neighborLabels,
+                 count(*) AS count;
+
+          // 2. THỰC THI QUY TRÌNH XÓA ĐÚNG PHẠM VI NGHIỆP VỤ (GDPR Right to Erasure):
+          // 2a. Xóa các node phụ thuộc hoàn toàn thuộc về cá nhân (:Session, :DeviceToken)
+          MATCH (u:User {id: $userId})-[:HAS_SESSION|HAS_DEVICE]->(ephemeral)
+          DETACH DELETE ephemeral;
+
+          // 2b. Ẩn danh hóa liên kết tới bản ghi kế toán (:Invoice) thay vì xóa bỏ hóa đơn
+          MATCH (u:User {id: $userId})-[r:BILLED_TO]->(inv:Invoice)
+          MERGE (anon:AnonymizedAccount {id: 'ANONYMIZED'})
+          CREATE (anon)-[:BILLED_TO {anonymizedAt: datetime(), originalRefHash: inv.customerRefHash}]->(inv)
+          SET inv.customerName = '[DELETED]', inv.customerEmail = null
+          DELETE r;
+
+          // 2c. Nếu user có rất nhiều cạnh còn lại (ví dụ hàng triệu cạnh :FOLLOWS/:LIKED), xóa cạnh theo lô nhỏ tránh OOM
+          MATCH (u:User {id: $userId})-[r]-()
+          CALL {
+            WITH r
+            DELETE r
+          } IN TRANSACTIONS OF 5000 ROWS;
+
+          // 2d. Cuối cùng xóa node :User (lúc này không còn cạnh, hoặc dùng DETACH DELETE cho gọn)
+          MATCH (u:User {id: $userId})
+          DETACH DELETE u;
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Chạy bước (1) trước và sau quy trình với `:param userId => 'U-10';`: xác nhận node `:User {id: 'U-10'}` và các `:Session` liên quan không còn tồn tại (`0` kết quả), trong khi các `:Invoice` vẫn nguyên vẹn giá trị kế toán dưới tài khoản `ANONYMIZED` và không chứa PII (`customerEmail = null`).
+          - **Case biên cần tự thử:** Trường hợp tách nghiệp vụ cần thực thi bước `2a`–`2d` trong nhiều transaction riêng (do `IN TRANSACTIONS` không chạy lồng chung một khối giao dịch tường minh với các câu ghi khác trừ khi tách thành từng statement): thiết kế state machine `status = 'DELETING_PII'` trên `:User` trước để đảm bảo tính idempotent nếu bước dọn giữa chừng bị lỗi.
         readmeRelated:
           anchorList: []
   - groupID: 6
@@ -224,49 +1438,619 @@ caseStudy:
         situation: "Một ứng dụng Java tạo Neo4j Driver mới cho mỗi request HTTP và không đóng session trong một số nhánh lỗi; sau giờ cao điểm, số kết nối và tài nguyên mạng tăng dù lượng request đã giảm."
         resolve: "Khởi tạo Neo4j Driver một lần duy nhất dưới dạng singleton (hoặc Spring bean) chia sẻ suốt vòng đời ứng dụng và chỉ gọi driver.close() khi tắt dịch vụ. Với mỗi thao tác, mở Session trong khối try-with-resources (hoặc ưu tiên dùng driver.executableQuery(...) trên Driver 5+) để chắc chắn đóng session và trả kết nối về pool kể cả khi xảy ra ngoại lệ."
         knowledge: "Đối tượng Driver trong Neo4j Java Driver quản lý sẵn connection pool Bolt, bộ định tuyến cluster và tài nguyên mạng nền; tạo Driver mới cho từng HTTP request làm phình số pool kết nối và tiêu tốn chi phí bắt tay TCP/TLS liên tục. Việc bỏ sót session.close() ở nhánh lỗi khiến kết nối và trạng thái phiên bị rò rỉ không được giải phóng kịp thời."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:**
+            1. Mỗi `Driver` khởi tạo cả một **Bolt connection pool** (`maxConnectionPoolSize` mặc định 100), background routing table refresher và Netty event-loop threads. Tạo `GraphDatabase.driver(...)` bên trong controller/service theo từng HTTP request không chỉ cực chậm (TCP + TLS + Bolt auth mỗi request) mà còn rò rỉ hàng trăm pool không bao giờ `close()`.
+            2. Mở `Session session = driver.session()` nhưng quên bọc `try-with-resources` khiến nhánh `throw Exception` bỏ qua `session.close()`, làm kết nối bị ghim (pinned) ở trạng thái bận và dần cạn kiệt pool.
+          - **Phản ví dụ (Java lỗi):**
+            ```java
+            // SAI: Tạo Driver mới mỗi request + không đóng session khi ném lỗi
+            public List<String> findFriendsWrong(String userId) {
+                Driver driver = GraphDatabase.driver("neo4j://neo4j.example.internal:7687",
+                        AuthTokens.basic("neo4j", "<EXAMPLE_PASSWORD>"));
+                Session session = driver.session();
+                if (userId == null) throw new IllegalArgumentException("Missing id"); // Rò rỉ cả Driver & Session!
+                var res = session.run("MATCH (u:User {id: $id})-[:FRIEND]->(f) RETURN f.id AS fid", Map.of("id", userId));
+                List<String> ids = res.list(r -> r.get("fid").asString());
+                session.close();
+                driver.close();
+                return ids;
+            }
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Bộ mã Java sử dụng **Neo4j Java Driver 5.x** quản lý vòng đời `Driver` chuẩn singleton + `try-with-resources` / `executableQuery`:
+
+          ```java
+          package com.example.graph.driver;
+
+          import org.neo4j.driver.AuthTokens;
+          import org.neo4j.driver.Config;
+          import org.neo4j.driver.Driver;
+          import org.neo4j.driver.GraphDatabase;
+          import org.neo4j.driver.QueryConfig;
+          import org.neo4j.driver.Session;
+          import org.neo4j.driver.SessionConfig;
+
+          import java.util.List;
+          import java.util.Map;
+          import java.util.concurrent.TimeUnit;
+
+          public final class UserGraphRepository implements AutoCloseable {
+
+              private final Driver driver;
+              private final String databaseName;
+
+              // Khởi tạo 1 lần duy nhất cho toàn bộ ứng dụng (Singleton / Spring @Bean)
+              public UserGraphRepository(String uri, String username, String password, String databaseName) {
+                  Config config = Config.builder()
+                          .withMaxConnectionPoolSize(50)
+                          .withConnectionAcquisitionTimeout(10, TimeUnit.SECONDS)
+                          .withMaxConnectionLifetime(30, TimeUnit.MINUTES)
+                          .build();
+                  this.driver = GraphDatabase.driver(uri, AuthTokens.basic(username, password), config);
+                  this.driver.verifyConnectivity();
+                  this.databaseName = databaseName;
+              }
+
+              // Cách 1 (Khuyến nghị trên Java Driver 5+): Tự động quản lý session, retry & bookmark
+              public List<String> findFriendIds(String userId) {
+                  var result = driver.executableQuery(
+                                  "MATCH (:User {id: $id})-[:FRIEND]->(f:User) RETURN f.id AS fid ORDER BY fid")
+                          .withParameters(Map.of("id", userId))
+                          .withConfig(QueryConfig.builder()
+                                  .withDatabase(databaseName)
+                                  .build())
+                          .execute();
+                  return result.records().stream()
+                          .map(record -> record.get("fid").asString())
+                          .toList();
+              }
+
+              // Cách 2 (Khi cần kiểm soát Session/Transaction thủ công): Bắt buộc try-with-resources
+              public long countFriendsSafe(String userId) {
+                  SessionConfig sessionConfig = SessionConfig.builder()
+                          .withDatabase(databaseName)
+                          .build();
+                  try (Session session = driver.session(sessionConfig)) {
+                      return session.executeRead(tx ->
+                              tx.run("MATCH (:User {id: $id})-[:FRIEND]->(f:User) RETURN count(f) AS cnt",
+                                      Map.of("id", userId))
+                                      .single()
+                                      .get("cnt")
+                                      .asLong());
+                  }
+              }
+
+              @Override
+              public void close() {
+                  driver.close(); // Chỉ gọi 1 lần khi shutdown ứng dụng
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Cấu hình logging metric của Driver hoặc kiểm tra trên Neo4j bằng `SHOW CONNECTIONS;` trong lúc bắn tải 100 request/giây: xác nhận tổng số kết nối Bolt giữ ổn định trong ngưỡng `<= maxConnectionPoolSize` (`50`), không tăng vọt sau giờ cao điểm và giảm về pool idle khi hết tải.
+          - **Case biên cần tự thử:** Mô phỏng ném ngoại lệ ngay bên trong lambda `executeRead` và kiểm tra số kết nối đang mở trên pool không tăng lên sau 1.000 lần lỗi.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "API tìm kiếm xây câu Cypher bằng cách ghép trực tiếp giá trị tên người dùng nhận từ query string; một đầu vào chứa ký tự đặc biệt làm truy vấn lỗi và nhóm an ninh đặt câu hỏi về khả năng can thiệp cấu trúc truy vấn."
         resolve: "Chuyển ngay sang sử dụng truy vấn tham số hóa với biến $name thông qua Values.parameters hoặc Map tham số trong Java Driver / @Query của Spring Data Neo4j, tuyệt đối không nối chuỗi dữ liệu người dùng vào câu lệnh Cypher. Nếu có phần động không tham số hóa được như tên nhãn hoặc hướng sắp xếp, phải đối chiếu qua danh sách trắng (allowlist) cố định trong mã nguồn."
         knowledge: "Ghép chuỗi đầu vào trực tiếp vào câu lệnh Cypher tạo ra lỗ hổng Cypher Injection tương tự SQL Injection, cho phép thay đổi cấu trúc truy vấn để đọc dữ liệu trái phép hoặc thực thi thao tác phá hoại. Tham số hóa bằng $param tách biệt mã lệnh Cypher với dữ liệu đầu vào ở tầng giao thức Bolt, vừa an toàn vừa cho phép Neo4j tái sử dụng query plan cache."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Cộng chuỗi đầu vào từ HTTP query string trực tiếp vào mẫu câu Cypher cho phép kẻ tấn công đóng nháy đơn `'` và chèn thêm mệnh đề `OR 1=1`, `UNION`, `CALL db.labels()`, hoặc `DETACH DELETE`. Ngoài lỗ hổng **Cypher Injection**, mỗi giá trị tìm kiếm khác nhau còn tạo ra một chuỗi Cypher mới làm rác **Query Plan Cache** trên Neo4j Server.
+          - **Phản ví dụ (Before — Vulnerable):**
+            ```java
+            // LỖ HỔNG NGHIÊM TRỌNG: Ghép trực tiếp biến searchName vào Cypher
+            String cypher = "MATCH (u:User) WHERE u.name CONTAINS '" + searchName + "' RETURN u.id, u.email";
+            // Payload tấn công: searchName = "' OR 1=1 WITH u MATCH (s:Secret) RETURN u.id, s.token //"
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Cấu trúc triển khai an toàn (**After — Fixed**) gồm truy vấn tham số hóa hoàn toàn kết hợp **Allowlist Validation** cho trường sắp xếp động không thể truyền qua `$param`:
+
+          ```java
+          package com.example.graph.security;
+
+          import org.neo4j.driver.Driver;
+          import org.neo4j.driver.QueryConfig;
+
+          import java.util.List;
+          import java.util.Map;
+          import java.util.Set;
+
+          public class SafeUserSearchService {
+
+              private static final Set<String> ALLOWED_SORT_FIELDS = Set.of("name", "createdAt");
+              private static final Set<String> ALLOWED_SORT_DIRS = Set.of("ASC", "DESC");
+
+              private final Driver driver;
+              private final String databaseName;
+
+              public SafeUserSearchService(Driver driver, String databaseName) {
+                  this.driver = driver;
+                  this.databaseName = databaseName;
+              }
+
+              public List<Map<String, Object>> searchUsers(String keyword, String sortBy, String sortDir, int limit) {
+                  // 1. Kiểm duyệt danh sách trắng (Allowlist) cho thành phần cấu trúc không thể tham số hóa
+                  String safeSortField = ALLOWED_SORT_FIELDS.contains(sortBy) ? sortBy : "name";
+                  String safeSortDir = ALLOWED_SORT_DIRS.contains(sortDir) ? sortDir : "ASC";
+                  int safeLimit = Math.max(1, Math.min(limit, 100));
+
+                  // 2. Tham số hóa $keyword & $limit hoàn toàn qua Bolt protocol
+                  String cypher = """
+                          MATCH (u:User)
+                          WHERE u.name CONTAINS $keyword
+                          RETURN u.id AS id, u.name AS name
+                          ORDER BY u.%s %s
+                          LIMIT $limit
+                          """.formatted(safeSortField, safeSortDir);
+
+                  var result = driver.executableQuery(cypher)
+                          .withParameters(Map.of(
+                                  "keyword", keyword == null ? "" : keyword,
+                                  "limit", safeLimit
+                          ))
+                          .withConfig(QueryConfig.builder().withDatabase(databaseName).build())
+                          .execute();
+
+                  return result.records().stream()
+                          .map(r -> Map.<String, Object>of(
+                                  "id", r.get("id").asString(),
+                                  "name", r.get("name").asString()
+                          ))
+                          .toList();
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Kiểm thử truyền payload tiêm nhiễm `keyword = "' OR 1=1 WITH u MATCH (s:Secret) RETURN s.token //"` và `sortBy = "name; DETACH DELETE u //"`:
+            - `$keyword` được gửi nguyên bản như một giá trị chuỗi thuần ở tầng Bolt, không thể thoát khỏi chuỗi so khớp `CONTAINS`, trả về 0 bản ghi (hoặc bản ghi có tên đúng là chuỗi đó) chứ không lỗi cú pháp.
+            - `sortBy` không thuộc `ALLOWED_SORT_FIELDS` nên tự động rơi về mặc định an toàn `"name"`.
+          - **Case biên cần tự thử:** Kiểm tra trường hợp dùng Spring Data Neo4j `@Query("MATCH (u:User) WHERE u.name CONTAINS $keyword RETURN u")`: đảm bảo dùng `$keyword` (hoặc `:keyword`) thay vì nối chuỗi `#{'...'}` SpEL vào cấu trúc câu lệnh.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Một nghiệp vụ Java Driver thực hiện nhiều lần đọc và ghi có phụ thuộc nhau, nhưng mỗi lần dùng một session hoặc transaction riêng; khi bước cuối thất bại, đồ thị còn một phần thay đổi từ các bước trước."
         resolve: "Gom toàn bộ chuỗi thao tác đọc và ghi phụ thuộc nhau vào bên trong một đơn vị công việc giao dịch duy nhất qua session.executeWrite(tx -> { ... }) (dùng cùng tham số TransactionContext tx cho mọi câu Cypher trong luồng). Khi bước sau ném ngoại lệ hoặc không đạt điều kiện nghiệp vụ, Neo4j sẽ tự động rollback toàn bộ thay đổi của các bước trước đó."
         knowledge: "Mỗi lệnh session.run() (auto-commit) hoặc mỗi khối executeRead/executeWrite tách biệt tạo thành một transaction ACID riêng và được commit ngay khi kết thúc khối đó. Khi bước cuối thất bại, hệ thống không thể hoàn tác các transaction đã commit trước đó; chỉ gộp chung vào một managed transaction duy nhất mới bảo đảm tính nguyên tử toàn phần."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Gọi nhiều lệnh `session.run(...)` rời rạc hoặc gọi 2 lần `session.executeWrite(...)` nối tiếp nhau biến mỗi bước thành một giao dịch ACID độc lập đã commit xong xuôi. Khi bước 2 (cộng tồn kho / ghi cạnh `:PURCHASED`) ném lỗi nghiệp vụ hay mất kết nối, bước 1 (trừ tiền / tạo `:Order`) đã commit vĩnh viễn và không thể rollback tự động.
+          - **Phản ví dụ (Java lỗi):**
+            ```java
+            // SAI: 2 giao dịch tách rời nhau -> khi bước 2 ném ngoại lệ, bước 1 đã commit không hoàn tác được!
+            session.executeWrite(tx -> tx.run("MATCH (w:Wallet {id: $wid}) SET w.balance = w.balance - $amt", ...).consume());
+            session.executeWrite(tx -> tx.run("CREATE (o:Order {id: $oid}) ...", ...).consume()); // Lỗi ở đây => mất tiền nhưng không có đơn!
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          ```java
+          package com.example.graph.tx;
+
+          import org.neo4j.driver.Driver;
+          import org.neo4j.driver.Session;
+          import org.neo4j.driver.SessionConfig;
+          import org.neo4j.driver.TransactionConfig;
+
+          import java.time.Duration;
+          import java.util.Map;
+
+          public class AtomicOrderPlacementService {
+
+              private final Driver driver;
+              private final String databaseName;
+
+              public AtomicOrderPlacementService(Driver driver, String databaseName) {
+                  this.driver = driver;
+                  this.databaseName = databaseName;
+              }
+
+              public String placeOrderAtomically(String walletId, String productSku, int qty, String orderId) {
+                  SessionConfig sessionCfg = SessionConfig.builder().withDatabase(databaseName).build();
+                  TransactionConfig txCfg = TransactionConfig.builder()
+                          .withTimeout(Duration.ofSeconds(10))
+                          .withMetadata(Map.of("operation", "placeOrderAtomically"))
+                          .build();
+
+                  try (Session session = driver.session(sessionCfg)) {
+                      // Toàn bộ bước đọc kiểm tra, trừ số dư, trừ tồn kho và tạo :Order nằm chung TRONG 1 executeWrite
+                      return session.executeWrite(tx -> {
+                          // Bước 1: Kiểm tra và trừ số dư ví nguyên tử
+                          var walletRes = tx.run("""
+                                  MATCH (w:Wallet {id: $wid})
+                                  WHERE w.balance >= $needAmount
+                                  SET w.balance = w.balance - $needAmount
+                                  RETURN w.balance AS remaining
+                                  """, Map.of("wid", walletId, "needAmount", qty * 100L));
+
+                          if (!walletRes.hasNext()) {
+                              // Ném ngoại lệ chưa ghi gì -> tx rollback tự động toàn phần
+                              throw new IllegalStateException("Wallet not found or insufficient balance");
+                          }
+
+                          // Bước 2: Kiểm tra và giảm tồn kho sản phẩm
+                          var stockRes = tx.run("""
+                                  MATCH (p:Product {sku: $sku})
+                                  WHERE p.stock >= $qty
+                                  SET p.stock = p.stock - $qty
+                                  RETURN p.stock AS stockLeft
+                                  """, Map.of("sku", productSku, "qty", qty));
+
+                          if (!stockRes.hasNext()) {
+                              // Ném ngoại lệ tại đây -> Bước 1 (trừ tiền ví) cũng bị ROLLBACK hoàn toàn!
+                              throw new IllegalStateException("Product out of stock: " + productSku);
+                          }
+
+                          // Bước 3: Tạo node :Order và liên kết tới :Wallet và :Product
+                          tx.run("""
+                                  MATCH (w:Wallet {id: $wid}), (p:Product {sku: $sku})
+                                  CREATE (o:Order {id: $oid, qty: $qty, createdAt: datetime()})
+                                  CREATE (w)-[:PAID_FOR]->(o)-[:CONTAINS {qty: $qty}]->(p)
+                                  """, Map.of("wid", walletId, "sku", productSku, "oid", orderId, "qty", qty))
+                                  .consume();
+
+                          return orderId;
+                      }, txCfg);
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Tạo `Wallet {id: 'W1', balance: 500}` và `Product {sku: 'SKU-1', stock: 1}`. Gọi `placeOrderAtomically("W1", "SKU-1", 2, "ORD-FAIL")`: bước 1 đủ tiền (`500 >= 200`), bước 2 thiếu hàng (`1 < 2`) ném `IllegalStateException`. Kiểm tra lại DB bằng `MATCH (w:Wallet {id: 'W1'}) RETURN w.balance`: số dư vẫn nguyên vẹn `500` và không có node `ORD-FAIL` nào được tạo.
+          - **Case biên cần tự thử:** Lưu ý hàm `executeWrite` của Java Driver sẽ **tự động retry** khi gặp lỗi tạm thời (`TransientException` như mất leader/deadlock), vì vậy phần logic bên trong lambda `tx -> { ... }` không được gây hiệu ứng phụ ra hệ thống bên ngoài (như gửi email/webhook) trước khi `executeWrite` kết thúc thành công!
         readmeRelated:
           anchorList: []
       - index: 3
         situation: "Sau khi tạo relationship mới trên nút ghi của Neo4j cluster, API lập tức đọc qua nút khác và thỉnh thoảng chưa thấy dữ liệu vừa ghi; dịch vụ Java đang thực hiện nhiều request nối tiếp nhưng không truyền ngữ cảnh nhất quán giữa chúng."
         resolve: "Áp dụng cơ chế Causal Chaining bằng Bookmark của Neo4j Java Driver: thu nhận Bookmark từ session/transaction ghi (hoặc sử dụng BookmarkManager mặc định của driver.executableQuery) và truyền vào SessionConfig.builder().withBookmarks(...) cho phiên đọc tiếp theo. Nếu hai bước nằm trên các HTTP request khác nhau, chuyển tiếp chuỗi bookmark qua header/context hoặc thực hiện đọc qua cùng phiên ghi đối với tác vụ đòi hỏi nhất quán tức thì."
         knowledge: "Trong Neo4j Cluster, giao dịch ghi thực hiện trên leader rồi sao chép sang các follower hoặc read replica với độ trễ nhất định, nên truy vấn đọc định tuyến sang nút khác ngay lập tức có thể chưa thấy thay đổi vừa commit. Cơ chế Bookmark ép nút phục vụ đọc phải đợi dữ liệu đồng bộ tối thiểu tới mốc giao dịch trước đó, đảm bảo tính nhất quán đọc lại dữ liệu do chính mình vừa ghi."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Trong cụm Neo4j Cluster (Causal Clustering), giao dịch ghi (`executeWrite`) định tuyến tới **Leader**, còn giao dịch đọc (`executeRead`) có thể định tuyến tới **Follower/Read Replica**. Do nhân bản Raft/asynchronous replica có độ trễ vài mili-giây, nếu API tạo cạnh trong request 1 rồi ngay lập tức gọi request 2 đọc bằng một `Session` mới không mang theo **Bookmark**, follower phục vụ lệnh đọc có thể vẫn đang ở transaction ID cũ hơn transaction vừa commit!
+          - **Phản ví dụ:** Giao diện người dùng gọi `POST /users/u1/follow/u2` (ghi trên Leader thành công ở `txId=500`), ngay sau đó gọi `GET /users/u1/following` rơi vào Read Replica đang ở `txId=498` -> trả về danh sách thiếu mất `u2` ("read-your-writes inconsistency").
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Hai phương án chuẩn trong **Neo4j Java Driver 5.x**: (A) dùng `BookmarkManager` mặc định khi cùng service instance hoặc (B) truyền `Bookmark` qua HTTP Header giữa nhiều pod/request tách biệt:
+
+          ```java
+          package com.example.graph.cluster;
+
+          import org.neo4j.driver.Bookmark;
+          import org.neo4j.driver.Driver;
+          import org.neo4j.driver.Session;
+          import org.neo4j.driver.SessionConfig;
+
+          import java.util.List;
+          import java.util.Map;
+          import java.util.Set;
+          import java.util.stream.Collectors;
+
+          public class CausalConsistentFollowService {
+
+              private final Driver driver;
+              private final String databaseName;
+
+              public CausalConsistentFollowService(Driver driver, String databaseName) {
+                  this.driver = driver;
+                  this.databaseName = databaseName;
+              }
+
+              // Bước 1 (Request ghi): Trả về chuỗi bookmarks sau khi commit trên Leader để client/gateway giữ
+              public Set<String> followAndReturnBookmarks(String followerId, String targetId) {
+                  SessionConfig cfg = SessionConfig.builder()
+                          .withDatabase(databaseName)
+                          .build();
+                  try (Session writeSession = driver.session(cfg)) {
+                      writeSession.executeWrite(tx -> {
+                          tx.run("""
+                                  MATCH (a:User {id: $a}), (b:User {id: $b})
+                                  MERGE (a)-[:FOLLOWS]->(b)
+                                  """, Map.of("a", followerId, "b", targetId)).consume();
+                          return null;
+                      });
+                      // Chuyển Set<Bookmark> thành chuỗi gửi về HTTP Header X-Neo4j-Bookmarks
+                      return writeSession.lastBookmarks().stream()
+                              .map(Bookmark::value)
+                              .collect(Collectors.toSet());
+                  }
+              }
+
+              // Bước 2 (Request đọc có thể vào pod/replica khác): Truyền bookmarks vào SessionConfig
+              public List<String> listFollowingWithCausalConsistency(String followerId, Set<String> bookmarkValues) {
+                  Set<Bookmark> bookmarks = bookmarkValues == null ? Set.of() : bookmarkValues.stream()
+                          .filter(s -> s != null && !s.isBlank())
+                          .map(Bookmark::from)
+                          .collect(Collectors.toSet());
+
+                  SessionConfig readCfg = SessionConfig.builder()
+                          .withDatabase(databaseName)
+                          .withBookmarks(bookmarks)
+                          .build();
+
+                  try (Session readSession = driver.session(readCfg)) {
+                      return readSession.executeRead(tx ->
+                              tx.run("MATCH (:User {id: $id})-[:FOLLOWS]->(t:User) RETURN t.id AS id",
+                                      Map.of("id", followerId))
+                                      .list(r -> r.get("id").asString()));
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Kiểm thử trên cụm Neo4j 3+ server (hoặc mô phỏng HTTP 2 request liên tiếp mang header `X-Neo4j-Bookmarks`): gọi `followAndReturnBookmarks("u1", "u2")` rồi truyền tập `bookmarkValues` vào `listFollowingWithCausalConsistency`: Read Replica sẽ giữ yêu cầu đợi đồng bộ tới đúng transaction mốc `bookmark` (thường < vài ms) rồi mới thực thi và chắc chắn trả về `u2`.
+          - **Case biên cần tự thử:** Nếu cả bước ghi và đọc nằm trên **cùng một microservice instance duy nhất** sử dụng Driver 5+, kiểm chứng việc dùng `driver.executableQuery(...).execute()` (mặc định tích hợp sẵn `driver.executableQueryBookmarkManager()`) tự động chuỗi hóa bookmark trong bộ nhớ không cần viết code chuyển tay.
         readmeRelated:
           anchorList: []
       - index: 4
         situation: "Ứng dụng Spring Data Neo4j trả danh sách dự án kèm nhiều lớp quan hệ thành viên và nhiệm vụ; truy vấn generated cho màn hình danh sách trở nên nặng khi một dự án có hàng nghìn node liên quan."
         resolve: "Dùng DTO Projection (interface hoặc class projection chỉ khai báo đúng các trường cần hiển thị ở màn hình danh sách) hoặc viết câu lệnh @Query Cypher tùy biến có phân trang để tránh kéo cả cây quan hệ lớn. Khi người dùng mở chi tiết một dự án, tách danh sách thành viên và nhiệm vụ thành các API phân trang độc lập thay vì hydrate toàn bộ đồ thị con trong một thực thể."
         knowledge: "Truy vấn tự sinh của Spring Data Neo4j mặc định tải toàn bộ cấu trúc quan hệ được khai báo trên lớp @Node nhằm dựng đầy đủ đồ thị đối tượng Java, dẫn tới thu thập hàng nghìn node và relationship không dùng tới trên màn hình danh sách. Áp dụng projection hoặc @Query tùy biến giới hạn phạm vi dữ liệu đọc đúng với nhu cầu giao diện."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Derived query mặc định của Spring Data Neo4j (`projectRepository.findAll(pageable)` trả về `Page<ProjectEntity>`) sinh câu Cypher hydrate toàn bộ thuộc tính `@Relationship` khai báo trên `ProjectEntity` (`members`, `tasks`, thậm chí kéo dây chuyền sang `assignees` của `Task`). Khi 1 dự án có 5.000 `Task`, việc tải 20 dự án cho màn hình danh sách có thể kéo lên hơn 100.000 node và relationship không dùng tới!
+          - **Phản ví dụ:**
+            ```java
+            // SAI cho màn hình danh sách: Entity gắn đầy đủ @Relationship khiến findAll() kéo toàn bộ đồ thị con
+            @Node("Project")
+            public class ProjectEntity {
+                @Id private String code;
+                private String name;
+                @Relationship(type = "HAS_MEMBER") private List<MemberEntity> members;
+                @Relationship(type = "HAS_TASK") private List<TaskEntity> tasks; // hàng nghìn node!
+            }
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Bộ mã **Spring Data Neo4j 7.x / Spring Boot 3.x** áp dụng **DTO Projection** + `@Query` phân trang đếm tổng hợp cho danh sách, tách riêng endpoint phân trang chi tiết:
+
+          ```java
+          package com.example.project.graph;
+
+          import org.springframework.data.domain.Page;
+          import org.springframework.data.domain.Pageable;
+          import org.springframework.data.neo4j.core.schema.Id;
+          import org.springframework.data.neo4j.core.schema.Node;
+          import org.springframework.data.neo4j.core.schema.Relationship;
+          import org.springframework.data.neo4j.repository.Neo4jRepository;
+          import org.springframework.data.neo4j.repository.query.Query;
+
+          import java.util.List;
+
+          @Node("Project")
+          public record ProjectEntity(
+                  @Id String code,
+                  String name,
+                  String status,
+                  @Relationship(type = "HAS_MEMBER") List<MemberEntity> members,
+                  @Relationship(type = "HAS_TASK") List<TaskEntity> tasks
+          ) {}
+
+          @Node("Member")
+          record MemberEntity(@Id String id, String fullName) {}
+
+          @Node("Task")
+          record TaskEntity(@Id String id, String title, String status) {}
+
+          // DTO Projection gọn nhẹ cho màn hình danh sách (chỉ lấy metadata + count, KHÔNG hydrate toàn bộ nhánh)
+          public record ProjectSummaryDto(String code, String name, String status, long taskCount, long memberCount) {}
+
+          public interface ProjectRepository extends Neo4jRepository<ProjectEntity, String> {
+
+              @Query(value = """
+                      MATCH (p:Project)
+                      WHERE ($status IS NULL OR p.status = $status)
+                      RETURN p.code AS code,
+                             p.name AS name,
+                             p.status AS status,
+                             COUNT { (p)-[:HAS_TASK]->(:Task) } AS taskCount,
+                             COUNT { (p)-[:HAS_MEMBER]->(:Member) } AS memberCount
+                      ORDER BY p.code ASC
+                      SKIP $skip LIMIT $limit
+                      """,
+                      countQuery = """
+                      MATCH (p:Project)
+                      WHERE ($status IS NULL OR p.status = $status)
+                      RETURN count(p)
+                      """)
+              Page<ProjectSummaryDto> findProjectSummaries(String status, Pageable pageable);
+
+              // API chi tiết: tách riêng lấy Task phân trang cho 1 dự án thay vì tải cả nghìn node một lúc
+              @Query(value = """
+                      MATCH (:Project {code: $projectCode})-[:HAS_TASK]->(t:Task)
+                      RETURN t
+                      ORDER BY t.id ASC
+                      SKIP $skip LIMIT $limit
+                      """,
+                      countQuery = "MATCH (:Project {code: $projectCode})-[:HAS_TASK]->(t:Task) RETURN count(t)")
+              Page<TaskEntity> findTasksByProject(String projectCode, Pageable pageable);
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Bật `logging.level.org.springframework.data.neo4j.cypher=DEBUG` trong `application.yml` và gọi `findProjectSummaries(null, PageRequest.of(0, 20))`: quan sát log câu Cypher chỉ đếm nhẹ bằng `COUNT { ... }` và trả đúng 20 bản ghi `ProjectSummaryDto` mà không sinh bất kỳ nhánh `OPTIONAL MATCH` hydrate `Member`/`Task` nào.
+          - **Case biên cần tự thử:** Khi dùng Spring Data Neo4j với câu `@Query` có `$skip`/`$limit` tùy chỉnh kèm `Pageable`, xác nhận Spring Data Neo4j truyền đúng tham số phân trang hoặc thay bằng cú pháp `:#{orderBy(#pageable)}` nếu cho phép người dùng đổi cột sắp xếp qua `Pageable`.
         readmeRelated:
           anchorList: []
       - index: 5
         situation: "Một dịch vụ Spring Boot kết nối tới Neo4j có nhiều database; repository Spring Data Neo4j trả tập dữ liệu trống trên production dù Cypher chạy thủ công ở database nghiệp vụ vẫn trả kết quả."
         resolve: "Kiểm tra và khai báo chính xác thuộc tính spring.data.neo4j.database trong cấu hình production (hoặc cung cấp bean DatabaseSelectionProvider) để trỏ đúng tên database nghiệp vụ thay vì dùng database mặc định. Nếu dịch vụ cần làm việc với nhiều database động theo yêu cầu, triển khai DatabaseSelectionProvider theo ngữ cảnh hoặc dùng Neo4jClient/Driver với SessionConfig.forDatabase(...)."
         knowledge: "Neo4j hỗ trợ nhiều database trong cùng một DBMS (mặc định là neo4j); khi thiếu cấu hình tên database đích, Spring Data Neo4j kết nối vào database mặc định vốn không chứa dữ liệu nghiệp vụ. Khác với trình duyệt Neo4j Browser nơi quản trị viên có thể đã chuyển ngữ cảnh sang database nghiệp vụ, ứng dụng Spring Boot bắt buộc phải cấu hình định tuyến đúng tên database."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Neo4j DBMS (Enterprise / multi-db) cho phép tạo nhiều database như `neo4j` (mặc định), `analytics`, `crm_prod`. Khi triển khai lên production, DBA tạo dữ liệu ở database `crm_prod`, nhưng tệp `application-prod.yml` của Spring Boot lại bỏ sót thuộc tính `spring.data.neo4j.database` (hoặc gõ sai tên). Khi đó Spring Data Neo4j âm thầm kết nối vào database mặc định `neo4j` vốn rỗng nên mọi `repository.findAll()` đều trả về danh sách trống mà không báo lỗi!
+          - **Phản ví dụ (`application-prod.yml` thiếu định tuyến database):**
+            ```yaml
+            spring:
+              neo4j:
+                uri: neo4j+s://neo4j.example.internal:7687
+                authentication:
+                  username: app_reader
+                  password: "<EXAMPLE_PASSWORD>"
+              # THIẾU cấu hình spring.data.neo4j.database -> mặc định trỏ nhầm vào DB 'neo4j' rỗng!
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Cấu hình YAML chuẩn kết hợp **`DatabaseSelectionProvider`** cho trường hợp hệ thống multi-tenant cần chọn database động theo ngữ cảnh request:
+
+          ```yaml
+          # application-prod.yml (Trường hợp 1 database nghiệp vụ cố định cho microservice)
+          spring:
+            neo4j:
+              uri: neo4j+s://neo4j.example.internal:7687
+              authentication:
+                username: app_service
+                password: "${NEO4J_PASSWORD:<EXAMPLE_PASSWORD>}"
+            data:
+              neo4j:
+                database: crm_prod
+          ```
+
+          ```java
+          package com.example.graph.multidb;
+
+          import org.springframework.context.annotation.Bean;
+          import org.springframework.context.annotation.Configuration;
+          import org.springframework.data.neo4j.core.DatabaseSelection;
+          import org.springframework.data.neo4j.core.DatabaseSelectionProvider;
+          import org.springframework.data.neo4j.core.Neo4jClient;
+
+          import java.util.Map;
+
+          // Trường hợp 2: Dịch vụ phục vụ nhiều database theo từng tenant/ngữ cảnh động
+          @Configuration
+          public class DynamicNeo4jDatabaseConfig {
+
+              private static final ThreadLocal<String> CURRENT_TENANT_DB = new ThreadLocal<>();
+
+              public static void setCurrentDb(String dbName) {
+                  CURRENT_TENANT_DB.set(dbName);
+              }
+
+              public static void clearCurrentDb() {
+                  CURRENT_TENANT_DB.remove();
+              }
+
+              @Bean
+              public DatabaseSelectionProvider databaseSelectionProvider() {
+                  return () -> {
+                      String tenantDb = CURRENT_TENANT_DB.get();
+                      // Nếu không set động thì fallback về database nghiệp vụ chuẩn 'crm_prod'
+                      return (tenantDb != null && !tenantDb.isBlank())
+                              ? DatabaseSelection.byName(tenantDb)
+                              : DatabaseSelection.byName("crm_prod");
+                  };
+              }
+          }
+
+          // Ngoài ra với truy vấn động qua Neo4jClient, có thể chỉ định trực tiếp .in(dbName):
+          class MultiDbQueryHelper {
+              private final Neo4jClient neo4jClient;
+
+              MultiDbQueryHelper(Neo4jClient neo4jClient) {
+                  this.neo4jClient = neo4jClient;
+              }
+
+              public Long countCustomersInDatabase(String databaseName) {
+                  return neo4jClient.query("MATCH (c:Customer) RETURN count(c) AS cnt")
+                          .in(databaseName)
+                          .fetchAs(Long.class)
+                          .one()
+                          .orElse(0L);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Kiểm tra trên Neo4j bằng `SHOW DATABASES;` xem tên database chứa dữ liệu thực (ví dụ `crm_prod`), sau đó chạy kiểm tra qua `/actuator/health` (hoặc gọi `countCustomersInDatabase("crm_prod")` vs `countCustomersInDatabase("neo4j")`) để xác nhận repository đã định tuyến đúng database nghiệp vụ.
+          - **Case biên cần tự thử:** Với `DatabaseSelectionProvider` dùng `ThreadLocal`, luôn xóa (`clearCurrentDb()`) trong khối `finally` của Servlet Filter/Interceptor và kiểm chứng validate tên database theo allowlist để tránh tenant A trỏ nhầm sang database của tenant B (hoặc dùng Reactive `ReactiveDatabaseSelectionProvider` nếu dùng WebFlux).
         readmeRelated:
           anchorList: []
       - index: 6
         situation: "Khi cập nhật aggregate có nhiều quan hệ bằng Spring Data Neo4j, nhóm thấy một số relationship cũ không còn được lưu như kỳ vọng sau khi ghi lại thực thể gốc với tập quan hệ tải chưa đầy đủ."
         resolve: "Luôn nạp đầy đủ thực thể aggregate từ repository trước khi chỉnh sửa và gọi save(), tuyệt đối không truyền đối tượng thiếu danh sách quan hệ (như entity dựng lại từ DTO một phần hay tải từ projection thiếu cạnh) vào repository.save(). Với các thao tác chỉ thêm/gỡ một vài relationship hoặc cập nhật trường cục bộ trên aggregate lớn, viết câu @Query Cypher hoặc dùng Neo4jClient để tác động trực tiếp lên đúng relationship mục tiêu."
         knowledge: "Phương thức save() của Spring Data Neo4j thực hiện đồng bộ toàn trạng thái aggregate dựa trên cấu trúc đối tượng Java truyền vào: bất kỳ relationship nào thuộc định nghĩa ánh xạ của @Node nhưng vắng mặt trong tập hợp của đối tượng sẽ bị SDN coi là đã xóa và gỡ bỏ khỏi cơ sở dữ liệu."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Spring Data Neo4j xem thực thể `@Node` là gốc của một **Aggregate** (tương tự khái niệm DDD). Khi gọi `repository.save(entity)`, SDN so sánh các tập `@Relationship` trên instance Java truyền vào với ánh xạ của class `@Node`. Nếu đối tượng `entity` được tạo mới từ API DTO chỉ sửa trường `name` (để `members = new ArrayList<>()` rỗng hoặc `null`) hoặc nạp từ một query tùy biến thiếu các cạnh `@Relationship`, SDN hiểu rằng người dùng muốn **xóa hết các cạnh đang thiếu đó** và phát sinh lệnh `DELETE` toàn bộ relationship cũ trong Neo4j!
+          - **Phản ví dụ (Java gây mất dữ liệu quan hệ):**
+            ```java
+            // SAI: Tạo ProjectEntity mới từ DTO chỉ chứa code & name, trường tasks đang rỗng -> save() XÓA SẠCH toàn bộ :HAS_TASK!
+            ProjectEntity partial = new ProjectEntity("PRJ-01", dto.newName(), "ACTIVE", List.of(), List.of());
+            projectRepository.save(partial); // Nguy hiểm: mất hết quan hệ HAS_MEMBER và HAS_TASK trong DB!
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Hai giải pháp an toàn trong **Spring Data Neo4j 7.x**: dùng **`Neo4jClient` / `@Query` cập nhật cục bộ** (khuyên dùng cho aggregate lớn, tránh race condition và mất cạnh) hoặc **load-modify-save đầy đủ trong `@Transactional`**:
+
+          ```java
+          package com.example.project.service;
+
+          import org.springframework.data.neo4j.core.Neo4jClient;
+          import org.springframework.data.neo4j.repository.Neo4jRepository;
+          import org.springframework.data.neo4j.repository.query.Query;
+          import org.springframework.stereotype.Service;
+          import org.springframework.transaction.annotation.Transactional;
+
+          import java.util.Map;
+
+          public interface SafeProjectRepository extends Neo4jRepository<com.example.project.graph.ProjectEntity, String> {
+
+              // Cách 1A: Chỉ cập nhật đúng thuộc tính cần đổi trên node gốc, KHÔNG đụng chạm các relationship
+              @Query("MATCH (p:Project {code: $code}) SET p.name = $newName, p.updatedAt = datetime()")
+              void renameProjectOnly(String code, String newName);
+          }
+
+          @Service
+          public class SafeProjectMutationService {
+
+              private final SafeProjectRepository projectRepository;
+              private final Neo4jClient neo4jClient;
+
+              public SafeProjectMutationService(SafeProjectRepository projectRepository, Neo4jClient neo4jClient) {
+                  this.projectRepository = projectRepository;
+                  this.neo4jClient = neo4jClient;
+              }
+
+              // Cách 1B (Khuyến nghị cho Aggregate có hàng nghìn cạnh): Thêm/gỡ đúng 1 relationship bằng Neo4jClient
+              @Transactional
+              public void addMemberToProject(String projectCode, String memberId) {
+                  neo4jClient.query("""
+                          MATCH (p:Project {code: $projectCode}), (m:Member {id: $memberId})
+                          MERGE (p)-[r:HAS_MEMBER]->(m)
+                          ON CREATE SET r.joinedAt = datetime()
+                          """)
+                          .bindAll(Map.of("projectCode", projectCode, "memberId", memberId))
+                          .run();
+              }
+
+              // Cách 2 (Nếu dùng repository.save): Bắt buộc load đầy đủ aggregate (hoặc dùng @Version cho optimistic locking)
+              @Transactional
+              public void renameAndSaveFullAggregate(String projectCode, String newName) {
+                  var existingFull = projectRepository.findById(projectCode)
+                          .orElseThrow(() -> new IllegalArgumentException("Project not found: " + projectCode));
+                  var updated = new com.example.project.graph.ProjectEntity(
+                          existingFull.code(),
+                          newName,
+                          existingFull.status(),
+                          existingFull.members(), // Giữ nguyên toàn bộ tập quan hệ đã load
+                          existingFull.tasks()
+                  );
+                  projectRepository.save(updated);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Khởi tạo dự án `PRJ-01` có 50 thành viên và 200 nhiệm vụ. Bật query log `DEBUG` và gọi `renameProjectOnly("PRJ-01", "New Title")` hoặc `addMemberToProject("PRJ-01", "M-51")`: kiểm tra câu Cypher phát sinh chỉ thực hiện `SET` / `MERGE` cục bộ, không sinh bất kỳ lệnh `DELETE` relationship nào và toàn bộ 200 nhiệm vụ vẫn còn nguyên vẹn.
+          - **Case biên cần tự thử:** Với Cách 2 (`findById` -> `save`), kiểm tra tình huống 2 request cùng cập nhật đồng thời gây ghi đè tập `members`; bổ sung trường `@Version Long version` trên `@Node` để kích hoạt Optimistic Locking tự động chặn ghi đè mất quan hệ của giao dịch khác.
         readmeRelated:
           anchorList: []
   - groupID: 7
@@ -276,48 +2060,409 @@ caseStudy:
         situation: "Một API phân tích đồ thị thực thi Cypher có độ sâu biến đổi tùy đầu vào; ở mức yêu cầu bất thường, truy vấn kéo dài hàng phút và chiếm tài nguyên trong khi các API tra cứu cơ bản bị chậm theo."
         resolve: "Áp đặt giới hạn cứng độ sâu tìm kiếm tối đa ở tầng kiểm tra đầu vào API và trong mẫu Cypher thay vì cho phép người dùng truyền độ sâu tùy ý, đồng thời thiết lập db.transaction.timeout trên Neo4j (hoặc timeout riêng cho transaction nặng) để tự động hủy các truy vấn chạy quá lâu. Tách lưu lượng phân tích nặng sang read replica riêng hoặc hàng đợi bất đồng bộ để bảo vệ SLA của các API tra cứu OLTP."
         knowledge: "Truy vấn đường đi có độ sâu lớn không kiểm soát chạy chung trên cùng instance với lưu lượng OLTP sẽ chiếm dụng luồng thực thi và bộ nhớ giao dịch trong thời gian dài, làm suy giảm hiệu năng toàn bộ hệ thống. Giới hạn cận độ sâu, cấu hình timeout giao dịch và cô lập tải đọc nặng sang read replica là các biện pháp bảo vệ cốt lõi khi vận hành."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Cho phép client truyền trực tiếp tham số độ sâu (ví dụ `maxHops = 12`) hoặc xây chuỗi `[:LINK*1..${depth}]` không kiểm duyệt kết hợp không cài đặt giới hạn thời gian giao dịch (`db.transaction.timeout`) khiến một request bất thường giữ chặt thread thực thi và Transaction Memory hàng phút trên cùng instance phục vụ OLTP.
+          - **Phản ví dụ:** Người dùng gửi `GET /graph/paths?depth=15` trên đồ thị có hệ số phân nhánh `10` -> truy vấn sinh `10^15` nhánh khả dĩ, đẩy CPU lên 100%, ăn cạn transaction memory pool và làm các API đăng nhập/tra cứu `2 ms` bị timeout hàng loạt.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Bảo vệ 3 lớp: (A) cấu hình Neo4j Server timeout & giới hạn bộ nhớ giao dịch, (B) kẹp trần độ sâu ở Java Driver + định tuyến read replica cho luồng OLAP, và (C) chặn độ sâu ở Cypher:
+
+          ```properties
+          # /etc/neo4j/neo4j.conf — Guardrails bảo vệ OLTP
+          db.transaction.timeout=15s
+          db.memory.transaction.total.max=2G
+          db.memory.transaction.max=512M
+          # Với mô hình cụm Read Replica (tùy chọn tách luồng đọc phân tích):
+          # server.groups=olap-replicas
+          ```
+
+          ```java
+          package com.example.graph.guardrail;
+
+          import org.neo4j.driver.Driver;
+          import org.neo4j.driver.Session;
+          import org.neo4j.driver.SessionConfig;
+          import org.neo4j.driver.TransactionConfig;
+
+          import java.time.Duration;
+          import java.util.List;
+          import java.util.Map;
+
+          public class BoundedPathAnalyticsService {
+
+              private static final int MAX_ALLOWED_DEPTH = 4;
+              private final Driver analyticsReplicaDriver; // Driver kết nối tới Read Replica chuyên biệt cho OLAP
+
+              public BoundedPathAnalyticsService(Driver analyticsReplicaDriver) {
+                  this.analyticsReplicaDriver = analyticsReplicaDriver;
+              }
+
+              public List<String> findRelatedNodesSafely(String startId, int requestedDepth) {
+                  // Lớp 1: Chặn cứng cận trên độ sâu trước khi chạm DB
+                  if (requestedDepth < 1 || requestedDepth > MAX_ALLOWED_DEPTH) {
+                      throw new IllegalArgumentException(
+                              "Requested depth must be between 1 and " + MAX_ALLOWED_DEPTH);
+                  }
+
+                  // Lớp 2: Chỉ định timeout riêng ngắn hơn cho API phân tích
+                  TransactionConfig txCfg = TransactionConfig.builder()
+                          .withTimeout(Duration.ofSeconds(5))
+                          .withMetadata(Map.of("workload", "graph_analytics_bounded"))
+                          .build();
+
+                  // Lớp 3: Mẫu Cypher giữ cận cứng 1..4 và lọc bằng $maxDepth trong length(p)
+                  String cypher = """
+                          MATCH p = (:Node {id: $startId})-[:LINK*1..4]->(target:Node)
+                          WHERE length(p) <= $maxDepth
+                          RETURN DISTINCT target.id AS targetId
+                          LIMIT 100
+                          """;
+
+                  try (Session session = analyticsReplicaDriver.session(SessionConfig.forDatabase("neo4j"))) {
+                      return session.executeRead(tx ->
+                              tx.run(cypher, Map.of("startId", startId, "maxDepth", requestedDepth))
+                                      .list(r -> r.get("targetId").asString()), txCfg);
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Gửi request `requestedDepth = 10`: API từ chối ngay lập tức bằng `400 Bad Request` (`IllegalArgumentException`) với `0` truy vấn xuống Neo4j. Gửi truy vấn nặng kéo dài quá `5s` (hoặc `15s` mức server): Neo4j hủy giao dịch bằng lỗi `TransactionTimedOutClientConfiguration` / `TransientError`, giải phóng CPU và bộ nhớ ngay cho OLTP.
+          - **Case biên cần tự thử:** Theo dõi `SHOW TRANSACTIONS YIELD transactionId, elapsedTimeMillis, allocatedBytes` và thử chạy `TERMINATE TRANSACTION '<txId>';` để kiểm chứng quy trình cắt khẩn cấp truy vấn treo của vận hành viên.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Máy chủ Neo4j phục vụ nhiều truy vấn đọc có thời gian ổn định lúc đầu nhưng chậm dần khi dữ liệu vượt xa bộ nhớ; dashboard cho thấy hoạt động I/O đĩa tăng trong giờ cao điểm."
         resolve: "Nâng cấp RAM vật lý và tinh chỉnh server.memory.pagecache.size đủ lớn để chứa phần dữ liệu đồ thị và index thường xuyên truy cập, đồng thời giữ server.memory.heap.max_size hợp lý để không chiếm hết RAM của page cache và tránh swap. Nếu dữ liệu tiếp tục tăng nhanh, loại bỏ các thuộc tính dữ liệu lớn ít truy vấn ra khỏi đồ thị (chuyển sang object storage/database phù hợp) và bổ sung replica đọc để chia tải."
         knowledge: "Neo4j đạt tốc độ duyệt đồ thị cao nhờ giữ cấu trúc node, relationship và index trong vùng nhớ Page Cache; khi tập dữ liệu nóng vượt quá pagecache.size, mỗi bước nhảy sang vùng chưa cache đều phát sinh page fault đọc ngẫu nhiên từ đĩa (disk I/O), kéo độ trễ truy vấn tăng mạnh theo tải."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Neo4j phụ thuộc vào **Off-Heap Page Cache** (`server.memory.pagecache.size`) để ánh xạ trực tiếp store files (`neostore.nodestore.db`, `relationshipstore.db`, indexes) vào RAM. Khi tổng kích thước đồ thị nóng + index tăng từ 4 GB lên 18 GB trong khi `pagecache.size` vẫn để mặc định quá nhỏ (hoặc `heap.max_size` chiếm quá nhiều RAM còn lại), tỷ lệ **Page Cache Hit Ratio** tụt mạnh. Mỗi bước duyệt cạnh đều gây page fault đọc ngẫu nhiên từ SSD/HDD khiến I/O đĩa bão hòa. Ngoài ra, lưu blob/JSON lớn trên thuộc tính node làm phình store một cách vô ích.
+          - **Phản ví dụ (`neo4j.conf` mất cân đối trên server 32 GB RAM với đồ thị 20 GB):**
+            ```properties
+            # CẤU HÌNH SAI: Cấp Heap quá to (24G) và bỏ quên Page Cache quá nhỏ (2G)
+            server.memory.heap.initial_size=24G
+            server.memory.heap.max_size=24G
+            server.memory.pagecache.size=2G
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Công cụ tính toán phân bổ bộ nhớ `neo4j-admin server memory-recommendation`, cấu hình chuẩn cho server 32 GB RAM và truy vấn kiểm tra tỷ lệ Page Cache Hit:
+
+          ```bash
+          # 1. Đo khuyến nghị bộ nhớ thực tế dựa trên kích thước store hiện tại của Neo4j 5.x
+          neo4j-admin server memory-recommendation --memory=32G
+          ```
+
+          ```properties
+          # /etc/neo4j/neo4j.conf — Cân đối RAM trên máy chủ 32 GB chứa đồ thị + index ~18 GB
+          # JVM Heap: đủ cho query execution, transaction state & query cache (thường 4G–8G, không vượt 31G)
+          server.memory.heap.initial_size=6G
+          server.memory.heap.max_size=6G
+
+          # Off-heap Page Cache: ưu tiên đủ lớn để ôm toàn bộ working set đồ thị & index (~20G)
+          # Còn lại ~6G cho OS page cache (Lucene fulltext) và các tiến trình hệ thống -> tuyệt đối không swap
+          server.memory.pagecache.size=20G
+
+          # Mở rộng giám sát Prometheus metrics theo dõi Page Cache trực tiếp
+          server.metrics.enabled=true
+          server.metrics.prometheus.enabled=true
+          server.metrics.prometheus.endpoint=127.0.0.1:2004
+          ```
+
+          ```promql
+          # 3. PromQL tính tỷ lệ Page Cache Hit Ratio (mục tiêu vận hành >= 98-99%)
+          sum(rate(neo4j_page_cache_hits_total[5m]))
+          /
+          (sum(rate(neo4j_page_cache_hits_total[5m])) + sum(rate(neo4j_page_cache_page_faults_total[5m])))
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Theo dõi `neo4j_page_cache_page_faults_total` và tỷ lệ Hit Ratio trong PromQL sau khi tăng RAM và chỉnh `pagecache.size=20G`: tỷ lệ Hit Ratio tăng từ `< 80%` lên `>= 99%`, `disk iowait` giảm sâu và độ trễ đọc ổn định lại.
+          - **Case biên cần tự thử:** Kiểm tra dung lượng store trên đĩa (`du -sh /var/lib/neo4j/data/databases/neo4j/neostore.*`) — nếu `propertystore.db.strings` chiếm > 60% dung lượng do lưu nguyên JSON/HTML payload trên node, tách nội dung nặng sang S3/PostgreSQL và chỉ giữ URL/hash trên Neo4j để giảm kích thước working set gấp nhiều lần.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Trong đợt tạo index mới cho đồ thị lớn, bộ phận vận hành nhận thấy truy vấn vừa triển khai chưa hưởng lợi ngay và thời gian hoàn tất thay đổi theo khối lượng dữ liệu nền."
         resolve: "Trong quy trình triển khai schema migration, thực hiện tạo index trước pha phát hành ứng dụng mới và chờ quá trình dựng chỉ mục hoàn tất bằng CALL db.awaitIndexes() hoặc theo dõi SHOW INDEXES cho tới khi trạng thái chuyển thành ONLINE (100%) rồi mới bật lưu lượng cho truy vấn mới."
         knowledge: "Lệnh CREATE INDEX trong Neo4j trả về ngay còn việc đánh chỉ mục dữ liệu nền chạy bất đồng bộ ở trạng thái POPULATING với thời gian tỷ lệ theo dung lượng đồ thị. Trình lập kế hoạch Cypher chỉ có thể sử dụng index sau khi trạng thái đã đạt ONLINE, nên các truy vấn chạy trong lúc đang populate vẫn phải quét toàn bộ nhãn."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** `CREATE INDEX ...` trong Neo4j hoạt động **bất đồng bộ (asynchronous)**: câu lệnh trả về hoàn tất gần như tức thì, còn tiến trình dựng chỉ mục chạy ngầm ở trạng thái `POPULATING` (từ `0%` tới `100%`). Trong khoảng thời gian đang dựng trên đồ thị hàng chục triệu node, mọi truy vấn mới vừa deploy vẫn không thấy index ở trạng thái `ONLINE` nên tiếp tục chạy `NodeByLabelScan` gây nghẽn toàn hệ thống ngay lúc mở traffic.
+          - **Phản ví dụ:** Pipeline CI/CD chạy `cypher-shell -f create_index.cypher` và 2 giây sau bật 100% traffic bản app mới khi `SHOW INDEXES` vẫn báo `state = 'POPULATING', populationPercent = 12.0`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Script **Schema Migration Pre-Deploy Gate** tách pha tạo index và chờ `ONLINE` 100% bằng `cypher-shell` trước bước rollout ứng dụng:
+
+          ```cypher
+          // migrations/V20261130__create_order_indexes.cypher
+          CREATE INDEX order_customer_created_idx IF NOT EXISTS
+          FOR (o:Order) ON (o.customerId, o.createdAt);
+
+          // Đợi tất cả index chuyển sang trạng thái ONLINE tối đa 1800 giây (30 phút)
+          CALL db.awaitIndexes(1800);
+
+          // Kiểm tra trạng thái chi tiết và đảm bảo không có index nào bị FAILED hay POPULATING
+          SHOW INDEXES
+          YIELD name, type, entityType, labelsOrTypes, properties, state, populationPercent
+          RETURN name, type, state, populationPercent
+          ORDER BY name;
+          ```
+
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          # Bước chạy trong CI/CD TRƯỚC KHI deploy bản ứng dụng mới
+          cypher-shell -a "neo4j+s://neo4j.example.internal:7687" \
+            -u migration_user -p "${NEO4J_MIGRATION_PASSWORD}" \
+            -d crm_prod \
+            -f migrations/V20261130__create_order_indexes.cypher
+
+          # Cổng kiểm chứng tự động: fail pipeline nếu còn bất kỳ index nào chưa ONLINE
+          NOT_ONLINE=$(cypher-shell -a "neo4j+s://neo4j.example.internal:7687" \
+            -u migration_user -p "${NEO4J_MIGRATION_PASSWORD}" \
+            -d crm_prod --format plain \
+            "SHOW INDEXES YIELD name, state WHERE state <> 'ONLINE' RETURN count(name);")
+
+          echo "Non-ONLINE indexes count: ${NOT_ONLINE}"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Trong lúc đang tạo index trên tập dữ liệu lớn, mở cửa sổ thứ 2 chạy `SHOW INDEXES YIELD name, state, populationPercent;` để quan sát tiến độ tăng dần từ `POPULATING (15%)` -> `ONLINE (100%)`. Chỉ sau khi `CALL db.awaitIndexes(1800)` trả về không lỗi và bước kiểm chứng xác nhận `0` index chưa `ONLINE` mới chạy bước rollout pod ứng dụng.
+          - **Case biên cần tự thử:** Lưu ý trường hợp tạo index trong **một transaction lớn chưa commit** rồi gọi `db.awaitIndexes()` ngay trong cùng transaction chưa commit đó — schema changes phải được thực thi trong transaction riêng và commit xong mới chờ populate ở ngoài.
         readmeRelated:
           anchorList: []
       - index: 3
         situation: "Một cụm Neo4j vừa được chuyển sang hạ tầng mới; kiểm thử khôi phục bản sao lưu cho thấy số node khớp nhưng một số relationship nghiệp vụ quan trọng chưa được kiểm chứng về tính toàn vẹn."
         resolve: "Chạy công cụ kiểm tra tính nhất quán neo4j-admin database check (bao gồm kiểm tra store của relationship và index) trên bản khôi phục, kết hợp chạy các truy vấn Cypher đối soát số lượng relationship theo từng type(r) và kiểm thử nghiệp vụ đầu-cuối trước khi chuyển lưu lượng chính thức. Bảo đảm quy trình sao lưu luôn dùng neo4j-admin database backup thay vì sao chép tệp dữ liệu trực tiếp khi database đang chạy."
         knowledge: "Neo4j lưu trữ node, relationship và index trong các tệp store riêng biệt; việc chỉ đếm tổng số node hoặc sao chép tệp thô khi đang ghi không bảo đảm các con trỏ liên kết relationship còn nguyên vẹn. Kiểm tra nhất quán bằng database check và đối soát số lượng theo từng loại relationship là bước bắt buộc để xác nhận bản khôi phục toàn vẹn."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Neo4j lưu node store, relationship store, property store và index ở các tệp vật lý tách rời nhau kết nối bằng con trỏ ID nội bộ. Nếu sao lưu bằng `rsync`/`cp` khi database đang ghi (hot copy không đồng bộ transaction log) hoặc khôi phục xong chỉ kiểm tra nhanh `MATCH (n) RETURN count(n)`, các con trỏ relationship hỏng, mất cạnh hoặc sai lệch index sẽ không bị phát hiện cho tới khi ứng dụng gặp lỗi `EntityNotFound` hoặc mất kết nối nghiệp vụ.
+          - **Phản ví dụ:** Bản backup bị lệch vài trăm transaction giữa `nodestore.db` và `relationshipstore.db` vì copy thô lúc đang ghi; lệnh đếm node vẫn ra đúng `10.000.000`, nhưng khi duyệt cạnh `:CONTAINS` thì thiếu hoặc báo lỗi con trỏ store.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Runbook khôi phục & kiểm chứng toàn vẹn **Neo4j 5.x (`neo4j-admin database backup` / `restore` / `check`)** kết hợp script Cypher đối soát:
+
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          BACKUP_DIR="/var/backups/neo4j/2026-11-30"
+          DB_NAME="crm_prod"
+
+          # 1. Quy trình BACKUP CHUẨN (chạy online an toàn trên Neo4j 5.x, không copy thô thư mục data)
+          # neo4j-admin database backup "${DB_NAME}" --to-path="${BACKUP_DIR}" --type=FULL
+
+          # 2. Quy trình RESTORE & CONSISTENCY CHECK trên hạ tầng mới (trước khi mở traffic)
+          neo4j-admin database restore --from-path="${BACKUP_DIR}" "${DB_NAME}" --overwrite-destination=true
+
+          # BẮT BUỘC: Kiểm tra tính nhất quán vật lý của node, relationship, property và index stores
+          neo4j-admin database check "${DB_NAME}" \
+            --check-graph=true \
+            --check-indexes=true \
+            --check-counts=true \
+            --check-property-owners=true \
+            --verbose
+          ```
+
+          ```cypher
+          // 3. ĐỐI SOÁT NGHIỆP VỤ SAU KHI START DATABASE: So khớp đếm số node theo nhãn & relationship theo loại
+          MATCH (n)
+          UNWIND labels(n) AS lbl
+          RETURN 'NODE_LABEL' AS kind, lbl AS name, count(*) AS totalCount
+          UNION ALL
+          MATCH ()-[r]->()
+          RETURN 'REL_TYPE' AS kind, type(r) AS name, count(r) AS totalCount
+          ORDER BY kind, name;
+
+          // Kiểm tra thêm các liên kết nghiệp vụ trọng yếu không bị đứt (ví dụ: mỗi PaidOrder phải có Customer & ít nhất 1 Item)
+          MATCH (o:Order {status: 'PAID'})
+          WHERE NOT (:Customer)-[:PLACED]->(o)
+             OR NOT (o)-[:CONTAINS]->(:Product)
+          RETURN count(o) AS brokenOrderLinksMustBeZero;
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Xác nhận lệnh `neo4j-admin database check` trả về exit code `0` với dòng tổng kết không có `inconsistencies found`, đồng thời kết quả Cypher bước (3) khớp tuyệt đối với bảng kiểm kê ghi nhận trước khi sao lưu và `brokenOrderLinksMustBeZero = 0`.
+          - **Case biên cần tự thử:** Với database quá lớn (hàng trăm GB), quá trình `database check` cần RAM heap lớn và chạy khi database đang offline (hoặc kiểm tra trên bản backup đã restore ra node staging tách riêng để không kéo dài downtime của production).
         readmeRelated:
           anchorList: []
       - index: 4
         situation: "Ứng dụng Java mất kết nối sau đợt thay chứng chỉ TLS cho Neo4j; một số pod khởi động lại truy cập được trong khi các pod còn chạy báo lỗi xác thực máy chủ khi tạo kết nối."
         resolve: "Cập nhật truststore hoặc chứng chỉ CA tin cậy mới vào cấu hình triển khai và thực hiện rolling restart toàn bộ các pod còn lại để JVM và Neo4j Driver nạp lại truststore mới. Về dài hạn, ký chứng chỉ máy chủ Neo4j bằng CA nội bộ hoặc CA công cộng đã nằm sẵn trong truststore chuẩn của ứng dụng để việc gia hạn chứng chỉ không làm gián đoạn các pod đang chạy."
         knowledge: "JVM và Neo4j Java Driver đọc danh sách chứng chỉ tin cậy (truststore) tại thời điểm khởi tạo SSLContext của Driver, nên các pod đang chạy giữ chứng chỉ cũ trong bộ nhớ sẽ từ chối bắt tay TLS nếu máy chủ Neo4j đổi sang chứng chỉ ký bởi CA chưa có trong truststore cũ. Các pod khởi động lại nạp truststore mới cập nhật nên kết nối thành công."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Neo4j Java Driver khởi tạo `SSLContext` một lần duy nhất lúc tạo `Driver` singleton (dựa trên `Config.TrustStrategy` hoặc JVM `cacerts`). Khi thay chứng chỉ Neo4j Server (nhất là thay bằng chứng chỉ tự ký mới hoặc CA mới chưa nằm trong truststore đang nạp ở RAM của các pod cũ), các pod cũ vẫn giữ truststore cũ trong bộ nhớ nên lập tức gặp `SSLHandshakeException` / `PKIX path building failed` khi mở kết nối Bolt mới trong pool. Các pod mới restart đọc Secret/ConfigMap vừa cập nhật nên chạy bình thường.
+          - **Phản ví dụ:** Chạy `kubectl rollout` cập nhật ConfigMap/Secret chứa `neo4j-ca.crt` mới nhưng không restart deployment ứng dụng Java, khiến 70% pod cũ mất kết nối tới `neo4j+s://neo4j.example.internal:7687`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Quy trình xử lý khẩn cấp + cấu hình **Java Driver TrustStrategy với CA gốc (Root CA)** và **Kubernetes Rolling Restart tự động** khi đổi Secret:
+
+          ```bash
+          # 1. XỬ LÝ TỨC THÌ: Kiểm tra chứng chỉ Neo4j Server đang phát và rolling restart toàn bộ pod ứng dụng còn giữ SSLContext cũ
+          openssl s_client -connect neo4j.example.internal:7687 -showcerts </dev/null 2>/dev/null \
+            | openssl x509 -noout -subject -issuer -dates
+
+          kubectl -n prod rollout restart deployment/graph-api-service
+          kubectl -n prod rollout status deployment/graph-api-service --timeout=180s
+          ```
+
+          ```java
+          package com.example.graph.tls;
+
+          import org.neo4j.driver.AuthTokens;
+          import org.neo4j.driver.Config;
+          import org.neo4j.driver.Driver;
+          import org.neo4j.driver.GraphDatabase;
+
+          import java.io.File;
+
+          public final class TlsDriverFactory {
+
+              // DÀI HẠN: Tin cậy CA nội bộ (internal-root-ca.pem) thay vì ghim (pin) trực tiếp leaf cert của từng node Neo4j.
+              // Khi gia hạn leaf cert ký bởi cùng Root CA này, các pod đang chạy vẫn bắt tay TLS thành công KHÔNG cần restart!
+              public static Driver createSecureDriver(String uri, String user, String password, File caCertFile) {
+                  Config config = Config.builder()
+                          .withEncryption()
+                          .withTrustStrategy(Config.TrustStrategy.trustCustomCertificateSignedBy(caCertFile))
+                          .build();
+                  // Lưu ý: dùng URI bolt:// hoặc neo4j:// khi cấu hình withEncryption()/withTrustStrategy() tường minh trong Driver
+                  return GraphDatabase.driver(uri, AuthTokens.basic(user, password), config);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Kiểm tra với `openssl s_client` xác nhận chuỗi chứng chỉ máy chủ Neo4j khớp với `internal-root-ca.pem`, sau đó xác nhận toàn bộ pod mới sau `kubectl rollout status` báo trạng thái `Ready` và không còn log `SSLHandshakeException` / `ServiceUnavailableException`.
+          - **Case biên cần tự thử:** Nếu dùng URI dạng `neo4j+s://...` trong Driver đồng thời gọi `.withEncryption()`/`.withTrustStrategy(...)`, Neo4j Java Driver sẽ báo lỗi xung đột cấu hình (`Encryption/trust settings cannot be specified via both URI scheme and Config`). Luôn dùng `neo4j://` khi cấu hình TLS custom trong `Config` hoặc dùng `neo4j+s://` khi dựa vào system truststore.
         readmeRelated:
           anchorList: []
       - index: 5
         situation: "Nền tảng phục vụ nhiều khách hàng doanh nghiệp trong cùng đồ thị; một báo cáo Cypher quên điều kiện phạm vi tenant làm xuất hiện đường đi nối dữ liệu của hai doanh nghiệp khác nhau."
         resolve: "Với kiến trúc dùng chung database, áp đặt kiểm tra phạm vi tenantId trên mọi node dọc theo đường đi (như all(n IN nodes(p) WHERE n.tenantId = $tenantId)) thông qua lớp truy vấn chuẩn hóa hoặc template kiểm duyệt thay vì viết Cypher tự do. Nếu yêu cầu cách ly dữ liệu nghiêm ngặt, tách mỗi khách hàng sang một database riêng bằng tính năng multi-database của Neo4j hoặc áp dụng RBAC phân quyền đọc theo nhãn/thuộc tính trên Enterprise."
         knowledge: "Trong đồ thị dùng chung, một truy vấn duyệt nhiều bước không ràng buộc điều kiện tenant trên tất cả các node trung gian có thể dễ dàng bắc cầu qua các node dùng chung hoặc liên kết chéo để nối sang dữ liệu của tenant khác. Cô lập bằng multi-database vật lý hoặc ép lọc phạm vi trên toàn bộ nodes(p) mới ngăn được rò rỉ dữ liệu chéo tenant."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Trong mô hình Shared Database multi-tenant, truy vấn chỉ kiểm tra `start.tenantId = $tenantId` ở điểm xuất phát mà bỏ qua điều kiện `tenantId` trên các node trung gian và node đích trong mẫu `*1..4`. Nếu tồn tại một node dùng chung (như `:Skill`, `:City`, `:Vendor`) hoặc một cạnh nhập sai bắc cầu giữa tenant A và tenant B, đường đi sẽ xuyên thẳng sang dữ liệu bí mật của doanh nghiệp khác (**cross-tenant data leak**).
+          - **Phản ví dụ:** Nhân viên của `TENANT_A` nối với node dùng chung `Tag {name: 'Java'}` rồi nối sang nhân viên của `TENANT_B`. Câu `MATCH p = (a:User {tenantId: 'TENANT_A'})-[*1..2]-(b:User) RETURN b` sẽ làm lộ danh sách nhân sự của `TENANT_B`!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Hai lớp phòng thủ: (A) ràng buộc `tenantId` trên **toàn bộ `nodes(p)`** + chặn ghi cạnh chéo tenant khi dùng chung DB, và (B) giải pháp cách ly vật lý tối ưu bằng **Multi-Database + RBAC** (Neo4j Enterprise):
+
+          ```cypher
+          // PHƯƠNG ÁN A (Shared Database):
+          // 1. Tạo dữ liệu minh họa node bắc cầu hoặc cạnh chéo tenant
+          CREATE (:Employee {id: 'E-A1', tenantId: 'TENANT_A'})-[:USES_TOOL]->(:Tool {id: 'SLACK', shared: true})<-[:USES_TOOL]-(:Employee {id: 'E-B1', tenantId: 'TENANT_B'});
+
+          // 2. TRUY VẤN AN TOÀN: Ép MỌI node trên đường đi (bao gồm cả điểm đầu, trung gian và đích) thuộc đúng $tenantId
+          MATCH p = (src:Employee {id: $empId, tenantId: $tenantId})-[:REPORTS_TO|MENTORS*1..4]-(target:Employee)
+          WHERE all(n IN nodes(p) WHERE n.tenantId = $tenantId)
+          RETURN DISTINCT target.id AS coworkerId, target.tenantId AS tenantId;
+
+          // 3. TRUY VẤN KIỂM TOÁN BẢO MẬT: Phát hiện mọi cạnh nối trực tiếp giữa 2 node khác tenantId
+          MATCH (a)-[r]->(b)
+          WHERE a.tenantId IS NOT NULL AND b.tenantId IS NOT NULL AND a.tenantId <> b.tenantId
+          RETURN elementId(a) AS fromNode, a.tenantId AS fromTenant, type(r) AS relType, b.tenantId AS toTenant;
+          ```
+
+          ```cypher
+          // PHƯƠNG ÁN B (Cô lập nghiêm ngặt — Neo4j Enterprise Multi-Database & RBAC trên system DB):
+          // Mỗi khách hàng doanh nghiệp có một database vật lý tách biệt hoàn toàn
+          CREATE DATABASE tenant_acme IF NOT EXISTS;
+          CREATE ROLE role_acme_reader IF NOT EXISTS;
+          GRANT ACCESS ON DATABASE tenant_acme TO role_acme_reader;
+          GRANT MATCH {*} ON GRAPH tenant_acme TO role_acme_reader;
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Chạy bước (2) với `:param {empId: 'E-A1', tenantId: 'TENANT_A'}`: xác nhận không bao giờ trả về `E-B1` của `TENANT_B` dù cùng nối vào node `:Tool {id: 'SLACK'}` không mang `tenantId = 'TENANT_A'`. Chạy bước (3) trong bài test tự động để đảm bảo kết quả luôn rỗng (`0` cạnh rò rỉ).
+          - **Case biên cần tự thử:** Ở tầng Spring Data Neo4j / Java Driver, không để developer tự viết tay điều kiện `tenantId` rải rác mà đóng gói vào `DatabaseSelectionProvider` (cho Phương án B) hoặc một Cypher query wrapper / test kiểm định tự động chặn mọi truy vấn thiếu `$tenantId`.
         readmeRelated:
           anchorList: []
       - index: 6
         situation: "Dashboard vận hành ghi nhận CPU tăng, số transaction đang mở cao và độ trễ Cypher tăng nhưng vẫn thiếu số liệu theo loại truy vấn; nhóm chưa xác định được liệu nghẽn đến từ truy vấn đường đi, nhập dữ liệu hay tranh chấp ghi."
         resolve: "Kích hoạt query logging với ngưỡng thời gian phù hợp (db.logs.query.enabled và db.logs.query.threshold) kèm ghi nhận thời gian thực thi, chờ khóa và cấp phát bộ nhớ, đồng thời dùng SHOW TRANSACTIONS để quan sát trực tiếp các giao dịch đang treo hoặc chờ khóa theo thời gian thực. Từ phía ứng dụng Java, gắn metadata định danh luồng nghiệp vụ qua TransactionConfig.builder().withMetadata(...) và thu thập metric Neo4j vào dashboard để phân nhóm nghẽn theo từng loại truy vấn."
         knowledge: "Các chỉ số tài nguyên tổng quan như CPU hay tổng số transaction đang mở không phân biệt được nguyên nhân nghẽn đến từ truy vấn đường đi tốn CPU, lô nhập dữ liệu nặng hay tranh chấp khóa ghi. Kết hợp query log chi tiết, thông tin chờ khóa trong SHOW TRANSACTIONS và metadata giao dịch từ Driver cho phép truy vết chính xác nguồn gốc độ trễ."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Chỉ giám sát CPU máy chủ và tổng số transaction đang mở không trả lời được 3 câu hỏi triage quan trọng: (1) truy vấn nào đang ngốn CPU/page fault? (2) giao dịch nào đang bị chặn chờ write lock? (3) luồng nghiệp vụ nào từ microservice gửi truy vấn đó tới?
+          - **Phản ví dụ:** Dashboard báo CPU 95% và `open_transactions = 80`, nhưng query log đang tắt (`OFF`) và Java Driver không truyền `withMetadata(...)`, khiến đội trực sự cố không phân biệt được đó là do API tìm đường đi quá sâu, job `LOAD CSV` chạy đè, hay lock contention.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Bộ cấu hình **Observability 3 phần**: (A) `neo4j.conf` query logging chi tiết khóa/bộ nhớ/page fault, (B) `TransactionConfig.withMetadata(...)` từ Java Driver để định danh luồng nghiệp vụ, và (C) câu lệnh triage trực tiếp `SHOW TRANSACTIONS`:
+
+          ```properties
+          # /etc/neo4j/neo4j.conf — Query logging có ngưỡng (giảm nhiễu đĩa) kèm thông số khóa & bộ nhớ
+          db.logs.query.enabled=INFO
+          db.logs.query.threshold=200ms
+          db.logs.query.time_logging_enabled=true
+          db.logs.query.allocation_logging_enabled=true
+          db.logs.query.page_logging_enabled=true
+          db.logs.query.transaction.id.enabled=true
+          db.logs.query.parameter_logging_enabled=true
+          # Che giấu giá trị nhạy cảm nếu cần trong production
+          db.logs.query.obfuscate_literals=false
+          ```
+
+          ```java
+          package com.example.graph.observability;
+
+          import org.neo4j.driver.Driver;
+          import org.neo4j.driver.Session;
+          import org.neo4j.driver.TransactionConfig;
+
+          import java.util.Map;
+
+          public class InstrumentedGraphCall {
+
+              public static long runWithMetadata(Driver driver, String featureName, String traceId, String cypher, Map<String, Object> params) {
+                  // Gắn metadata giúp SHOW TRANSACTIONS và query.log phân loại chính xác workload gây nghẽn
+                  TransactionConfig txCfg = TransactionConfig.builder()
+                          .withMetadata(Map.of(
+                                  "workloadType", featureName,   // ví dụ: "path_search", "bulk_import", "checkout_write"
+                                  "traceId", traceId
+                          ))
+                          .build();
+
+                  try (Session session = driver.session()) {
+                      return session.executeRead(tx -> tx.run(cypher, params).consume().resultAvailableAfter(java.util.concurrent.TimeUnit.MILLISECONDS), txCfg);
+                  }
+              }
+          }
+          ```
+
+          ```cypher
+          // Triage thời gian thực trên Neo4j khi CPU hoặc số transaction tăng vọt:
+          // Phân tách rõ CPU thực thi vs Thời gian chờ khóa (waitTimeMillis) vs Bộ nhớ cấp phát & Metadata luồng gọi
+          SHOW TRANSACTIONS
+          YIELD transactionId, username, metaData, status,
+                elapsedTimeMillis, cpuTimeMillis, waitTimeMillis,
+                activeLockCount, allocatedBytes, pageHits, pageFaults, currentQuery
+          RETURN transactionId,
+                 metaData.workloadType AS workloadType,
+                 status,
+                 elapsedTimeMillis,
+                 cpuTimeMillis,
+                 waitTimeMillis,
+                 activeLockCount,
+                 allocatedBytes,
+                 pageFaults,
+                 left(currentQuery, 100) AS queryPreview
+          ORDER BY elapsedTimeMillis DESC
+          LIMIT 25;
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Gửi tải mô phỏng kèm `withMetadata(Map.of("workloadType", "path_search", ...))` và chạy `SHOW TRANSACTIONS`: đọc ngay các cột quyết định nguyên nhân gốc:
+            - `cpuTimeMillis` cao + `pageFaults` thấp: truy vấn đường đi tốn CPU (cần giới hạn độ sâu/tối ưu Cypher).
+            - `waitTimeMillis` cao + `activeLockCount` lớn: **tranh chấp khóa ghi** từ job nhập liệu/cập nhật.
+            - `pageFaults` cao: thiếu Page Cache.
+          - Kiểm tra tệp `logs/query.log` (JSON/plain) sau khi bật ngưỡng `200ms` xác nhận log ghi đầy đủ `elapsedTimeMs`, `planning`, `waiting`, `allocatedBytes` và `metaData` để đẩy lên Loki/ELK phân nhóm dashboard.
+          - **Case biên cần tự thử:** Dùng `db.logs.query.threshold=0ms` chỉ trong vài phút debug khẩn cấp trên môi trường lưu lượng trung bình và nhớ đặt lại `200ms–500ms` ngay sau đó để tránh bão hòa I/O đĩa do ghi log quá dày.
         readmeRelated:
           anchorList: []

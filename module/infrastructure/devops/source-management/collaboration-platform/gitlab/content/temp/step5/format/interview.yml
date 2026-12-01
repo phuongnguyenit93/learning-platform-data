@@ -5,17 +5,98 @@ interviewQuestion:
       - index: 0
         question: "Khi nhiều nhóm phát triển cùng dùng GitLab và một nhóm đối tác chỉ được tham gia một dự án, bạn sẽ tổ chức group, subgroup, project, quyền thành viên kế thừa và vai trò truy cập như thế nào để cộng tác thuận tiện mà vẫn tuân thủ nguyên tắc đặc quyền tối thiểu?"
         knowledge: "Mô hình phân cấp Group -> Subgroup -> Project và cơ chế kế thừa quyền thành viên trong GitLab; phân biệt các vai trò mặc định (Guest, Reporter, Developer, Maintainer, Owner) cùng ranh giới hành động đối với protected branches và cấu hình CI/CD; nguyên tắc mời thành viên trực tiếp ở cấp Project cho đối tác bên ngoài, đặt ngày hết hạn truy cập và giới hạn chia sẻ group."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Trong GitLab, quyền thành viên **kế thừa từ trên xuống dưới (Top-Down Inheritance)** theo cây `Top-level Group → Subgroup → Project` (quyền cấp con không thể thấp hơn quyền đã được kế thừa từ cha). Do đó, để giữ tiện lợi nội bộ mà vẫn cô lập đối tác bên ngoài theo nguyên tắc đặc quyền tối thiểu, ta gom đội nội bộ ở cấp Subgroup theo sản phẩm, còn **đối tác chỉ được mời trực tiếp vào đúng Project cần làm** (kèm role `Developer` hoặc thấp hơn và **ngày hết hạn truy cập `Expiration date`**).
+
+          **2. Cơ chế kế thừa Group/Project & Phân biệt 5 vai trò mặc định**
+          - **Tổ chức phân cấp (Group Hierarchy):**
+            - `acme-org` (Top Group): Chỉ chứa Admin/Platform Owner; tránh gán hàng loạt nhân viên làm `Developer`/`Maintainer` ở đây để không tự động thừa hưởng quyền sang mọi dự án nhạy cảm.
+            - `acme-org/core-payments` và `acme-org/mobile-app` (Subgroups): Gán nhóm nội bộ theo đúng sản phẩm hoặc mời bằng tính năng *Invite a group* (có thể bật cấu hình *"Prevent members from inviting outside groups"* trên các subgroup nhạy cảm).
+            - **Đối tác bên ngoài:** Tuyệt đối không thêm vào Top-level Group hay Subgroup; mời trực tiếp ở cấp **Project** (`acme-org/partner-portal`) với vai trò tối thiểu (`Reporter` nếu chỉ xem/tạo issue, `Developer` nếu code trên feature branch) kèm **Access Expiration Date** theo hợp đồng.
+          - **Ranh giới 5 vai trò mặc định trên GitLab:**
+            | Vai trò | Đọc code & Issue | Push feature branch / Tạo MR | Push/Merge vào Protected Branch, sửa CI Secret | Quản lý thành viên, xóa Group/Project |
+            |---|---|---|---|---|
+            | **Guest** | Chỉ tạo/xem Issue (với Private project không thấy source code) | Không | Không | Không |
+            | **Reporter** | Đọc toàn bộ source code, xem CI logs/artifacts | Không | Không | Không |
+            | **Developer** | Có | **Có** (tạo MR, clone/push nhánh thường) | Mặc định **Không** (chỉ xem CI status) | Không |
+            | **Maintainer** | Có | Có | **Có** (merge vào `main`, sửa Protected Variables/Settings) | Mời thành viên vào Project |
+            | **Owner** | Có | Có | Có | Toàn quyền Group (xóa project/group, billing) |
+
+          **3. Ví dụ minh họa (Cây phân quyền tránh kế thừa nhầm cho đối tác)**
+          ```text
+          acme-org/                        (Chỉ 2 Platform Owners)
+          ├── payments/                    (Subgroup nội bộ team Payment - Developer/Maintainer)
+          │   └── billing-engine           (Đối tác KHÔNG thấy repo này)
+          └── integrations/
+              └── partner-gateway          (Mời trực tiếp @partner-dev với role Developer + expires 2026-09-30)
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy "Đã gán `Developer` ở Group cha nhưng lại cố hạ xuống `Reporter` ở Project con":** GitLab **không cho phép hạ cấp (downgrade)** quyền kế thừa — `Project member role >= Parent group inherited role`. Nếu lỡ thêm người vào Top Group, muốn cô lập bắt buộc phải gỡ khỏi Group cha rồi gán ở Project con.
+          - **Bẫy "Cho đối tác làm `Maintainer` chỉ để họ tự tạo webhook hoặc test pipeline":** Vai trò `Maintainer` cho phép **đọc/sửa Protected CI/CD Variables, bỏ Protected Branch rule hoặc merge code lên `main`** — đối tác chỉ nên giữ `Developer` (hoặc tạo Custom Role trên GitLab Ultimate nếu cần tách lẻ 1 quyền).
         readmeRelated: {anchorList: []}
       - index: 1
         question: "Một sản phẩm phát hành liên tục nhưng vẫn phải bảo trì phiên bản cũ và xử lý hotfix khẩn cấp; bạn sẽ lựa chọn mô hình nhánh trong GitLab, quy tắc hợp nhất và cách đưa bản sửa ngược về nhánh phát triển như thế nào để hạn chế xung đột và sai khác giữa các phiên bản?"
         knowledge: "So sánh mô hình phân nhánh phù hợp GitLab (GitLab Flow với release branches/environment branches so với trunk-based phát hành qua tag); cơ chế duy trì nhánh phát hành phiên bản cũ và quy tắc hợp nhất qua Merge Request; kỹ thuật cherry-pick hoặc backport/forward-merge để đồng bộ bản vá hotfix giữa nhánh bảo trì và nhánh phát triển nhằm tránh tái phát lỗi."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Với sản phẩm vừa phát hành liên tục vừa phải bảo trì các phiên bản cũ, mô hình chuẩn trên GitLab là **GitLab Flow kết hợp Release Branches (`release/1.x`, `release/2.x`) trên nền `main` ổn định**, áp dụng quy tắc **"Fix forward on `main`, then Cherry-pick to Release Branch"** (sửa lỗi trên `main` trước rồi đưa sang nhánh bảo trì) để ngăn tuyệt đối lỗi tái xuất hiện ở bản phát hành kế tiếp.
+
+          **2. So sánh mô hình phân nhánh & Chiến lược đồng bộ Hotfix**
+          - **So sánh mô hình nhánh trong GitLab:**
+            | Mô hình | Đặc điểm chính | Phù hợp khi nào? |
+            |---|---|---|
+            | **Trunk-Based + Release Tags** | Phát triển dồn vào `main`, cắt tag `v2.1.0` triển khai liên tục | SaaS chỉ vận hành **1 phiên bản duy nhất** trên Production |
+            | **GitLab Flow + Release Branches** | Mọi thay đổi đi vào `main`; khi chốt bản hoặc cần bảo trì lâu dài mới cắt `release/2.x`, giữ ổn định không thêm feature mới | Phần mềm doanh nghiệp/SDK vừa phát hành liên tục vừa phải hỗ trợ **nhiều bản cũ** |
+          - **Hai chiều đồng bộ Hotfix (Upstream-first vs Backport/Forward-merge):**
+            1. **Cách chuẩn (Fix-forward + Cherry-pick):** Lỗi được phát hiện ở `release/1.4` → tạo nhánh sửa và **Merge Request vào `main` trước** để kiểm chứng bằng toàn bộ CI/CD → dùng nút **"Cherry-pick" trực tiếp trên Merge Request của GitLab** tạo MR thứ hai đưa commit đó về `release/1.4` rồi đánh tag `v1.4.1`.
+            2. **Khi sự cố cực khẩn mà `main` đã refactor quá khác (`release/1.4` không giống cấu trúc `main`):** Mở MR hotfix vá trực tiếp vào `release/1.4` để ra bản `v1.4.1` cứu Production, ngay sau đó **bắt buộc tạo MR cherry-pick/port ngược về `main`** (không merge toàn bộ nhánh `release/1.4` vào `main` nếu `release` có cấu hình riêng cho bản cũ).
+
+          **3. Ví dụ minh họa (Luồng truy vết Hotfix `v1.4.1` không bị thất lạc trên `main`)**
+          ```text
+          main          ──A──B──C──(MR #102: Fix NPE)──D──E──(v2.0.0 vẫn có fix!)
+                                      │
+                                  cherry-pick (MR #103)
+                                      ▼
+          release/1.4   ──A──B──────────────(Fix NPE)──[tag: v1.4.1]
+          ```
+          *Nhờ sửa trên `main` rồi cherry-pick, mã vá NPE có mặt cả ở `v1.4.1` lẫn `v2.0.0`.*
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy "Vá nóng trên `release/1.4` xong quên cherry-pick lại về `main`":** Lỗi xảy ra rất phổ biến ngoài thực tế — bản phát hành `v1.5.0` cắt từ `main` tuần sau sẽ **tái xuất hiện đúng lỗ hổng cũ** làm khách hàng mất niềm tin.
+          - **Bẫy duy trì quá nhiều nhánh môi trường dài hạn (`dev` → `qa` → `staging` → `prod` kiểu GitFlow cũ):** Gây merge hell và sai khác giữa các nhánh. Trên GitLab hiện đại nên tách ít nhánh dài hạn (`main` + các `release/*` còn hạn bảo trì) và quản lý môi trường triển khai qua tag/commit SHA.
         readmeRelated: {anchorList: []}
       - index: 2
         question: "Một nhóm muốn bảo vệ nhánh mặc định khỏi commit trực tiếp, force-push và thao tác merge không được phép; bạn sẽ cấu hình protected branches, quyền push/merge và quy trình ngoại lệ như thế nào để vẫn xử lý được sự cố production mà không mất khả năng kiểm toán?"
         knowledge: "Cấu hình Protected Branches trong GitLab: tách biệt quyền Allowed to merge và Allowed to push and merge (chặn push trực tiếp), tắt Allow force push và ngăn xóa nhánh; xử lý ngoại lệ sự cố production thông qua quy trình nhánh hotfix kết hợp Merge Request phê duyệt nhanh hoặc cấp quyền tạm thời có ghi nhận nhật ký kiểm toán thay vì mở khóa nhánh tùy tiện."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để khóa chặt nhánh mặc định (`main`) trên GitLab mà không bị kẹt khi ứng cứu sự cố, ta cấu hình **Protected Branch** với **`Allowed to push and merge = No one`** (cấm hoàn toàn push trực tiếp, chỉ cho phép **`Allowed to merge = Maintainers`**), tắt **`Allow force push`**, và xử lý sự cố Production qua **quy trình Fast-Track Hotfix Merge Request** (tạo nhánh `hotfix/*` → CI smoke check + 1 lượt duyệt khẩn) thay vì mở khóa push trực tiếp bằng tay.
+
+          **2. Cấu hình Protected Branch chuẩn & Quy trình Ngoại lệ Kiểm toán**
+          - **Bảng cấu hình Protected Branch cho `main` và `release/*`:**
+            | Thiết lập Protected Branch | Giá trị khuyến nghị | Tác dụng bảo vệ |
+            |---|---|---|
+            | **Allowed to merge** | `Maintainers` (hoặc nhóm `Release Managers`) | Chỉ người có thẩm quyền mới được bấm nút Merge sau khi MR đạt đủ điều kiện |
+            | **Allowed to push and merge** | **`No one`** | Chặn 100% lệnh `git push origin main` (kể cả Maintainer/Owner!), ép mọi thay đổi phải đi qua **Merge Request** |
+            | **Allow force push** | **`Disabled`** | Ngăn `git push --force` viết lại lịch sử, bảo vệ tính toàn vẹn commit & bằng chứng kiểm toán |
+            | **Code owner approval** (nếu dùng Premium/Ultimate) | `Enabled` | Ngăn sửa file nhạy cảm (`.gitlab-ci.yml`, `auth/`) mà không có người phụ trách duyệt |
+          - **Quy trình Ngoại lệ cho Sự cố Production (Emergency Break-Glass):**
+            1. **Mức 1 (Khuyên dùng - Không tắt bảo vệ):** Đẩy code lên nhánh `hotfix/inc-401`, mở MR vào `main`, chạy pipeline fast-track (hoặc job smoke/security tối giản) + 1 Maintainer/On-call duyệt và bấm Merge (chỉ mất 2–3 phút nhưng giữ nguyên 100% dấu vết MR + Approver).
+            2. **Mức 2 (Break-Glass khi CI/Runner chết hẳn không duyệt nổi MR):** Chỉ 1 Admin thực hiện mở tạm thời quyền trên Protected Branch gắn với Incident Ticket, ghi nhận tức thì vào **GitLab Audit Events**, ngay sau khi push phải khóa lại trạng thái `No one` và mở MR đối soát hậu kiểm.
+
+          **3. Ví dụ minh họa (Xác minh quy tắc Protected Branch via GitLab REST API)**
+          ```bash
+          curl -fsSL -H "PRIVATE-TOKEN: <EXAMPLE_GITLAB_TOKEN>" \
+            "https://gitlab.example.com/api/v4/projects/42/protected_branches/main" \
+            | jq '{name, allow_force_push, push_access_levels, merge_access_levels}'
+          ```
+          Kết quả kiểm toán chuẩn phải thấy `"allow_force_push": false` và `"push_access_levels": [{"access_level": 0, "access_level_description": "No one"}]`.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy "Cho `Maintainers` vào ô `Allowed to push and merge`":** Chỉ cần 1 kỹ sư Maintainer quên tạo nhánh mới và gõ nhầm `git push origin main`, code chưa test và chưa review vẫn lọt thẳng vào `main` → bắt buộc giữ `Allowed to push and merge = No one`.
+          - **Bẫy "Mở khóa bảo vệ nhánh để push nhanh xong quên khóa lại" hoặc "Tắt luôn CI check khi hotfix":** Nếu dùng cơ chế `Merge` khẩn cấp qua MR nhưng không có Audit Event alert gửi Slack/SIEM mỗi khi thay đổi Protected Branch setting, lỗ hổng kiểm soát có thể tồn tại âm thầm nhiều tháng.
         readmeRelated: {anchorList: []}
   - groupID: 2
     groupName: "Issue, Merge Request, Review và Phê duyệt"
@@ -23,22 +104,121 @@ interviewQuestion:
       - index: 0
         question: "Khi một yêu cầu đi qua GitLab issue, issue board, commit, merge request và pipeline, bạn sẽ thiết kế nhãn, milestone, liên kết tham chiếu và quy tắc hoàn tất công việc ra sao để truy vết được phạm vi thay đổi cũng như trạng thái kiểm thử?"
         knowledge: "Chuỗi truy vết khép kín trong GitLab: tổ chức Issue với scoped labels (phân loại, trạng thái, mức ưu tiên) đồng bộ lên Issue Board và gắn Milestone/Iteration; quy ước tham chiếu tự động giữa commit/Merge Request và Issue (Closes #id, Related to #id); tiêu chí hoàn tất công việc gắn với trạng thái pipeline đạt, MR được duyệt và đóng issue tự động khi hợp nhất."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để truy vết liền mạch từ yêu cầu nghiệp vụ tới mã nguồn và kết quả kiểm thử mà không phải hỏi vòng quanh, ta thiết lập chuỗi liên kết tự động trong GitLab: chuẩn hóa **Scoped Labels (`::`)** + **Milestone** để đồng bộ trạng thái trên **Issue Board**, dùng **từ khóa tham chiếu trong MR/Commit (`Closes #ID`)**, và ràng buộc tiêu chí hoàn tất (Definition of Done) qua **Pipeline Report + MR Approval**.
+
+          **2. Thiết kế chuỗi truy vết khép kín trên GitLab**
+          | Thành phần GitLab | Cách tổ chức chuẩn | Giá trị truy vết đạt được |
+          |---|---|---|
+          | **Scoped Labels (`key::value`)** | `type::feature`, `type::bug`, `priority::high`, `workflow::in-dev`, `workflow::in-review` | Nhãn cùng key **tự loại trừ nhau** (chuyển sang `workflow::in-review` tự động gỡ `workflow::in-dev`), giữ Issue Board luôn sạch và chính xác |
+          | **Issue Board & Milestone** | Cột Board ánh xạ theo `workflow::*`; gắn Issue vào `Milestone` (`v2.4.0` hoặc Sprint) | Nhìn ngay được tiến độ của toàn bộ bản phát hành và điểm nghẽn theo cột |
+          | **Commit & Merge Request Links** | Tạo nhánh từ Issue (`128-add-webhook-hmac`); ghi `Closes #128` hoặc `Related to #128` trong mô tả MR | Tự động liên kết chéo commit, diff, test report của MR lên lịch sử hoạt động của Issue `#128` |
+          | **Quy tắc hoàn tất (DoD)** | Bật `Pipelines must succeed` + `All threads must be resolved` + tối thiểu 1 Approval | Issue chỉ tự đóng (`Closed`) khi mã nguồn thực sự qua CI/CD và được hợp nhất vào nhánh mặc định |
+
+          **3. Ví dụ minh họa (MR Description chuẩn liên kết Issue & Checklist kiểm thử)**
+          ```markdown
+          ## Ngữ cảnh & Phạm vi thay đổi
+          Triển khai xác thực chữ ký HMAC cho webhook thanh toán.
+          Closes #128
+          Related to #115
+
+          ## Checklist kiểm chứng
+          - [x] Unit test + integration test pass trong MR Pipeline (`Artifacts: junit.xml`)
+          - [x] Security scan không phát sinh lỗi HIGH/CRITICAL
+          ```
+          Khi MR hợp nhất vào `main`, GitLab tự đóng Issue `#128`, giữ Issue `#115` mở để theo dõi tiếp, và lưu vĩnh viễn link tới Pipeline pass + Merge Commit.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy "Dùng `Closes #128` khi hợp nhất vào nhánh phụ (không phải default branch)":** Tính năng tự động đóng issue của GitLab chỉ kích hoạt khi MR merge vào **default branch (`main`)** hoặc khi đặt đúng pattern cấu hình của project; nếu merge vào `feature/epic` thì Issue vẫn mở.
+          - **Bẫy gắn nhãn thủ công rời rạc không dùng Scoped Labels (`::`):** Một issue bị gắn cùng lúc cả hai label `In Progress` và `Done` làm số liệu thống kê trên Issue Board và Value Stream Analytics sai lệch hoàn toàn.
         readmeRelated: {anchorList: []}
       - index: 1
         question: "Một merge request lớn gây tranh luận vì người review khó nhận ra thay đổi quan trọng; bạn sẽ sử dụng draft merge request, thay đổi theo từng phần, thảo luận theo dòng, đề xuất chỉnh sửa và điều kiện giải quyết thread như thế nào để tăng chất lượng review?"
         knowledge: "Thực hành chia nhỏ thay đổi và sử dụng Draft MR (chặn hợp nhất sớm) để lấy phản hồi thiết kế từ sớm; kỹ thuật review có cấu trúc trong GitLab gồm xem diff theo từng commit, tạo thảo luận gắn dòng mã (inline comment) hoặc batch review, dùng tính năng Suggest changes cho chỉnh sửa nhỏ và bật yêu cầu giải quyết toàn bộ thread trước khi merge."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Với Merge Request lớn, nguyên tắc vàng là **chia nhỏ thay đổi theo từng chặng (Stacked/Incremental MRs)** và dùng **Draft MR (`Draft:`)** để chốt thiết kế sớm trước khi code phình to; còn ở bước review, ta áp dụng bộ công cụ có cấu trúc của GitLab gồm **xem diff theo commit**, **Batch Review (Start a review)**, **Inline Suggest Changes** và bắt buộc bật **`All threads must be resolved`** trước khi merge.
+
+          **2. Quy trình 5 công cụ nâng chất lượng Code Review trên GitLab**
+          - **1. Draft MR (`Draft: ...`) từ sớm:** Mở MR ngay khi mới có skeleton/interface/schema DB; GitLab **khóa nút Merge** cho tới khi tác giả sẵn sàng bấm *Mark as ready*, giúp tech lead góp ý kiến trúc từ đầu tránh làm xong 1.500 dòng mới phải đập đi viết lại.
+          - **2. Chia nhỏ thay đổi & xem Diff theo Commit:** Tách refactoring thuần túy (đổi tên, format) ra MR riêng trước MR nghiệp vụ; nếu vẫn còn nhiều bước logic, tác giả giữ commit sạch (tách commit migration, logic, test) để reviewer xem tab **Commits** từng bước thay vì ngợp trong một cục diff khổng lồ.
+          - **3. Thảo luận theo dòng & Batch Review (`Start a review`):** Reviewer gom toàn bộ góp ý vào một **Review Session** rồi `Submit review` một lượt (kèm phân loại mức độ như `nitpick:` vs `blocking:`) thay vì gửi lẻ 20 email thông báo gây nhiễu và tranh cãi vặt.
+          - **4. `Insert suggestion` (Suggest Changes):** Cho lỗi nhỏ (typo, đặt tên biến, guard null), reviewer đề xuất trực tiếp đoạn mã sửa trong comment để tác giả bấm **`Apply suggestion`** hợp nhất chỉ bằng 1 click mà không cần mở IDE push lại.
+          - **5. `All threads must be resolved`:** Bật trong *Settings → Merge requests* để bảo đảm mọi câu hỏi kỹ thuật đều có câu trả lời hoặc đồng thuận rõ ràng trước khi nút Merge sáng lên.
+
+          **3. Ví dụ minh họa (Dùng GitLab Suggest Changes chuẩn trong Review)**
+          Trong bình luận gắn đúng dòng 42 của tệp `OrderService.java`, reviewer viết:
+          ````markdown
+          **blocking:** Thiếu kiểm tra null trước khi truy cập `customerId`, có thể dùng khối gợi ý dưới đây:
+          ```suggestion:-0+1
+          Objects.requireNonNull(request.customerId(), "customerId must not be null");
+          return repository.findOrders(request.customerId());
+          ```
+          ````
+          Tác giả bấm `Apply suggestion` (hoặc `Add suggestion to batch` cho nhiều comment cùng lúc thành 1 commit duy nhất).
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy "Tác giả tự bấm `Resolve thread` hết để qua cổng mà chưa sửa hoặc chưa trả lời":** Rất hay xảy ra khi KPI tốc độ gắt → kết hợp quy tắc reviewer mới là người xác nhận resolve cho comment `blocking`, hoặc bật **Reset approvals on push** kèm review cuối trước khi merge.
+          - **Bẫy "Bấm `Apply suggestion` rời rạc 10 lần tạo 10 commit rác kích hoạt 10 pipeline tốn tiền runner":** Dùng tính năng **`Add suggestion to batch`** của GitLab để gom mọi chỉnh sửa nhỏ thành duy nhất 1 commit.
         readmeRelated: {anchorList: []}
       - index: 2
         question: "Một merge request thay đổi cả mã ứng dụng và cấu hình bảo mật rồi được tác giả đẩy thêm commit sau khi đã có phê duyệt; bạn sẽ thiết kế approval rules, Code Owners khi được hỗ trợ và chính sách xử lý phê duyệt cũ như thế nào để tránh hợp nhất mã chưa được đánh giá lại?"
         knowledge: "Cơ chế Merge Request Approval Rules kết hợp tệp CODEOWNERS ánh xạ đường dẫn tệp nhạy cảm tới người phụ trách chuyên môn; cấu hình tự động hủy phê duyệt khi có commit mới được đẩy lên (Reset approvals on push) và chặn tác giả tự phê duyệt hoặc tự sửa quy tắc phê duyệt trên MR để đảm bảo mọi mã nguồn mới đều được đánh giá lại."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để ngăn lỗ hổng kinh điển **"được duyệt xong mới push thêm code độc hại/chưa kiểm tra"** hoặc sửa cấu hình bảo mật mà không qua Security Team, ta phải kết hợp đồng bộ **3 hàng rào trên GitLab**: phân tách **Approval Rules theo miền chuyên môn + `CODEOWNERS`**, bật **`Remove all approvals when commits are added`** (reset approval on push), và **cấm tác giả tự duyệt cũng như cấm sửa Approval Rules ngay trên từng MR**.
+
+          **2. Cơ chế phối hợp Approval Rules, CODEOWNERS & Chính sách chống lách luật**
+          | Cơ chế bảo vệ | Vai trò kỹ thuật | Ngăn chặn kịch bản lách luật nào? |
+          |---|---|---|
+          | **Approval Rules (Tổng quát)** | Yêu cầu tối thiểu N người (vd 1–2 Peer Devs) duyệt mọi MR vào `main` | Đảm bảo chất lượng chung của mã ứng dụng |
+          | **`CODEOWNERS` + Section Rules** (GitLab Premium/Ultimate) | Ánh xạ đường dẫn nhạy cảm (`.gitlab-ci.yml`, `security/`, `terraform/`) tới nhóm phụ trách (`@sec-team`, `@platform-lead`) + bật *Code owner approval* trên Protected Branch | Ngăn dev tự nhờ đồng nghiệp cùng nhóm duyệt hộ phần sửa đổi firewall/CI secrets |
+          | **Reset approvals when new commits are pushed** | Tự động xóa sạch các lượt Approve cũ ngay khi có commit mới đẩy lên source branch (hoặc giữ chặt theo thiết lập project) | Chặn triệt để chiêu *"lấy approval với code đẹp, sau đó push thêm commit mới rồi bấm merge ngay"* |
+          | **Prevent approval by author / Prevent editing approval rules** | Khóa không cho người tạo MR (và cả người commit gần nhất) tự bấm Approve; không cho hạ số lượt duyệt tối thiểu trên giao diện MR | Chặn tự duyệt code của chính mình hoặc tự giảm `Approvals required` từ 2 xuống 0 trên MR |
+
+          **3. Ví dụ minh họa (`.gitlab/CODEOWNERS` bảo vệ cấu hình bảo mật & CI/CD)**
+          ```text
+          # Yêu cầu tối thiểu 1 duyệt từ Platform cho pipeline, và Security cho thư mục auth/infra
+          /.gitlab-ci.yml          @platform-team
+          /deploy/iam/             @security-team @platform-team
+          /src/main/java/**/auth/  @security-team
+          ```
+          Khi MR vừa sửa `OrderController.java` vừa sửa `.gitlab-ci.yml`, GitLab tự yêu cầu **cả approval chung lẫn approval từ `@platform-team`**.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy "Người khác push commit (hoặc tác giả rebase) lên MR nhưng vẫn giữ nguyên approval cũ":** Nếu tắt *"Remove all approvals..."*, bất kỳ commit nào thêm vào sau thời điểm Approve đều **chưa từng được reviewer nhìn thấy** nhưng vẫn hợp lệ để merge!
+          - **Bẫy "Không bật `Require approval from code owners` trong Protected Branches (dù đã viết file `.gitlab/CODEOWNERS`)"**: Nếu mới chỉ tạo file `CODEOWNERS` mà quên bật tùy chọn bắt buộc trong *Protected Branches settings*, GitLab chỉ hiển thị gợi ý người review chứ **không chặn nút Merge** khi thiếu chữ ký của Code Owner. (Ngoài ra nên chọn chế độ *Prevent editing approval rules in merge requests*).
         readmeRelated: {anchorList: []}
       - index: 3
         question: "Hai merge request đều vượt qua pipeline riêng nhưng lại xung đột hoặc gây lỗi khi được hợp nhất gần như đồng thời vào nhánh chính; bạn sẽ đánh giá kiểm thử trên kết quả merge, merge trains khi khả dụng và quy trình đồng bộ nhánh đích như thế nào để giảm lỗi tích hợp?"
         knowledge: "Phân biệt pipeline trên nhánh nguồn với Merged Results Pipeline (kiểm thử trên bản hợp nhất giả lập với nhánh đích mới nhất); vai trò của Merge Trains trong việc xếp hàng và kiểm thử cộng dồn tuần tự từng MR trước khi hợp nhất thật; quy trình bắt buộc đồng bộ/rebase với nhánh đích và chặn merge khi kết quả kiểm thử hợp nhất chưa cập nhật."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Pipeline thông thường trên nhánh nguồn chỉ kiểm tra nhánh đó một cách cô lập nên **không phát hiện xung đột ngữ nghĩa** giữa hai MR merge gần nhau (ví dụ MR #1 đổi chữ ký hàm `calcTax()`, MR #2 vừa test xong trước đó vẫn gọi chữ ký cũ → merge xong làm gãy `main`). Giải pháp chuẩn trên GitLab là chuyển sang **Merged Results Pipelines** kết hợp **Merge Trains** (ở bản Premium/Ultimate) hoặc bắt buộc **Fast-forward / Rebase đồng bộ nhánh đích + chạy lại pipeline trước merge** (ở bản Free/CE).
+
+          **2. So sánh 3 cơ chế Pipeline kiểm thử khi Merge**
+          | Cơ chế Pipeline | Kiểm thử trên snapshot nào? | Xử lý 2 MR merge gần đồng thời ra sao? |
+          |---|---|---|
+          | **1. Branch / Detached MR Pipeline thường** | Chỉ test trên `HEAD` của nhánh nguồn | MR #2 test trên `main` cũ lúc 10:00; MR #1 merge lúc 10:05 → MR #2 merge lúc 10:06 **vẫn làm vỡ `main`** |
+          | **2. Merged Results Pipelines** | GitLab tạo một **commit hợp nhất giả lập** (`source` + `main` mới nhất) rồi chạy test trên đó | Nếu MR #1 vừa vào `main`, MR #2 phải bấm *Run pipeline* lại với `main` mới nhất (nếu cấu hình yêu cầu up-to-date); nhưng nếu bấm hợp nhất quá sát nhau vẫn dễ hết hạn kết quả |
+          | **3. Merge Trains** (Khuyên dùng khi tải cao) | Xếp các MR thành **hàng đợi cộng dồn (`MR1`, `MR1+MR2`, `MR1+MR2+MR3`)** và chạy pipeline **song song nhưng dự đoán theo thứ tự** | Bảo đảm mỗi MR luôn được kiểm thử tích hợp với **tất cả các MR đứng trước nó trong hàng đợi**; nếu MR1 fail thì bị đá ra khỏi hàng đợi và tự động tính lại cho MR2+MR3 |
+
+          *Khi dùng bản GitLab không có Merge Trains:* Cấu hình merge method là **Merge commit with semi-linear history** hoặc **Fast-forward merge** để ép tác giả rebase/merge `main` mới nhất vào nhánh nguồn và bắt buộc pipeline mới nhất chạy xanh toàn bộ rồi mới được merge.
+
+          **3. Ví dụ minh họa (Khai báo kích hoạt Merged Results & Merge Trains trong `.gitlab-ci.yml`)**
+          ```yaml
+          workflow:
+            rules:
+              # Hỗ trợ cả MR thường, Merged Results và Merge Train events
+              - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+              - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+          ```
+          Sau đó bật `Merged results pipelines` và `Merge trains` trong *Settings → Merge requests → Merge options*.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy "Dùng `only: [merge_requests]` cũ hoặc viết rule thiếu `merge_request_event` làm Merge Train bị kẹt hoặc mất job":** Khi bật Merged Results / Merge Trains, giá trị `$CI_COMMIT_REF_NAME` mang tên tham chiếu ảo `refs/merge-requests/<iid>/train` (hoặc `/merge`), không phải tên nhánh feature gốc → mọi rule kiểm tra theo tên branch thông thường có thể bỏ sót job hoặc fail.
+          - **Bẫy "Hàng đợi Merge Train chạy quá chậm (45 phút) khiến cả team tắc nghẽn":** Cần tối ưu bộ test chạy trong Merge Train (chỉ chạy test nhanh + integration cốt lõi dưới 5–10 phút, tách E2E nặng sang post-merge nightly hoặc parallel matrix) để đoàn tàu không bị ùn tắc cuối ngày.
         readmeRelated: {anchorList: []}
   - groupID: 3
     groupName: "Tích hợp CI/CD, Bảo mật Pipeline và Cải tiến quy trình"
@@ -46,25 +226,173 @@ interviewQuestion:
       - index: 0
         question: "Một pipeline của merge request từ fork bên ngoài cần chạy kiểm thử nhưng dự án lại có secret và runner có quyền truy cập hệ thống nội bộ; bạn sẽ giới hạn CI/CD variables, quyền của runner, nguồn thực thi pipeline và service credentials như thế nào để ngăn mã không tin cậy lấy được quyền nhạy cảm?"
         knowledge: "Mô hình rủi ro khi chạy pipeline từ fork bên ngoài (mã chưa tin cậy có thể sửa file CI để đọc biến hoặc truy cập mạng nội bộ qua runner); nguyên tắc cô lập: cấu hình biến Protected (chỉ giải mã trên protected branches/tags) và Masked, tách runner sandbox không có kết nối nội bộ cho MR từ fork, kiểm soát quyền kích hoạt pipeline trên dự án gốc và dùng thông tin xác thực ngắn hạn theo môi trường."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Mã từ Merge Request của **fork bên ngoài là mã chưa tin cậy (untrusted code)** — tác giả fork hoàn toàn có thể sửa `.gitlab-ci.yml` để `echo` secret ra log hoặc curl sang dịch vụ nội bộ qua mạng runner. Để kiểm thử an toàn mà không làm lộ bí mật, ta phải khóa 4 lớp đồng thời: **chạy pipeline trên ngữ cảnh/runner của fork hoặc runner sandbox cô lập mạng**, gắn cờ **`Protected` + `Masked`** cho toàn bộ secret variables, **tắt tự động chạy parent project pipeline cho fork**, và dùng **short-lived OIDC/Environment credentials**.
+
+          **2. Mô hình cô lập 4 lớp cho Pipeline từ Fork MR**
+          | Lớp kiểm soát | Cấu hình rủi ro | Biện pháp cô lập an toàn |
+          |---|---|---|
+          | **1. Nguồn chạy & Kích hoạt Pipeline** | Để tự động chạy "Run pipelines in the parent project for merge requests from a forked project" cho bất kỳ ai | **Giữ mặc định hoặc bắt buộc Maintainer review code trước khi bấm chạy** pipeline trong parent project; mặc định pipeline chạy dưới project fork (không có access tới parent secrets/runners) |
+          | **2. CI/CD Variables** | Biến chứa DB password, Cloud key không đánh dấu `Protected` | Mọi secret deploy/prod **bắt buộc đánh dấu `Protected`** (chỉ giải mã trên Protected Branches/Tags như `main`, không bao giờ giải mã trên MR branch!) + **`Masked`** + scope đúng **`Environment`** (`production`/`staging`) |
+          | **3. Cô lập GitLab Runner** | Dùng chung 1 Dedicated Runner nằm trong VPC nội bộ cho cả fork PR và deploy prod | Tách riêng **Untrusted Sandbox Runner** (tag `public-test`, ephemeral container, nằm ở DMZ không route tới DB/VPC nội bộ, **chặn truy cập Instance Metadata `169.254.169.254`**); runner nội bộ đặt tag `prod-deploy` gắn cờ **`Protected` runner** |
+          | **4. Service Credentials** | Static access token sống vĩnh viễn gắn ở Group level | Chuyển sang **GitLab CI Job Token** scope hẹp + **OIDC ID Tokens (`id_tokens:`)** kiểm tra `ref_protected == "true"` |
+
+          **3. Ví dụ minh họa (Phân tách Runner sandbox vs Protected Deploy Runner trong `.gitlab-ci.yml`)**
+          ```yaml
+          unit-test:
+            stage: test
+            tags: ["public-sandbox"]   # Runner cô lập mạng, không giữ secret, chạy được cho cả fork MR
+            script:
+              - mvn -B test
+
+          deploy-staging:
+            stage: deploy
+            tags: ["internal-protected"]  # Runner gắn cờ Protected trong GitLab UI -> không chạy trên MR/nhánh thường
+            rules:
+              - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+            environment: staging
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy "Tưởng đặt `Masked` trên biến CI/CD là đủ an toàn cho Fork MR":** `Masked` chỉ che chữ trong log console (nếu giá trị đáp ứng regex và không có khoảng trắng), còn script độc hại trong `.gitlab-ci.yml` vẫn dễ dàng mã hóa `base64` rồi in ra hoặc gửi POST webhook ra server ngoài! Chỉ có cờ **`Protected` + cô lập Runner** mới ngăn mã chưa tin cậy đọc được giá trị biến.
+          - **Bẫy `CI_JOB_TOKEN` hoặc Runner dùng Instance Profile VM:** Nếu dùng self-hosted runner trên cloud có gắn IAM Role trực tiếp cho VM, dù GitLab không truyền biến secret, code trong fork MR vẫn curl trực tiếp vào Metadata Endpoint để cướp IAM Role của máy runner!
         readmeRelated: {anchorList: []}
       - index: 1
         question: "Khi nhiều dự án GitLab chia sẻ mẫu CI/CD nhưng một thay đổi trong tệp include chung khiến toàn bộ pipeline thất bại, bạn sẽ tổ chức phiên bản hóa cấu hình, pin nguồn include, kiểm thử thay đổi và quy trình phát hành template như thế nào để giảm ảnh hưởng dây chuyền?"
         knowledge: "Quản trị mẫu CI/CD dùng chung (template qua include hoặc CI/CD Components): ghim tham chiếu ref theo phiên bản bất biến (tag ngữ nghĩa SemVer hoặc commit SHA) thay vì bám nhánh động; thiết lập kiểm thử tự động cho chính repository chứa template trước khi phát hành và áp dụng chiến lược nâng cấp từng bước trên dự án thử nghiệm để tránh sự cố dây chuyền."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Việc chia sẻ template CI/CD nhưng trỏ `include` về nhánh động (`ref: main` hoặc không ghi `ref`) biến repo template thành **Single Point of Failure toàn công ty**: một lỗi cú pháp YAML hoặc tham số mới đủ đánh sập hàng trăm dự án cùng lúc. Giải pháp chuẩn là chuyển sang **CI/CD Components (hoặc `include:project`) có đánh phiên bản SemVer**, bắt buộc các dự án tiêu thụ **ghim (`pin`) phiên bản bất biến (tag/SHA)**, đồng thời xây **pipeline kiểm thử tự động + Canary rollout** cho chính kho template trước khi phát hành tag mới.
+
+          **2. Quản trị vòng đời CI/CD Template an toàn**
+          | Hạng mục quản trị | Thực hành chống sự cố dây chuyền |
+          |---|---|
+          | **1. Đánh phiên bản & CI/CD Components** | Tổ chức thành **CI/CD Components Catalog** (hoặc repo template chuẩn hóa `spec: inputs:`) và phát hành theo **Semantic Versioning (`v1.2.0`)**; hỗ trợ major version aliases chỉ khi dự án chủ động chọn |
+          | **2. Pin nguồn `include` ở dự án tiêu thụ** | Các dự án production **bắt buộc ghi rõ `ref: 1.2.0` hoặc commit SHA** — tuyệt đối không trỏ `ref: main` hoặc `HEAD` |
+          | **3. Tự kiểm thử kho Template** | Chính repo `ci-templates` phải có pipeline chạy trên MR: (a) lint YAML + schema (`glab ci lint` / API lint), (b) chạy **integration test trên các dự án mẫu (Java/Node/Go)** tiêu thụ bản template mới nhất, (c) kiểm tra tính tương thích ngược của `inputs:` |
+          | **4. Phát hành Canary & Nâng cấp dần** | Phát hành `v1.3.0-rc.1` thử nghiệm trên 1–2 repo Canary trước; ổn định mới đánh tag chính thức `v1.3.0` và dùng bot (Renovate) gửi MR nâng cấp lần lượt sang từng dự án để mỗi team tự pass CI trước khi merge |
+
+          **3. Ví dụ minh họa (Sử dụng GitLab CI/CD Component hoặc `include:project` được ghim phiên bản)**
+          ```yaml
+          include:
+            - component: gitlab.example.com/platform/ci-components/java-build@1.4.2
+              inputs:
+                java_version: "21"
+                run_sast: true
+          ```
+          Dù nhóm Platform có phát hành `1.5.0` bị lỗi hoặc đổi tham số, dự án đang ghim `@1.4.2` vẫn build xanh 100%.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy "Quá nhiều dự án ghim commit SHA dài khó theo dõi nên quay lại trỏ `main`":** Thay vì bám `main`, hãy dùng **SemVer tag bất biến + công cụ tự động tạo MR nâng cấp (Renovate)** hỗ trợ sẵn `gitlab-tags` — vừa bất biến an toàn vừa nâng cấp nhanh hàng loạt khi có bản vá.
+          - **Bẫy "Xóa hoặc di chuyển Git tag của template đã phát hành":** Nếu sửa đè lại tag `v1.4.2`, bản chất không còn bất biến nữa → luôn giữ tag cũ nguyên vẹn và sửa lỗi bằng tag mới `v1.4.3` (hoặc bảo vệ tag mẫu `v*` bằng Protected Tags).
         readmeRelated: {anchorList: []}
       - index: 2
         question: "Một nhóm muốn bảo đảm merge request chỉ được hợp nhất sau khi chạy lint, unit test và kiểm tra bảo mật; bạn sẽ thiết kế các job, rules cho merge request pipeline, báo cáo kết quả và điều kiện kiểm tra trạng thái pipeline như thế nào để không bị bỏ qua khi thay đổi cấu hình?"
         knowledge: "Thiết kế workflow và rules ($CI_PIPELINE_SOURCE == 'merge_request_event') bảo đảm job lint, unit test và bảo mật (kèm artifacts:reports hiển thị trên MR) chạy nhất quán; bật bắt buộc 'Pipelines must succeed' và không coi pipeline bị bỏ qua (skipped) là hợp lệ; kết hợp CODEOWNERS hoặc Compliance Pipelines bảo vệ tệp cấu hình CI khỏi bị chỉnh sửa bỏ qua bước kiểm tra."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để đảm bảo 100% Merge Request không thể lách qua `lint`, `unit-test` hay quét bảo mật trước khi hợp nhất, ta phải đồng bộ 3 điểm: viết **`workflow:rules` chạy trên `merge_request_event` kèm `artifacts:reports`**, cấu hình Project Settings bật **`Pipelines must succeed` VÀ TẮT `Skipped pipelines are considered successful`**, đồng thời khóa tệp **`.gitlab-ci.yml` bằng `CODEOWNERS` hoặc Compliance/Execution Policy** để lập trình viên không thể tự xóa job kiểm tra trong chính MR của mình.
+
+          **2. Thiết kế Pipeline Gate & Chống bỏ qua kiểm tra (Anti-Bypass)**
+          | Thành phần | Cấu hình chuẩn | Ngăn lỗi bỏ sót nào? |
+          |---|---|---|
+          | **1. `workflow:rules` rõ ràng** | Chỉ định rõ điều kiện chạy cho `$CI_PIPELINE_SOURCE == "merge_request_event"` và `$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH` | Tránh hiện tượng chạy **trùng 2 pipeline** (Branch + MR) hoặc **không sinh pipeline nào** khi có `rules` loại trừ nhầm |
+          | **2. Báo cáo tích hợp trên MR** | Dùng `artifacts:reports:` (`junit`, `coverage_report`, `sast`, `dependency_scanning`) | Người review xem trực tiếp test fail & lỗ hổng mới ngay trong tab Security/Test của MR, không cần lục log thô |
+          | **3. Merge Checks trong Project Settings** | Bật **Pipelines must succeed** + **All threads must be resolved**; **TẮT** *"Skipped pipelines are considered successful"* | Ngăn nút Merge sáng lên khi MR sửa mỗi file `.md` (làm rules bỏ qua pipeline → trạng thái `Skipped`) hoặc khi chưa chạy test nào |
+          | **4. Bảo vệ `.gitlab-ci.yml`** | Khai báo `/.gitlab-ci.yml @platform-sec` trong `CODEOWNERS` (bật Code Owner approval) hoặc ép chạy job security qua **Scan Execution Policy / Pipeline Execution Policy** (GitLab Ultimate) | Chặn dev sửa tạm `.gitlab-ci.yml` đặt `allow_failure: true` hay xóa job SAST ngay trong MR để ép pass CI |
+
+          **3. Ví dụ minh họa (Pipeline MR chạy đủ lint, unit test & SAST kèm report)**
+          ```yaml
+          workflow:
+            rules:
+              - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+              - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+          unit_test:
+            stage: test
+            script:
+              - mvn -B test
+            artifacts:
+              when: always
+              reports:
+                junit: target/surefire-reports/TEST-*.xml
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy "Skipped pipelines considered successful" (Rất hay bị gài phỏng vấn):** Nếu bạn bật *Pipelines must succeed* nhưng lại tích cả *"Skipped pipelines are considered successful"*, tác giả chỉ cần viết `[skip ci]` trong commit message (hoặc đẩy thay đổi khớp điều kiện skip job) → GitLab báo pipeline `Skipped`, coi như pass và **cho phép merge mã chưa test**!
+          - **Bẫy đặt `allow_failure: true` ngầm hoặc dùng `when: manual` cho job SAST/Lint:** Job có `allow_failure: true` bị fail vẫn trả trạng thái **Passed with warnings** (dấu chấm than màu cam), khiến cổng *Pipelines must succeed* vẫn cho merge bình thường → các cổng bắt buộc phải giữ `allow_failure: false`.
         readmeRelated: {anchorList: []}
       - index: 3
         question: "Khi phát hành cùng một phiên bản ứng dụng từ GitLab CI/CD qua staging rồi production, bạn sẽ liên kết commit, merge request, release tag, artifact hoặc image digest và bằng chứng triển khai như thế nào để truy xuất chính xác mã nguồn của bản đang chạy và hỗ trợ rollback?"
         knowledge: "Nguyên tắc 'build once, deploy many' trong GitLab CI/CD: đóng gói một artifact hoặc container image duy nhất gắn commit SHA/digest bất biến, lưu vết qua GitLab Releases, Container/Package Registry và đối tượng Environments/Deployments; liên kết ngược từ lịch sử triển khai của từng môi trường tới job log, commit, MR và release tag để truy xuất mã nguồn đang chạy và hỗ trợ rollback."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để truy xuất tức thì từ container đang chạy trên Production ngược về đúng commit, MR và người phê duyệt — đồng thời rollback an toàn — ta áp dụng nguyên tắc **"Build Once, Deploy Many"** trong GitLab CI/CD: đóng gói duy nhất một artifact/container image gắn **commit SHA & image digest (`@sha256:...`)**, lưu bằng chứng vào **GitLab Releases + Package/Container Registry**, và điều khiển phát hành qua **`environment:` + Deployment Approvals** để mọi lần deploy/rollback đều lưu vết đầy đủ.
+
+          **2. Chuỗi liên kết bằng chứng 5 mắt xích trên GitLab**
+          ```text
+          Issue (#128) ──▶ Merge Request (!45) ──▶ Commit SHA + Tag (v1.4.2)
+                                                        │ (Build 1 lần duy nhất)
+                                                        ▼
+          Container Registry (app@sha256:abc...) + release-manifest.json (Job Artifact)
+                    │                                   │
+                    ▼ (Auto deploy)                     ▼ (Manual approval + Protected Env)
+          GitLab Environment: staging  ────────▶  GitLab Environment: production
+          ```
+          - **1. Build & Lưu Artifact bất biến:** Khi gắn tag hoặc chạy trên nhánh phát hành, job `build` biên dịch và push image gắn `$CI_COMMIT_SHORT_SHA` (và `$CI_COMMIT_TAG`), lấy chính xác `$IMAGE_DIGEST` ghi ra file `release.env` (truyền qua `artifacts:reports:dotenv`) và tạo **GitLab Release** đính kèm changelog + danh sách MR đã hợp nhất.
+          - **2. Truy vết qua `environment:` & Deployments UI:** Các job `deploy_staging` và `deploy_prod` đều khai báo khối `environment: name: production`, `deployment_tier: production`, `url: ...`. Nhờ vậy trong *Operate → Environments*, GitLab lưu toàn bộ lịch sử: **bản nào đang chạy ở prod, chạy từ commit/tag nào, lúc mấy giờ, ai bấm nút duyệt Deployment, kèm link thẳng tới job log**.
+          - **3. Hỗ trợ Rollback tức thì bằng digest cũ:** Bấm nút **"Re-deploy to environment"** ngay trên bản Deployment lịch sử đạt chuẩn trước đó (job deploy đọc lại chính `IMAGE_DIGEST` của pipeline đó) — **không build lại từ source cũ** (tránh lệch dependency/base image).
+
+          **3. Ví dụ minh họa (Truyền `IMAGE_DIGEST` bất biến qua `dotenv` giữa Staging và Production)**
+          ```yaml
+          build_image:
+            stage: build
+            script:
+              - docker build -t "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA" .
+              - docker push "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA"
+              - echo "IMAGE_DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA")" >> build.env
+            artifacts:
+              reports:
+                dotenv: build.env
+
+          deploy_prod:
+            stage: deploy
+            needs: ["build_image", "deploy_staging"]
+            environment:
+              name: production
+            when: manual
+            script:
+              - ./deploy.sh --image "$IMAGE_DIGEST" --commit "$CI_COMMIT_SHA"
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy "Job `deploy_prod` chạy `docker build` lại lần nữa hoặc kéo tag `:latest`":** Nếu có commit mới hoặc base image cập nhật giữa lúc chờ duyệt, staging và production sẽ chạy 2 binary khác nhau dù mang cùng tên version → bắt buộc `deploy_prod` chỉ deploy **`$IMAGE_DIGEST`** sinh ra từ cùng pipeline đã qua staging.
+          - **Bẫy "Pipeline cleanup/Container Registry Expiration Policy xóa mất image bản cũ đang cần rollback":** Phải cấu hình **Container Registry Cleanup Policy** giữ lại (keep/exclude) các tag phát hành `^v[0-9]+\.[0-9]+\.[0-9]+$` và tối thiểu N bản gần nhất được deploy lên `production`, nếu không khi bấm Rollback sẽ gặp lỗi `ImagePullBackOff` / manifest unknown!
         readmeRelated: {anchorList: []}
       - index: 4
         question: "Sau khi áp dụng nhiều quy tắc phê duyệt trong GitLab, thời gian chờ merge request tăng mạnh trong khi lỗi lọt vào production giảm; bạn sẽ dùng dữ liệu issue, thời gian review, pipeline và lịch sử merge để đánh giá điểm nghẽn, hiệu quả kiểm soát và cải tiến quy trình nhóm như thế nào?"
         knowledge: "Đo lường hiệu quả quy trình phát triển bằng số liệu GitLab (Value Stream Analytics, Merge Request Analytics, thời gian chờ review đầu tiên, số vòng chỉnh sửa, tỷ lệ pipeline lỗi và tần suất sự cố/hotfix sau merge); cân bằng giữa tốc độ giao hàng (lead time) và mức độ kiểm soát chất lượng để tinh chỉnh kích thước MR, tự động hóa kiểm tra và loại bỏ điểm nghẽn phê duyệt."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Việc giảm lỗi production nhưng thời gian chờ MR tăng vọt cho thấy **các chốt kiểm soát đang hiệu quả về chất lượng nhưng bị quá tải về vận hành (bottleneck)**. Thay vì bỏ bớt review theo cảm tính, ta khai thác dữ liệu định lượng có sẵn trong GitLab (**Value Stream Analytics, Merge Request Analytics, CI Pipeline Insights và tỷ lệ Hotfix/Rollback**) để đo đúng **chặng nào gây trễ nhất**, từ đó thu nhỏ kích thước MR, tự động hóa kiểm tra máy móc và phân bổ lại quyền phê duyệt hợp lý.
+
+          **2. Bộ chỉ số chẩn đoán điểm nghẽn vs hiệu quả kiểm soát trên GitLab**
+          | Chỉ số đo lường (DORA & Flow Metrics) | Nguồn dữ liệu trong GitLab | Câu hỏi chẩn đoán đặt ra |
+          |---|---|---|
+          | **Lead Time & Stage Time** (`Code` → `Review` → `Merge`) | **Value Stream Analytics (VSA)** | MR kẹt ở bước *chờ người đầu tiên mở xem* (Pickup Time), hay kẹt ở bước *sửa qua lại nhiều vòng*, hay *chờ pipeline*? |
+          | **MR Throughput, Size & Revisions** | **Merge Request Analytics** (số dòng đổi, số comment/pipeline fail trên mỗi MR) | Có phải MR quá to (> 800 dòng) khiến reviewer ngại đọc nên ngâm 3–4 ngày? |
+          | **Pipeline Duration & Flakiness** | **CI/CD Analytics** (duration P90, failure rate) | Bao nhiêu giờ chờ đến từ test chậm/flaky test bắt dev chạy lại nhiều lần? |
+          | **Change Failure Rate (CFR)** | Tần suất MR gắn nhãn `type::hotfix` / `type::bug` / incident sau merge | Tỷ lệ lỗi sau phát hành giảm ở nhóm code nào? Nhóm quy tắc duyệt nào thực sự bắt được bug trước merge? |
+
+          **3. Ví dụ minh họa (Phân tích & Cải tiến dựa trên dữ liệu thực tế từ VSA)**
+          Số liệu 1 tháng trên VSA cho thấy: trung bình 1 MR mất **38 giờ chờ merge**, trong đó **26 giờ là chờ `Time to First Review`** tại nhóm `CODEOWNERS` chỉ có duy nhất 1 Security Lead giữ quyền duyệt mọi file cấu hình; còn pipeline mất 18 phút.
+          → **3 hành động cải tiến trúng đích (không hy sinh chất lượng):**
+          1. **Phân quyền CODEOWNERS theo nhóm & đào tạo Security Champions:** Thay 1 cá nhân bằng nhóm 3–4 reviewer xoay vòng kèm tích hợp **Reviewer Roulette / Slack alert** nếu MR chờ > 4 giờ.
+          2. **Thu hẹp phạm vi Approval Rules + Tự động hóa:** Chỉ ép Code Owner duyệt khi sửa file nhạy cảm thực sự (`auth/`, `iam/`, `.gitlab-ci.yml`); các lỗi style/format/lint giao hết cho CI tự báo/tự sửa để con người tập trung review logic.
+          3. **Đặt ngưỡng khuyến nghị kích thước MR (< 300–400 dòng):** Chia nhỏ feature lớn sau Feature Flag để thời gian review giảm từ vài ngày xuống vài giờ mà `Change Failure Rate` vẫn giữ thấp.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy "Tối ưu cục bộ bằng cách bỏ luôn Approval Rules để lấy KPI tốc độ merge đẹp":** Chỉ số Lead Time đẹp lên tức thì nhưng sau 1 tháng `Change Failure Rate` và chi phí trực sự cố ban đêm tăng vọt (đánh mất cân bằng DORA metrics: phải đọc **cả 4 chỉ số Deployment Frequency, Lead Time, CFR và MTTR cùng nhau**).
+          - **Bẫy không phân biệt *Wait Time* và *Active Review Time*:** Nhìn tổng `MR Age` 3 ngày không cho biết MR đó đang được tranh luận kỹ thuật sâu (tốt) hay nằm im không ai sờ tới (nút cổ chai phân bổ reviewer) → phải tách nhỏ qua từng stage trong **Value Stream Analytics**.
         readmeRelated: {anchorList: []}

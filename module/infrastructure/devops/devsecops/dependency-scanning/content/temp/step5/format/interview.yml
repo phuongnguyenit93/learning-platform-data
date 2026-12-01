@@ -5,31 +5,155 @@ interviewQuestion:
       - index: 0
         question: "Phân tích thành phần phần mềm (SCA) giúp phát hiện những rủi ro nào trong thư viện bên thứ ba, và phạm vi của nó khác gì so với kiểm tra mã nguồn tự viết hoặc kiểm thử bảo mật khi ứng dụng đang chạy?"
         knowledge: "Cần nắm phạm vi của SCA (Software Composition Analysis): tập trung vào các thành phần bên thứ ba và mã nguồn mở (cả trực tiếp lẫn gián tiếp) để phát hiện lỗ hổng đã biết (CVE/advisory), xung đột giấy phép mã nguồn mở (như GPL/AGPL) và gói lỗi thời hoặc độc hại trong chuỗi cung ứng. Phân biệt rõ với SAST và DAST: SAST phân tích tĩnh mã nguồn tự viết để tìm lỗi lập trình nội bộ nhưng không đi sâu vào thư viện biên dịch bên ngoài; DAST kiểm thử hộp đen ứng dụng đang chạy từ bên ngoài để tìm lỗ hổng ở bề mặt giao tiếp nhưng khó lập danh mục đầy đủ các thư viện nằm ẩn phía sau. Ba kỹ thuật này bổ trợ nhau trong quy trình DevSecOps."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          **SCA (Software Composition Analysis)** chuyên rà soát toàn bộ thành phần bên thứ ba và mã nguồn mở (cả trực tiếp lẫn bắc cầu) để phát hiện **lỗ hổng đã biết (CVE/advisory)**, **rủi ro giấy phép mã nguồn mở (license compliance)** và **gói lỗi thời/độc hại (typosquatting, supply chain)**. Điểm khác biệt cốt lõi là SCA soi "vật liệu đầu vào" từ bên ngoài, còn **SAST** soi mã nguồn tự viết và **DAST** kiểm thử ứng dụng đang chạy từ phía ngoài.
+
+          **2. Bảng so sánh phạm vi SCA vs SAST vs DAST**
+          | Tiêu chí | SCA | SAST | DAST |
+          | :--- | :--- | :--- | :--- |
+          | **Đối tượng phân tích** | Thư viện bên thứ ba, dependency trực tiếp & gián tiếp, SBOM/lockfile | Mã nguồn tự viết của đội phát triển (chưa biên dịch hoặc bytecode nội bộ) | Ứng dụng đang chạy qua giao thức HTTP/API (hộp đen, không cần mã nguồn) |
+          | **Rủi ro phát hiện chính** | CVE đã công bố, xung đột license (GPL/AGPL), gói bị bỏ rơi hoặc chứa mã độc | SQLi, XSS, hard-coded secret, lỗ hổng logic/taint flow trong code tự viết | Lỗi cấu hình runtime, thiếu header bảo mật, xác thực/phân quyền hỏng khi chạy thật |
+          | **Thời điểm chạy trong CI/CD** | Rất sớm: ngay ở PR / Build / sau khi đóng gói artifact | Sớm: ngay ở PR / IDE / bước compile | Muộn hơn: ở môi trường QA/Staging sau khi deploy |
+          | **Điểm mù tự nhiên** | Không biết code tự viết có gọi tới hàm lỗi hay không (cần kết hợp reachability) | Không đọc sâu các file JAR/nhị phân thư viện bên thứ ba | Không biết bên dưới đang dùng phiên bản Log4j/Jackson nào nếu lỗi không lộ ra HTTP |
+
+          **3. Ví dụ tình huống bổ trợ nhau trong thực tế**
+          - Khi ứng dụng Java dùng `jackson-databind` phiên bản cũ dính CVE deserialization nhưng mã nguồn tự viết hoàn toàn sạch:
+            - **SAST** thường báo xanh (vì code của bạn không sai cú pháp).
+            - **DAST** có thể bỏ sót nếu endpoint nhận JSON nằm sau bước xác thực phức tạp.
+            - **SCA** lập tức phát hiện đúng tọa độ `com.fasterxml.jackson.core:jackson-databind` có CVE kèm phiên bản cần nâng cấp (và kiểm tra luôn liệu một thư viện khác có đang mang license `AGPL-3.0` không).
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Không thay thế được lẫn nhau:** Chỉ chạy SAST không phát hiện được Log4Shell (`log4j-core`); ngược lại, SCA xanh hoàn toàn vẫn có thể lên production với lỗ hổng SQL Injection trong code tự viết.
+          - **Bẫy phỏng vấn:** Cho rằng DAST tự động phát hiện hết lỗ hổng của thư viện bên thứ ba khi chạy thực tế, hoặc nghĩ SCA chỉ kiểm tra `pom.xml`/`package.json` (những thư viện trực tiếp) mà quên rằng phần lớn CVE nằm ở **transitive dependency** kéo theo sâu bên trong.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Trong một dự án Java nhiều module, bạn sẽ xác định thư viện trực tiếp và thư viện gián tiếp bằng Maven hoặc Gradle như thế nào để truy ra chuỗi phụ thuộc đã đưa một phiên bản có lỗ hổng vào bản build?"
         knowledge: "Cần phân biệt dependency trực tiếp (khai báo trong pom.xml/build.gradle của module) với dependency gián tiếp/bắc cầu (transitive dependency kéo theo qua thư viện khác hoặc qua module nội bộ). Nắm công cụ truy vết cây phụ thuộc chuẩn của từng build tool: với Maven dùng mvn dependency:tree (kết hợp -Dincludes và -Dverbose để thấy cả nhánh xung đột bị loại bỏ); với Gradle dùng ./gradlew :<module>:dependencies theo đúng configuration (như runtimeClasspath) hoặc ./gradlew dependencyInsight --dependency <tên> để lần ra chuỗi đường dẫn đầy đủ từ gốc module tới phiên bản được chọn. Hiểu thêm vai trò của BOM/dependencyManagement hoặc Gradle platform trong việc đồng bộ phiên bản đa module."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          **Thư viện trực tiếp** là dependency được khai báo tường minh trong `pom.xml` hoặc `build.gradle` của module, còn **thư viện gián tiếp (transitive)** là dependency bị kéo theo qua thư viện trực tiếp hoặc qua một module nội bộ khác. Để truy ra chuỗi phụ thuộc chính xác đã đưa phiên bản lỗi vào bản build đa module, ta dùng cây phụ thuộc đã phân giải của từng build tool (`mvn dependency:tree` trên Maven hoặc `dependencies` / `dependencyInsight` trên Gradle) trên đúng **module đích** và đúng **runtime classpath**.
+
+          **2. Cách truy vết theo từng công cụ trong dự án đa module**
+          - **Với Apache Maven:**
+            - Chạy tại root hoặc chỉ định module đóng gói (`-pl order-service`): dùng `mvn dependency:tree -Dincludes=<groupId>:<artifactId>` để lọc đúng nhánh chứa thư viện lỗi từ gốc module tới lá.
+            - Thêm cờ `-Dverbose` để hiển thị cả những nhánh đã bị **omitted for conflict / duplicate**, giúp biết được vì sao một phiên bản cũ hơn lại thắng cuộc hoặc những dependency cha nào cùng đang đòi thư viện đó.
+            - Kiểm tra thêm `<dependencyManagement>` / BOM (như `spring-boot-dependencies`) bằng `mvn help:effective-pom` để xem phiên bản thực tế có đang bị BOM ghim cứng hay không.
+          - **Với Gradle:**
+            - Dùng `./gradlew :<module>:dependencyInsight --configuration runtimeClasspath --dependency <tên-thư-viện>`: lệnh này chỉ ra ngay phiên bản được chọn, **lý do được chọn** (conflict resolution, BOM/platform constraint) và **toàn bộ chuỗi ngược** về dependency trực tiếp.
+            - Hoặc xuất đầy đủ cây của một module bằng `./gradlew :<module>:dependencies --configuration runtimeClasspath`.
+
+          **3. Ví dụ lệnh truy vết trực tiếp trên dự án nhiều module**
+          ```bash
+          # Maven: truy chuỗi kéo snakeyaml trong module api-gateway (kể cả nhánh xung đột)
+          mvn dependency:tree -pl api-gateway -Dincludes=org.yaml:snakeyaml -Dverbose
+
+          # Gradle: truy ngược đường dẫn và lý do chọn phiên bản trên runtimeClasspath
+          ./gradlew :api-gateway:dependencyInsight --configuration runtimeClasspath --dependency snakeyaml
+          ```
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Đừng chỉ xem `pom.xml` / `build.gradle` của module con:** Trong dự án đa module, phiên bản thư viện thường được kế thừa từ parent POM, `<dependencyManagement>`, Gradle `platform(...)` hoặc `libs.versions.toml`; đồng thời module A (trên compileClasspath sạch) có thể bị dính thư viện lỗi qua module nội bộ B khi đóng gói ở module ứng dụng cuối.
+          - **Bẫy phỏng vấn:** Quên chỉ định `--configuration runtimeClasspath` trong Gradle (mặc định `dependencies` in tất cả các configuration kể cả `testRuntimeClasspath`, dễ nhầm thư viện chỉ có ở lúc test là lỗi runtime).
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Khi kết quả quét Maven và Gradle khác nhau dù dùng cùng một thư viện, bạn sẽ kiểm tra dependency scope, configuration, cơ chế giải quyết xung đột phiên bản và classpath thực tế theo cách nào?"
         knowledge: "Cần nắm khác biệt cơ chế giải quyết xung đột phiên bản giữa hai công cụ: Maven mặc định chọn theo đường dẫn ngắn nhất (nearest-wins, bằng nhau thì lấy khai báo trước), còn Gradle mặc định chọn phiên bản cao nhất (highest-wins). Kiểm tra đối chiếu Maven scope (compile, runtime, provided, test) và Gradle configuration (implementation, api, compileOnly, runtimeOnly, testImplementation) vì bộ quét tĩnh và bộ phân giải build-time có thể xử lý khác nhau. Cuối cùng, đối chiếu trực tiếp classpath đóng gói thực tế trong artifact xuất xưởng (như BOOT-INF/lib, fat JAR hoặc container image) để khẳng định thư viện nào thực sự tồn tại lúc chạy."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Maven và Gradle có thể cho ra danh sách thư viện và kết quả quét SCA khác nhau dù khai báo cùng một thư viện cha, chủ yếu do **chiến lược giải quyết xung đột phiên bản trái ngược nhau**, cách ánh xạ **scope/configuration**, và sự khác biệt giữa công cụ quét **tĩnh file manifest** với **đồ thị build-time thực tế**. Ta kiểm tra theo thứ tự: thuật toán chọn phiên bản → scope/configuration → artifact đóng gói cuối cùng.
+
+          **2. Bốn điểm đối chiếu cần kiểm tra**
+          | Khía cạnh | Apache Maven | Gradle | Ảnh hưởng tới kết quả SCA |
+          | :--- | :--- | :--- | :--- |
+          | **Giải quyết xung đột phiên bản** | **Nearest-wins** (nhánh ít bước nhất trên cây thắng; bằng độ sâu thì khai báo trước thắng) | **Highest-wins** (mặc định chọn phiên bản cao nhất trong các nhánh yêu cầu) | Cùng một cặp dependency cha, Maven có thể giữ lại phiên bản **cũ có CVE** do gần gốc hơn, trong khi Gradle tự đẩy lên phiên bản **mới đã vá** |
+          | **Scope / Configuration** | `compile`, `runtime`, `provided`, `test` | `implementation`, `api`, `compileOnly`, `runtimeOnly`, `testImplementation` | Cần đối chiếu xem scanner có đang lọc `test` hoặc đếm nhầm `provided`/`compileOnly` không |
+          | **Cơ chế BOM / Platform** | `<dependencyManagement>` áp dụng ngầm định cho transitive | `platform(...)` / `enforcedPlatform(...)` / `strictly` | `platform` vs `enforcedPlatform` có thể ghi đè khác với thứ tự khai báo Maven |
+          | **Phản ánh artifact thực tế** | `BOOT-INF/lib`, `target/*.jar`, shaded JAR | `build/libs/*.jar`, cấu hình shadow/bootJar | Quét trên `pom.xml`/`build.gradle` tĩnh dễ lệch so với những file `.jar` thực sự đóng gói vào sản phẩm |
+
+          **3. Ví dụ minh họa nguyên nhân lệch phiên bản**
+          ```text
+          App khai báo:
+            ├── LibA -> Common:1.0 (độ sâu 2 - có CVE)
+            └── LibB -> LibC -> Common:2.0 (độ sâu 3 - đã vá)
+          - Maven (Nearest-wins): chọn Common:1.0 (SCA báo LỖI).
+          - Gradle (Highest-wins): chọn Common:2.0 (SCA báo SẠCH).
+          Kiểm tra cuối: giải nén artifact xuất xưởng (jar tf target/app.jar | grep Common) để khẳng định bản chạy thật.
+          ```
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Quét file khai báo tĩnh vs quét qua build tool/artifact:** Nếu chạy bộ quét SCA chỉ đọc file `build.gradle` bằng regex/AST mà không chạy Gradle daemon để phân giải `runtimeClasspath` (hoặc không có lockfile `gradle.lockfile`), kết quả thường bỏ sót transitive dependency hoặc đoán sai phiên bản thắng xung đột.
+          - **Bẫy phỏng vấn:** Cho rằng Maven luôn chọn phiên bản mới hơn như Gradle, hoặc tin hoàn toàn vào kết quả quét mã nguồn mà không kiểm tra **`BOOT-INF/lib` / container image** khi điều tra sự cố lệch báo cáo giữa hai hệ thống build.
         readmeRelated:
           anchorList: []
       - index: 3
         question: "Bạn sẽ đối chiếu một cảnh báo lỗ hổng với package và phiên bản cụ thể bằng CVE, advisory, package URL và dải phiên bản bị ảnh hưởng như thế nào để phát hiện trường hợp khớp nhầm hoặc cảnh báo sai?"
         knowledge: "Cần hiểu sự khác nhau giữa mã CVE/CPE (thường rộng hoặc dễ khớp nhầm tên sản phẩm/vendor) với hệ thống Security Advisory chuẩn theo hệ sinh thái ngôn ngữ (như OSV, GitHub Advisory) sử dụng Package URL (pkg:maven/groupId/artifactId@version) và dải phiên bản bị ảnh hưởng tường minh (>=, <, phiên bản đã vá). Khi rà soát cảnh báo sai (false positive) trong Java, cần kiểm tra việc trùng artifactId khác groupId, thư viện bị shade/relocate trong fat JAR, hoặc trường hợp nhà cung cấp đã backport bản vá mà không đổi số phiên bản gốc; luôn đối chiếu chính xác tọa độ groupId:artifactId:version với khoảng phiên bản của advisory nguồn."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để phát hiện cảnh báo sai (*false positive*), không bao giờ chỉ nhìn mã **CVE** hay điểm **CVSS**, mà phải đối chiếu chính xác **Package URL (`purl`)**, **khoảng phiên bản bị ảnh hưởng (`affected range`)** trong Security Advisory chuyên biệt theo hệ sinh thái (như OSV hoặc GitHub Advisory), và kiểm tra nguồn gốc/bản vá thực tế của artifact đang dùng.
+
+          **2. Quy trình 4 bước xác minh cảnh báo lỗ hổng**
+          1. **Phân biệt CPE (mơ hồ) vs Package URL (`purl`):**
+             - Nhiều máy quét cũ dựa vào **CPE** trong NVD (ví dụ `cpe:2.3:a:vendor:product:...`) nên rất dễ **khớp nhầm** khi hai dự án khác nhau có cùng tên `artifactId` hoặc tên sản phẩm tương tự.
+             - Phải đối chiếu theo tọa độ chuẩn của hệ sinh thái qua **Package URL**, ví dụ `pkg:maven/org.apache.logging.log4j/log4j-core@2.17.1` — kiểm tra cả `groupId` lẫn `artifactId` chứ không chỉ nhìn tên file JAR.
+          2. **Kiểm tra Dải phiên bản bị ảnh hưởng trong Advisory gốc:**
+             - Mở advisory nguồn (OSV, GHSA, vendor advisory) để xem mốc giới hạn rõ ràng (`introduced`, `fixed`, ví dụ `>= 2.0-beta9, < 2.15.0`), tránh các bản ghi NVD ban đầu ghi wildcard `*` hoặc thiếu giới hạn trên/dưới.
+          3. **Kiểm tra đặc thù đóng gói Java (Shaded / Forked / Relocated):**
+             - Với fat JAR hoặc thư viện đã **shade/relocate** (như `guava` được nhúng đổi package trong một JAR khác), tên file hoặc metadata `pom.properties` bên trong có thể gây khớp nhầm phiên bản hoặc bị đổi namespace — cần kiểm tra file `META-INF/maven/.../pom.properties` và byte class thực tế.
+          4. **Kiểm tra Backport bản vá (OS / Enterprise Vendor):**
+             - Trên image Linux (Debian/RHEL/Alpine) hoặc bản build thương mại, nhà phân phối thường **backport bản vá** vào mã nguồn cũ mà vẫn giữ số phiên bản gốc (ví dụ `openssl 1.1.1k-7.el8_6`). Scanner nào không đọc bản tin **OS security tracker (OVAL/DSA/RHSA)** sẽ báo cảnh báo sai.
+
+          **3. Ví dụ đối chiếu khớp nhầm điển hình**
+          ```text
+          Cảnh báo từ scanner dựa theo tên file: commons-io-2.11.0.jar khớp sai với một CVE của sản phẩm khác hoặc nhầm bản log4j-api với log4j-core.
+          Xác minh bằng PURL + Advisory OSV:
+            PURL thực tế: pkg:maven/org.apache.logging.log4j/log4j-api@2.14.1
+            OSV Advisory CVE-2021-44228 chỉ áp dụng cho: pkg:maven/org.apache.logging.log4j/log4j-core (fixed: 2.15.0 / 2.17.1)
+            => Kết luận: log4j-api đơn lẻ không chứa class JNDI lỗ hổng (False Positive nếu không có log4j-core).
+          ```
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Đừng vội gắn nhãn False Positive chỉ vì thấy phiên bản có hậu tố lạ:** Đôi khi thư viện thực sự mang lỗ hổng nhưng nhóm phát triển lại tưởng nhầm vì xem sai file advisory cũ chưa cập nhật dải phiên bản mở rộng.
+          - **Bẫy phỏng vấn:** Chỉ đọc tiêu đề NVD CVE rồi kết luận ngay trong khi không kiểm tra xem lỗi nằm ở `artifactId` nào (`log4j-api` vs `log4j-core`, `spring-core` vs `spring-beans`) hoặc máy quét đang khớp theo CPE thay vì `purl`.
         readmeRelated:
           anchorList: []
       - index: 4
         question: "Bạn sẽ tạo và gắn SBOM vào một artifact Java như thế nào để chứng minh danh sách thành phần phản ánh đúng các dependency thực sự có trong bản phát hành, kể cả phụ thuộc gián tiếp?"
         knowledge: "Cần nắm chuẩn SBOM (CycloneDX, SPDX) và nguyên lý sinh SBOM từ đồ thị phụ thuộc đã được Maven/Gradle phân giải tại thời điểm build thay vì chỉ đọc file khai báo gốc: dùng plugin tương ứng để thu thập cả phụ thuộc trực tiếp, gián tiếp và module nội bộ trên đúng scope đóng gói runtime (loại bỏ nhánh chỉ dùng cho test nếu không xuất xưởng), bảo đảm có đủ purl và checksum. Với artifact đã đóng gói như fat JAR hoặc container image, có thể đối chiếu thêm bằng công cụ quét artifact để phát hiện thành phần nhúng/shaded hoặc gói tầng OS. Gắn chặt SBOM với artifact qua cùng sha256 digest hoặc attestation trong registry để bảo đảm tính xác thực."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để SBOM phản ánh trung thực 100% thành phần xuất xưởng (cả trực tiếp lẫn bắc cầu), ta phải sinh SBOM theo chuẩn **CycloneDX** hoặc **SPDX** ngay từ **đồ thị phụ thuộc đã phân giải của Maven/Gradle trên phạm vi runtime** (loại bỏ `test`/`compileOnly` không đóng gói), kết hợp quét lại artifact đóng gói cuối (fat JAR/container image) để bắt các thư viện nhúng hoặc tầng OS, rồi **gắn chặt SBOM với artifact bằng cùng SHA-256 digest hoặc chữ ký attestation**.
+
+          **2. Quy trình tạo, đối chiếu và gắn SBOM chuẩn xác**
+          - **Sinh SBOM ở pha Build từ Build Graph (không đọc file thô):**
+            - Tích hợp plugin chuẩn như **`cyclonedx-maven-plugin`** hoặc **`org.cyclonedx.bom`** (Gradle) chạy trong bước đóng gói (`package`/`build`).
+            - Cấu hình rõ scope thu thập (chỉ `compile` + `runtime` / `runtimeClasspath`), ghi nhận đầy đủ **quan hệ cha–con (`dependencies`)**, tọa độ **Package URL (`purl`)**, phiên bản đã phân giải cuối cùng và **hash SHA-256** của từng thành phần.
+          - **Bổ sung lớp đối chiếu Artifact sau đóng gói (Fat JAR / Container Image):**
+            - Nếu ứng dụng đóng gói thành container image hoặc có thư viện shaded/copy file `.jar` thủ công, chạy thêm bộ quét artifact (như Syft/Trivy) trên image để gộp cả **OS packages** (`apt`/`apk`/`rpm`) và các JAR nằm trong `BOOT-INF/lib`.
+          - **Gắn kết & Bảo toàn tính toàn vẹn (Provenance & Attestation):**
+            - Lưu SBOM dưới dạng artifact đi kèm có cùng phiên bản và ghi chính xác **SHA-256 digest của artifact chính** vào trường `metadata.component.hashes` trong SBOM.
+            - Với container image, đính kèm SBOM trực tiếp vào OCI registry bằng **Cosign attestation** (`cosign attest --predicate sbom.cdx.json --type cyclonedx image@sha256:...`) để không bị tách rời hay đánh tráo giữa SBOM và image.
+
+          **3. Ví dụ tích hợp CycloneDX trong Maven & gắn vào Container Image**
+          ```xml
+          <!-- pom.xml: chỉ thu thập thành phần đóng gói runtime -->
+          <plugin>
+            <groupId>org.cyclonedx</groupId>
+            <artifactId>cyclonedx-maven-plugin</artifactId>
+            <configuration>
+              <projectType>application</projectType>
+              <includeTestScope>false</includeTestScope>
+              <outputFormat>json</outputFormat>
+            </configuration>
+          </plugin>
+          ```
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Lệch giữa Build-time SBOM và Container SBOM:** Sinh SBOM từ Maven/Gradle có độ chính xác rất cao về cây quan hệ Java và `pom.properties`, nhưng lại **mù hoàn toàn với hệ điều hành/JRE bên trong Docker image**; ngược lại công cụ quét image có thể thiếu quan hệ phụ thuộc bắc cầu của mã nguồn. Cách chắc chắn nhất là sinh từ build tool cho tầng ứng dụng và hợp nhất/quét thêm cho tầng container.
+          - **Bẫy phỏng vấn:** Quên loại `test` scope khiến SBOM chứa hàng chục thư viện JUnit/Mockito gây báo động giả triền miên sau phát hành, hoặc gắn SBOM theo tag `:latest` thay vì **`@sha256` digest** khiến SBOM và bản chạy thật nhanh chóng lệch nhau.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -38,19 +162,90 @@ interviewQuestion:
       - index: 0
         question: "Trước một lỗ hổng có điểm CVSS cao, bạn sẽ kết hợp mức độ phơi lộ, đường đi có thể khai thác, chức năng thư viện được sử dụng và bằng chứng khai thác thực tế như thế nào để quyết định mức ưu tiên xử lý?"
         knowledge: "Cần phân biệt mức độ nghiêm trọng lý thuyết (CVSS base score) với rủi ro khai thác thực tế: đánh giá bề mặt phơi lộ của dịch vụ (mở ra Internet hay nội bộ sau lớp xác thực), phân tích reachability/call-graph xem mã ứng dụng có thực sự gọi đến lớp hoặc hàm chứa lỗ hổng và bật cấu hình nguy hiểm hay không, đồng thời kiểm tra điều kiện tiên quyết để tấn công có tồn tại ở runtime không. Kết hợp tín hiệu threat intelligence như EPSS (xác suất bị khai thác), danh mục CISA KEV (đang bị khai thác thực tế) và PoC công khai để xếp ưu tiên vá khẩn các lỗ hổng vừa phơi lộ vừa chạm được vào hàm lỗi."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          **CVSS Base Score** chỉ đo mức độ nghiêm trọng lý thuyết trên trang giấy, không phản ánh ngữ cảnh vận hành của hệ thống. Để xếp ưu tiên vá đúng trọng tâm (Risk-Based Vulnerability Management), ta kết hợp 4 lớp ngữ cảnh: **mức độ phơi lộ mạng/dữ liệu**, **khả năng chạm tới hàm lỗi (Reachability)**, **cấu hình/điều kiện tiên quyết khi chạy**, và **tín hiệu khai thác ngoài thực tế (CISA KEV, EPSS, PoC)**.
+
+          **2. Khung đánh giá ưu tiên theo 4 yếu tố thực chứng**
+          - **Mức độ phơi lộ (Exposure & Blast Radius):** Dịch vụ đứng thẳng ngoài Internet nhận dữ liệu chưa xác thực từ người dùng cuối có độ ưu tiên cao hơn nhiều so với job chạy nội bộ sau VPN/RBAC chặt chẽ; tương tự, dịch vụ xử lý dữ liệu thanh toán/PII ưu tiên cao hơn môi trường demo.
+          - **Đường đi có thể khai thác (Reachability / Call-Graph):** Kiểm tra bằng phân tích tĩnh hoặc kiểm tra mã nguồn xem ứng dụng có **thực sự nạp và gọi đến lớp/phương thức chứa lỗ hổng** hay chỉ kéo thư viện vào cho một tiện ích vô hại (ví dụ dùng mỗi hàm băm trong thư viện có CVE ở module parser XML).
+          - **Chức năng & Điều kiện tiên quyết ở Runtime:** Lỗ hổng chỉ kích hoạt khi bật tính năng cụ thể (ví dụ `enableDefaultTyping` trong Jackson hoặc tính năng JNDI lookup, JMX, phiên bản JDK cụ thể)? Nếu điều kiện tiên quyết bị tắt hoặc dữ liệu đầu vào hoàn toàn do hệ thống tự sinh (không đến từ untrusted input), rủi ro giảm mạnh.
+          - **Bằng chứng khai thác thực tế (Threat Intelligence):**
+            - Có nằm trong danh mục **CISA KEV** (đang bị tin tặc khai thác tích cực ngoài thực tế) hay có **PoC công khai** dễ dùng?
+            - Chỉ số **EPSS** (xác suất CVE bị khai thác trong 30 ngày tới) cao hay thấp?
+
+          **3. Ví dụ ma trận quyết định hành động thực tế**
+          | Tình huống CVE (cùng CVSS 9.8) | Phơi lộ & Reachability | EPSS / KEV | Quyết định ưu tiên |
+          | :--- | :--- | :--- | :--- |
+          | **TH1:** Public API gọi thẳng vào hàm deserialization lỗi | Internet-facing + **Reachable** | Có PoC / trong **CISA KEV** | **P0 — Hotfix khẩn** (dừng phát hành, vá trong 24–48h) |
+          | **TH2:** Thư viện nằm trong runtime nhưng hàm lỗi không có call-path | Nội bộ + **Unreachable** | EPSS thấp, chưa có KEV | **P2 — Lên lịch nâng cấp** trong sprint kế tiếp, xuất VEX `not_affected` nếu có chứng cứ |
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Reachability tĩnh vẫn có sai số với Reflection / Dynamic Proxy:** Trong hệ sinh thái Java (Spring, Reflection, SPI), một số công cụ phân tích call-graph tĩnh có thể bỏ sót đường gọi gián tiếp qua reflection hoặc cấu hình annotation; vì vậy với lỗ hổng rất nghiêm trọng trong **CISA KEV**, nếu việc nâng cấp an toàn và ít tốn kém thì nên vá luôn thay vì tốn nhiều ngày chứng minh unreachable.
+          - **Bẫy phỏng vấn:** Coi `CVSS >= 9.0` đồng nghĩa với khẩn cấp tuyệt đối cho mọi dịch vụ (gây *alert fatigue* và vá dàn trải), hoặc ngược lại tự tin kết luận "không khai thác được" chỉ bằng đọc lướt mô tả CVE mà không kiểm tra call-path lẫn threat intelligence.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Nếu công cụ SCA cảnh báo một lỗ hổng nghiêm trọng chỉ nằm trong dependency dùng cho kiểm thử, bạn sẽ xác minh khả năng nó xuất hiện trong runtime hoặc artifact triển khai và quyết định cách xử lý ra sao?"
         knowledge: "Cần kiểm tra ba lớp trước khi kết luận an toàn: xác nhận khai báo nằm trong scope/configuration kiểm thử (Maven test hoặc Gradle testImplementation/testRuntimeOnly), kiểm tra cây phụ thuộc xem có nhánh compile/runtime nào vô tình kéo cùng thư viện đó vào bản build chính không, và kiểm tra trực tiếp artifact triển khai cuối cùng (JAR/WAR/container image) để bảo đảm JAR lỗi không có mặt trên runtime classpath. Nếu chắc chắn không đi vào sản phẩm chạy thật, không cần chặn phát hành khẩn như lỗ hổng production, nhưng vẫn nên lên kế hoạch cập nhật thư viện test (tránh rủi ro trên CI runner) và cấu hình loại trừ scope test hoặc xuất VEX not_affected minh bạch."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Không được bỏ qua ngay cảnh báo chỉ vì tên thư viện nghe giống công cụ test; ta phải xác minh đủ **ba lớp** (khai báo scope/configuration → toàn bộ nhánh runtime trên cây phụ thuộc → bên trong artifact triển khai cuối cùng) để chắc chắn thư viện lỗi không hề lọt vào runtime classpath. Nếu xác nhận 100% chỉ phục vụ test, ta không chặn khẩn luồng release production mà minh bạch bằng SBOM/VEX hoặc lọc đúng scope runtime, đồng thời vẫn lên lịch nâng cấp thư viện test để bảo vệ CI runner.
+
+          **2. Quy trình xác minh 3 lớp & hướng xử lý**
+          1. **Kiểm tra khai báo gốc trong Build File:**
+             - Trên Maven xác nhận nằm ở `<scope>test</scope>`; trên Gradle xác nhận thuộc `testImplementation` hoặc `testRuntimeOnly` (lưu ý nếu khai báo nhầm thành `implementation` hoặc `compile` thì nó sẽ đi vào sản phẩm thật!).
+          2. **Kiểm tra kéo theo từ nhánh Runtime khác (Cross-Scope Leak):**
+             - Một module `test-utils` nội bộ hoặc một thư viện chính có thể vô tình khai báo lại chính thư viện đó với scope `compile`/`runtime`. Phải chạy `mvn dependency:tree -DincludeScope=runtime` hoặc `./gradlew :app:dependencyInsight --configuration runtimeClasspath --dependency <tên>` để khẳng định **0 nhánh runtime** trỏ tới nó.
+          3. **Kiểm tra trực tiếp Artifact xuất xưởng:**
+             - Soi danh sách file trong artifact cuối (`jar tf target/app.jar | grep <tên>`, hoặc soi layer Docker image / SBOM sinh với `includeTestScope=false`) để đảm bảo tệp `.jar` đó hoàn toàn vắng mặt trong gói deploy production.
+          - **Quyết định xử lý:**
+            - **Đối với Production Gate:** Cho phép tiếp tục phát hành; cấu hình công cụ SCA quét SBOM đóng gói runtime (hoặc đặt rule tách riêng ngưỡng chặn cho `test` scope / xuất tài liệu **VEX `not_affected`** có ghi rõ lý do *component not in deployed artifact*).
+            - **Đối với Bảo mật chuỗi build (CI Runner):** Không bỏ mặc mãi vì thư viện test vẫn chạy trên máy dev và CI runner (nơi có secret, mã nguồn và quyền push registry) — vẫn xếp lịch nâng cấp định kỳ nếu thư viện đó xử lý dữ liệu đầu vào bất thường hoặc có rủi ro thực thi mã trên CI.
+
+          **3. Ví dụ kiểm tra nhanh trên Gradle & Fat JAR**
+          ```bash
+          # 1. Xác nhận hoàn toàn không có trong runtimeClasspath
+          ./gradlew :app:dependencyInsight --configuration runtimeClasspath --dependency junit-vintage
+          # 2. Kiểm tra trực tiếp trong file đóng gói cuối cùng
+          jar tf app/build/libs/app.jar | grep -i "test-lib"
+          ```
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Rủi ro trên CI Runner khi bỏ qua hoàn toàn test dependencies:** Máy CI/CD thường nắm giữ token deploy, secret và quyền truy cập mạng nội bộ; một lỗ hổng nghiêm trọng hoặc gói độc hại trong thư viện test chạy cùng `mvn test` vẫn có thể xâm phạm pipeline dù không lên production.
+          - **Bẫy phỏng vấn:** Thấy dòng khai báo có `<scope>test</scope>` rồi vội đánh dấu "An toàn" mà không nhận ra một dependency khác trong dự án đang kéo cùng thư viện đó ở scope `compile`, hoặc dùng `mvn dependency:tree` mặc định rồi tưởng nhầm mọi thứ in ra đều nằm trong file `.jar` chạy production.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Khi phiên bản thư viện gián tiếp chứa lỗ hổng nhưng phiên bản sửa lỗi gây xung đột với các dependency khác, bạn sẽ lựa chọn phương án nâng cấp, ràng buộc hoặc loại trừ dependency và kiểm tra hồi quy như thế nào?"
         knowledge: "Cần nắm thứ tự ưu tiên xử lý xung đột an toàn trong Maven/Gradle: ưu tiên trước hết việc nâng cấp thư viện cha trực tiếp lên phiên bản mới đã tương thích sẵn với bản vá của thư viện con; nếu chưa có bản cha mới, cân nhắc ép/ràng buộc phiên bản an toàn (Maven dependencyManagement hoặc Gradle dependency constraints) kèm kiểm tra tương thích API/nhị phân; chỉ dùng exclusion khi chắc chắn phần bị loại bỏ không được gọi hoặc đã chuyển sang tọa độ artifact mới. Sau khi chỉnh cây phụ thuộc, cần xác nhận lại kết quả phân giải trên mọi module, chạy full build cùng unit/integration test để bắt sớm lỗi runtime như NoSuchMethodError hay ClassNotFoundException."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Khi bản vá của thư viện gián tiếp gây xung đột với các dependency khác, ta áp dụng theo **thứ tự ưu tiên từ an toàn nhất đến can thiệp sâu nhất**: (1) **nâng cấp thư viện cha trực tiếp** hoặc BOM lên bản đã tương thích sẵn, (2) **ràng buộc/ép phiên bản** (Version Pinning / Constraint) khi giữ nguyên được tính tương thích nhị phân, và (3) chỉ dùng **`exclusion`** khi artifact cũ bị thay thế tọa độ hoặc nhánh code đó thực sự không được gọi. Sau mọi thay đổi phải kiểm tra lại cây phụ thuộc trên toàn bộ module và chạy kiểm thử hồi quy sâu để bắt lỗi liên kết runtime.
+
+          **2. Chiến lược 3 bước xử lý xung đột & kiểm thử hồi quy**
+          | Phương án | Khi nào áp dụng | Rủi ro cần kiểm soát |
+          | :--- | :--- | :--- |
+          | **1. Nâng cấp thư viện cha / BOM (Ưu tiên #1)** | Nhà cung cấp thư viện cha (hoặc Spring Boot BOM) đã ra bản phát hành dùng sẵn phiên bản con an toàn | Có thể kéo theo thay đổi minor/major ở chính thư viện cha → cần đọc release notes / migration guide |
+          | **2. Ràng buộc phiên bản (`dependencyManagement` / Gradle `constraints`)** | Thư viện cha chưa có bản mới, nhưng bản vá của thư viện con chỉ là **patch/minor tương thích ngược (ABI compatible)** | Nếu nhảy major version (ví dụ `1.x -> 2.x`), thư viện cha có thể gặp `NoSuchMethodError` hoặc `NoClassDefFoundError` lúc chạy |
+          | **3. Loại trừ (`<exclusion>` / `exclude`)** | Thư viện cũ đã đổi `groupId:artifactId` (ví dụ chuyển sang artifact mới) hoặc chức năng kéo nó không hề dùng ở runtime | Nguy cơ **`ClassNotFoundException`** nếu một đường code bất ngờ lúc runtime vẫn nạp class từ dependency đã loại bỏ |
+
+          **3. Ví dụ ràng buộc phiên bản & kiểm chứng lại cây phụ thuộc**
+          ```groovy
+          // Gradle: dùng strict constraint để vừa nâng bản vá vừa ép fail nếu có module khác không tương thích
+          dependencies {
+            constraints {
+              implementation('org.yaml:snakeyaml:2.2') {
+                because 'Khắc phục CVE trên bản transitive cũ và kiểm chứng tương thích'
+              }
+            }
+          }
+          ```
+          Sau khi sửa, xác minh lại bằng `mvn dependency:tree` / `dependencyInsight` trên **tất cả các module**, chạy compile toàn dự án kèm **unit + integration tests** đi qua đúng các luồng gọi vào thư viện cha đó (đặc biệt kiểm tra serialization, logging, HTTP client, reflection).
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Compile xanh không bảo đảm Runtime sống:** Java không phát hiện được `NoSuchMethodError` hay `ClassNotFoundException` ở bước biên dịch nếu lớp bị thay đổi chữ ký chỉ nằm trong tệp `.jar` của thư viện cha; bắt buộc phải có **integration test** chạm vào tính năng dùng thư viện cha trước khi merge.
+          - **Bẫy phỏng vấn:** Lạm dụng `<exclusion>` để "tắt đỏ" báo cáo SCA mà không có thư viện thay thế, khiến build và kiểm thử đơn vị vẫn qua nhưng lên staging/production mới sập `ClassNotFoundException` khi gặp đúng luồng nghiệp vụ đó.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -59,24 +254,132 @@ interviewQuestion:
       - index: 0
         question: "Bạn sẽ tích hợp quét SCA vào pull request và pipeline phát hành như thế nào để phân biệt lỗ hổng mới với rủi ro tồn đọng, đặt điều kiện chặn build hợp lý và cung cấp bằng chứng cho người sửa?"
         knowledge: "Cần thiết kế cơ chế quét theo ngữ cảnh PR và release: ở bước PR, áp dụng quét sai khác (differential scan so sánh với nhánh chính/baseline) để chỉ chặn build khi PR tự đưa thêm lỗ hổng mới vượt ngưỡng, tránh gây tắc nghẽn vì các lỗi tồn đọng cũ không liên quan; ở pipeline phát hành/định kỳ, quét toàn bộ artifact, xuất SBOM và chặn theo chính sách mức độ nghiêm trọng chưa có ngoại lệ hợp lệ. Báo cáo cho lập trình viên cần đủ thông tin hành động gồm tọa độ thư viện, chuỗi đường dẫn từ dependency trực tiếp nào kéo vào, phiên bản tối thiểu đã vá và tệp báo cáo chuẩn (như SARIF) lưu lại làm bằng chứng."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để quét SCA vừa bảo vệ chặt chẽ vừa không làm tê liệt tốc độ phát triển, ta cần tách **chính sách ở Pull Request** khỏi **chính sách ở Release Pipeline**: ở PR áp dụng **quét sai khác (Differential Scan)** chỉ chặn khi PR tự đưa vào lỗ hổng mới nghiêm trọng, còn ở pipeline phát hành/định kỳ thì quét đầy đủ **artifact đóng gói + xuất SBOM** và chặn mọi rủi ro vượt ngưỡng chưa có ngoại lệ hợp lệ. Báo cáo trả về phải chỉ rõ **đường dẫn dependency** và **phiên bản tối thiểu cần nâng** kèm file bằng chứng chuẩn (như SARIF).
+
+          **2. Thiết kế hai tầng cổng kiểm soát (PR Gate vs Release Gate)**
+          - **Tại Pull Request (Phản hồi nhanh & Công bằng cho người sửa):**
+            - So sánh kết quả quét của nhánh PR với baseline nhánh `main` (**Differential Scan**): PR không phải gánh trách nhiệm cho các CVE tồn đọng cũ nằm ngoài file thay đổi, nhưng **chặn ngay** nếu PR thêm dependency mới hoặc nâng/hạ phiên bản làm phát sinh CVE `Critical/High` mới (hoặc lỗi CISA KEV / vi phạm license cấm).
+            - Gửi bình luận trực tiếp vào PR với đầy đủ thông tin hành động: `CVE + điểm mức độ`, `PURL`, **chuỗi phụ thuộc** (`direct-lib -> transitive-lib`), và **phiên bản cố định đầu tiên đã vá** (*fixed-in*).
+          - **Tại Pipeline Build / Release (Quét toàn diện & Lưu bằng chứng):**
+            - Quét trực tiếp trên **đồ thị runtime + artifact đóng gói** (JAR/Docker image), sinh **SBOM (CycloneDX/SPDX)** và xuất báo cáo chuẩn **SARIF / JSON** lưu vào CI artifacts hoặc đẩy về nền tảng quản trị lỗ hổng trung tâm.
+            - Đối chiếu với danh sách **ngoại lệ còn hiệu lực (Waiver/VEX)**: chỉ cho phép đi tiếp nếu không có lỗ hổng vượt ngưỡng ngoài ngoại lệ đã duyệt.
+            - Kèm lịch **quét lại định kỳ hằng đêm** trên các nhánh chính và SBOM đang chạy vì CVE mới có thể xuất hiện dù không ai sửa code.
+
+          **3. Ví dụ quy tắc cổng SCA trong CI/CD**
+          ```text
+          PR Pipeline:
+            if (new_vulns_vs_main >= High_with_Fix or new_KEV > 0 or forbidden_license > 0) -> FAIL PR
+            else -> COMMENT summary & PASS
+          Release Pipeline:
+            scan(runtime_artifact) + verify(waivers/VEX) -> generate(sbom.cdx.json, sca-report.sarif)
+            if (unwaived_Critical_or_KEV > 0) -> BLOCK RELEASE
+          ```
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Bắt buộc có cơ chế dọn nợ tồn đọng (Backlog SLA):** Differential scan ở PR giúp đội ngũ chấp nhận công cụ bảo mật, nhưng nếu không có **SLA sửa nợ cũ định kỳ** (ví dụ High trong 14–30 ngày) và lịch quét đêm, rủi ro cũ sẽ nằm lì mãi mãi trên `main`.
+          - **Bẫy phỏng vấn:** Bật `fail-on-any-high` ngay ngày đầu trên dự án có sẵn hàng chục CVE tồn đọng — kết quả là mọi PR sửa lỗi khẩn cấp đều bị kẹt cứng, buộc lãnh đạo phải tắt bỏ luôn cổng quét SCA.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Trong trường hợp advisory đã xác nhận nhưng nhà cung cấp chưa phát hành bản vá, bạn sẽ đánh giá các biện pháp giảm thiểu tạm thời và tiêu chí chấp nhận rủi ro như thế nào trước khi cho phép tiếp tục triển khai?"
         knowledge: "Cần đánh giá các biện pháp giảm thiểu bù đắp (compensating controls) khi chưa có bản vá từ vendor: xem khuyến cáo cấu hình tạm thời trong advisory (tắt tính năng, parser hoặc giao thức dễ bị tổn thương), chặn mẫu payload tấn công ở WAF/API gateway và xác thực đầu vào, thu hẹp quyền truy cập mạng/container (non-root, network policy) hoặc cân nhắc thay thế bằng thư viện tương đương. Việc cho phép triển khai tiếp phải dựa trên tiêu chí chấp nhận rủi ro rõ ràng: mức độ rủi ro tồn dư sau khi áp dụng kiểm soát bù đắp so với tác động ngừng phát hành, có phê duyệt đồng thuận của Security cùng chủ sở hữu dịch vụ và cam kết vá ngay khi có bản sửa."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Khi chưa có bản vá từ nhà cung cấp (*no-fix-available*), ta không thể giải quyết bằng nâng cấp đơn thuần mà phải áp dụng **biện pháp kiểm soát bù đắp (compensating controls)** theo đúng cơ chế khai thác của advisory, đo lường **rủi ro tồn dư (residual risk)** sau khi giảm thiểu, và chỉ cho phép tiếp tục triển khai khi đáp ứng đầy đủ **tiêu chí chấp nhận rủi ro có thời hạn** với chữ ký đồng thuận của cả chủ sở hữu dịch vụ lẫn Security.
+
+          **2. Đánh giá biện pháp giảm thiểu tạm thời & tiêu chí chấp nhận rủi ro**
+          - **Các lớp biện pháp giảm thiểu kỹ thuật (từ triệt để đến vòng ngoài):**
+            1. **Vô hiệu hóa bề mặt lỗi trong cấu hình/code:** Làm đúng khuyến cáo *Workaround* trong advisory (tắt tính năng/parser dễ tổn thương, vô hiệu hóa JNDI/default-typing, chặn tham số đầu vào bằng allow-list chặt).
+            2. **Chặn tại biên & Tầng mạng:** Bật rule ở **WAF / API Gateway** chặn chữ ký payload tấn công đã biết, thắt chặt **Security Group / Network Policy** chỉ cho kết nối từ nguồn tin cậy (thu hẹp phơi lộ).
+            3. **Cô lập bán kính ảnh hưởng (Blast Radius):** Chạy tiến trình/container dạng **non-root**, `readOnlyRootFilesystem`, bỏ toàn bộ Linux capabilities thừa và giới hạn egress để nếu bị RCE vẫn khó leo thang hoặc rò dữ liệu.
+            4. **Thay thế thư viện:** Nếu lỗi quá nghiêm trọng, dễ khai thác ngoài Internet và dự án nguồn mở đã bị bỏ rơi, lên phương án thay sang thư viện thay thế tích cực duy trì.
+          - **Tiêu chí phê duyệt tiếp tục triển khai (Risk Acceptance Gate):**
+            - Đã kiểm chứng kỹ bằng kiểm thử/cấu hình rằng **biện pháp bù đắp có hiệu lực thực sự** (rủi ro tồn dư hạ xuống mức chấp nhận được so với thiệt hại kinh doanh nếu đóng băng phát hành).
+            - Đã bật **giám sát phát hiện khai thác (Alerting/SIEM/Runtime detection)** quanh luồng liên quan.
+            - Có xác nhận đồng thuận bằng văn bản giữa **Service Owner (Engineering/Product)** và **Security** kèm cam kết ưu tiên vá ngay khi vendor ra bản sửa.
+
+          **3. Ví dụ tình huống áp dụng bù đắp có kiểm chứng**
+          ```text
+          Tình huống: Thư viện đọc YAML/XML dính CVE DoS hoặc deserialization chưa có bản vá chính thức.
+          Biện pháp bù đắp:
+            1. Thay constructor mặc định sang SafeConstructor / tắt external entities ở parser (triệt tiêu root cause).
+            2. Giới hạn payload size tối đa ở API Gateway (256 KB) và thêm rate limit.
+            3. Chạy container non-root, readOnlyRootFilesystem=true, egress restricted.
+          Quyết định: Rủi ro tồn dư thấp -> cấp waiver tạm thời 14 ngày kèm theo dõi advisory phát hành bản vá.
+          ```
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **WAF chỉ là lớp đệm giảm xác suất, không phải thuốc chữa tận gốc:** Kẻ tấn công thường xuyên biến tấu encoding để qua mặt chữ ký WAF; do đó nếu chỉ đặt một rule WAF mà bỏ qua tắt tính năng lỗi hoặc kiểm tra đầu vào ở ứng dụng thì không đủ căn cứ cho lỗ hổng `Critical` phơi lộ Internet.
+          - **Bẫy phỏng vấn:** Coi "chưa có bản vá" là lý do tự động để miễn trừ mọi lỗ hổng vô thời hạn mà không áp dụng biện pháp bù đắp hay giới hạn thời gian theo dõi bản phát hành mới từ vendor.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Bạn sẽ thiết kế quy trình phê duyệt ngoại lệ cho một cảnh báo SCA như thế nào để ghi nhận lý do kỹ thuật, phạm vi ảnh hưởng, người chịu trách nhiệm, thời hạn hết hiệu lực và điều kiện rà soát lại?"
         knowledge: "Cần xây dựng quy trình quản trị ngoại lệ (waiver/VEX) minh bạch, lưu trữ có kiểm soát phiên bản (như tệp policy trong Git qua PR review hoặc công cụ quản trị tập trung) thay vì bỏ qua cục bộ không dấu vết. Mỗi ngoại lệ bắt buộc gắn với mã CVE/advisory cụ thể, tọa độ thư viện (purl/phiên bản) và phạm vi dịch vụ/môi trường giới hạn; ghi rõ căn cứ kỹ thuật (false positive có chứng cứ, unreachable, hay kiểm soát bù đắp), người chịu trách nhiệm phê duyệt (Security và Tech/Product Owner), thời hạn hết hiệu lực tự động (TTL) để cổng CI tự chặn lại khi quá hạn và điều kiện kích hoạt rà soát sớm khi có bản vá hoặc thay đổi mức độ khai thác."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Quy trình phê duyệt ngoại lệ (Waiver / VEX) phải **được quản trị như mã (Policy-as-Code hoặc trên hệ thống tập trung có audit log)**, cấm tuyệt đối việc thêm flag bỏ qua im lặng ở local hay CI script. Mọi ngoại lệ hợp lệ bắt buộc chứa đủ **5 trường khóa**: định danh CVE & tọa độ phạm vi hẹp, bằng chứng kỹ thuật, người phê duyệt chịu trách nhiệm, **ngày hết hạn tự động (TTL)** và **điều kiện tái thẩm định sớm**.
+
+          **2. Cấu trúc quy trình & các trường thông tin bắt buộc**
+          - **Luồng phê duyệt có kiểm toán:**
+            1. Lập trình viên tạo yêu cầu ngoại lệ (PR chỉnh file `vex.json` / `.sca-policy.yml` hoặc ticket trên nền tảng AppSec) thay vì tắt rule toàn cục.
+            2. Đòi hỏi phê duyệt kép: **Tech/Service Owner** (xác nhận bối cảnh sử dụng mã và chịu trách nhiệm vận hành) + **Security Reviewer** (thẩm định bằng chứng kỹ thuật và mức độ rủi ro).
+          - **Các trường dữ liệu không thể thiếu trong một bản ghi ngoại lệ:**
+            - **Phạm vi hẹp tuyệt đối:** Gắn đúng `CVE/GHSA`, `Package URL` (đến phiên bản cụ thể) và tên **dịch vụ/repository/môi trường** áp dụng — không tạo wildcard bỏ qua cả một thư viện cho mọi phiên bản tương lai.
+            - **Căn cứ kỹ thuật:** Phân loại rõ `false_positive`, `not_affected / unreachable` (đính kèm call-path/test evidence), hay `mitigated / accepted_risk` (ghi rõ kiểm soát bù đắp đang chạy).
+            - **Chủ sở hữu & Thời hạn (TTL):** Ghi rõ email/ID người chịu trách nhiệm và `expires_at` (ví dụ 14–30 ngày với High/Critical chưa vá, tối đa 90 ngày với Medium); khi quá `expires_at`, **cổng CI tự động hết miễn trừ và chặn build trở lại**.
+            - **Điều kiện rà soát lại sớm (Re-evaluation Triggers):** Tự động mở lại rà soát trước hạn nếu: nhà cung cấp tung bản vá mới, CVE được đưa vào **CISA KEV** / có PoC công khai, hoặc dịch vụ mở rộng bề mặt phơi lộ ra Internet.
+
+          **3. Ví dụ khai báo Waiver / VEX có kiểm soát phiên bản**
+          ```yaml
+          waivers:
+            - cve: "CVE-2024-XXXXX"
+              purl: "pkg:maven/com.example/parser-lib@1.4.2"
+              scope: { service: "billing-internal-worker", environment: "prod" }
+              justification: "code_not_reachable"
+              evidence: "Chi dung ham parseCsv(); XML module bi tat trong ParserConfig.java:42"
+              approvers: ["tech-lead@company.com", "appsec@company.com"]
+              expires_at: "2026-12-30"
+              reopen_on: ["fix_available", "cisa_kev_added"]
+          ```
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Cân bằng giữa chặt chẽ và tốc độ:** Nếu đặt cùng một quy trình phê duyệt cồng kềnh cho cả `Low`/`False Positive` rõ ràng lẫn `Critical`, hàng đợi Security sẽ bị nghẽn và các đội sẽ tìm cách lách cổng quét; nên cho phép Tech Lead tự duyệt ngoại lệ `Low/Medium` ngắn hạn, còn `High/Critical/KEV` bắt buộc có Security đồng duyệt.
+          - **Bẫy phỏng vấn:** Dùng cấu hình ignore không có **ngày hết hạn (`expires_at`)** hoặc bỏ qua theo **tên package không kèm phiên bản/CVE** — dẫn đến khi thư viện đó xuất hiện CVE hoàn toàn mới sau 6 tháng, bộ quét vẫn âm thầm cho qua.
         readmeRelated:
           anchorList: []
       - index: 3
         question: "Nếu một CVE mới được công bố sau khi ứng dụng đã lên production, bạn sẽ sử dụng SBOM, lịch sử artifact và dữ liệu triển khai như thế nào để xác định phiên bản bị ảnh hưởng, ưu tiên khắc phục và xác nhận bản vá đã đến đúng môi trường?"
         knowledge: "Cần vận dụng kho lưu trữ SBOM trung tâm gắn theo từng bản build/digest để truy vấn tức thì khi CVE mới công bố: lọc theo Package URL và dải phiên bản bị ảnh hưởng để xác định chính xác dịch vụ, phiên bản và artifact digest nào chứa thư viện lỗi mà không phải quét lại từng mã nguồn. Đối chiếu danh sách digest bị ảnh hưởng với dữ liệu triển khai thực tế trên các môi trường (production, mức độ phơi lộ Internet, độ trọng yếu nghiệp vụ) để xếp thứ tự vá khẩn. Sau khi nâng cấp và tạo artifact kèm SBOM mới chứng minh đã hết lỗ hổng, theo dõi luồng phát hành để xác nhận digest sạch đã thay thế hoàn toàn bản cũ trên đúng các môi trường production."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Khi một CVE mới (*zero-day* hoặc mới công bố) bùng phát trên các bản đã lên production, lợi thế lớn nhất của hệ thống chuẩn là **truy vấn tức thì trên kho SBOM trung tâm thay vì chờ checkout và build quét lại hàng trăm repository**. Ta đi theo chu trình khép kín 4 bước: **truy vấn SBOM tìm artifact digest dính lỗi → đối chiếu trạng thái đang chạy thực tế trên các môi trường → ưu tiên vá theo mức độ phơi lộ → xác minh bản vá qua artifact digest và SBOM mới**.
+
+          **2. Quy trình ứng phó sự cố lỗ hổng sau phát hành**
+          1. **Khoanh vùng tức thì bằng kho SBOM & lịch sử Artifact:**
+             - Truy vấn hệ thống quản lý SBOM (như Dependency-Track / catalog nội bộ) theo **Package URL (`purl`)** và dải phiên bản lỗi (ví dụ `pkg:maven/org.apache.commons/commons-text` bản `< 1.10.0`).
+             - Lấy ra danh sách chính xác các ứng dụng, số phiên bản và **`sha256` artifact/image digest** bị ảnh hưởng (bao gồm cả phụ thuộc gián tiếp mà tên dự án gốc không hề nhắc tới).
+          2. **Đối chiếu với dữ liệu triển khai thực tế (Runtime Inventory):**
+             - Khớp danh sách digest bị ảnh hưởng với dữ liệu đang chạy thực sự ở các cụm **Kubernetes / ECS / VM** (đối chiếu `imageID`/`digest` của Pod hoặc phiên bản artifact trên CMDB/deployment log) để loại trừ bản build cũ không còn chạy và lập danh sách chính xác service đang sống trên **production**.
+          3. **Ưu tiên khắc phục theo rủi ro & Kiểm soát tạm thời:**
+             - Xếp thứ tự vá **P0** cho dịch vụ đang chạy production **phơi lộ Internet** hoặc xử lý dữ liệu nhạy cảm; áp dụng rule WAF/cách ly tạm thời cho nhóm chưa thể deploy ngay, rồi phát hành PR nâng cấp dependency (ưu tiên tự động hóa bằng bot như Renovate/Dependabot).
+          4. **Xác nhận bản vá đã thay thế triệt để trên Production:**
+             - Bản build mới bắt buộc tạo ra **artifact digest mới + SBOM mới** chứng minh tọa độ thư viện đã nằm ở phiên bản sạch (kèm quét SCA xanh).
+             - Theo dõi CD pipeline và kiểm tra lại trạng thái cụm production (tất cả replica/region/canary) để xác nhận **100% workload đang chạy mang digest mới**, không còn container/instance sót lại chạy digest cũ dính CVE.
+
+          **3. Ví dụ chuỗi truy vết từ CVE mới tới xác minh Production**
+          ```text
+          CVE-X công bố (pkg:maven/org.foo/lib@<2.5.0)
+            ──> Truy vấn SBOM Store: ra 14 artifact digests từng build có lib@2.3.1
+            ──> Khớp K8s/Deploy Inventory: chỉ 4 dịch vụ đang chạy digest đó ở Prod (1 service public API = P0)
+            ──> Nâng lib lên 2.5.0 -> Build tạo sha256:new999 + SBOM mới xác nhận sạch
+            ──> Kiểm tra Prod runtime: 100% Pod đã chuyển sang @sha256:new999, 0 Pod còn digest cũ.
+          ```
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Khoảng trống nếu triển khai theo tag mutable (`:latest`, `:prod`):** Nếu hệ thống triển khai ghi nhận tag động thay vì **immutable `sha256` digest**, việc đối chiếu "production đang chạy bản build nào" và xác nhận "tất cả node đã chuyển sang bản vá chưa" sẽ rất dễ nhầm lẫn.
+          - **Bẫy phỏng vấn:** Chỉ quét nhánh `main` hiện tại trên Git để kết luận "hệ thống an toàn" sau khi thấy một CVE mới — trong khi phiên bản đang thực sự chạy trên production được deploy từ một release branch/tag từ 2 tháng trước vốn vẫn chứa phiên bản thư viện cũ.
         readmeRelated:
           anchorList: []

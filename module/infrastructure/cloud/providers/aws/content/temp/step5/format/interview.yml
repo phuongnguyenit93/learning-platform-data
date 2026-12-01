@@ -5,19 +5,94 @@ interviewQuestion:
       - index: 0
         question: "Khi triển khai ứng dụng cho khách hàng ở nhiều quốc gia, bạn sẽ lựa chọn AWS Region và phân bố tài nguyên qua các Availability Zone dựa trên độ trễ, yêu cầu lưu trú dữ liệu, khả năng sẵn sàng và chi phí như thế nào?"
         knowledge: "Kiến trúc hạ tầng toàn cầu AWS: phân biệt phạm vi địa lý của Region, vùng cô lập lỗi vật lý của Availability Zone (AZ) và mạng biên Edge Location/CloudFront; các tiêu chí chọn Region (độ trễ tới người dùng, data residency/tuân thủ pháp lý, danh mục dịch vụ khả dụng và chênh lệch đơn giá giữa các Region); nguyên lý phân tán workload đa AZ gắn với đánh đổi chi phí truyền dữ liệu cross-AZ."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Việc chọn AWS Region được quyết định theo thứ tự ưu tiên từ các ràng buộc cứng về pháp lý (data residency) và danh mục dịch vụ, sau đó mới tối ưu độ trễ người dùng và đơn giá; còn trong mỗi Region đã chọn, workload production phải phân tán tối thiểu qua 2–3 Availability Zone (AZ) để đạt tính sẵn sàng cao. Với người dùng phân tán toàn cầu, ta đặt lớp phân phối biên qua Edge Location (CloudFront/Global Accelerator) trước khi định tuyến về Region phù hợp.
+
+          **2. Cơ chế phân tầng hạ tầng toàn cầu & tiêu chí ra quyết định**
+          | Thành phần | Bản chất cô lập | Tiêu chí thiết kế & đánh đổi |
+          | :--- | :--- | :--- |
+          | **AWS Region** | Cụm địa lý độc lập (ví dụ `ap-southeast-1`, `eu-central-1`), dữ liệu không tự rời khỏi Region nếu không cấu hình | Ưu tiên **tuân thủ pháp lý / data residency** (GDPR, dữ liệu nội địa), sau đó tới **độ trễ RTT** về nhóm người dùng chính, **tính sẵn sàng của dịch vụ AWS cần dùng** và **chênh lệch đơn giá** giữa các Region. |
+          | **Availability Zone (AZ)** | Một hoặc nhiều data center tách biệt về nguồn điện, làm mát và mạng vật lý trong cùng Region, nối nhau qua liên kết quang độ trễ thấp (< 2 ms) | Triển khai tối thiểu **2–3 AZ** cho lớp compute, load balancer và database để chịu lỗi mức data center mà vẫn giữ đồng bộ/bán đồng bộ tốc độ cao. |
+          | **Edge Location** | Điểm hiện diện mạng biên toàn cầu phục vụ CloudFront CDN, Route 53, WAF và AWS Global Accelerator | Giảm độ trễ nội dung tĩnh/API cho người dùng đa quốc gia mà không phải nhân bản toàn bộ backend ở mọi Region. |
+
+          **3. Ví dụ tình huống phân bố thực tế**
+          - Giả sử hệ thống SaaS phục vụ khách hàng tại Việt Nam và EU (có quy định lưu dữ liệu công dân EU tại EU):
+            - **Chiến lược Region:** Tách 2 Region độc lập hoặc theo tenant — cụm EU đặt ở `eu-central-1` (Frankfurt) để giữ PII trong khối EU; cụm APAC đặt ở `ap-southeast-1` (Singapore) để tối ưu RTT.
+            - **Chiến lược AZ & Edge:** Bên trong mỗi Region, bật **3 AZ** cho ALB/ECS và RDS Multi-AZ; phía trước gắn **Amazon CloudFront** tận dụng Edge Location gần người dùng cuối để cache tài sản tĩnh và kết thúc TLS sớm.
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Chi phí Data Transfer Cross-AZ:** Triển khai đa AZ tăng độ tin cậy nhưng lưu lượng đi giữa các AZ (ví dụ EC2 ở AZ-a gọi sang node ở AZ-b) phát sinh phí cross-AZ trên mỗi GB; với microservice nói chuyện rất nhiều, nên cân nhắc AZ-affinity hoặc chỉ bật cross-AZ ở lớp cân bằng tải/DB khi thực sự cần.
+          - **Bẫy phỏng vấn:** Nhiều ứng viên mặc định chọn `us-east-1` vì rẻ nhất mà bỏ qua yêu cầu data residency hoặc độ trễ từ châu Á, hoặc nhầm Edge Location là nơi chạy được đầy đủ EC2/RDS như một Region.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Bạn sẽ thiết kế IAM role và policy cho nhóm vận hành, quy trình CI/CD và ứng dụng chạy trên AWS ra sao để tuân thủ quyền tối thiểu, tránh dùng khóa truy cập dài hạn và kiểm tra quyền được cấp?"
         knowledge: "Mô hình phân quyền AWS IAM: cơ chế cấp phát thông tin xác thực tạm thời (STS) qua IAM Role cho EC2/ECS/Lambda, liên kết định danh qua SSO/Identity Center cho người dùng và OIDC federation cho CI/CD thay cho Access Key dài hạn; nguyên tắc least privilege khi viết identity-based/resource-based policy, giới hạn quyền bằng Permission Boundaries và SCP; cùng công cụ kiểm tra quyền thực tế như IAM Access Analyzer và CloudTrail."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Nguyên tắc cốt lõi là **loại bỏ hoàn toàn IAM User kèm Access Key dài hạn**: mọi danh tính con người, pipeline CI/CD và workload đều nhận **thông tin xác thực tạm thời (STS credentials)** thông qua **IAM Role** và liên kết định danh (federation). Quyền được kiểm soát theo **least privilege** bằng sự kết hợp giữa Identity/Resource Policy, Permission Boundaries, Service Control Policies (SCP) và kiểm toán định kỳ bằng IAM Access Analyzer.
+
+          **2. Cơ chế cấp quyền theo 3 nhóm đối tượng**
+          - **Nhóm vận hành (Human users):** Dùng **AWS IAM Identity Center (SSO)** kết nối IdP doanh nghiệp, ánh xạ vào Permission Set có thời hạn phiên ngắn (ví dụ 1–4 giờ); tách quyền ReadOnly hằng ngày và quyền Admin/Break-glass cần phê duyệt hoặc MFA.
+          - **Quy trình CI/CD (GitHub Actions, GitLab CI):** Dùng **OIDC Identity Provider** để pipeline gọi `sts:AssumeRoleWithWebIdentity`, chỉ chấp nhận token từ đúng repository, branch (ví dụ `main`) và environment cụ thể — không lưu `AWS_ACCESS_KEY_ID` trong secret CI.
+          - **Ứng dụng chạy trên AWS:** Gắn trực tiếp **IAM Role** (Instance Profile cho EC2, Task Role cho ECS, Execution Role cho Lambda); AWS SDK tự động lấy và xoay vòng token từ metadata/runtime.
+          - **Kiểm soát trần quyền & hậu kiểm:**
+            - Dùng **SCP (AWS Organizations)** chặn hành động nguy hiểm ở cấp account (ví dụ cấm tắt CloudTrail, cấm bỏ S3 Block Public Access).
+            - Dùng **Permission Boundaries** giới hạn trần quyền tối đa khi ủy quyền tạo role cho đội phát triển/CI.
+            - Dùng **IAM Access Analyzer** phát hiện tài nguyên chia sẻ ra ngoài và tự sinh policy tối thiểu dựa trên log thực tế trong **AWS CloudTrail** (`Access Advisor` / Last Accessed).
+
+          **3. Ví dụ Trust Policy OIDC cho CI/CD**
+          ```json
+          {
+            "Version": "2012-10-17",
+            "Statement": [{
+              "Effect": "Allow",
+              "Principal": { "Federated": "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com" },
+              "Action": "sts:AssumeRoleWithWebIdentity",
+              "Condition": {
+                "StringEquals": { "token.actions.githubusercontent.com:aud": "sts.amazonaws.com" },
+                "StringLike": { "token.actions.githubusercontent.com:sub": "repo:my-org/payments-api:ref:refs/heads/main" }
+              }
+            }]
+          }
+          ```
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Đánh đổi giữa chặt chẽ và tốc độ:** Viết policy chặt theo từng ARN ngay từ ngày đầu có thể gây vướng khi thử nghiệm; cách làm an toàn là dùng Permission Boundary làm hàng rào cứng trong môi trường sandbox, rồi dùng Access Analyzer trích xuất quyền thực dùng từ CloudTrail trước khi lên production.
+          - **Bẫy phỏng vấn:** Nhầm **ECS Task Execution Role** (quyền cho agent kéo image ECR, ghi log CloudWatch) với **ECS Task Role** (quyền cho chính code ứng dụng gọi S3, DynamoDB), hoặc quên rằng một lệnh **Explicit Deny** ở SCP/Boundary luôn thắng mọi Allow.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Một ứng dụng ba tầng cần nhận truy cập từ Internet nhưng cơ sở dữ liệu chỉ được kết nối nội bộ; bạn sẽ bố trí VPC, public/private subnet, route table, security group, NAT Gateway và load balancer như thế nào?"
         knowledge: "Nguyên lý thiết kế mạng Amazon VPC nhiều tầng: phân chia CIDR cho public subnet (có tuyến ra Internet Gateway) và private/isolated subnet; vai trò của Application Load Balancer ở tầng biên, NAT Gateway (hoặc VPC Endpoint) cho lưu lượng đi ra từ private subnet; cơ chế kiểm soát gói tin theo tầng gồm Security Group (stateful, cho phép tham chiếu chéo theo ID) và Network ACL (stateless), cùng bảng định tuyến riêng cho từng nhóm subnet."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Ta thiết kế một VPC trải rộng qua tối thiểu **2 Availability Zone**, chia thành 3 tầng subnet theo mức độ tiếp xúc Internet: **Public Subnet** chỉ chứa Application Load Balancer (ALB) và NAT Gateway, **Private Subnet** chứa tầng ứng dụng, và **Isolated Private Subnet** (không có tuyến ra Internet) chứa cơ sở dữ liệu. Lưu lượng giữa các tầng được siết chặt bằng **Security Group tham chiếu chéo theo ID** thay vì mở dải IP rộng.
+
+          **2. Bố trí chi tiết các thành phần mạng theo tầng**
+          - **Phân tầng Subnet & Route Table (mỗi tầng ít nhất 2 AZ):**
+            - **Public Subnet:** Gắn Route Table có `0.0.0.0/0 -> Internet Gateway (IGW)`. Chỉ đặt **ALB** và **NAT Gateway** (mỗi AZ 1 NAT Gateway để tránh single point of failure).
+            - **Private App Subnet:** Route Table trỏ `0.0.0.0/0 -> NAT Gateway` cùng AZ để app gọi API bên ngoài hoặc kéo bản vá; không gắn Public IP cho EC2/ECS task. Bổ sung **Gateway/Interface VPC Endpoint** (cho S3, DynamoDB, ECR) để đi nội bộ, giảm phí qua NAT Gateway.
+            - **Isolated DB Subnet:** Route Table chỉ có tuyến `local` (CIDR của VPC), **không có tuyến ra IGW hay NAT Gateway**, đảm bảo DB hoàn toàn cách ly khỏi Internet ở cả hai chiều.
+          - **Kiểm soát gói tin (Security Group vs Network ACL):**
+            - **Security Group (Stateful):** Làm lớp phòng thủ chính theo chuỗi tham chiếu ID:
+              - `SG-ALB`: Inbound `443/80` từ `0.0.0.0/0`; Outbound tới `SG-App` cổng ứng dụng.
+              - `SG-App`: Inbound cổng ứng dụng chỉ từ `SG-ALB`; Outbound tới `SG-DB` (cổng DB) và `443` ra ngoài khi cần.
+              - `SG-DB`: Inbound cổng DB (ví dụ `5432`) **chỉ từ `SG-App`**, không mở cho bất kỳ CIDR nào khác.
+            - **Network ACL (Stateless):** Đặt ở mức subnet làm lớp phòng vệ phụ (ví dụ chặn nhanh dải IP tấn công), lưu ý phải mở cả ephemeral ports (`1024–65535`) cho chiều trả về.
+
+          **3. Ví dụ sơ đồ luồng truy cập chuẩn**
+          ```text
+          Internet ──(HTTPS:443)──> IGW ──> [Public Subnet: ALB (SG-ALB)]
+                                                  │ (HTTP/gRPC nội bộ)
+                                                  ▼
+          [Isolated DB Subnet: RDS (SG-DB)] <── [Private Subnet: App (SG-App)] ──(Outbound)──> NAT GW / VPC Endpoint
+          ```
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Chi phí NAT Gateway vs độ sẵn sàng:** Đặt 1 NAT Gateway dùng chung cho cả 2 AZ tiết kiệm khoảng ~32 USD/tháng phí giờ chạy, nhưng tạo phụ thuộc cross-AZ và rủi ro mất kết nối outbound khi AZ đó gặp sự cố; production nên đặt mỗi AZ một NAT Gateway và ưu tiên **S3 Gateway Endpoint (miễn phí)** để kéo dữ liệu lớn không đi vòng qua NAT.
+          - **Bẫy phỏng vấn:** Quên cấp đủ dải IP dự phòng trong CIDR subnet cho ALB/ECS/RDS failover, hoặc mở Security Group DB theo `0.0.0.0/0` hay toàn bộ CIDR VPC thay vì tham chiếu `SG-App`.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -26,13 +101,68 @@ interviewQuestion:
       - index: 0
         question: "Khi đưa một dịch vụ có lưu lượng biến động lên AWS, bạn sẽ so sánh EC2 Auto Scaling, Amazon ECS trên Fargate và AWS Lambda dựa trên đặc điểm tải, thời gian thực thi, yêu cầu quản trị và chi phí ra sao?"
         knowledge: "Khung so sánh các mô hình compute trên AWS (EC2 Auto Scaling, ECS on Fargate, AWS Lambda): mức độ trừu tượng hóa hạ tầng và gánh nặng vá lỗi OS/runtime; giới hạn thực thi (timeout 15 phút, bộ nhớ, kích thước gói của Lambda so với tiến trình chạy dài trên ECS/EC2); hành vi mở rộng và cold start; cùng bài toán chi phí giữa trả theo từng lượt gọi (pay-per-invocation) với tải nền ổn định chạy liên tục."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Việc lựa chọn giữa EC2 Auto Scaling, ECS trên Fargate và AWS Lambda phụ thuộc vào **hình dạng tải (đột biến ngắn hay nền liên tục)**, **thời lượng xử lý mỗi tác vụ** và **mức độ đội ngũ muốn quản trị hạ tầng**. **Lambda** tối ưu cho tác vụ ngắn, sự kiện rời rạc; **ECS Fargate** cân bằng tốt cho API/microservice chạy container dài hạn mà không phải quản lý server; còn **EC2 Auto Scaling** phù hợp khi cần kiểm soát sâu hệ điều hành, GPU/phần cứng đặc thù hoặc tải nền ổn định lớn muốn tối ưu đơn giá tối đa.
+
+          **2. Bảng so sánh theo 4 trục quyết định**
+          | Tiêu chí | EC2 Auto Scaling | Amazon ECS on Fargate | AWS Lambda |
+          | :--- | :--- | :--- | :--- |
+          | **Đặc điểm tải & Mở rộng** | Mở rộng theo phút (AMI boot, warm pool); hợp tải nền ổn định hoặc tăng giảm theo khung giờ dự đoán được | Mở rộng container mức chục giây; hợp microservice lưu lượng biến động vừa phải | Co giãn gần như tức thời theo từng request/event; chịu **cold start** nếu ít gọi (trừ khi bật Provisioned Concurrency) |
+          | **Thời gian thực thi & Giới hạn** | Không giới hạn timeout; hỗ trợ WebSocket dài hạn, file tạm lớn, GPU, kernel tùy chỉnh | Chạy tiến trình liên tục không giới hạn 15 phút; cấu hình vCPU/RAM linh hoạt theo container | Timeout tối đa **15 phút**, RAM tối đa 10 GB, mô hình stateless theo sự kiện |
+          | **Quản trị vận hành** | Cao: tự vá lỗi OS, quản lý AMI, EBS, scaling node và cấu hình mạng host | Trung bình: không quản lý EC2 host/OS; chỉ quản lý Dockerfile, task definition và auto scaling | Thấp nhất: AWS lo toàn bộ runtime/OS/availability; chỉ viết hàm và cấu hình IAM/timeout |
+          | **Mô hình chi phí** | Trả theo giờ/giây máy ảo chạy (kể cả lúc rảnh); rất rẻ khi tải cao ổn định + Savings Plans/Spot | Trả theo vCPU + RAM cấp cho task đang chạy; đắt hơn EC2 ở tải nền cao ổn định | Trả theo số lần gọi + GB-giây thực thi; cực rẻ khi rảnh hoặc tải thưa, đắt lên nếu chạy 24/7 ở thông lượng lớn |
+
+          **3. Ví dụ lựa chọn theo kịch bản thực tế**
+          - **Webhook / xử lý file từ S3 chạy 5–30 giây:** Chọn **AWS Lambda** (không tốn tiền lúc không có traffic, kích hoạt trực tiếp theo sự kiện).
+          - **REST API có tải tăng gấp 5 lần giờ cao điểm nhưng kết nối lâu hoặc dùng thư viện nặng:** Chọn **ECS on Fargate** với Target Tracking Scaling (tránh gánh nặng vá EC2 và tránh trần timeout 15 phút).
+          - **Service tính toán GPU hoặc tải nền 24/7 đều đặn:** Chọn **EC2 Auto Scaling** kết hợp Compute Savings Plans / Spot Instance.
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Điểm đảo chiều chi phí (Cost Crossover):** Lambda không mặc định rẻ hơn Fargate/EC2; nếu một hàm chạy gần như 100% thời gian ở mức concurrency cao, tổng GB-giây có thể đắt hơn chạy container Fargate hoặc EC2 + Savings Plans.
+          - **Bẫy phỏng vấn:** Quên giới hạn **Regional Concurrency Quota** mặc định của Lambda (thường 1.000 concurrent executions nếu chưa xin tăng) khiến một đợt spike của API không quan trọng làm nghẽn cả các Lambda quan trọng khác trong cùng Region nếu không tách **Reserved Concurrency**.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Với dữ liệu người dùng lưu trên Amazon S3 có tần suất truy cập giảm dần và nguy cơ xóa nhầm, bạn sẽ thiết kế quyền truy cập, mã hóa, versioning, lifecycle và lựa chọn storage class như thế nào?"
         knowledge: "Kiến trúc lưu trữ an toàn và tối ưu trên Amazon S3: kiểm soát truy cập bằng Block Public Access, Bucket Policy và IAM; cơ chế mã hóa phía máy chủ (SSE-S3, SSE-KMS với quyền quản lý khóa) và mã hóa đường truyền HTTPS; bảo vệ dữ liệu trước xóa nhầm/ghi đè bằng S3 Versioning, MFA Delete hoặc Object Lock; kết hợp S3 Lifecycle Rules và các Storage Class (Standard, Standard-IA, Intelligent-Tiering, Glacier) theo chu kỳ truy cập."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để vừa chống truy cập trái phép, chống xóa nhầm vừa tối ưu chi phí theo vòng đời dữ liệu trên Amazon S3, ta cần khóa chặt ở tầng quyền và mã hóa (**Block Public Access**, **HTTPS-only Bucket Policy**, **SSE-KMS/SSE-S3**), bảo vệ tính toàn vẹn bằng **S3 Versioning** (kèm **MFA Delete** hoặc **Object Lock** nếu yêu cầu chống xóa tuyệt đối), và gắn **S3 Lifecycle Rules** tự động chuyển dần dữ liệu sang các storage class rẻ hơn khi ít truy cập.
+
+          **2. Thiết kế theo 4 lớp bảo vệ & tối ưu chi phí**
+          - **Kiểm soát truy cập & Mã hóa:**
+            - Bật **S3 Block Public Access** ở cấp tài khoản và bucket để chặn mọi ACL/Policy vô tình mở public; cấp quyền qua **IAM Role** và **Presigned URL** ngắn hạn thay vì mở bucket.
+            - Ép mã hóa đường truyền bằng Bucket Policy từ chối mọi yêu cầu có `aws:SecureTransport: false` (chỉ cho HTTPS).
+            - Mã hóa lưu trữ mặc định: dùng **SSE-S3** (nhẹ, không phí API KMS) cho dữ liệu phổ thông, hoặc **SSE-KMS** (có **S3 Bucket Keys** để giảm tới ~99% chi phí gọi KMS) khi cần tách quyền đọc object khỏi quyền giải mã key và ghi nhận audit log truy cập khóa trên CloudTrail.
+          - **Chống xóa nhầm & ghi đè:**
+            - Bật **S3 Versioning**: thao tác `DELETE` không xóa vật lý ngay mà chỉ chèn **Delete Marker**, cho phép khôi phục phiên bản trước đó.
+            - Với bucket sao lưu/tuân thủ quan trọng, bật **MFA Delete** hoặc **S3 Object Lock (WORM)** ở chế độ Governance/Compliance để ngay cả tài khoản admin bị lộ cũng không xóa được bản ghi trong thời gian giữ.
+          - **Vòng đời & Storage Class theo tần suất truy cập:**
+            - **0–30 ngày:** `S3 Standard` (truy cập thường xuyên, độ trễ mili-giây).
+            - **30–90 ngày:** `S3 Standard-IA` (truy cập thưa nhưng cần tải ngay trong mili-giây) hoặc `S3 Intelligent-Tiering` nếu mẫu truy cập khó đoán.
+            - **> 90–365 ngày:** `S3 Glacier Instant Retrieval` (lưu trữ giá rẻ nhưng vẫn đọc ngay) hoặc `Glacier Flexible Retrieval / Deep Archive` cho lưu vết tuân thủ dài hạn.
+            - Cấu hình rule dọn **Noncurrent Versions** (xóa bản cũ sau X ngày) và dọn **Incomplete Multipart Uploads** (sau 7 ngày) để tránh phình chi phí ngầm.
+
+          **3. Ví dụ chính sách Lifecycle & ép HTTPS**
+          ```json
+          {
+            "Rules": [{
+              "ID": "UserMediaLifecycle",
+              "Status": "Enabled",
+              "Transitions": [
+                { "Days": 30, "StorageClass": "STANDARD_IA" },
+                { "Days": 90, "StorageClass": "GLACIER_IR" }
+              ],
+              "NoncurrentVersionExpiration": { "NoncurrentDays": 60 },
+              "AbortIncompleteMultipartUpload": { "DaysAfterInitiation": 7 }
+            }]
+          }
+          ```
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Phí ẩn của Storage Class lạnh:** `Standard-IA` và `Glacier` có **minimum storage duration** (30 ngày cho IA, 90–180 ngày cho Glacier) và **minimum billable object size** (128 KB cho IA); chuyển hàng triệu file nhỏ vài KB sang IA có thể làm hóa đơn **tăng** thay vì giảm, đồng thời bị tính phí **retrieval per GB** khi đọc lại.
+          - **Bẫy phỏng vấn:** Quên bật rule dọn `NoncurrentVersionExpiration` khi bật Versioning khiến chi phí lưu trữ tăng âm thầm theo thời gian dù người dùng đã xóa file hiện hành.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -41,13 +171,50 @@ interviewQuestion:
       - index: 0
         question: "Một sản phẩm cần xử lý giao dịch quan hệ trong khi tính năng khác chủ yếu truy vấn theo khóa với lưu lượng lớn; bạn sẽ đánh giá Amazon RDS/Aurora và DynamoDB dựa trên mô hình dữ liệu, truy vấn, khả năng mở rộng và tính nhất quán ra sao?"
         knowledge: "Nguyên lý lựa chọn cơ sở dữ liệu được quản lý trên AWS (Amazon RDS/Aurora so với Amazon DynamoDB): đặc điểm mô hình quan hệ chuẩn hóa, join phức tạp và giao dịch ACID trên RDS/Aurora so với mô hình NoSQL khóa-giá trị/tài liệu tối ưu theo access pattern cố định trên DynamoDB; cơ chế mở rộng chiều dọc/read replica so với phân mảnh ngang (partition key, RCU/WCU, on-demand); và đánh đổi giữa eventual consistency và strongly consistent reads."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Với bài toán giao dịch phức tạp, lược đồ quan hệ chuẩn hóa và truy vấn linh hoạt (JOIN, GROUP BY), ta chọn **Amazon RDS / Aurora**; còn với tính năng lưu lượng cực lớn có mẫu truy cập cố định theo khóa (key-value hoặc item collection), ta chọn **Amazon DynamoDB** — thậm chí kết hợp cả hai (polyglot persistence) trong cùng sản phẩm.
+
+          **2. Bảng so sánh theo 4 tiêu chí kiến trúc**
+          | Tiêu chí | Amazon RDS / Aurora | Amazon DynamoDB |
+          | :--- | :--- | :--- |
+          | **Mô hình dữ liệu & Giao dịch** | Quan hệ (SQL), chuẩn hóa nhiều bảng, khóa ngoại, giao dịch **ACID** đầy đủ đa bảng | NoSQL khóa-giá trị / tài liệu (Single-table design hoặc theo thực thể); hỗ trợ `TransactWriteItems` ở quy mô vừa |
+          | **Mẫu truy vấn (Query Pattern)** | Linh hoạt: lọc bất kỳ cột, JOIN nhiều bảng, báo cáo ad-hoc dễ dàng | Phụ thuộc chặt vào **Partition Key & Sort Key** (và GSI/LSI) đã thiết kế trước cho từng access pattern |
+          | **Khả năng mở rộng (Scaling)** | Chủ yếu **vertical scaling** cho tải ghi và Read Replica cho tải đọc (Aurora tách storage tới 128 TB và tối đa 15 replica) | **Horizontal partitioning** tự động gần như vô hạn; tính phí theo **On-Demand** hoặc **Provisioned RCU/WCU** + Auto Scaling |
+          | **Tính nhất quán (Consistency)** | Mặc định Strongly Consistent trên node Primary; Read Replica thường có replication lag bất đồng bộ | Mặc định **Eventually Consistent** (tiết kiệm 50% RCU); bật `ConsistentRead=true` khi cần đọc mới nhất (trừ GSI luôn eventual) |
+
+          **3. Ví dụ phân tách trong thực tế**
+          - **Ví dụ hệ thống thương mại điện tử:**
+            - **Thanh toán, đơn hàng & sổ cái tồn kho:** dùng **Aurora PostgreSQL** để đảm bảo ràng buộc khóa ngoại, trừ tồn kho + tạo hóa đơn trong một transaction ACID và truy vấn đối soát kế toán.
+            - **Giỏ hàng, phiên người dùng & lịch sử xem sản phẩm (QPS rất cao):** dùng **DynamoDB** với `PK = USER#<id>`, `SK = CART#<itemId>`, đạt độ trễ một chữ số mili-giây ổn định ở quy mô hàng triệu người dùng.
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Hot Partition trên DynamoDB:** Dù DynamoDB mở rộng ngang tốt, chọn `Partition Key` có độ phân tán thấp (ví dụ `status = "PENDING"` hay ngày hiện tại) vẫn gây nghẽn `ProvisionedThroughputExceededException` trên một partition đơn lẻ.
+          - **Bẫy phỏng vấn:** Cố dùng thao tác `Scan` trên DynamoDB để thay thế truy vấn `WHERE` linh hoạt của SQL (làm tốn WCU/RCU và chậm dần khi bảng lớn), hoặc quên rằng **Global Secondary Index (GSI)** của DynamoDB chỉ hỗ trợ **Eventually Consistent Read**.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Khi cơ sở dữ liệu RDS phải chịu tải đọc tăng mạnh và vẫn hoạt động nếu một Availability Zone gặp sự cố, bạn sẽ phân biệt vai trò của Multi-AZ, read replica và backup trong thiết kế như thế nào?"
         knowledge: "Phân biệt ba cơ chế độ tin cậy và hiệu năng trong Amazon RDS: Multi-AZ deployment sử dụng sao chép đồng bộ sang standby ở AZ khác để tự động failover cho tính sẵn sàng cao (HA) nhưng không phục vụ tải đọc (trừ cấu hình Multi-AZ DB cluster); Read Replica sử dụng sao chép bất đồng bộ để giảm tải đọc (và có thể promote khi cần); và Automated Backups/Snapshots phục vụ khôi phục theo thời điểm (PITR) hoặc lỗi logic."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Ba cơ chế này giải quyết **ba bài toán hoàn toàn khác nhau**: **Multi-AZ** dùng để chịu lỗi hạ tầng ở mức Availability Zone (High Availability), **Read Replica** dùng để chia tải đọc (Read Scalability), còn **Automated Backups / Snapshots** dùng để phục hồi dữ liệu khi gặp lỗi logic hoặc thảm họa (Point-in-Time Recovery). Vì vậy, thiết kế hoàn chỉnh thường cần kết hợp cả ba thay vì chọn một thay cho phần còn lại.
+
+          **2. Bảng phân biệt cơ chế & vai trò**
+          | Cơ chế | Cơ chế sao chép | Có giảm tải đọc? | Bài toán giải quyết chính |
+          | :--- | :--- | :--- | :--- |
+          | **RDS Multi-AZ (DB Instance)** | **Đồng bộ (Synchronous)** từ Primary sang Standby ở AZ khác | **Không** (Standby ở trạng thái dự phòng lạnh; ngoại trừ kiến trúc *Multi-AZ DB Cluster* có 2 readable standby) | **High Availability:** tự động cập nhật DNS endpoint sang Standby trong ~60–120 giây khi AZ/node chính sập |
+          | **RDS Read Replica** | **Bất đồng bộ (Asynchronous)** từ Primary sang tối đa nhiều bản sao đọc (cùng hoặc khác Region) | **Có** (ứng dụng trỏ truy vấn `SELECT`/báo cáo sang endpoint replica) | **Hiệu năng đọc & DR đa vùng:** gánh tải báo cáo/tìm kiếm và có thể *promote* thành DB độc lập khi cần |
+          | **Automated Backup & Snapshot** | Sao lưu hàng ngày + transaction log đẩy liên tục lên S3 đa AZ | **Không** | **Phục hồi lỗi con người (RPO ~5 phút với PITR):** cứu dữ liệu sau lệnh `DROP TABLE` / `DELETE` nhầm mà Multi-AZ lẫn Replica đều sao chép theo |
+
+          **3. Ví dụ phối hợp endpoint trong ứng dụng**
+          - Bật **Multi-AZ** cho cụm RDS Primary (AZ-a / AZ-b) làm đích cho mọi thao tác ghi (`INSERT/UPDATE/DELETE`) và đọc đòi hỏi dữ liệu mới nhất tức thì.
+          - Tạo **Read Replica** (trong cùng hoặc khác AZ/Region) và cấu hình connection pool riêng ở tầng ứng dụng cho luồng dashboard, tìm kiếm hoặc export dữ liệu lớn.
+          - Bật **Automated Backups** giữ 7–35 ngày (cùng Manual Snapshot trước khi chạy migration lớn) để có thể khôi phục về đúng thời điểm trước khi lỗi xảy ra.
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Đánh đổi Replication Lag:** Vì Read Replica sao chép bất đồng bộ, người dùng vừa tạo đơn hàng xong gọi ngay API đọc từ Replica có thể chưa thấy dữ liệu (*read-your-own-writes* issue); nên đọc từ Primary cho luồng ngay sau ghi và đẩy báo cáo sang Replica.
+          - **Bẫy phỏng vấn:** Cho rằng bật **Multi-AZ** sẽ nhân đôi công suất đọc, hoặc nghĩ Multi-AZ/Replica bảo vệ được khỏi lỗi xóa nhầm dữ liệu (thực tế lệnh xóa hợp lệ trên Primary được sao chép ngay sang cả Standby và Replica).
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -56,13 +223,54 @@ interviewQuestion:
       - index: 0
         question: "Trong hệ thống đặt hàng bất đồng bộ, bạn sẽ lựa chọn Amazon SQS, SNS hoặc EventBridge để kết nối các dịch vụ ra sao, đồng thời thiết kế retry, xử lý trùng lặp và dead-letter queue như thế nào?"
         knowledge: "Các mẫu tích hợp bất đồng bộ trên AWS: phân biệt Amazon SQS (hàng đợi point-to-point kéo thông điệp, làm phẳng tải), Amazon SNS (pub/sub fan-out thông lượng lớn) và Amazon EventBridge (event bus định tuyến theo quy tắc nội dung và tích hợp đa nguồn); cơ chế đảm bảo độ tin cậy thông điệp gồm visibility timeout, Standard vs FIFO (deduplication), chính sách retry với exponential backoff và Dead-Letter Queue (DLQ) để cô lập thông điệp lỗi."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Ta chọn dịch vụ tích hợp dựa trên mẫu giao tiếp: **Amazon SQS** để đệm tải point-to-point cho consumer tự kéo theo năng lực, **Amazon SNS** để phát tán (fan-out) thông lượng cao tới nhiều người nhận, và **Amazon EventBridge** khi cần định tuyến sự kiện theo nội dung giữa nhiều microservice hoặc đối tác SaaS. Về độ tin cậy, mọi luồng tiêu thụ đều phải thiết kế **xử lý lũy đẳng (idempotent)**, tinh chỉnh **Visibility Timeout + Retry/Backoff** và gắn **Dead-Letter Queue (DLQ)** kèm cảnh báo.
+
+          **2. Phân biệt lựa chọn SQS vs SNS vs EventBridge**
+          | Dịch vụ | Mẫu giao tiếp | Điểm mạnh nổi bật | Khi nào chọn trong hệ thống đặt hàng |
+          | :--- | :--- | :--- | :--- |
+          | **Amazon SQS** | Queue (Point-to-Point, consumer chủ động pull) | Làm phẳng đột biến tải (*load leveling*), lưu giữ thông điệp tối đa 14 ngày | Đẩy lệnh xuất hóa đơn/gửi email từ API đặt hàng sang worker xử lý theo tốc độ an toàn |
+          | **Amazon SNS** | Pub/Sub (Push fan-out, thông lượng cực cao) | Phát một thông điệp đồng thời tới nhiều SQS queue, Lambda, HTTP, SMS/Email | Sự kiện `OrderConfirmed` cần kích hoạt song song Kho, Thanh toán và Thông báo (mẫu **SNS -> nhiều SQS**) |
+          | **Amazon EventBridge** | Event Bus (Rule-based content routing) | Lọc theo bất kỳ trường JSON nào, biến đổi payload, tích hợp AWS services & SaaS, lưu trữ/replay event | Kiến trúc hướng sự kiện đa domain (ví dụ chỉ gửi sự kiện `amount > 1000` sang hệ thống kiểm tra gian lận) |
+
+          **3. Thiết kế Retry, Chống trùng lặp và Dead-Letter Queue**
+          - **Xử lý trùng lặp & thứ tự:**
+            - `SQS Standard` có thông lượng gần như không giới hạn nhưng giao hàng **at-least-once** và có thể đảo thứ tự → consumer **bắt buộc phải idempotent** (ví dụ lưu `order_id`/`idempotency_key` với khóa duy nhất trong DB trước khi xử lý).
+            - Dùng `SQS FIFO` (`MessageGroupId` + `MessageDeduplicationId`) khi bắt buộc đúng thứ tự từng nhóm đơn và chống trùng trong cửa sổ 5 phút.
+          - **Visibility Timeout & DLQ:**
+            - Đặt SQS `VisibilityTimeout` lớn hơn thời gian xử lý tối đa của worker (ví dụ ≥ 6× timeout của Lambda hoặc heartbeat định kỳ) để tránh worker khác kéo lại cùng message khi worker cũ chưa chạy xong.
+            - Cấu hình **Redrive Policy** (`maxReceiveCount`, ví dụ 3–5 lần) chuyển message lỗi sang **DLQ**, kết hợp CloudWatch Alarm trên `ApproximateNumberOfMessagesVisible` của DLQ và quy trình **DLQ Redrive** sau khi sửa bug.
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Đánh đổi Standard vs FIFO:** SQS FIFO bảo đảm thứ tự theo `MessageGroupId`, nhưng nếu gán cùng một `MessageGroupId` cho tất cả đơn hàng thì toàn hệ thống bị tuần tự hóa (bottleneck); cần chọn `MessageGroupId` đủ nhỏ (như `orderId` hoặc `customerId`).
+          - **Bẫy phỏng vấn:** Nối trực tiếp SNS vào Lambda cho nghiệp vụ quan trọng mà không đặt SQS ở giữa để điều tiết tốc độ (backpressure), khiến khi SNS fan-out mạnh sẽ làm Lambda scale chạm quota hoặc đánh sập DB downstream.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Khi xây dựng API tải ảnh lên S3 và xử lý ảnh bằng API Gateway cùng Lambda, bạn sẽ thiết kế xác thực, cơ chế kích hoạt, giới hạn đồng thời, timeout và xử lý lỗi như thế nào?"
         knowledge: "Mẫu kiến trúc Serverless xử lý file trên AWS: kiểm soát truy cập API Gateway (Cognito/IAM/Lambda Authorizer) và tránh giới hạn payload API Gateway/Lambda bằng S3 Presigned URL tải trực tiếp; kích hoạt xử lý bất đồng bộ qua S3 Event Notifications (trực tiếp hoặc qua SQS để điều tiết tốc độ); quản lý Reserved/Provisioned Concurrency, bộ nhớ và timeout của Lambda, kèm idempotency và DLQ/destinations khi xử lý thất bại."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Tuyệt đối **không đẩy file ảnh nhị phân đi xuyên qua API Gateway và Lambda** vì vướng giới hạn payload (10 MB ở API Gateway, 6 MB ở Lambda synchronous) và lãng phí thời gian compute. Kiến trúc chuẩn là dùng API Gateway + Lambda xác thực người dùng rồi cấp **S3 Presigned URL** cho client upload trực tiếp lên S3, sau đó xử lý ảnh **bất đồng bộ** qua **S3 Event Notifications → Amazon SQS → Lambda**.
+
+          **2. Thiết kế chi tiết 5 khía cạnh vận hành**
+          - **Xác thực & Cấp quyền Upload:** API Gateway xác thực bằng **Cognito User Pools / JWT Authorizer** (hoặc Lambda Authorizer); Lambda kiểm tra dung lượng tối đa, định dạng hợp lệ và sinh **S3 Presigned URL** (thời hạn ngắn 60–300 giây, khóa cứng `Content-Type`, prefix theo `userId` và giới hạn kích thước qua `Content-Length` condition).
+          - **Cơ chế kích hoạt & Điều tiết (Buffering):** S3 phát sự kiện `s3:ObjectCreated:*` (lọc prefix `raw/`) đẩy vào **Amazon SQS** thay vì gọi thẳng Lambda. SQS giúp gom batch và bảo vệ hệ thống khi hàng nghìn người dùng upload cùng lúc.
+          - **Giới hạn đồng thời (Concurrency):** Gắn **Reserved Concurrency** cho Lambda xử lý ảnh để vừa đảm bảo nó có suất chạy tối thiểu, vừa ngăn nó ngốn hết hạn mức đồng thời toàn Region của các API khác; bật **Provisioned Concurrency** nếu luồng cấp Presigned URL cần phản hồi không cold start.
+          - **Bộ nhớ & Timeout:** Tăng RAM Lambda (ví dụ 1.024–2.048 MB vì CPU của Lambda tỷ lệ thuận với RAM, giúp nén/resize ảnh nhanh hơn và có thể rẻ hơn RAM thấp chạy lâu); đặt **Lambda Timeout** phù hợp (ví dụ 30–60 giây) và luôn đảm bảo `SQS VisibilityTimeout >= 6 × Lambda Timeout`.
+          - **Xử lý lỗi & Chống lặp vô hạn:** Dùng `ReportBatchItemFailures` khi Lambda đọc từ SQS để chỉ retry các message lỗi; gắn **SQS DLQ** (hoặc Lambda `OnFailure` Destination cho luồng async) và ghi trạng thái vào DynamoDB để bỏ qua nếu ảnh đã được xử lý (**idempotency**).
+
+          **3. Ví dụ luồng Upload & Xử lý bất đồng bộ**
+          ```text
+          Client ──(1. POST /upload-url + JWT)──> API Gateway ──> Lambda Auth ──> trả S3 Presigned PUT URL
+          Client ──(2. PUT ảnh trực tiếp)──────> Amazon S3 (bucket/raw/)
+          Amazon S3 ──(3. ObjectCreated)──────> SQS Queue (+ DLQ) ──> Lambda Image Processor ──> S3 (processed/)
+          ```
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Vòng lặp vô hạn (Infinite S3 Trigger Loop):** Nếu Lambda đọc ảnh từ bucket X và ghi ảnh đã resize **trở lại đúng bucket X mà không lọc Prefix/Suffix**, S3 sẽ kích hoạt lại chính Lambda đó liên tục gây bùng nổ chi phí. Bắt buộc tách bucket `raw`/`processed` hoặc cấu hình filter prefix chặt chẽ.
+          - **Bẫy phỏng vấn:** Dùng `S3` gọi trực tiếp `Lambda` mà quên cấu hình `OnFailure` Destination/DLQ (vì event bất đồng bộ nếu thất bại sau 2 lần retry mặc định của Lambda sẽ bị mất dấu nếu không có DLQ), hoặc dùng Presigned URL mà quên cấu hình **CORS** trên S3 bucket khiến trình duyệt chặn upload.
         readmeRelated:
           anchorList: []
   - groupID: 5
@@ -71,18 +279,88 @@ interviewQuestion:
       - index: 0
         question: "Sau một lần phát hành, tỷ lệ lỗi HTTP 5xx tăng đột ngột; bạn sẽ dùng Amazon CloudWatch, dấu vết truy cập phân tán và AWS CloudTrail như thế nào để phân biệt lỗi ứng dụng, sự cố hạ tầng và thay đổi cấu hình?"
         knowledge: "Hệ sinh thái quan sát và kiểm toán trên AWS: sử dụng CloudWatch Metrics/Alarms và CloudWatch Logs Insights để khoanh vùng tỷ lệ lỗi 5xx tại Load Balancer/API Gateway so với ứng dụng; dùng distributed tracing (như AWS X-Ray) để truy tìm điểm nghẽn hoặc ngoại lệ qua từng dịch vụ; và đối chiếu AWS CloudTrail cùng lịch sử triển khai để xác định các thay đổi cấu hình IAM, mạng hoặc tài nguyên diễn ra trước thời điểm sự cố."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để khoanh vùng nhanh nguyên nhân tăng lỗi HTTP 5xx sau phát hành, ta đi theo luồng từ ngoài vào trong: dùng **CloudWatch Metrics & Logs Insights** tách lỗi do Load Balancer hay do Backend trả về, dùng **Distributed Tracing (AWS X-Ray / OpenTelemetry)** tìm nút thắt hoặc ngoại lệ ở tầng dịch vụ/DB cụ thể, và đối chiếu **AWS CloudTrail** để phát hiện thay đổi hạ tầng, IAM hoặc cấu hình ngay trước thời điểm bùng phát lỗi.
+
+          **2. Phân công vai trò từng công cụ khi điều tra**
+          - **Amazon CloudWatch (Metrics & Logs Insights):**
+            - So sánh metric `HTTPCode_ELB_5XX_Count` (lỗi tại ALB như 502 Bad Gateway, 503 không có target healthy, 504 timeout) với `HTTPCode_Target_5XX_Count` (app tự trả 500/503).
+            - Kiểm tra `HealthyHostCount`, CPU/Memory container, `UnHealthyHostCount` để loại trừ sự cố hạ tầng hoặc OOMKilled làm rớt target.
+            - Dùng **Logs Insights** gom nhóm stack trace mới xuất hiện sau mốc thời gian deploy.
+          - **Distributed Tracing (AWS X-Ray):**
+            - Lọc trace có `fault = true` (`HTTP 5xx`) trong khoảng thời gian sự cố để xem lỗi phát sinh tại subsegment nào: code ứng dụng văng exception, timeout gọi RDS, hay bị **throttling** khi gọi DynamoDB/S3 (`400/503`).
+          - **AWS CloudTrail (Audit Plane):**
+            - Truy vấn Event History quanh thời điểm trước khi lỗi nổ ra để kiểm tra các lệnh control-plane bất thường: sửa Security Group, đổi Route Table, thu hồi quyền IAM Role của app (`AccessDeniedException`), hay thay đổi tham số SSM Parameter/ECS Task Definition.
+
+          **3. Ví dụ truy vấn CloudWatch Logs Insights khoanh vùng lỗi**
+          ```sql
+          fields @timestamp, @message, status, path, traceId
+          | filter status >= 500
+          | stats count() as errCount by status, path
+          | sort errCount desc
+          | limit 10
+          ```
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Phân biệt `ELB_5XX` và `Target_5XX`:** Nếu chỉ nhìn dashboard tổng có 5xx rồi vội rollback code trong khi thực tế là `ELB 502/504` do vừa sửa Security Group hoặc target group health check fail sau deploy, đội vận hành sẽ mất thời gian đi sai hướng.
+          - **Bẫy phỏng vấn:** Nhầm **CloudWatch Logs** (log vận hành/ứng dụng — Data Plane) với **AWS CloudTrail** (ai gọi API AWS gì lúc nào — Control Plane), hoặc quên rằng muốn X-Ray nối được vết end-to-end qua ALB → ECS → SQS → Lambda thì các dịch vụ đều phải bật tracing và truyền header `X-Amzn-Trace-Id`.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Nếu một AWS Region ngừng hoạt động, bạn sẽ xác định RTO/RPO, tổ chức sao lưu hoặc sao chép dữ liệu, thiết kế chuyển hướng lưu lượng và diễn tập khôi phục dịch vụ như thế nào?"
         knowledge: "Thiết kế Disaster Recovery đa Region trên AWS: ánh xạ mục tiêu RTO/RPO sang các chiến lược từ Backup & Restore, Pilot Light, Warm Standby đến Multi-Site Active-Active; cấu hình sao chép dữ liệu liên vùng (S3 Cross-Region Replication, Aurora Global Database, DynamoDB Global Tables, AWS Backup cross-region copy); sử dụng Amazon Route 53 health checks và failover routing để chuyển hướng lưu lượng, kèm kịch bản diễn tập DR (game day) kiểm chứng không phụ thuộc vùng lỗi."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Thiết kế Disaster Recovery (DR) đa Region bắt đầu từ việc chốt **RPO** (mức mất dữ liệu tối đa chấp nhận được) và **RTO** (thời gian khôi phục tối đa) theo từng nhóm dịch vụ để chọn đúng chiến lược từ **Backup & Restore** đến **Active-Active**, sau đó tự động hóa sao chép dữ liệu bất đồng bộ liên vùng, chuyển hướng DNS/lưu lượng bằng **Route 53** và kiểm chứng định kỳ bằng **DR Game Day** không phụ thuộc vùng chính.
+
+          **2. Ánh xạ RTO/RPO sang 4 chiến lược DR & lớp dữ liệu/lưu lượng**
+          | Chiến lược DR | RPO / RTO điển hình | Kiến trúc triển khai & Sao chép dữ liệu |
+          | :--- | :--- | :--- |
+          | **Backup & Restore** | RPO vài giờ / RTO nhiều giờ | Dùng **AWS Backup cross-region copy** cho EBS/RDS snapshot và S3 Replication; chỉ dựng compute (IaC) tại Region DR khi có thảm họa |
+          | **Pilot Light** | RPO phút / RTO chục phút | Dữ liệu chạy sẵn bản sao ở Region DR (**Aurora Global Database** với RPO vài giây, **S3 CRR**, **DynamoDB Global Tables**); phần compute để tắt/scale=0, bật lên khi failover |
+          | **Warm Standby** | RPO giây–phút / RTO vài phút | Bản thu nhỏ của toàn bộ stack luôn chạy ở Region DR; chỉ cần scale-out khi nhận traffic chính |
+          | **Multi-Site Active-Active** | RPO gần 0 / RTO gần 0 | Cả 2+ Region cùng phục vụ traffic thật qua Route 53 Latency/Weighted Routing; đòi hỏi đồng bộ dữ liệu hai chiều và xử lý xung đột ghi |
+          - **Chuyển hướng lưu lượng:** Đặt **Route 53 Health Checks** kiểm tra endpoint sâu (kiểm tra cả kết nối DB chứ không chỉ ping port 80) và cấu hình **Failover Routing Policy** (hoặc **AWS Global Accelerator** để tránh lệ thuộc DNS TTL cache ở client).
+          - **Diễn tập khôi phục (DR Game Day):** Định kỳ tách hẳn hoặc mô phỏng vùng chính mất kết nối hoàn toàn (kiểm tra cả pipeline CI/CD, IaC, secret, KMS key đa vùng — lưu ý **không phụ thuộc dịch vụ nằm ở Region đang sập** như phải đăng nhập qua Region chính để bấm failover).
+
+          **3. Ví dụ chuỗi Failover Pilot Light với Aurora Global DB**
+          ```text
+          Normal:   Users ──> Route 53 (Primary) ──> Region A (App + Aurora Primary) ══(replication <1s)══> Region B (Aurora Secondary)
+          Failover: Health Check FAIL ──> Route 53 trỏ Region B ──> Promote Aurora Secondary + Scale ECS/Auto Scaling qua IaC (Region B)
+          ```
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Độ trễ TTL của DNS & Khóa KMS theo Region:** Route 53 vẫn chịu độ trễ DNS caching ở resolver/client dù đặt TTL 60 giây; ngoài ra **AWS KMS Key mang tính cục bộ theo Region** — sao chép snapshot/S3 đã mã hóa sang Region DR bắt buộc phải mã hóa lại bằng **Multi-Region Key** hoặc KMS Key tại Region đích thì mới đọc được khi Region chính sập.
+          - **Bẫy phỏng vấn:** Lưu script/pipeline kích hoạt DR hoặc Terraform state ngay trong Region chính mà không sao lưu sang Region DR, dẫn đến lúc Region chính sập hoàn toàn thì không thể chạy lệnh khôi phục ở Region dự phòng.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Khi chi phí AWS tăng nhanh sau khi mở rộng hệ thống, bạn sẽ kết hợp Cost Explorer, AWS Budgets, cost allocation tags và các mô hình giá như Savings Plans hoặc Spot để tìm phương án tối ưu mà vẫn đáp ứng yêu cầu độ tin cậy ra sao?"
         knowledge: "Bộ công cụ quản trị chi phí AWS theo hướng dẫn FinOps: kích hoạt và chuẩn hóa Cost Allocation Tags để phân rã chi phí trên AWS Cost Explorer theo dịch vụ, usage type và nhóm sản phẩm; thiết lập AWS Budgets cảnh báo theo chi phí thực tế và dự báo; kết hợp Compute Optimizer cho rightsizing, chọn Savings Plans/Reserved Instances cho tải nền ổn định và EC2 Spot cho workload chịu gián đoạn, đồng thời đánh giá tác động lên Multi-AZ và khả năng mở rộng."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Tối ưu chi phí đúng chuẩn FinOps đi theo chu trình 3 bước: **minh bạch hóa chi phí** (Cost Allocation Tags + Cost Explorer + AWS Budgets), **giảm lãng phí kỹ thuật trước** (rightsizing, dọn tài nguyên thừa, tối ưu data transfer qua Compute Optimizer), rồi mới **cam kết mô hình giá** (Savings Plans/RI cho tải nền và Spot cho tải chịu gián đoạn) mà tuyệt đối không cắt giảm lớp HA cốt lõi của production.
+
+          **2. Quy trình kết hợp công cụ giám sát và mô hình giá**
+          - **Đo lường & Cảnh báo sớm (Visibility & Guardrails):**
+            - Chuẩn hóa và kích hoạt **User-Defined Cost Allocation Tags** (ví dụ `env`, `service`, `team`, `cost-center`) trong Billing Console để mọi tài nguyên đều quy chiếu được chủ sở hữu.
+            - Dùng **AWS Cost Explorer** phân rã theo `Service`, `Usage Type` (đặc biệt soi **Data Transfer**, NAT Gateway, EBS gp2 chưa nâng lên gp3, CloudWatch Logs retention vô hạn) và theo `Tag` để tìm đúng nhóm tăng đột biến.
+            - Cấu hình **AWS Budgets** (cảnh báo cả ngưỡng **Actual** lẫn **Forecasted** như 80%/100% qua SNS/Slack) và bật **AWS Cost Anomaly Detection** để bắt sớm vòng lặp lambda lỗi hay tăng tải bất thường.
+          - **Tối ưu hiệu năng & Chọn mô hình giá phù hợp độ tin cậy:**
+            - **Rightsizing trước cam kết:** Dùng **AWS Compute Optimizer** hạ cỡ instance/Fargate dư thừa, tắt môi trường dev/staging ngoài giờ làm việc, chuyển EBS `gp2` sang `gp3`.
+            - **Savings Plans / Reserved Instances:** Cam kết 1 năm hoặc 3 năm cho **phần tải nền ổn định chạy 24/7** (Compute Savings Plans linh hoạt chuyển đổi giữa EC2, Fargate và Lambda; RDS RI cho DB chính) để giảm 30–70% chi phí mà không đổi kiến trúc HA.
+            - **EC2 Spot Instances:** Chỉ dùng cho workload **stateless, chịu gián đoạn** (batch job, CI/CD runner, worker đọc SQS hoặc phần capacity mở rộng thêm trên ASG/EKS với nhiều instance family dự phòng và lắng nghe *2-minute interruption notice*), **không dùng Spot cho database hoặc node nền duy nhất**.
+
+          **3. Ví dụ phân tầng công suất Hybrid trên một cụm Web/Worker**
+          ```text
+          Tải nền Web API (luôn chạy 4 task/instance đa AZ):  100% On-Demand được phủ bởi Compute Savings Plans
+          Tải tăng đột biến + Worker xử lý batch SQS:        20% On-Demand Base + 80% EC2 Spot đa dạng instance type
+          Cảnh báo chi phí:                                  AWS Budgets Forecast > 110% kế hoạch tháng ──> SNS ──> Slack FinOps
+          ```
+
+          **4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn**
+          - **Đừng khóa chặt quá mức trước khi Rightsizing:** Mua Savings Plans / RI 3 năm `All Upfront` trước khi tối ưu kích thước hoặc khi kiến trúc sắp đổi khiến bạn trả tiền cam kết cho tài nguyên lãng phí.
+          - **Bẫy phỏng vấn:** Đề xuất tắt Multi-AZ ở DB production hoặc dồn toàn bộ Web API chạy Spot Instances để giảm hóa đơn (vi phạm SLA), hoặc quên kích hoạt **Cost Allocation Tags** trong Billing Console khiến gắn tag trên EC2/S3 xong nhưng vẫn không lọc được trong Cost Explorer.
         readmeRelated:
           anchorList: []

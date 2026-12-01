@@ -6,21 +6,270 @@ caseStudy:
         situation: "Một công ty giao đồ ăn đưa API tạo đơn hàng viết bằng Java lên nền tảng Function as a Service, nhận HTTP qua API Gateway và xác thực người dùng bằng JWT. Sau khi ứng dụng di động phát hành phiên bản mới, nhiều yêu cầu trả lỗi 401 xen kẽ với 504, trong khi nhật ký cho thấy token hợp lệ nhưng một số lần gọi tới dịch vụ kiểm tra tồn kho vượt thời gian chờ của gateway; đội kỹ thuật cần phân biệt lỗi xác thực, lỗi phụ thuộc và giới hạn thời gian thực thi trước khi mở rộng lưu lượng."
         resolve: "Tách biệt hai nhánh lỗi từ log của API Gateway và Java function: với lỗi 401 dù token hợp lệ ở tầng ứng dụng, đối chiếu cấu hình JWT Authorizer trên API Gateway (issuer, audience, thuật toán ký, độ lệch đồng hồ hoặc header Authorization bị app di động thay đổi). Với lỗi 504, đặt timeout kết nối và đọc (connect/read timeout) cho HTTP client gọi dịch vụ tồn kho nhỏ hơn rõ rệt so với hạn mức của API Gateway và timeout của function, kết hợp circuit breaker/fallback để trả phản hồi có kiểm soát thay vì treo đến khi gateway cắt kết nối."
         knowledge: "API Gateway thường có giới hạn thời gian chờ đồng bộ ngắn (ví dụ 29 giây) và lớp xác thực JWT riêng ở biên, nên lỗi 401 có thể phát sinh tại Authorizer trước khi yêu cầu vào tới function còn lỗi 504 xảy ra khi function hoặc dịch vụ hạ nguồn chậm vượt ngưỡng gateway. Việc cấu hình timeout phân tầng (client timeout < function timeout < gateway timeout) giúp tránh giữ tài nguyên vô ích và trả mã lỗi đúng ngữ nghĩa."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Hai nguyên nhân độc lập bị gộp chung trên cùng API:**
+            1. **Lỗi `401 Unauthorized` (xảy ra tại tầng API Gateway JWT Authorizer *trước khi* chạm vào Java function):** Bản app di động mới đổi `aud` (audience), `iss` (trailing slash), thuật toán ký, hoặc gửi thiếu tiền tố `Bearer ` trong header `Authorization` -> Token vẫn giải mã được ở local nhưng **API Gateway Authorizer chặn ngay ở biên** (vì thế không thấy log invocation trong Java function!).
+            2. **Lỗi `504 Gateway Timeout` (xảy ra khi Java function treo chờ dịch vụ tồn kho):** API Gateway có trần cứng đồng bộ **29 giây**. Java `HttpClient` mặc định không đặt `requestTimeout` (hoặc đặt `60s`) khiến function treo quá 29s -> API Gateway cắt trả `504` cho client trong khi Lambda vẫn chạy tiếp tới lúc hết timeout và tốn tiền vô ích.
+          - **Phản ví dụ cấu hình:** Dùng `HttpClient.newHttpClient()` không cấu hình timeout hoặc đặt timeout 30s ngang bằng API Gateway, và đoán mò lỗi 401 là do code Java dù log hàm không có dấu vết request.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (API Gateway JWT Authorizer + Java Tiered Timeout Client)
+          **Bước A — Cấu hình chuẩn API Gateway HTTP API JWT Authorizer & Lambda Timeout phân tầng (`Terraform`):**
+          ```hcl
+          resource "aws_apigatewayv2_authorizer" "mobile_jwt" {
+            api_id           = var.http_api_id
+            authorizer_type  = "JWT"
+            identity_sources = ["$request.header.Authorization"]
+            name             = "mobile-app-jwt-auth"
+
+            jwt_configuration {
+              audience = ["food-delivery-mobile-v2", "food-delivery-mobile-v1"] # Cho phép đồng thời v1 & v2 khi rollout
+              issuer   = "https://auth.example.test/" # Khớp từng ký tự (kể cả trailing slash!)
+            }
+          }
+
+          resource "aws_lambda_function" "create_order_fn" {
+            function_name = "create-order-java"
+            role          = var.lambda_role_arn
+            runtime       = "java21"
+            handler       = "com.delivery.OrderHandler::handleRequest"
+            timeout       = 15 # < 29s trần của API Gateway, > 4s timeout của HttpClient!
+          }
+          ```
+
+          **Bước B — Java Client áp dụng Timeout phân tầng (`4s < 15s < 29s`) & Fail-Fast (`503` thay vì `504`):**
+          ```java
+          import java.net.URI;
+          import java.net.http.HttpClient;
+          import java.net.http.HttpRequest;
+          import java.net.http.HttpResponse;
+          import java.net.http.HttpTimeoutException;
+          import java.time.Duration;
+
+          public class OrderTimeoutClient {
+              // Tái sử dụng HttpClient ở mức static (init phase) với connectTimeout ngắn (2s)
+              private static final HttpClient HTTP = HttpClient.newBuilder()
+                      .connectTimeout(Duration.ofSeconds(2))
+                      .build();
+
+              public record ApiReply(int statusCode, String body) {}
+
+              public static ApiReply checkInventoryWithTieredTimeout(String endpointUrl) {
+                  HttpRequest req = HttpRequest.newBuilder(URI.create(endpointUrl))
+                          .timeout(Duration.ofSeconds(4)) // Client timeout (4s) << Lambda (15s) << API GW (29s)
+                          .GET()
+                          .build();
+                  try {
+                      HttpResponse<String> resp = HTTP.send(req, HttpResponse.BodyHandlers.ofString());
+                      return new ApiReply(resp.statusCode(), resp.body());
+                  } catch (HttpTimeoutException e) {
+                      // Trả 503 Retry-After thay vì treo tới 29s để API Gateway bắn 504!
+                      return new ApiReply(503, "{\"error\":\"inventory_timeout\",\"retryable\":true}");
+                  } catch (Exception e) {
+                      return new ApiReply(502, "{\"error\":\"inventory_unreachable\"}");
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Kiểm chứng cục bộ nhánh timeout/unreachable không bao giờ vượt quá ngưỡng ~2-4s
+                  long t0 = System.nanoTime();
+                  ApiReply r = checkInventoryWithTieredTimeout("http://192.0.2.1:8080/inventory"); // RFC 5737 TEST-NET
+                  long elapsedMs = (System.nanoTime() - t0) / 1_000_000;
+                  if (r.statusCode() != 503 && r.statusCode() != 502) {
+                      throw new AssertionError("Expected controlled 502/503, got " + r.statusCode());
+                  }
+                  System.out.println("Controlled reply=" + r + " in " + elapsedMs + " ms");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng:**
+            ```bash
+            terraform validate
+            javac OrderTimeoutClient.java && java OrderTimeoutClient
+            # Bật API Gateway Access Log in $context.authorizer.error và $context.integrationStatus để tách 401 Authorizer vs 504 Backend:
+            aws apigatewayv2 get-stage --api-id <API_ID> --stage-name prod --query "AccessLogSettings.Format"
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử thêm trường hợp client gửi header `Authorization: <raw_token>` không có chữ `Bearer ` hoặc lệch đồng hồ > 60s -> kiểm tra thông báo lỗi cụ thể trong `$context.authorizer.error`.
+            2. Kết hợp **Circuit Breaker** (Resilience4j) ở biến static hoặc cờ cấu hình ngoài để khi dịch vụ tồn kho đang sập, các request kế tiếp fail-fast trong `< 5 ms` thay vì đều phải chờ hết `4s`!
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một hệ thống thanh toán dùng Java function đọc thông điệp từ hàng đợi để ghi giao dịch vào cơ sở dữ liệu và gửi yêu cầu thu tiền sang cổng đối tác. Khi cổng thanh toán trả lời chậm, hàm đã thu tiền thành công nhưng hết thời gian thực thi trước khi xác nhận xử lý thông điệp; hàng đợi chuyển lại thông điệp khiến cùng một mã đơn bị thu tiền hai lần. Nhóm phát triển phải phân tích ranh giới giao dịch, cơ chế retry, khả năng nhận thông điệp trùng và yêu cầu idempotency khi vẫn giữ tốc độ xử lý giờ cao điểm."
         resolve: "Cài đặt cơ chế idempotency ở hai lớp: gắn khóa bất biến (idempotency key theo mã đơn/giao dịch) khi gọi API cổng thanh toán đối tác và dùng bảng nhật ký giao dịch với ràng buộc duy nhất (unique constraint) trong cơ sở dữ liệu để kiểm tra trạng thái trước khi thu tiền. Đồng thời tăng Visibility Timeout của hàng đợi lớn hơn tối đa thời gian thực thi của function (ít nhất gấp 2-3 lần) và chuyển các bước chậm sang mô hình trạng thái bất đồng bộ hoặc Outbox pattern để tránh timeout giữa chừng. Bổ sung Dead-Letter Queue (DLQ) cho thông điệp lỗi quá số lần thử lại."
         knowledge: "Hàng đợi phân tán trong kiến trúc serverless mặc định cung cấp ngữ nghĩa giao nhận ít nhất một lần (at-least-once delivery): nếu worker hết Visibility Timeout hoặc bị cắt bởi giới hạn thực thi trước khi ACK, thông điệp sẽ được phát lại cho phiên thực thi khác. Do không có giao dịch phân tán hai pha giữa DB và API đối tác, tính bất biến (idempotency) và quản lý Visibility Timeout là bắt buộc để tránh xử lý kép."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:**
+            1. Hàng đợi SQS/Queue cung cấp **at-least-once delivery**: `VisibilityTimeout` đặt quá nhỏ (ví dụ 30s) hoặc Lambda timeout đúng lúc đang chờ cổng thanh toán chậm -> thông điệp quay lại hàng đợi và được giao cho một sandbox khác **trong khi sandbox cũ vẫn thu tiền xong**!
+            2. Hàm Java không truyền **`Idempotency-Key`** cho cổng đối tác và không khóa trạng thái giao dịch nguyên tử trong DB -> mỗi lần nhận lại thông điệp đều gọi thu tiền thêm lần nữa!
+          - **Phản ví dụ code:** Dùng `if (!repo.existsByOrderId(orderId)) { charge(); repo.save(...); }` — dính race condition khi 2 message trùng chạy song song và vẫn thu tiền kép nếu timeout xảy ra giữa `charge()` và `save()`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (SQS Visibility Timeout + DLQ + Java Two-Layer Idempotent Payment Handler)
+          **Bước A — Cấu hình SQS Visibility Timeout >= 3× Lambda Timeout & DLQ (`Terraform`):**
+          ```hcl
+          resource "aws_sqs_queue" "payment_dlq" {
+            name                      = "payment-events-dlq"
+            message_retention_seconds = 1209600
+          }
+
+          resource "aws_sqs_queue" "payment_queue" {
+            name                       = "payment-events-queue"
+            visibility_timeout_seconds = 180 # Tối thiểu 3x timeout Lambda (45s) để tránh phát lại khi đang xử lý!
+            redrive_policy = jsonencode({
+              deadLetterTargetArn = aws_sqs_queue.payment_dlq.arn
+              maxReceiveCount     = 3
+            })
+          }
+          ```
+
+          **Bước B — Java Handler chuẩn Idempotency 2 lớp (Atomic DB Lock + Partner `Idempotency-Key`):**
+          ```java
+          import java.util.Map;
+          import java.util.concurrent.ConcurrentHashMap;
+          import java.util.concurrent.atomic.AtomicInteger;
+
+          public class IdempotentPaymentHandler {
+              enum TxState { PROCESSING, CHARGED }
+
+              // Mô phỏng bảng DB `payment_ledger` có UNIQUE(order_id) & cổng đối tác hỗ trợ Idempotency-Key
+              private final Map<String, TxState> ledgerDb = new ConcurrentHashMap<>();
+              private final Map<String, Boolean> partnerIdempotencyStore = new ConcurrentHashMap<>();
+              private final AtomicInteger actualPartnerChargeCount = new AtomicInteger(0);
+
+              public String processMessage(String orderId, long amountVnd) {
+                  // Lớp 1 (DB Unique Constraint / INSERT ... ON CONFLICT DO NOTHING):
+                  TxState prev = ledgerDb.putIfAbsent(orderId, TxState.PROCESSING);
+                  if (prev == TxState.CHARGED) {
+                      return "DUPLICATE_ACK_SKIPPED"; // Đã thu tiền xong trước đó -> trả ACK ngay!
+                  }
+
+                  // Lớp 2: Luôn truyền Idempotency-Key cố định = orderId sang cổng thanh toán đối tác
+                  // (Nếu lần 1 đã thu tiền nhưng timeout trước khi cập nhật DB -> lần 2 đối tác trả lại kết quả cũ!)
+                  callPartnerWithIdempotencyKey(orderId, amountVnd);
+
+                  ledgerDb.put(orderId, TxState.CHARGED);
+                  return "CHARGED_OK";
+              }
+
+              private void callPartnerWithIdempotencyKey(String idempotencyKey, long amountVnd) {
+                  partnerIdempotencyStore.computeIfAbsent(idempotencyKey, k -> {
+                      actualPartnerChargeCount.incrementAndGet();
+                      return Boolean.TRUE;
+                  });
+              }
+
+              public static void main(String[] args) {
+                  IdempotentPaymentHandler handler = new IdempotentPaymentHandler();
+                  // Mô phỏng SQS gửi trùng thông điệp ORD-1001 ba lần (timeout/retry)
+                  System.out.println(handler.processMessage("ORD-1001", 250_000));
+                  System.out.println(handler.processMessage("ORD-1001", 250_000));
+                  System.out.println(handler.processMessage("ORD-1001", 250_000));
+                  if (handler.actualPartnerChargeCount.get() != 1) {
+                      throw new AssertionError("Duplicate charge detected!");
+                  }
+                  System.out.println("Verified: actual charges = " + handler.actualPartnerChargeCount.get());
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng:**
+            ```bash
+            terraform validate
+            javac IdempotentPaymentHandler.java && java IdempotentPaymentHandler
+            ```
+          - **Case biên cần tự thử:**
+            1. Kịch bản **Crash ngay sau khi đối tác thu tiền thành công nhưng chưa kịp cập nhật `ledgerDb = CHARGED`**: `ledgerDb` đang ở `PROCESSING`; khi message retry vào lại, lớp 2 (`Idempotency-Key` gửi sang đối tác) ngăn đối tác trừ tiền lần 2 và hoàn tất cập nhật `CHARGED` an toàn!
+            2. Với hàng đợi nhận batch 10 message, bật **`ReportBatchItemFailures`** để chỉ retry các giao dịch lỗi tạm thời, không phát lại 9 đơn đã thu tiền thành công trong cùng batch.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Một nền tảng ảnh dùng sự kiện tạo đối tượng trong kho lưu trữ đám mây để kích hoạt Java function sinh ảnh thu nhỏ và ghi kết quả vào cùng bucket. Sau khi người dùng tải hàng loạt ảnh mới, số lần gọi hàm tăng bất thường, có ảnh thu nhỏ được tạo nhiều lần và đôi lúc phiên bản cũ ghi đè phiên bản mới vì sự kiện xử lý không theo đúng thứ tự; đội vận hành cần xem xét bộ lọc sự kiện, nhận dạng phiên bản đối tượng và đặc tính giao nhận trước khi mở rộng dịch vụ."
         resolve: "Ngăn vòng lặp vô hạn (recursive invocation) bằng cách tách bucket đích riêng cho ảnh thu nhỏ hoặc cấu hình bộ lọc tiền tố/hậu tố (prefix/suffix filter) trên trigger sự kiện để bỏ qua hoàn toàn thư mục hoặc định dạng đầu ra. Để xử lý mất thứ tự và trùng lặp sự kiện, kích hoạt Object Versioning trên bucket và gắn thẻ siêu dữ liệu (generation/ETag hoặc timestamp nguồn) vào tên/metadata ảnh thu nhỏ, chỉ cho phép ghi đè nếu thế hệ đối tượng mới hơn giá trị đã lưu. Không chỉnh sửa trực tiếp đối tượng nguồn tại cùng đường dẫn được theo dõi trigger."
         knowledge: "Sự kiện lưu trữ đối tượng (object storage event notification) có đặc tính gửi ít nhất một lần và không đảm bảo thứ tự toàn cục khi người dùng tải hàng loạt. Nếu function ghi đầu ra vào chính đường dẫn đang kích hoạt trigger, hệ thống sẽ rơi vào vòng lặp tự kích hoạt tốn kém; vì vậy cần tách phạm vi trigger và so sánh số phiên bản đối tượng (object generation/version) để bảo toàn dữ liệu mới nhất."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Ba lỗi kiến trúc xảy ra đồng thời:**
+            1. **Vòng lặp tự kích hoạt (Infinite Recursive Invocation):** Trigger theo dõi toàn bộ bucket `photos-bucket`; hàm ghi ảnh thu nhỏ `photo_thumb.jpg` lại vào **chính `photos-bucket` đó** -> S3 bắn tiếp sự kiện mới tạo `photo_thumb_thumb.jpg` vô tận, làm số invocation tăng theo cấp số nhân!
+            2. **At-least-once delivery:** Sự kiện có thể gửi trùng khiến cùng ảnh bị resize nhiều lần.
+            3. **Out-of-order delivery:** User upload bản `v1` lúc `t=0` rồi upload đè bản `v2` lúc `t=1`; sự kiện `v2` xử lý xong trước, sau đó sự kiện `v1` trễ mới chạy và **ghi đè thumbnail cũ `v1` lên `v2`**!
+          - **Phản ví dụ xử lý:** Chỉ kiểm tra tên file `if (key.endsWith("_thumb.jpg")) return;` bên trong code Java (vẫn tốn chi phí trigger & invocation mỗi lần tạo thumbnail thay vì chặn từ tầng S3 filter/tách bucket!).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Prefix/Bucket Isolation + Object Versioning + Java Monotonic Generation Guard)
+          **Bước A — Tách Bucket/Prefix & bật Versioning (`Terraform`):**
+          ```hcl
+          resource "aws_s3_bucket_versioning" "source_ver" {
+            bucket = var.source_bucket_id
+            versioning_configuration { status = "Enabled" }
+          }
+
+          # Chỉ kích hoạt trigger tại prefix "originals/" và ghi thumbnail sang BUCKET KHÁC (thumbnails-bucket)
+          resource "aws_s3_bucket_notification" "on_original_upload" {
+            bucket = var.source_bucket_id
+            lambda_function {
+              lambda_function_arn = var.thumbnail_lambda_arn
+              events              = ["s3:ObjectCreated:*"]
+              filter_prefix       = "originals/"
+              filter_suffix       = ".jpg"
+            }
+          }
+          ```
+
+          **Bước B — Java Processor kiểm tra đơn điệu theo `sourceSequence / version` chống ghi đè ngược thứ tự:**
+          ```java
+          import java.util.Map;
+          import java.util.concurrent.ConcurrentHashMap;
+
+          public class VersionedThumbnailProcessor {
+              public record ThumbnailEntry(long sourceSeq, String imageData) {}
+              private final Map<String, ThumbnailEntry> destBucket = new ConcurrentHashMap<>();
+
+              // S3 event cung cấp `sequencer` (hoặc object generation/mtime) tăng đơn điệu theo thứ tự ghi tại nguồn
+              public boolean processEvent(String objectKey, long sourceSeq, String newThumbData) {
+                  if (!objectKey.startsWith("originals/")) {
+                      return false; // Lớp bảo vệ thứ 2 chống vòng lặp
+                  }
+                  String targetKey = objectKey.replaceFirst("^originals/", "thumbs/");
+                  boolean[] updated = {false};
+
+                  destBucket.compute(targetKey, (k, existing) -> {
+                      if (existing != null && existing.sourceSeq() >= sourceSeq) {
+                          // Bỏ qua sự kiện trùng (==) hoặc sự kiện bản cũ tới trễ (<)!
+                          return existing;
+                      }
+                      updated[0] = true;
+                      return new ThumbnailEntry(sourceSeq, newThumbData);
+                  });
+                  return updated[0];
+              }
+
+              public static void main(String[] args) {
+                  VersionedThumbnailProcessor p = new VersionedThumbnailProcessor();
+                  // Bản v2 (seq=200) chạy xong trước, sau đó bản v1 (seq=100) tới trễ và trùng seq=200
+                  p.processEvent("originals/avatar.jpg", 200L, "thumb_v2");
+                  boolean staleApplied = p.processEvent("originals/avatar.jpg", 100L, "thumb_v1");
+                  boolean dupApplied   = p.processEvent("originals/avatar.jpg", 200L, "thumb_v2");
+                  if (staleApplied || dupApplied || !"thumb_v2".equals(p.destBucket.get("thumbs/avatar.jpg").imageData())) {
+                      throw new AssertionError("Out-of-order or duplicate overwrite occurred!");
+                  }
+                  System.out.println("Verified final thumbnail: " + p.destBucket.get("thumbs/avatar.jpg"));
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng:**
+            ```bash
+            terraform validate
+            javac VersionedThumbnailProcessor.java && java VersionedThumbnailProcessor
+            aws s3api get-bucket-notification-configuration --bucket <SOURCE_BUCKET>
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử bật **Recursive Invocation Detection** của nền tảng (AWS Lambda tự phát hiện vòng lặp đệ quy S3/SQS/SNS sau ~16 bước và dừng khẩn cấp) như một phanh an toàn dự phòng bên cạnh việc tách bucket.
+            2. Khi áp dụng lên S3 thật, lưu metadata `x-amz-meta-source-sequencer` trên object đích và dùng **`If-Match` / Conditional Put (`PutObject` với `If-None-Match` hoặc kiểm tra HEAD ETag/sequencer)** để tránh race condition giữa hai sandbox chạy song song.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -30,21 +279,205 @@ caseStudy:
         situation: "Một doanh nghiệp chạy Java function theo lịch mỗi đêm để tổng hợp hóa đơn của các cửa hàng ở nhiều múi giờ, đồng thời lưu tiến độ xử lý bằng biến tĩnh trong bộ nhớ tiến trình. Khi nền tảng khởi tạo thêm phiên thực thi và một lịch chạy bị thử lại sau lỗi kết nối, các cửa hàng bị tính thiếu hoặc tính trùng, đặc biệt vào ngày chuyển giờ mùa hè tại một số thị trường; nhóm phải đánh giá mô hình trạng thái của FaaS, cách xác định kỳ dữ liệu và xử lý các lần chạy chồng lấn."
         resolve: "Loại bỏ hoàn toàn biến tĩnh trong bộ nhớ JVM dùng để lưu tiến độ; chuyển toàn bộ trạng thái checkpoint và khóa phân tán (distributed lock/lease theo mã cửa hàng và kỳ đối soát) sang kho lưu trữ bền vững bên ngoài như cơ sở dữ liệu hoặc Redis/DynamoDB. Chuẩn hóa toàn bộ mốc thời gian tính kỳ hóa đơn về UTC kết hợp bảng quy đổi múi giờ IANA chuẩn cho từng cửa hàng để xử lý chính xác ngày chuyển giờ mùa hè (DST). Đảm bảo mỗi lần chạy nhận tham số kỳ hóa đơn tường minh để việc retry hoặc chạy chồng lấn không tính thiếu hay tính trùng."
         knowledge: "Môi trường FaaS là phi trạng thái (stateless) và phù du (ephemeral): nền tảng có thể tạo mới, tái sử dụng hoặc hủy container bất kỳ lúc nào nên biến static trên JVM chỉ tồn tại cục bộ trong vòng đời một sandbox và không chia sẻ giữa các phiên chạy song song. Bên cạnh đó, lịch chạy cron theo giờ địa phương dễ sai lệch một giờ khi chuyển DST nếu không neo logic nghiệp vụ theo mốc UTC."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Ba lỗi nền tảng trong mô hình cũ:**
+            1. **Lưu tiến độ bằng biến `static` trong JVM:** FaaS chạy phân tán trên nhiều sandbox phù du — sandbox A không thấy biến `static` của sandbox B, và khi sandbox bị thu hồi hay retry, trạng thái mất sạch -> tính thiếu hoặc tính trùng hóa đơn!
+            2. **Tính kỳ ngày bằng `Instant.now().minus(24, HOURS)` hoặc giờ cục bộ không qua IANA `ZoneId`:** Vào ngày chuyển giờ mùa hè (**DST**), một ngày địa phương chỉ dài **`23 giờ`** (Spring Forward) hoặc dài **`25 giờ`** (Fall Back)! Trừ cứng 24 giờ sẽ **bỏ sót 1 giờ giao dịch** hoặc **cộng trùng 1 giờ giao dịch** sang ngày hôm sau!
+            3. **Cron chạy chồng lấn / retry không khóa kỳ:** Không có tham số kỳ cố định (`billingDate`) và không có checkpoint bền vững theo `(storeId, billingDate)`.
+          - **Phản ví dụ code:** `static Set<String> processedStores = new HashSet<>();` hoặc `LocalDateTime.now().minusHours(24)`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java UTC+IANA DST Billing Window + Idempotent Checkpoint Store)
+          ```java
+          import java.time.*;
+          import java.util.Map;
+          import java.util.concurrent.ConcurrentHashMap;
+
+          public class DstSafeBillingPeriod {
+              public record UtcWindow(Instant startInclusive, Instant endExclusive) {}
+
+              // Tính chính xác cửa sổ [00:00 ngày địa phương -> 00:00 ngày hôm sau) quy đổi sang UTC (đúng cả ngày 23h/25h DST!)
+              public static UtcWindow computeStoreDayUtc(LocalDate localBillingDate, String ianaZoneId) {
+                  ZoneId zone = ZoneId.of(ianaZoneId); // Ví dụ "America/New_York", "Europe/London", "Asia/Ho_Chi_Minh"
+                  Instant startUtc = localBillingDate.atStartOfDay(zone).toInstant();
+                  Instant endUtc   = localBillingDate.plusDays(1).atStartOfDay(zone).toInstant();
+                  return new UtcWindow(startUtc, endUtc);
+              }
+
+              // Kho checkpoint bền vững bên ngoài (mô phỏng DynamoDB/DB với khóa (storeId#date))
+              private static final Map<String, String> EXTERNAL_CHECKPOINT = new ConcurrentHashMap<>();
+
+              public static String runStoreAggregation(String storeId, LocalDate billingDate, String ianaZone) {
+                  String checkpointKey = storeId + "#" + billingDate;
+                  // Khóa nguyên tử chống chạy chồng lấn / retry trùng kỳ
+                  if (EXTERNAL_CHECKPOINT.putIfAbsent(checkpointKey, "IN_PROGRESS") != null) {
+                      return "SKIP_ALREADY_CLAIMED:" + checkpointKey;
+                  }
+                  UtcWindow window = computeStoreDayUtc(billingDate, ianaZone);
+                  // Query DB theo: created_at_utc >= window.startInclusive() AND created_at_utc < window.endExclusive()
+                  EXTERNAL_CHECKPOINT.put(checkpointKey, "DONE:" + Duration.between(window.startInclusive(), window.endExclusive()).toHours() + "h");
+                  return EXTERNAL_CHECKPOINT.get(checkpointKey);
+              }
+
+              public static void main(String[] args) {
+                  // Ngày Spring Forward tại New York (2026-03-08 chỉ có 23 giờ!)
+                  String spring = runStoreAggregation("STORE-NY", LocalDate.of(2026, 3, 8), "America/New_York");
+                  // Ngày Fall Back tại New York (2026-11-01 có tới 25 giờ!)
+                  String fall   = runStoreAggregation("STORE-NY", LocalDate.of(2026, 11, 1), "America/New_York");
+                  String retry  = runStoreAggregation("STORE-NY", LocalDate.of(2026, 11, 1), "America/New_York");
+                  if (!spring.equals("DONE:23h") || !fall.equals("DONE:25h") || !retry.startsWith("SKIP_")) {
+                      throw new AssertionError("DST or retry check failed: " + spring + " / " + fall + " / " + retry);
+                  }
+                  System.out.println("Verified: " + spring + ", " + fall + ", retry=" + retry);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng:**
+            ```bash
+            javac DstSafeBillingPeriod.java && java DstSafeBillingPeriod
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử kịch bản **crash giữa chừng** khi `EXTERNAL_CHECKPOINT` đang giữ trạng thái `"IN_PROGRESS"`: bổ sung cột `lease_expires_at_utc` (ví dụ +10 phút) để lần retry sau có thể chiếm lại khóa an toàn sau khi phiên chết hết hạn.
+            2. Dùng **Fan-out Scheduler** (EventBridge Scheduler bắn sự kiện kèm `{"billingDate": "2026-03-08"}` cho từng store vào SQS) để mỗi store chạy độc lập trên 1 Lambda ngắn thay vì 1 vòng lặp lớn dễ timeout.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một API tra cứu giá sản phẩm viết bằng Java chạy trên FaaS và đạt độ trễ p95 dưới 150 ms trong thử nghiệm với lưu lượng ổn định. Khi hệ thống nhận đợt truy cập bất ngờ sau quảng cáo, độ trễ p99 tăng vượt hai giây dù thời gian xử lý nghiệp vụ chỉ vài chục mili giây; số liệu cho thấy nhiều phiên thực thi khởi tạo JVM, nạp thư viện và thiết lập kết nối lần đầu, trong khi ngân sách hạn chế khả năng giữ sẵn năng lực. Nhóm cần đánh giá cold start, cấu hình bộ nhớ và mức đáp ứng SLO trong các kiểu tải khác nhau."
         resolve: "Tối ưu thời gian khởi động nguội của Java bằng cách thu gọn dependency, loại bỏ reflection/classpath scanning nặng khi khởi tạo, sử dụng cơ chế snapshot khôi phục trạng thái JVM (như SnapStart/CRaC) hoặc biên dịch native image (GraalVM/Quarkus/Micronaut) nếu thư viện tương thích. Điều chỉnh mức bộ nhớ RAM hợp lý (trên FaaS tăng RAM đồng thời tăng tỷ lệ vCPU nên giúp rút ngắn đáng kể thời gian JIT/nạp lớp), tách khởi tạo client/connection ra giai đoạn init ngoài handler và chỉ bật lượng tối thiểu phiên giữ sẵn (provisioned concurrency) cho đúng khung giờ chiến dịch quảng cáo để khớp ngân sách."
         knowledge: "Cold start trên Java function thường cao hơn ngôn ngữ thông dịch do chi phí khởi tạo JVM, nạp lớp, quét dependency injection và thiết lập kết nối mạng/TLS lần đầu. Trong khi Provisioned Concurrency triệt tiêu cold start nhưng phát sinh chi phí cố định theo giờ, các kỹ thuật tối ưu ảnh thực thi (snapshot/native), tối giản framework và tăng RAM hợp lý giúp giảm p99 ngay cả khi mở rộng tức thì từ 0."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Khi lưu lượng tăng đột biến từ `10 -> 200` phiên thực thi đồng thời, các sandbox mới sinh ra phải trả trọn chi phí **Java Cold Start (`> 2.000 ms`)**: (1) khởi tạo JVM trên CPU nhỏ (nếu cấu hình RAM thấp như `256–512 MiB` chỉ được cấp một phần nhỏ vCPU!), (2) framework reflection/component scan toàn bộ classpath, và (3) bắt tay TCP/TLS kết nối tới DB/Redis ngay trong request đầu tiên.
+          - **Phản ví dụ tối ưu:**
+            - Hạ RAM xuống `256 MiB` để "tiết kiệm tiền" -> thực tế vCPU bị bóp giảm làm thời gian Init lâu gấp 3–4 lần, tổng `GB-s` chưa chắc rẻ hơn mà `p99` vỡ nát!
+            - Dùng thư viện nặng reflection (`Spring Boot` full starter chưa tối ưu AOT) mà không bật SnapStart / GraalVM Native hoặc Provisioned Concurrency theo lịch quảng cáo.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java SnapStart + Tăng RAM/CPU hợp lý + Scheduled Provisioned Concurrency)
+          ```hcl
+          # 1. Cấu hình Java 21 Lambda bật SnapStart (chụp snapshot JVM sau pha Init -> giảm cold start từ >2s xuống ~200-400ms!)
+          resource "aws_lambda_function" "price_lookup" {
+            function_name = "product-price-lookup"
+            role          = var.lambda_role_arn
+            runtime       = "java21"
+            architectures = ["arm64"] # Graviton2 giá/hiệu năng tốt hơn ~20%
+            handler       = "com.shop.PriceLookupHandler::handleRequest"
+            memory_size   = 1024      # Tăng từ 512 -> 1024 MB để tăng tỷ lệ vCPU cho pha Init & JIT!
+            timeout       = 5
+
+            snap_start {
+              apply_on = "PublishedVersions" # Bắt buộc gọi qua Alias trỏ tới Published Version
+            }
+          }
+
+          resource "aws_lambda_alias" "price_live" {
+            name             = "live"
+            function_name    = aws_lambda_function.price_lookup.function_name
+            function_version = aws_lambda_function.price_lookup.version
+          }
+          ```
+          **Code Java tối giản dependency + Tách khởi tạo tĩnh/CRaC hook ra pha Init:**
+          ```java
+          import java.net.http.HttpClient;
+          import java.time.Duration;
+
+          public class PriceLookupInit {
+              // Khởi tạo 1 lần ở pha Init (được đóng băng luôn trong SnapStart snapshot!)
+              private static final HttpClient CLIENT = HttpClient.newBuilder()
+                      .connectTimeout(Duration.ofSeconds(2))
+                      .build();
+
+              public String handleRequest(String productId) {
+                  // Không khởi tạo HttpClient, ObjectMapper hay quét DI bên trong handler()!
+                  return "{\"id\":\"" + productId + "\",\"clientReady\":" + (CLIENT != null) + "}";
+              }
+
+              public static void main(String[] args) {
+                  long t0 = System.nanoTime();
+                  String out = new PriceLookupInit().handleRequest("SKU-42");
+                  System.out.println(out + " elapsedUs=" + (System.nanoTime() - t0) / 1000);
+              }
+          }
+          ```
+          *(Nếu chiến dịch quảng cáo phát sóng vào khung giờ biết trước và yêu cầu `p99 < 150 ms` tuyệt đối không chấp nhận dù chỉ `300 ms` SnapStart restore, kết hợp bật một lượng nhỏ **Provisioned Concurrency theo lịch** đúng 1–2 giờ quanh chiến dịch — lưu ý trên AWS Lambda, SnapStart và Provisioned Concurrency không bật đồng thời trên cùng version nên cần tách alias/chiến lược phù hợp.)*
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng:**
+            ```bash
+            terraform validate
+            javac PriceLookupInit.java && java PriceLookupInit
+            # Truy vấn CloudWatch Logs Insights tách riêng p95/p99 khi có vs không có Cold Start (Init/Restore Duration)
+            # fields @timestamp, @duration, @initDuration, @restoreDuration | stats pct(@duration + coalesce(@initDuration, @restoreDuration, 0), 99) as p99TotalMs
+            ```
+          - **Case biên cần tự thử:**
+            1. **Bẫy trạng thái trong SnapStart / CRaC snapshot:** Không bao giờ tạo **nonce bảo mật, `Random` seed, hoặc kết nối TCP socket sống** ở biến static lúc Init mà quên làm mới sau khi khôi phục snapshot (`afterRestore`), vì mọi sandbox clone từ snapshot sẽ dùng chung seed/socket cũ đã hết hạn!
+            2. Đo benchmark 3 cấu hình `512 MiB` vs `1024 MiB` vs `1769 MiB` (`1 full vCPU`) để tìm điểm tối ưu chi phí thực (`duration_ms × memory_MB`).
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Một dịch vụ gửi thông báo nhận sự kiện thay đổi trạng thái đơn hàng từ luồng sự kiện và được cấu hình mở rộng số phiên Java function nhanh theo lưu lượng. Khi hệ thống bán hàng phát sinh 80.000 sự kiện trong vài phút, số phiên thực thi tăng mạnh nhưng cơ sở dữ liệu PostgreSQL đạt trần kết nối, nhiều yêu cầu bị từ chối rồi thử lại làm hàng đợi tồn đọng; đội kiến trúc phải đánh giá giới hạn concurrency, khả năng chịu tải của dịch vụ phụ thuộc và tác động của chính sách retry đối với độ trễ giao thông báo."
         resolve: "Thiết lập giới hạn mức độ đồng thời tối đa (reserved/max concurrency) trên function tiêu thụ sự kiện để chặn tốc độ mở kết nối vượt ngưỡng chịu tải của PostgreSQL. Triển khai bộ gom kết nối trung gian (connection pooler như RDS Proxy/PgBouncer) và giới hạn kích thước pool trên mỗi sandbox Java xuống 1-2 kết nối thay vì mở pool lớn mặc định, đồng thời bật xử lý theo lô (batching) để giảm số lượt truy vấn trên mỗi sự kiện. Tinh chỉnh chính sách retry có giới hạn số lần và tách sự kiện thất bại sang DLQ để ngăn cơn bão thử lại."
         knowledge: "FaaS mở rộng theo chiều ngang gần như tức thời trước luồng sự kiện lớn, dễ gây quá tải kết nối cho cơ sở dữ liệu quan hệ truyền thống (PostgreSQL) vốn bị giới hạn bởi tài nguyên tiến trình trên mỗi connection. Giới hạn concurrency ở tầng function kết hợp connection proxy và gom batch giúp đồng bộ tốc độ tiêu thụ của serverless với năng lực thực tế của hạ tầng có trạng thái."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Hiện tượng **Concurrency Impedance Mismatch (Lệch pha độ đồng thời giữa Serverless và PostgreSQL)**: khi `80.000` sự kiện ập tới, FaaS tự mở rộng lên `1.000+` sandbox Java chạy song song. Nếu mỗi sandbox dùng HikariCP mặc định `maximumPoolSize = 10` (`1.000 × 10 = 10.000` connections!), PostgreSQL (`max_connections = 300`) bị từ chối kết nối hàng loạt -> mọi invocation lỗi nhảy vào vòng **retry tức thì** tạo cơn bão dội ngược (*retry storm*) làm hàng đợi phình to và nghẽn trễ thông báo.
+          - **Phản ví dụ cấu hình:** Giữ `batch_size = 1`, `maximumPoolSize = 10` trong code Java, và không đặt `maximum_concurrency` trên Event Source Mapping — làm 100 sandbox mới mở đồng loạt 10 connection chỉ để insert 1 dòng!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Reserved/Max Concurrency + Batching + RDS Proxy + Pool Size = 1)
+          ```hcl
+          # 1. Chặn trần đồng thời (Max Concurrency) + Gom lô Batching + Partial Batch Failure
+          resource "aws_lambda_function" "notify_worker" {
+            function_name                  = "order-notify-worker"
+            role                           = var.lambda_role_arn
+            runtime                        = "java21"
+            handler                        = "com.notify.BatchNotifyHandler::handle"
+            reserved_concurrent_executions = 40 # Chặn tối đa 40 sandbox song song
+            environment {
+              variables = {
+                DB_PROXY_HOST = aws_db_proxy.pg_pooler.endpoint # Đi qua PgBouncer / RDS Proxy
+                DB_POOL_MAX   = "1"                              # Mỗi sandbox FaaS chỉ xử lý 1 request/lần -> tối đa 1-2 conn!
+              }
+            }
+          }
+
+          resource "aws_lambda_event_source_mapping" "notify_stream" {
+            event_source_arn                   = var.sqs_or_stream_arn
+            function_name                      = aws_lambda_function.notify_worker.arn
+            batch_size                         = 50 # 1 lần kết nối DB xử lý 50 sự kiện bằng batch INSERT/SELECT
+            maximum_batching_window_in_seconds = 2
+            function_response_types            = ["ReportBatchItemFailures"]
+            scaling_config {
+              maximum_concurrency = 40 # Ngăn Event Source Mapping kéo hàng trăm sandbox làm sập DB
+            }
+          }
+
+          resource "aws_db_proxy" "pg_pooler" {
+            name                   = "notify-pg-proxy"
+            engine_family          = "POSTGRESQL"
+            role_arn               = var.proxy_role_arn
+            vpc_subnet_ids         = var.private_subnet_ids
+            vpc_security_group_ids = [var.proxy_sg_id]
+            auth {
+              auth_scheme = "SECRETS"
+              iam_auth    = "REQUIRED"
+              secret_arn  = var.db_secret_arn
+            }
+          }
+          ```
+          **Tính toán sức chứa thực tế:** `40 sandboxes × 1 connection/sandbox = 40 connections` tới RDS Proxy (gom thành `~15-20` kết nối vật lý tới PostgreSQL), trong khi nhờ `batch_size = 50` mỗi giây vẫn xử lý được hàng nghìn sự kiện thông báo mượt mà!
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng:**
+            ```bash
+            terraform validate
+            # Khi đẩy thử 80.000 sự kiện vào staging, kiểm tra số kết nối trên PostgreSQL luôn nằm dưới trần an toàn:
+            psql -h <PG_HOST> -U postgres -c "SELECT count(*), state FROM pg_stat_activity GROUP BY state;"
+            # Kiểm tra hàm không bị Throttles quá mức khi dùng scaling_config.maximum_concurrency thay vì chỉ reserved_concurrency
+            ```
+          - **Case biên cần tự thử:**
+            1. **So sánh `scaling_config.maximum_concurrency` vs `reserved_concurrent_executions` khi dùng với SQS:** Nếu chỉ đặt `reserved_concurrent_executions` thấp mà không đặt `maximum_concurrency` trên Event Source Mapping, poller SQS có thể vẫn mở rộng quá nhanh khiến invocation bị `Throttle` (lãng phí retry count và đẩy nhầm message tốt vào DLQ!); đặt `maximum_concurrency` ngay trên Event Source Mapping tránh triệt để lỗi này.
+            2. Bổ sung **Exponential Backoff + Jitter** khi gọi dịch vụ gửi email/push ngoài để tránh đồng loạt retry dồn vào một giây.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -54,14 +487,167 @@ caseStudy:
         situation: "Một công ty truyền thông triển khai Java function xử lý video được kích hoạt khi người dùng tải tệp lên kho đối tượng, nhưng một số video 4K cần hơn 20 phút để mã hóa và tạo nhiều bản độ phân giải khác nhau. Những lần chạy dài vượt giới hạn thời gian của nền tảng FaaS, tệp đầu ra còn dở dang và các lượt thử lại làm tăng chi phí mà người dùng không thấy tiến độ; nhóm sản phẩm phải phân tích cách chia công việc, quản lý trạng thái nhiều bước và tiêu chí lựa chọn FaaS hay dịch vụ chạy tác vụ dài."
         resolve: "Không cố ép tác vụ mã hóa video 4K kéo dài trên 20 phút vào một lệnh gọi FaaS duy nhất; thay vào đó chia nhỏ kiến trúc bằng công cụ điều phối quy trình (như Step Functions/Workflows) hoặc chuyển bước mã hóa nặng sang dịch vụ container/batch chuyên dụng (ECS/Cloud Run Jobs/AWS Batch). Java function chỉ giữ vai trò nhẹ ở biên như xác thực đầu vào, tách phân đoạn video, kích hoạt tác vụ xử lý dài và cập nhật tiến độ theo từng bước vào cơ sở dữ liệu trạng thái cho người dùng theo dõi. Ghi tệp tạm theo từng bước và chỉ công bố tệp hoàn chỉnh sau khi xác nhận thành công."
         knowledge: "Nền tảng FaaS có trần thời gian thực thi cứng (thường từ 9 đến 15 phút cho một lượt gọi) và tính phí theo GB-giây bộ nhớ/CPU, nên không phù hợp với tác vụ đơn khối nặng CPU kéo dài. Nguyên tắc kiến trúc chuẩn là tách luồng điều phối trạng thái (state machine) với đơn vị xử lý nhỏ, hoặc chọn container/batch job cho khối lượng công việc chạy lâu."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Ép công việc chuyển mã video 4K đơn khối (`> 20 phút`, CPU nặng + tệp tạm nhiều GB vượt `/tmp`) vào một lần gọi Java FaaS vốn bị giới hạn cứng tối đa **15 phút** (AWS Lambda; Cloud Functions Gen1 chỉ **9 phút**). Ở phút thứ 15, nền tảng giết sandbox giữa chừng để lại file dở dang, sau đó kích hoạt retry 2 lần nữa tốn `45 phút` GB-giây vô ích mà người dùng chỉ thấy quay vòng không rõ tiến độ!
+          - **Phản ví dụ kiến trúc:** Tự viết vòng lặp đệ quy gọi lại chính Lambda ở phút thứ 14 để "nối tiếp" (khó theo dõi tiến độ, dễ mất trạng thái) hoặc dùng `async` S3 trigger trực tiếp không qua state machine.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Step Functions Orchestrator + Java Probe/Progress Handler + ECS Fargate/Batch Worker)
+          **Kiến trúc chuẩn:** Java Function làm **control-plane nhẹ** (`ValidateAndRegisterJob` -> `UpdateProgress`) + **Step Functions** điều phối **ECS Fargate / AWS Batch** cho khâu encode 4K kéo dài 20+ phút (chỉ tính phí container đúng lúc job chạy, không giới hạn 15 phút):
+
+          ```json
+          {
+            "Comment": "Tách điều phối trạng thái (FaaS nhẹ) khỏi tác vụ encode 4K chạy dài (ECS Fargate / Batch)",
+            "StartAt": "ValidateAndInitJob",
+            "States": {
+              "ValidateAndInitJob": {
+                "Type": "Task",
+                "Resource": "arn:aws:lambda:ap-southeast-1:123456789012:function:video-init-java",
+                "Next": "Transcode4KContainerJob"
+              },
+              "Transcode4KContainerJob": {
+                "Type": "Task",
+                "Resource": "arn:aws:states:::ecs:runTask.sync",
+                "Parameters": {
+                  "LaunchType": "FARGATE",
+                  "Cluster": "arn:aws:ecs:ap-southeast-1:123456789012:cluster/media-workers",
+                  "TaskDefinition": "ffmpeg-4k-transcoder:1",
+                  "Overrides": {
+                    "ContainerOverrides": [{
+                      "Name": "ffmpeg",
+                      "Environment": [
+                        { "Name": "JOB_ID", "Value.$": "$.jobId" },
+                        { "Name": "INPUT_S3", "Value.$": "$.inputUri" }
+                      ]
+                    }]
+                  }
+                },
+                "Retry": [{ "ErrorEquals": ["States.TaskFailed"], "IntervalSeconds": 10, "MaxAttempts": 1 }],
+                "Catch": [{ "ErrorEquals": ["States.ALL"], "Next": "MarkJobFailed" }],
+                "Next": "PublishCompletedVideo"
+              },
+              "PublishCompletedVideo": {
+                "Type": "Task",
+                "Resource": "arn:aws:lambda:ap-southeast-1:123456789012:function:video-publish-java",
+                "End": true
+              },
+              "MarkJobFailed": {
+                "Type": "Task",
+                "Resource": "arn:aws:lambda:ap-southeast-1:123456789012:function:video-fail-java",
+                "End": true
+              }
+            }
+          }
+          ```
+          *(Ngoài ra, nếu video cắt được thành nhiều đoạn GOP 30s độc lập, có thể thay bước giữa bằng `Map` state kích hoạt 40 Java/FFmpeg Lambda song song chạy mỗi đoạn trong `< 60 giây` rồi merge lại.)*
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng:**
+            ```bash
+            # Kiểm tra cú pháp State Machine ASL hợp lệ
+            aws stepfunctions validate-state-machine-definition --definition file://video-pipeline.json
+            # Chạy thử 1 video 4K mẫu (30 phút xử lý) -> xác nhận UI đọc được tiến độ từng bước từ DynamoDB và không bị timeout 15 phút
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử ngắt container Fargate ở phút thứ 10 (mô phỏng Spot/task failure): kiểm chứng bước ghi tệp vào đường dẫn tạm `s3://media-staging/<jobId>/` không làm lộ file hỏng ở `s3://media-public/` trước khi bước `PublishCompletedVideo` chạy.
+            2. Đánh giá chi phí: so sánh chi phí **Fargate Spot 4 vCPU / 8 GiB trong 25 phút** với chi phí fan-out 40 Lambda `3008 MiB` để chọn phương án kinh tế nhất theo độ dài video trung bình.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một nền tảng quản lý hồ sơ y tế có Java function nhận HTTP để cấp đường dẫn tải tài liệu và một function khác xử lý sự kiện lưu trữ để trích xuất metadata. Cả hai cùng dùng danh tính thực thi có quyền đọc toàn bộ bucket, truy cập nhiều bí mật và ghi nhật ký chứa thông tin định danh của bệnh nhân; sau cảnh báo truy cập từ luồng xử lý ít sử dụng, đội bảo mật cần đánh giá phạm vi quyền của từng trigger, cách cấp quyền truy cập dữ liệu và mức lộ thông tin trong log mà vẫn duy trì xử lý tự động."
         resolve: "Tách ngay thành hai danh tính thực thi (IAM role/service account) riêng biệt theo nguyên tắc đặc quyền tối thiểu: function cấp đường dẫn tải chỉ được phép tạo URL ký sẵn (pre-signed URL) cho đúng prefix/đối tượng thuộc quyền người dùng và không cần quyền đọc bí mật của luồng trích xuất; function xử lý metadata chỉ đọc đối tượng kích hoạt và ghi kết quả vào kho đích. Loại bỏ toàn bộ thông tin định danh bệnh nhân (PII/PHI) khỏi nhật ký ứng dụng bằng bộ lọc che giấu log (masking/redaction) và chỉ truy xuất đúng secret cần thiết cho từng hàm."
         knowledge: "Trong kiến trúc serverless, mỗi function với trigger và mức độ phơi nhiễm mạng khác nhau là một ranh giới bảo mật độc lập. Dùng chung một vai trò IAM rộng cho nhiều function vi phạm nguyên tắc đặc quyền tối thiểu (least privilege), làm mở rộng bán kính thiệt hại nếu một hàm HTTP bị khai thác, đồng thời việc ghi PII vào log tập trung tạo ra rủi ro rò rỉ dữ liệu tuân thủ y tế."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Ba lỗ hổng tuân thủ & bảo mật (HIPAA / PII):**
+            1. **Shared Over-privileged IAM Role:** Hàm HTTP tiếp xúc trực tiếp ngoài Internet dùng chung IAM Role với hàm xử lý nền -> nếu hàm HTTP dính lỗ hổng tham số/SSRF, kẻ tấn công dùng token của hàm HTTP đọc sạch **toàn bộ hồ sơ y tế trong bucket** và **tất cả Secrets**!
+            2. **Thiếu ranh giới Pre-signed URL theo quyền người dùng:** Cấp URL quá rộng hoặc không khóa `patientId` prefix.
+            3. **Ghi PII/PHI dạng rõ vào Log tập trung:** Lưu họ tên, số CCCD/BHYT, chẩn đoán bệnh nhân trong log khiến mọi nhân viên đọc log đều thấy dữ liệu nhạy cảm.
+          - **Phản ví dụ cấu hình (Before — Vi phạm Least Privilege):**
+            ```json
+            { "Effect": "Allow", "Action": ["s3:*", "secretsmanager:GetSecretValue"], "Resource": "*" }
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Tách 2 Least-Privilege IAM Roles + Java PII Log Redactor)
+          **Bước A — Tách thành 2 IAM Roles độc lập theo đúng trigger (`Terraform`):**
+          ```hcl
+          # Role 1: CHỈ cho phép hàm HTTP tạo Pre-signed PUT/GET trong prefix uploads/ (KHÔNG có quyền Secrets Manager!)
+          resource "aws_iam_role_policy" "http_presigner_policy" {
+            name = "presigner-least-privilege"
+            role = aws_iam_role.http_presigner_role.id
+            policy = jsonencode({
+              Version = "2012-10-17"
+              Statement = [{
+                Effect   = "Allow"
+                Action   = ["s3:PutObject", "s3:GetObject"]
+                Resource = "arn:aws:s3:::medical-records-bucket/records/*"
+              }]
+            })
+          }
+
+          # Role 2: CHỈ cho phép hàm Event trích xuất đọc object & lấy ĐÚNG 1 secret kết nối DB metadata
+          resource "aws_iam_role_policy" "metadata_extractor_policy" {
+            name = "extractor-least-privilege"
+            role = aws_iam_role.metadata_extractor_role.id
+            policy = jsonencode({
+              Version = "2012-10-17"
+              Statement = [
+                {
+                  Effect   = "Allow"
+                  Action   = ["s3:GetObject"]
+                  Resource = "arn:aws:s3:::medical-records-bucket/records/*"
+                },
+                {
+                  Effect   = "Allow"
+                  Action   = ["secretsmanager:GetSecretValue"]
+                  Resource = "arn:aws:secretsmanager:ap-southeast-1:123456789012:secret:medical-metadata-db-*"
+                }
+              ]
+            })
+          }
+          ```
+
+          **Bước B — Java Log Redactor loại bỏ PII/PHI trước khi đẩy ra CloudWatch/Log tập trung:**
+          ```java
+          import java.util.regex.Pattern;
+
+          public class PiiSafeLogger {
+              private static final Pattern NATIONAL_ID = Pattern.compile("\\b\\d{9,12}\\b");
+              private static final Pattern EMAIL = Pattern.compile("([a-zA-Z0-9._%+-])[^@\\s]*(@[^\\s]+)");
+
+              public static String redact(String raw) {
+                  if (raw == null) return "";
+                  String maskedId = NATIONAL_ID.matcher(raw).replaceAll("***REDACTED_ID***");
+                  return EMAIL.matcher(maskedId).replaceAll("$1***$2");
+              }
+
+              public static String formatAuditLog(String requestId, String patientOpaqueId, String action) {
+                  // Chỉ ghi patientOpaqueId (UUID ẩn danh) & requestId; mọi chuỗi tự do đều qua redact()
+                  return "req=" + requestId + " subject=" + patientOpaqueId + " msg=" + redact(action);
+              }
+
+              public static void main(String[] args) {
+                  String out = formatAuditLog("r-99", "pat-uuid-7a1b", "upload cccd=079123456789 email=benhnhan@example.test");
+                  if (out.contains("079123456789") || out.contains("benhnhan@example.test")) {
+                      throw new AssertionError("PII leaked into log: " + out);
+                  }
+                  System.out.println("Safe log: " + out);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng:**
+            ```bash
+            terraform validate
+            javac PiiSafeLogger.java && java PiiSafeLogger
+            # Kiểm tra giả lập IAM Role 1 KHÔNG thể đọc Secrets Manager hoặc liệt kê toàn bộ bucket
+            aws iam simulate-principal-policy --policy-source-arn <HTTP_PRESIGNER_ROLE_ARN> \
+              --action-names secretsmanager:GetSecretValue s3:ListAllMyBuckets
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử gửi `patientId` của bệnh nhân khác vào request API HTTP cấp Pre-signed URL: kiểm chứng tầng logic Java luôn xác thực `jwtClaims.sub` khớp chủ sở hữu hồ sơ trước khi ký URL cho đường dẫn `records/<patientOpaqueId>/<docId>`.
+            2. Bật thêm **CloudWatch Logs Data Protection** (hoặc Logback MaskingConverter) làm lớp chặn thứ hai phòng trường hợp thư viện bên thứ 3 vô tình in exception chứa dữ liệu nhạy cảm.
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -71,13 +657,157 @@ caseStudy:
         situation: "Một nhóm phát hành phiên bản mới của Java function xử lý thông điệp đổi trả hàng theo tỷ lệ lưu lượng tăng dần, đồng thời thay đổi cấu trúc trường trạng thái được ghi vào cơ sở dữ liệu. Trong lúc phát hành, thông điệp cũ vẫn nằm trong hàng đợi, phiên bản hàm cũ và mới có thể chạy cùng lúc, một số yêu cầu được retry sau khi lưu dữ liệu nhưng trước khi hoàn tất; đội kỹ thuật phải đánh giá tính tương thích của dữ liệu, khả năng quan sát lỗi theo phiên bản và điều kiện quay lui an toàn trong quá trình phát hành."
         resolve: "Áp dụng chiến lược thay đổi lược đồ tương thích ngược và xuôi (expand-and-contract): ở giai đoạn phát hành song song, giữ cả trường trạng thái cũ và mới hoặc viết bộ chuyển đổi đọc được cả hai định dạng để phiên bản cũ vẫn xử lý an toàn thông điệp tồn đọng trong hàng đợi và các lượt retry. Gắn số phiên bản hàm (function version/alias) vào metric và log để theo dõi tỷ lệ lỗi theo từng nhánh lưu lượng trước khi tăng tỷ trọng canary. Chỉ dừng hoặc quay lui alias về phiên bản cũ ngay khi phát hiện lỗi logic hoặc sai lệch dữ liệu mà không cần sửa lại schema ngay lập tức."
         knowledge: "Khi phát hành lũy tiến (canary/weighted alias) trên hệ thống hướng thông điệp, phiên bản cũ và mới đồng thời đọc cùng hàng đợi và cùng cơ sở dữ liệu, nên thay đổi cấu trúc dữ liệu phá vỡ tương thích (breaking schema change) sẽ khiến một trong hai phiên bản lỗi khi gặp dữ liệu của bản còn lại hoặc khi thông điệp được retry. Tương thích hai chiều ở tầng dữ liệu là điều kiện tiên quyết để rollback an toàn không mất thời gian dừng hệ thống."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Khi triển khai **Canary 10% (`v1: 90%`, `v2: 10%`)** trên một hàng đợi chung và DB chung:
+            1. `v2` ghi trạng thái mới (ví dụ `"RETURN_APPROVED_PARTIAL"` hoặc JSON `status_v2`) vào DB, nhưng rồi request bị retry và rơi vào **`v1` (90% traffic)** -> `v1` chỉ biết `"APPROVED"/"REJECTED"` nên ném `IllegalArgumentException` hoặc ghi đè sai!
+            2. Các thông điệp theo schema cũ còn nằm trong hàng đợi khi đi qua `v2` cũng bị lỗi giải mã nếu `v2` không hỗ trợ đọc ngược.
+            3. Không tách metric/log theo `ExecutedVersion` (`v1` vs `v2`) khiến lỗi ở nhánh 10% bị chìm nghỉm trong tổng số liệu 90% thành công của `v1`.
+          - **Phản ví dụ phát hành:** Chạy `ALTER TABLE` đổi tên/xóa cột cũ ngay trước khi deploy canary `v2` -> làm **90% `v1` chết sạch ngay lập tức** và **không thể rollback** khi `v2` lỗi!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Weighted Canary Alias + Versioned Alarm + Java Expand-and-Contract Dual Mapper)
+          **Bước A — Triển khai Canary Weighted Alias & Tự động giám sát lỗi theo đúng phiên bản `v2` (`Terraform`):**
+          ```hcl
+          resource "aws_lambda_alias" "returns_live" {
+            name             = "live"
+            function_name    = aws_lambda_function.returns_fn.function_name
+            function_version = var.v1_stable_version
+
+            routing_config {
+              additional_version_weights = {
+                (var.v2_canary_version) = 0.10 # 10% lưu lượng sang v2; quay lui tức thì bằng cách đặt lại = {}
+              }
+            }
+          }
+
+          # Cảnh báo riêng cho ExecutedVersion = v2 (không bị trộn lẫn với v1!)
+          resource "aws_cloudwatch_metric_alarm" "canary_v2_errors" {
+            alarm_name          = "returns-fn-v2-canary-errors"
+            comparison_operator = "GreaterThanThreshold"
+            evaluation_periods  = 1
+            metric_name         = "Errors"
+            namespace           = "AWS/Lambda"
+            period              = 60
+            statistic           = "Sum"
+            threshold           = 2
+            dimensions = {
+              FunctionName = aws_lambda_function.returns_fn.function_name
+              Resource     = "${aws_lambda_function.returns_fn.function_name}:live"
+              ExecutedVersion = var.v2_canary_version
+            }
+            alarm_actions = [var.rollback_sns_or_codedeploy_arn]
+          }
+          ```
+
+          **Bước B — Java Dual-Compatible Mapper (Pha Expand: đọc cả v1/v2, ghi tương thích ngược để rollback an toàn):**
+          ```java
+          public class ReturnStateDualReader {
+              public record ReturnRecord(String legacyStatus, String v2StatusJson) {}
+
+              // Cả v1.5 (trung gian trước v2) lẫn v2 đều đọc được dữ liệu do bản kia ghi ra khi retry chéo!
+              public static String readNormalizedState(ReturnRecord row) {
+                  if (row.v2StatusJson() != null && !row.v2StatusJson().isBlank()) {
+                      if (row.v2StatusJson().contains("APPROVED_PARTIAL")) return "APPROVED_PARTIAL";
+                  }
+                  return switch (row.legacyStatus()) {
+                      case "APPROVED" -> "APPROVED_FULL";
+                      case "REJECTED" -> "REJECTED";
+                      default -> "PENDING";
+                  };
+              }
+
+              // Khi ghi trong pha Canary: điền ĐỒNG THỜI cả cột legacy lẫn cột v2 mới!
+              public static ReturnRecord writeDualCompatible(boolean partialApprove) {
+                  String legacy = partialApprove ? "APPROVED" : "REJECTED";
+                  String v2Json = partialApprove ? "{\"state\":\"APPROVED_PARTIAL\"}" : "{\"state\":\"REJECTED\"}";
+                  return new ReturnRecord(legacy, v2Json);
+              }
+
+              public static void main(String[] args) {
+                  ReturnRecord writtenByV2 = writeDualCompatible(true);
+                  // Nếu rollback về v1 hoặc retry rơi vào v1: legacyStatus vẫn là "APPROVED" hợp lệ!
+                  if (!"APPROVED".equals(writtenByV2.legacyStatus())
+                          || !"APPROVED_PARTIAL".equals(readNormalizedState(writtenByV2))) {
+                      throw new AssertionError("Dual compatibility violated");
+                  }
+                  System.out.println("Verified dual-compatible record: " + writtenByV2);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng:**
+            ```bash
+            terraform validate
+            javac ReturnStateDualReader.java && java ReturnStateDualReader
+            # Lệnh quay lui (rollback) khẩn cấp trong < 2 giây về 100% v1 nếu báo động canary kích hoạt:
+            aws lambda update-alias --function-name returns-handler --name live \
+              --function-version <V1_VERSION> --routing-config '{}'
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử kịch bản **Message Queue Canary**: lưu ý đối với SQS Event Source Mapping, không hỗ trợ chia tỷ trọng ngẫu nhiên trên cùng một queue như HTTP Alias — để canary queue consumer an toàn, dùng **SNS fan-out filter** hoặc **chạy 2 bước Deploy (v1.5 dual-read/dual-write toàn bộ trước -> v2 sau)**!
+            2. Chỉ xóa cột `legacy_status` (pha *Contract*) sau khi **100% lưu lượng đã chạy ổn định trên v2**, không còn bản ghi/message cũ trong hàng đợi hay DLQ.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một startup cân nhắc chuyển tác vụ Java xử lý webhook từ dịch vụ container chạy thường trực sang FaaS vì ban đêm gần như không có yêu cầu, nhưng mỗi chiến dịch ban ngày tạo các đợt gọi đột biến ngắn. Bản dự toán ban đầu chỉ tính giá mỗi lượt gọi mà bỏ qua thời gian thực thi, bộ nhớ cấu hình, ghi log, lưu lượng mạng và kết nối tới cơ sở dữ liệu; CTO yêu cầu so sánh chi phí trên mỗi webhook xử lý thành công, độ trễ cao điểm và công sức vận hành trước khi quyết định mô hình triển khai."
         resolve: "Xây dựng bảng mô hình chi phí toàn phần (TCO) cho cả hai phương án trên cùng đơn vị mỗi webhook thành công: với FaaS cộng đủ phí số lượt gọi, GB-giây thời gian thực thi (bao gồm cả thời gian chờ I/O và cold start), phí API Gateway, lưu lượng egress, lưu log và dịch vụ proxy kết nối DB; với container tính chi phí instance tối thiểu ban đêm cộng phần tự động mở rộng theo spike và chi phí nhân sự vận hành. Nếu spike ban ngày rất ngắn, thưa và độ trễ cold start chấp nhận được (hoặc tối ưu bằng snapshot/native), FaaS thường tối ưu hơn; ngược lại nếu mỗi webhook có I/O chờ lâu với thông lượng cao liên tục trong giờ hành chính hoặc đòi hỏi pool DB lớn, container serverless/managed có thể rẻ và ổn định hơn."
         knowledge: "Chi phí FaaS tỷ lệ thuận với số lần gọi nhân thời gian thực thi nhân dung lượng RAM cấu hình (GB-s) cùng chi phí các dịch vụ bao quanh (API Gateway, CloudWatch/Logging, NAT/egress, DB proxy), không chỉ là giá mỗi triệu request. Quyết định chọn FaaS hay container phải cân bằng giữa đặc trưng tải (độ biến thiên, tỷ lệ nhàn rỗi, yêu cầu p99), thời gian chờ I/O và gánh nặng vận hành cụm."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Sai sót trong bản dự toán ban đầu:** Chỉ lấy `Số webhook × $0.20 / 1 triệu lượt gọi` rồi kết luận *"FaaS gần như miễn phí"* — bỏ quên **5 khoản chi phí ẩn thường chiếm tới `80–95%` hóa đơn FaaS thực tế**:
+            1. **GB-giây thực thi (tính cả thời gian ngủ chờ DB/API ngoài!)**: Nếu mỗi webhook Java (`1 GiB RAM`) chờ đối tác/DB mất `400 ms`, `10 triệu` webhook tốn `4 triệu GB-s` (~`$66/tháng`), tăng 10 lần nếu I/O chậm `4s`!
+            2. **API Gateway ingress fee:** REST API Gateway tốn `~$3.50 / 1 triệu req` (HTTP API `~$1.00 / 1 triệu req`).
+            3. **RDS Proxy / NAT Gateway / CloudWatch Logs ingestion:** Proxy DB tính theo vCPU/giờ (`~$15–$40+/tháng`), Log ingestion (`~$0.50/GB`).
+            4. **Cold Start lúc đỉnh chiến dịch:** Tạo độ trễ đầu đợt (hoặc tốn thêm phí Provisioned Concurrency).
+          - **Phản ví dụ quyết định:** Chuyển toàn bộ workload có I/O chờ dài (`> 2s/request`) và lưu lượng đều sang FaaS làm hóa đơn tăng vọt so với container vốn xử lý đa luồng bất đồng bộ hàng trăm webhook trên cùng 1 GB RAM.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java TCO Calculator cho mỗi Webhook thành công & Ma trận quyết định CTO)
+          ```java
+          public class WebhookTcoEstimator {
+              public record Workload(long monthlyWebhooks, double avgDurationSec, double memoryGiB, double logKbPerReq) {}
+
+              public static double estimateFaasMonthlyUsd(Workload w, boolean needDbProxy, boolean restApiGw) {
+                  double reqMillions = w.monthlyWebhooks() / 1_000_000.0;
+                  double lambdaReqCost = reqMillions * 0.20;
+                  double gbSeconds = w.monthlyWebhooks() * w.avgDurationSec() * w.memoryGiB();
+                  double lambdaComputeCost = gbSeconds * 0.0000166667; // ~$0.00001667 / GB-s (x86)
+                  double apiGwCost = reqMillions * (restApiGw ? 3.50 : 1.00);
+                  double logGb = (w.monthlyWebhooks() * w.logKbPerReq()) / (1024.0 * 1024.0);
+                  double logCost = logGb * 0.50;
+                  double dbProxyFixed = needDbProxy ? 22.0 : 0.0; // RDS Proxy baseline (~2 vCPU min)
+                  return lambdaReqCost + lambdaComputeCost + apiGwCost + logCost + dbProxyFixed;
+              }
+
+              public static void main(String[] args) {
+                  // Kịch bản A: Spike ngắn, thưa (3 triệu webhook/tháng, xử lý nhanh 80ms trên 1GiB, HTTP API, không cần RDS Proxy)
+                  Workload spikyFast = new Workload(3_000_000, 0.08, 1.0, 1.5);
+                  double faasA = estimateFaasMonthlyUsd(spikyFast, false, false);
+
+                  // Kịch bản B: 30 triệu webhook/tháng, I/O chờ đối tác chậm 1.5s, dùng REST API GW + RDS Proxy
+                  Workload heavySlowIo = new Workload(30_000_000, 1.5, 1.0, 2.0);
+                  double faasB = estimateFaasMonthlyUsd(heavySlowIo, true, true);
+
+                  System.out.printf("Scenario A (Spiky fast): FaaS ~$%.2f/mo (Container 2x24/7 ~$70/mo -> FaaS WINS)%n", faasA);
+                  System.out.printf("Scenario B (High vol + slow I/O): FaaS ~$%.2f/mo (2-4 Async Containers + ALB ~$110/mo -> CONTAINER WINS)%n", faasB);
+                  if (faasA >= 70.0 || faasB <= 110.0) {
+                      throw new AssertionError("Unexpected TCO crossover!");
+                  }
+              }
+          }
+          ```
+          **Ma trận chốt quyết định trình CTO:**
+          - **Chọn FaaS (Lambda Java 21 + SnapStart + HTTP API + SQS buffer):** Khi lưu lượng biến thiên mạnh (đêm = 0, ngày có các đợt ngắn), mỗi webhook chạy nhanh (`< 200 ms`), tải trung bình `< 10–15 triệu req/tháng`, và đội nhỏ ưu tiên giảm tối đa công sức vận hành cụm K8s/ASG.
+          - **Chọn Managed Container (ECS Fargate / Cloud Run / Kubernetes):** Khi tải cao liên tục suốt giờ hành chính (`> 20–30 triệu req/tháng`), webhook chờ I/O lâu (`> 1–2s`, container chạy Virtual Threads / WebFlux ghép hàng trăm request trên cùng 1 GB RAM mà không trả tiền GB-s theo từng request), hoặc bắt buộc zero cold start + connection pool lớn trực tiếp tới PostgreSQL.
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng:**
+            ```bash
+            javac WebhookTcoEstimator.java && java WebhookTcoEstimator
+            # Chạy đo thực tế 1.000 webhook trên staging (cả Lambda SnapStart 1GiB vs ECS Fargate 1vCPU/2GiB) lấy chính xác avgDurationSec & BilledDuration
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử **kiến trúc lai (Hybrid Webhook Ingestion)**: nhận webhook qua **API Gateway -> SQS trực tiếp (không tốn Lambda ingress!)**, sau đó để container nhỏ tự scale theo SQS hoặc Lambda xử lý batch 50 webhook/lần -> cắt ngay `60–80%` chi phí API/invocation lúc spike!
+            2. Đưa chi phí **`CloudWatch Logs` ($0.50/GB ingest + lưu trữ)** vào mô hình thử nghiệm: nhiều hệ thống Java log `INFO` JSON verbose (`4 KB/request`) tốn tiền log nhiều hơn cả tiền CPU Lambda!
         readmeRelated:
           anchorList: []

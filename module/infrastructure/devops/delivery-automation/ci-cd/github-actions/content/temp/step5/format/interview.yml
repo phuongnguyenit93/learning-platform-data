@@ -5,19 +5,103 @@ interviewQuestion:
       - index: 0
         question: "Trong GitHub Actions, bạn sẽ giải thích vai trò của workflow YAML, job, step và action như thế nào, và những điểm cấu hình nào quyết định một workflow được thực thi?"
         knowledge: "Mô hình phân cấp thực thi của GitHub Actions: mối quan hệ giữa file YAML trong `.github/workflows/`, sự kiện kích hoạt (`on`), job (chạy mặc định song song trên runner độc lập), step (thực thi tuần tự trong cùng filesystem của job) và action tái sử dụng (`uses` so với `run`); cùng các yếu tố quyết định việc chạy thực tế như nhánh chứa file workflow, điều kiện `if`, quyền hạn repository và thiết lập bật/tắt workflow."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          GitHub Actions tổ chức theo mô hình phân cấp **Workflow YAML → Event (`on`) → Jobs (mặc định song song, runner tách biệt) → Steps (tuần tự trên cùng máy runner)**, trong đó mỗi step chạy lệnh shell (`run`) hoặc gọi module tái sử dụng (`uses` Action).
+
+          **2. Vai trò từng thành phần & Điều kiện quyết định việc thực thi**
+          - **Cấu trúc 4 tầng:**
+            - *Workflow YAML (`.github/workflows/*.yml`):* Định nghĩa toàn bộ quy trình CI/CD và sự kiện kích hoạt.
+            - *Job:* Đơn vị cấp phát runner độc lập; các job mặc định chạy **song song** trừ khi ràng buộc bằng `needs`, và **không** chia sẻ filesystem/biến môi trường trực tiếp với nhau.
+            - *Step:* Các bước chạy **tuần tự** bên trong một job trên **cùng một runner & workspace**, chia sẻ được file trên đĩa và `$GITHUB_ENV`.
+            - *Action (`uses` vs `run`):* `uses` tái sử dụng khối logic đóng gói sẵn (như `actions/checkout@v4`), còn `run` thực thi trực tiếp lệnh shell.
+          - **Các yếu tố quyết định workflow có thực sự chạy hay không:**
+            1. *Vị trí nhánh của file YAML:* Với `push`/`pull_request`, GitHub đọc file workflow ở chính commit/nhánh kích hoạt; còn `workflow_dispatch` và `schedule` chỉ nhận diện các file đã hợp nhất vào **default branch** (`main`).
+            2. *Bộ lọc sự kiện & Điều kiện `if`:* Phải khớp `on.<event>` (`branches`, `paths`, `types`) và biểu thức `if:` cấp job/step (mặc định ngầm định `if: success()`).
+            3. *Quyền & Trạng thái Repo:* Cài đặt Actions có được bật không, workflow có bị auto-disable sau 60 ngày không có commit (đối với `schedule`) không, và PR từ fork có cần maintainer bấm *Approve and run* đối với first-time contributor không.
+
+          **3. Ví dụ minh họa phân cấp trong `.github/workflows/ci.yml`**
+          ```yaml
+          on: [push]
+          jobs:
+            test:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4       # Action trên runner của job test
+                - run: ./mvnw test                # Chạy tuần tự ngay sau checkout trên cùng filesystem
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy chia sẻ dữ liệu giữa 2 job:** Đặt `echo "VAR=1" >> $GITHUB_ENV` trong `job-1` thì `job-2` **không** nhìn thấy vì hai job chạy trên hai máy ảo runner khác nhau! Muốn truyền sang `job-2`, phải khai báo `outputs` cấp job hoặc `upload-artifact`.
+          - **Bẫy `workflow_dispatch` không thấy nút Run:** Nếu bạn tạo một workflow có `on: workflow_dispatch` ở nhánh feature mới chưa merge vào `main`, nút *Run workflow* sẽ chưa xuất hiện trên tab Actions.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Bạn sẽ lựa chọn và kết hợp các sự kiện push, pull_request và workflow_dispatch cùng bộ lọc nhánh hoặc đường dẫn ra sao để chạy CI đúng lúc mà không bỏ sót thay đổi quan trọng?"
         knowledge: "Ngữ nghĩa kích hoạt sự kiện và bộ lọc trong GitHub Actions: phân biệt `push` (chạy trên commit đã đẩy, dùng cho nhánh chính/tag), `pull_request` (chạy trên merge commit dự kiến của PR với quyền hạn chế cho fork) và `workflow_dispatch` (chạy thủ công kèm `inputs`); nguyên lý dùng `branches`/`paths`/`paths-ignore` và rủi ro của `paths` khi kết hợp với Required Status Checks (nhánh bị bỏ qua không trả về check khiến PR bị kẹt)."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Ta kết hợp **`pull_request`** để kiểm thử tích hợp trước khi merge (chạy trên merge commit dự kiến), **`push`** (giới hạn vào `main` và tag `v*`) để phát hành sau khi merge, và **`workflow_dispatch`** cho chạy thủ công có tham số; đồng thời cực kỳ thận trọng khi gắn bộ lọc `paths` với nhánh có bật **Required Status Checks**.
+
+          **2. So sánh 3 sự kiện & Nguyên tắc lọc nhánh/đường dẫn**
+          | Sự kiện | Ngữ cảnh chạy (`github.ref` / `sha`) | Quyền & Secrets | Mục đích sử dụng chuẩn |
+          |---|---|---|---|
+          | **`pull_request`** | Chạy trên **merge commit giả định** (`refs/pull/<id>/merge`) | Bị giới hạn (read-only token, không truyền secrets) với PR từ fork | CI kiểm thử unit/lint/SAST trên PR trước khi merge vào `main` |
+          | **`push`** | Chạy trên commit/tag thực vừa đẩy lên (`main`, `v*`) | Đầy đủ quyền & secrets theo cấu hình nhánh | CI sau merge trên `main` và CD build/publish/deploy từ tag |
+          | **`workflow_dispatch`** | Chạy trên nhánh được người dùng chọn (hỗ trợ `inputs`) | Đầy đủ quyền của người kích hoạt & environment | Chạy lại thủ công, chọn môi trường deploy, hotfix hoặc backfill |
+
+          - **Bộ lọc `branches` & `paths`:** Không đặt `push` cho mọi nhánh *cùng lúc* với `pull_request` cho cùng workflow nếu không sẽ chạy **trùng 2 lần** cho mỗi commit trên PR nội bộ — chỉ đặt `push: branches: [main]` và `pull_request: branches: [main]`.
+
+          **3. Ví dụ minh họa kết hợp `on` chuẩn cho Repo Java**
+          ```yaml
+          on:
+            push:
+              branches: [main]
+              tags: ["v*"]
+            pull_request:
+              branches: [main]
+              paths-ignore: ["docs/**", "*.md"] # Chỉ dùng khi check này KHÔNG nằm trong Required Checks!
+            workflow_dispatch:
+              inputs:
+                env: { type: choice, options: [staging, prod], default: staging }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn kinh điển ("PR bị kẹt Waiting for status to be reported"):** Nếu Branch Protection đặt job `build-and-test` là **Required Status Check**, nhưng workflow lại cấu hình `paths-ignore: ["docs/**"]`, khi một PR chỉ sửa `README.md`, workflow bị bỏ qua hoàn toàn nên GitHub chờ mãi không thấy check báo về → **PR không thể merge!** Cách sửa chuẩn là dùng action `dorny/paths-filter` bên trong job để luôn báo trạng thái `Success` (skip bước build nặng) thay vì dùng `on.pull_request.paths` ở cấp workflow.
+          - **Lưu ý không trộn `branches` với `branches-ignore`:** Trong cùng một sự kiện chỉ được dùng một trong hai (`paths` hoặc `paths-ignore`, `branches` hoặc `branches-ignore`).
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Khi lựa chọn giữa GitHub-hosted runner và self-hosted runner cho dự án Java, bạn sẽ cân nhắc những yếu tố nào về môi trường build, tài nguyên, truy cập mạng và rủi ro bảo mật?"
         knowledge: "Đánh đổi giữa GitHub-hosted runner và self-hosted runner: tính chất máy ảo sạch hủy sau mỗi job (ephemeral) và chi phí theo phút của GitHub-hosted so với khả năng tùy biến CPU/RAM, cache cục bộ và truy cập mạng nội bộ VPC của self-hosted; đặc biệt là rủi ro bảo mật khi chạy workflow từ PR công khai/fork trên self-hosted runner lâu dài (persistent state, rò rỉ thông tin mạng nội bộ) và giải pháp runner ephemeral."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Với dự án Java, **GitHub-hosted runner** phù hợp khi ưu tiên môi trường sạch (ephemeral), không tốn công vận hành và không cần vào mạng nội bộ; còn **self-hosted runner** phù hợp khi cần **CPU/RAM lớn**, truy cập **private registry/DB trong VPC** hoặc tận dụng cache cục bộ nhanh — nhưng bắt buộc phải chạy ở chế độ **ephemeral (hủy sau mỗi job)** để tránh rò rỉ bảo mật.
+
+          **2. Bảng so sánh GitHub-hosted vs Self-hosted Runner**
+          | Tiêu chí | GitHub-hosted Runner | Self-hosted Runner |
+          |---|---|---|
+          | **Môi trường & Tính sạch** | Máy ảo **ephemeral** mới tinh cho mỗi job; bảo trì OS/JDK sẵn | Mặc định **persistent** (dễ dính rác `~/.m2`, env, file tạm) trừ khi dựng bằng ARC/container ephemeral |
+          | **Tài nguyên & Tốc độ build Java** | Chuẩn cố định (2–4 vCPU mặc định hoặc Larger Runners trả phí); tải Maven/Gradle từ Internet | Tự do cấp 16–32 vCPU, NVMe SSD, cache Maven/Docker layer cực nhanh |
+          | **Truy cập mạng nội bộ** | Đi qua Internet công cộng (cần mở firewall/OIDC/VPN) | Nằm trực tiếp trong **VPC nội bộ** (push registry nội bộ, deploy K8s private) |
+          | **Chi phí & Vận hành** | Trả theo phút chạy; 0 công sức bảo trì hạ tầng | Trả tiền VM/K8s cluster + công vá bảo mật, auto-scaling (Actions Runner Controller) |
+
+          **3. Ví dụ minh họa cấu hình chọn Runner an toàn**
+          ```yaml
+          jobs:
+            pr-check:
+              # An toàn tuyệt đối cho mã nguồn PR bên ngoài / fork: dùng GitHub-hosted tách biệt VPC!
+              runs-on: ubuntu-latest
+            deploy-internal-k8s:
+              needs: pr-check
+              if: github.ref == 'refs/heads/main'
+              # Chỉ job deploy nhánh đã kiểm duyệt mới chạy trên self-hosted ephemeral trong VPC nội bộ!
+              runs-on: [self-hosted, linux, k8s-prod-ephemeral]
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy bảo mật chí mạng ("Public/Fork PR trên Self-hosted Persistent Runner"):** Tuyệt đối **không bao giờ** cho phép `pull_request` từ repository công khai hay fork chưa kiểm duyệt chạy trên self-hosted runner! Kẻ tấn công chỉ cần mở PR sửa `pom.xml`/`build.gradle` chèn lệnh `curl` để quét mạng VPC nội bộ, đọc metadata cloud (`169.254.169.254`) hoặc cài backdoor nằm lại trên máy runner cho các job deploy sau.
+          - **Giải pháp chuẩn Production cho Self-hosted:** Dùng **Actions Runner Controller (ARC)** trên Kubernetes với runner pod tạo mới hoàn toàn và xóa sạch ngay sau 1 job (`ephemeral`), kết hợp chặn IMDSv1 và giới hạn egress network bằng `NetworkPolicy`.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -26,19 +110,127 @@ interviewQuestion:
       - index: 0
         question: "Một pipeline cần kiểm thử thành công trước khi đóng gói và phát hành; bạn sẽ tổ chức quan hệ phụ thuộc giữa các job, điều kiện chạy và việc truyền kết quả ra sao để giữ đúng thứ tự?"
         knowledge: "Cơ chế điều phối đồ thị job (DAG) trong GitHub Actions: dùng `needs` để thiết lập thứ tự phụ thuộc tuần tự hoặc fan-in/fan-out giữa các job; kiểm soát điều kiện thực thi bằng hàm trạng thái (`success()`, `always()`, `failure()`, `if`) và truyền dữ liệu nhẹ giữa các job qua `outputs` hoặc tệp build qua `upload-artifact`/`download-artifact` do mỗi job chạy trên runner riêng."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để bảo đảm kiểm thử xong mới đóng gói và phát hành, ta nối các job thành đồ thị phụ thuộc (DAG) bằng **`needs`**, kiểm soát nhánh lỗi bằng **`if` kết hợp hàm trạng thái (`success()`, `always()`, `failure()`)**, và truyền kết quả qua **`outputs`** (metadata nhẹ) hoặc **`upload-artifact`/`download-artifact`** (file JAR/báo cáo).
+
+          **2. Cơ chế điều phối thứ tự & truyền dữ liệu giữa các Job**
+          - **Phụ thuộc `needs`:** Mặc định mọi job chạy song song; đặt `needs: [unit-test, lint]` để fan-in (chờ cả hai job hoàn thành thành công mới chạy `package`).
+          - **Điều kiện chạy (`if` & Status Functions):**
+            - Mặc định mọi job có ngầm định `if: success()` — chỉ chạy khi toàn bộ các job trong `needs` đều thành công.
+            - Dùng `if: always()` hoặc `if: failure()` cho job thông báo Slack / tổng hợp báo cáo ngay cả khi job trước đó fail (nhưng cần kết hợp `!cancelled()` để không chạy khi người dùng bấm Cancel).
+          - **Truyền dữ liệu giữa các runner cô lập:**
+            - *Dữ liệu chuỗi nhỏ (version, image digest, tag):* Ghi ra `$GITHUB_OUTPUT` ở step, ánh xạ lên `jobs.<id>.outputs.<key>` rồi đọc qua `${{ needs.<id>.outputs.<key> }}`.
+            - *File nhị phân (JAR, SBOM, test XML):* Dùng `actions/upload-artifact@v4` ở job nguồn và `actions/download-artifact@v4` ở job đích.
+
+          **3. Ví dụ minh họa DAG Test → Package → Release**
+          ```yaml
+          jobs:
+            test:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - run: ./mvnw test
+            package:
+              needs: test # Chỉ chạy khi test thành công (ngầm định if: success())
+              runs-on: ubuntu-latest
+              outputs:
+                jar_version: ${{ steps.meta.outputs.ver }}
+              steps:
+                - uses: actions/checkout@v4
+                - run: ./mvnw package -DskipTests
+                - id: meta
+                  run: echo "ver=1.0.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+                - uses: actions/upload-artifact@v4
+                  with: { name: app-jar, path: target/*.jar }
+            notify-failure:
+              needs: [test, package]
+              if: ${{ failure() && !cancelled() }}
+              runs-on: ubuntu-latest
+              steps:
+                - run: echo "Build failed!"
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy kinh điển với `if: always()` trên job tổng hợp:** Nếu viết `if: always()` trên job `deploy` có `needs: [test, package]`, `deploy` sẽ **chạy ngay cả khi `test` fail**! Chỉ dùng `always()` cho job thu thập log/báo cáo, tuyệt đối không dùng cho job phát hành.
+          - **Bẫy mất giá trị `needs.A.outputs` khi A nằm trong chuỗi dài:** Job C (`needs: B`) **không** đọc trực tiếp được `needs.A.outputs` nếu `A` không nằm trong `needs` của C — muốn dùng ở C phải liệt kê `needs: [A, B]` hoặc chuyển tiếp output qua `B`. Also chú ý: GitHub tự động chặn xuất giá trị secret qua job `outputs`.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Bạn sẽ thiết kế matrix để kiểm thử dự án Java trên nhiều phiên bản JDK hoặc hệ điều hành như thế nào, đồng thời kiểm soát thời gian chạy, số job song song và cách xử lý một cấu hình thất bại?"
         knowledge: "Cấu hình `strategy.matrix` trong GitHub Actions: cách tổ hợp ma trận biến (`os`, `java-version`), tùy chỉnh thêm/loại trừ tổ hợp bằng `include`/`exclude`; kiểm soát chi phí và tải runner qua `max-parallel`; và đánh đổi giữa `fail-fast: true` (dừng sớm tiết kiệm phút chạy) với `fail-fast: false` (nhìn đầy đủ phạm vi lỗi trên mọi JDK/OS) kèm `continue-on-error` cho cấu hình thử nghiệm."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Ta dùng `strategy.matrix` để sinh tự động các job tổ hợp theo phiên bản JDK và OS, tinh chỉnh tổ hợp qua `include`/`exclude`, giới hạn số runner đồng thời bằng `max-parallel`, và chọn `fail-fast: false` (hoặc `true`) tùy mục tiêu giữa **đầy đủ chẩn đoán** với **tiết kiệm phút chạy**.
+
+          **2. Cách kiểm soát tổ hợp, song song và thất bại trong Matrix**
+          - **Tạo & tinh chỉnh tổ hợp (`include` / `exclude`):**
+            - `exclude` loại bỏ cặp vô nghĩa hoặc không hỗ trợ (ví dụ bỏ `windows-latest` + `java: 17` nếu chỉ hỗ trợ Windows trên JDK 21).
+            - `include` thêm cấu hình riêng (ví dụ thêm JDK 24 Early Access kèm biến `experimental: true`).
+          - **Kiểm soát tài nguyên & thời gian (`max-parallel`):** Giới hạn số job chạy đồng thời (vd `max-parallel: 2`) để tránh hết slot runner trong tổ chức hoặc tránh làm quá tải DB/test server dùng chung bên ngoài.
+          - **Xử lý lỗi (`fail-fast` vs `continue-on-error`):**
+            - `fail-fast: true` *(mặc định)*: 1 job trong matrix fail → hủy ngay toàn bộ các job matrix còn lại (tiết kiệm chi phí CI, phản hồi nhanh trên PR).
+            - `fail-fast: false`: Cho các tổ hợp còn lại chạy hết để biết lỗi chỉ xảy ra trên JDK 21/Windows hay gãy trên mọi nền tảng.
+            - Kết hợp `continue-on-error: ${{ matrix.experimental == true }}` cho các phiên bản JDK thử nghiệm (EA) để vẫn chạy test nhưng không chặn merge PR.
+
+          **3. Ví dụ minh họa Matrix cho dự án Java**
+          ```yaml
+          strategy:
+            fail-fast: false
+            max-parallel: 3
+            matrix:
+              os: [ubuntu-latest, windows-latest]
+              java: ["17", "21"]
+              exclude:
+                - os: windows-latest
+                  java: "17"
+              include:
+                - os: ubuntu-latest
+                  java: "24-ea"
+                  experimental: true
+          continue-on-error: ${{ matrix.experimental == true }}
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy chi phí nhân số lượng job (Matrix Explosion):** Một matrix `3 OS × 3 JDK × 2 DB = 18 jobs` cho **mỗi commit trên PR** sẽ ngốn phút chạy rất nhanh (đặc biệt runner macOS đắt gấp 10x Linux). Chiến lược tối ưu là PR chỉ chạy tổ hợp chính (`ubuntu-latest + JDK 21`), còn full matrix chạy vào ban đêm (`schedule`) hoặc trước khi cắt release tag.
+          - **Bẫy dùng chung `upload-artifact` trong Matrix:** Từ `actions/upload-artifact@v4`, tên artifact **bắt buộc phải duy nhất** trong cùng workflow run! Phải đặt `name: test-report-${{ matrix.os }}-${{ matrix.java }}` nếu không job sau sẽ báo lỗi trùng tên artifact.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Cache dependency và workflow artifact trong GitHub Actions khác nhau về mục đích, vòng đời và phạm vi sử dụng như thế nào, và khi nào bạn sẽ chọn từng cơ chế?"
         knowledge: "Phân biệt `actions/cache` (hoặc tích hợp cache trong `setup-java`) với `actions/upload-artifact`/`download-artifact`: Cache phục vụ tăng tốc build giữa các lần chạy thông qua khóa nội dung (`hashFiles`) và cơ chế dự phòng `restore-keys`, có giới hạn dung lượng/TTL và phạm vi nhánh; Artifact phục vụ lưu và truyền đầu ra xác định của một workflow run (JAR, báo cáo test/coverage) phục vụ job sau hoặc kiểm tra/tải về sau khi chạy xong."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          **Cache (`actions/cache` / `setup-java` cache)** dùng để **tái sử dụng thư viện phụ thuộc giữa nhiều lần workflow chạy khác nhau** nhằm tăng tốc build (có thể miss), còn **Workflow Artifact (`upload-artifact`/`download-artifact`)** dùng để **lưu và truyền kết quả đầu ra xác định của một lần chạy duy nhất** giữa các job hoặc cho người dùng tải về kiểm chứng.
+
+          **2. Bảng so sánh Dependency Cache vs Workflow Artifact**
+          | Tiêu chí | Dependency Cache (`actions/cache`) | Workflow Artifact (`upload-artifact`) |
+          |---|---|---|
+          | **Mục đích chính** | Tăng tốc build (`~/.m2`, `~/.gradle`, Docker layers) | Truyền sản phẩm build (`app.jar`, báo cáo test/SBOM) sang job sau & lưu vết |
+          | **Phạm vi sử dụng** | Chia sẻ **xuyên suốt các workflow run** theo branch scope (nhánh hiện tại → default branch) | Gắn chặt **trong nội bộ 1 workflow run** cụ thể |
+          | **Độ tin cậy / Bất biến** | **Best-effort**: có thể bị xóa khi đầy trần 10GB/repo hoặc quá 7 ngày không truy cập; chỉ ghi trên nhánh `main`/hiện tại | **Chắc chắn**: nếu `upload-artifact` thành công, `download-artifact` trong run đó luôn tải được chính xác file đó (lưu 1–90 ngày) |
+          | **Khóa tra cứu** | `key` theo `hashFiles('**/pom.xml')` + `restore-keys` dự phòng | Tên artifact duy nhất trong workflow run |
+
+          **3. Ví dụ minh họa kết hợp cả Cache và Artifact cho dự án Java**
+          ```yaml
+          steps:
+            - uses: actions/checkout@v4
+            - uses: actions/setup-java@v4
+              with:
+                distribution: temurin
+                java-version: "21"
+                cache: maven # Tự động cache ~/.m2 theo hashFiles('**/pom.xml')!
+            - run: ./mvnw verify
+            - uses: actions/upload-artifact@v4
+              with:
+                name: surefire-reports
+                path: target/surefire-reports/
+                retention-days: 14
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy 1 — Dùng `actions/cache` để truyền file `target/app.jar` sang job `deploy`:** Tuyệt đối **không** dùng Cache để truyền sản phẩm build giữa các job! Cache có thể bị miss/evict bất ngờ hoặc trúng bản cache cũ sai commit (khi dùng `restore-keys`); phải dùng `upload-artifact` + `download-artifact`.
+          - **Bẫy 2 — Cache Poisoning từ PR fork:** Nhánh `main` có thể chia sẻ cache *read-only* xuống các PR, nhưng PR từ nhánh con/fork **không thể ghi đè** ngược cache của `main`, giúp ngăn tấn công đầu độc `~/.m2` của build chính thức. Tuy nhiên nếu chính `main` chạy trên self-hosted runner thiếu cô lập, cần khóa chặt `hashFiles` theo lockfile/pom.xml.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -47,19 +239,109 @@ interviewQuestion:
       - index: 0
         question: "Nếu một workflow Maven hoặc Gradle chạy ổn trên máy phát triển nhưng thất bại trên GitHub Actions, bạn sẽ kiểm tra môi trường JDK, dependency, lệnh build và log theo trình tự nào?"
         knowledge: "Kỹ thuật gỡ lỗi khác biệt môi trường local so với CI runner cho dự án Java: kiểm tra phiên bản/distribution JDK (`actions/setup-java`), việc dùng wrapper (`./mvnw`, `./gradlew`) thay vì công cụ cài sẵn, tính phân biệt chữ hoa/thường trên Linux runner, cấu hình mirror/credentials của Maven/Gradle hoặc cache hỏng, biến môi trường/chế độ non-interactive (`-B`, `--no-daemon`) và bật debug logging của runner/build tool."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Khi build Maven/Gradle chạy mượt ở máy cá nhân nhưng fail trên GitHub Actions, ta kiểm tra có hệ thống theo **4 lớp từ ngoài vào trong: (1) Phiên bản JDK & Wrapper, (2) Khác biệt OS/Filesystem Linux, (3) Dependency/Repository/Cache, và (4) Cờ chạy Non-Interactive & Debug Logs**.
+
+          **2. Trình tự 4 bước khoanh vùng sự cố**
+          1. **Kiểm tra JDK & Build Wrapper:**
+             - Xác minh `java -version` và `distribution` từ `actions/setup-java` (tránh runner dùng JDK mặc định khác bản `pom.xml`/`toolchain`).
+             - Dùng `./mvnw` / `./gradlew` (đã cấp quyền `chmod +x`) thay cho `mvn`/`gradle` cài sẵn trên runner để khóa đúng phiên bản build tool.
+          2. **Kiểm tra khác biệt Hệ điều hành (Windows/macOS local vs `ubuntu-latest` Linux):**
+             - Linux phân biệt chữ hoa/thường tên file/thư mục (`Config.json` vs `config.json`), dấu phân cách `/` vs `\`, và timezone (`UTC` trên runner vs `Asia/Ho_Chi_Minh` ở local làm gãy unit test ngày giờ!).
+          3. **Kiểm tra Dependency, Private Registry & Cache hỏng:**
+             - Kiểm tra file `~/.m2/settings.xml` (cài qua `setup-java` `server-id`/`settings-path`) hoặc `GRADLE_USER_HOME`: máy cá nhân có sẵn JAR trong `~/.m2` hoặc cấu hình VPN/proxy nội bộ mà CI không truy cập được; thử tắt cache tạm hoặc đổi cache key nếu nghi cache bị corrupt.
+          4. **Kiểm tra Non-Interactive Flags & Bật Debug Logging:**
+             - Chạy Maven ở batch mode (`-B`) hoặc Gradle `--no-daemon --stacktrace`; bật secret `ACTIONS_STEP_DEBUG=true` (hoặc chọn *Re-run jobs -> Enable debug logging* trên UI) kết hợp `-X` (Maven) / `--info --debug` (Gradle) và upload surefire reports nếu fail test.
+
+          **3. Ví dụ minh họa cấu hình Build Java chuẩn trên GitHub Actions**
+          ```yaml
+          - uses: actions/setup-java@v4
+            with:
+              distribution: temurin
+              java-version: "21"
+              cache: gradle
+          - name: Build and test with reproducible non-interactive flags
+            run: |
+              chmod +x gradlew
+              ./gradlew test --no-daemon --stacktrace --info
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy `line endings` (`CRLF` vs `LF`) trên Windows dev:** Script `mvnw`/`gradlew` hoặc file test snapshot commit từ Windows với `CRLF` (`\r\n`) khi chạy trên `ubuntu-latest` sẽ báo lỗi khó hiểu `/usr/bin/env: 'bash\r': No such file or directory` hoặc fail test so sánh chuỗi — luôn cấu hình `.gitattributes` (`*.sh text eol=lf`).
+          - **Bẫy thiếu RAM/Container Testcontainers:** GitHub-hosted runner tiêu chuẩn chỉ có 7GB RAM (2–4 vCPU); chạy test song song quá nhiều fork hoặc bật nhiều container Testcontainers nặng dễ bị Linux OOM Killer giết ngầm (`Exit code 137`) — kiểm tra bằng `dmesg` hoặc giới hạn `forkCount`/parallelism.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Bạn sẽ thiết kế quy trình kiểm thử, đóng gói và lưu artifact cho ứng dụng Java ra sao để một bản phát hành có thể truy ngược về commit và lần chạy CI đã tạo ra nó?"
         knowledge: "Nguyên lý truy xuất nguồn gốc cho bản build Java trong GitHub Actions: nhúng metadata ngữ cảnh CI (`github.sha`, `github.run_id`, `github.run_number`, phiên bản build) vào artifact/manifest/container labels; tách pha kiểm thử với đóng gói tạo đầu ra bất biến, lưu kèm báo cáo test và digest/attestation (`actions/attest-build-provenance`) để liên kết chặt chẽ gói phát hành với commit và workflow run."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để truy ngược bất kỳ bản phát hành Java nào về chính xác Git commit và lần chạy CI đã sinh ra nó, ta kết hợp **nhúng metadata CI (`github.sha`, `github.run_id`) vào JAR/OCI Labels**, **xuất bản theo immutable SHA-256 digest** sau khi tách pha test/package, và tạo **SLSA Build Provenance Attestation (`actions/attest-build-provenance`)**.
+
+          **2. Chuỗi liên kết truy xuất nguồn gốc 4 lớp**
+          - **Lớp 1 — Nhúng trực tiếp vào Binary/Container:** Ghi `git.commit.id=${{ github.sha }}`, `ci.run.id=${{ github.run_id }}`, `ci.run.url` vào `META-INF/build-info.properties` (Spring Boot Maven/Gradle plugin) và vào **OCI Image Labels** (`org.opencontainers.image.revision`, `source`).
+          - **Lớp 2 — Lưu báo cáo kiểm thử gắn cùng Run ID:** Tải kết quả JUnit/JaCoCo (`upload-artifact`) để làm bằng chứng bản build đó đã pass test tại đúng `github.run_id`.
+          - **Lớp 3 — Định danh bất biến (SHA-256 Digest):** Tính checksum SHA-256 của JAR hoặc đẩy OCI image và ghim theo `@sha256:...` thay vì dùng tag `:latest` hay `1.0-SNAPSHOT` ghi đè được.
+          - **Lớp 4 — Ký Build Provenance Attestation (SLSA):** Dùng `actions/attest-build-provenance` (yêu cầu `attestations: write`, `id-token: write`) ký chứng thực mật mã gắn SHA-256 artifact với chính repository, workflow file và commit đã tạo ra nó.
+
+          **3. Ví dụ minh họa nhúng OCI Labels & Tạo Attestation cho JAR/Image**
+          ```yaml
+          permissions:
+            id-token: write
+            attestations: write
+            contents: read
+          steps:
+            - run: ./mvnw -B package -Dbuild.revision=${{ github.sha }} -Dbuild.runId=${{ github.run_id }}
+            - uses: docker/build-push-action@v6
+              id: img
+              with:
+                push: true
+                tags: ghcr.io/${{ github.repository }}:${{ github.sha }}
+                labels: |
+                  org.opencontainers.image.revision=${{ github.sha }}
+                  org.opencontainers.image.url=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+            - uses: actions/attest-build-provenance@v1
+              with:
+                subject-name: ghcr.io/${{ github.repository }}
+                subject-digest: ${{ steps.img.outputs.digest }}
+                push-to-registry: true
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Build lại khi deploy tag":** Không chạy lại `./mvnw package` trong job deploy sau này vì timestamp/phụ thuộc có thể làm thay đổi SHA-256 của file JAR; phải đóng gói đúng 1 lần trong pha build rồi promote chính checksum/digest đó.
+          - **Cách kiểm chứng lúc sự cố Production:** Chạy `gh attestation verify oci://ghcr.io/org/app@sha256:... --owner org` hoặc gọi `/actuator/info` trên pod đang chạy để đối chiếu ngay lập tức `commit SHA` và link tới `github.run_id` gốc.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Khi nhiều repository cần cùng một quy trình build và phát hành, bạn sẽ quyết định lúc nào nên dùng reusable workflow hoặc composite action, và quản lý phiên bản phần tái sử dụng ấy thế nào?"
         knowledge: "Phân biệt hai cơ chế tái sử dụng trong GitHub Actions: Reusable Workflow (`workflow_call`) đóng gói toàn bộ đồ thị nhiều job, environment, secrets và runner độc lập cho chuẩn hóa pipeline tổ chức; Composite Action đóng gói chuỗi step tái sử dụng bên trong một job sẵn có; và nguyên lý quản lý phiên bản an toàn bằng pin commit SHA hoặc semantic release tag bất biến thay cho nhánh trôi nổi (`@main`)."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Chọn **Reusable Workflow (`on: workflow_call`)** khi muốn chuẩn hóa toàn bộ pipeline nhiều job (có `needs`, `environment`, `secrets`, `permissions` riêng), chọn **Composite Action (`using: composite`)** khi muốn gom một chuỗi step dùng lại ngay bên trong một job sẵn có, và luôn **ghim phiên bản theo commit SHA đầy đủ (40 ký tự)** kèm semantic tag để bảo toàn tính ổn định và bảo mật.
+
+          **2. Bảng so sánh Reusable Workflow vs Composite Action**
+          | Tiêu chí | Reusable Workflow (`workflow_call`) | Composite Action (`action.yml`) |
+          |---|---|---|
+          | **Đơn vị tái sử dụng** | Toàn bộ **Workflow (nhiều Job**, `needs`, `matrix`, `environment`) | Một **nhóm Steps** chạy trong cùng job & runner hiện tại |
+          | **Vị trí gọi** | Ở cấp job: `jobs.<id>.uses: org/repo/.github/workflows/ci.yml@...` | Ở cấp step: `steps[].uses: org/repo@<sha>` |
+          | **Quản lý Secrets & Runner** | Khai báo `secrets:` rõ ràng, tự chỉ định `runs-on` và `permissions` | Dùng chung runner và filesystem của job gọi; nhận secret qua `inputs` |
+          | **Giới hạn lồng nhau** | Hỗ trợ lồng tối đa 4 cấp (từ reusable gọi reusable khác) | Có thể chứa các step `uses:` khác bên trong |
+
+          **3. Ví dụ minh họa gọi Reusable Workflow được pin Commit SHA**
+          ```yaml
+          jobs:
+            standard-java-ci:
+              # Pin theo 40-char commit SHA (chống supply-chain tag hijacking) kèm comment version cho Renovate/Dependabot
+              uses: org-platform/ci-templates/.github/workflows/java-build-release.yml@8f3c21a9e4b1c7d0e2f1a5b6c8d9e0f1a2b3c4d5 # v2.4.0
+              with:
+                java-version: "21"
+              secrets: inherit
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy bảo mật dùng `@main` hoặc tag `@v2` trôi nổi:** Nếu dùng `@main`, một thay đổi breaking change ở kho template sẽ làm gãy toàn bộ hàng trăm repo đang gọi cùng lúc; tệ hơn, nếu một repo action bên ngoài bị chiếm quyền và trỏ lại tag `@v2` sang mã độc (**tag hijacking**), pipeline của bạn tự động thực thi mã độc! Pin **full 40-char SHA** kết hợp Dependabot/Renovate cập nhật tự động là chuẩn mực DevSecOps.
+          - **Bẫy với Composite Action thiếu `shell:`:** Mọi step `run:` bên trong file `action.yml` của Composite Action **bắt buộc phải khai báo tường minh `shell: bash`** (khác với workflow thường có default shell), nếu không GitHub Actions sẽ báo lỗi cú pháp ngay lúc parse.
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -68,18 +350,116 @@ interviewQuestion:
       - index: 0
         question: "Đối với workflow chạy trên pull request từ fork, bạn sẽ đánh giá rủi ro lộ secrets và lạm dụng GITHUB_TOKEN như thế nào, đồng thời giới hạn quyền của token ở đâu?"
         knowledge: "Mô hình bảo mật GitHub Actions cho PR từ repository fork: cơ chế mặc định cấp `GITHUB_TOKEN` chỉ đọc và không truyền repository secrets cho `pull_request` từ fork; mối nguy hiểm cực lớn của `pull_request_target` (chạy với quyền ghi và secrets trên context nhánh gốc nhưng có thể checkout/thực thi mã không tin cậy từ fork); và nguyên tắc khai báo `permissions` tối thiểu ở cấp workflow hoặc từng job."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Với PR từ fork, sự kiện **`pull_request`** mặc định được sandbox an toàn (`GITHUB_TOKEN` chỉ đọc, không cấp repository secrets), nhưng nếu lạm dụng **`pull_request_target`** rồi checkout/chạy mã của fork thì kẻ tấn công có thể đánh cắp secrets và chiếm quyền ghi repo (`Pwn Request`); do đó phải dùng `pull_request` cho build/test và siết **`permissions` tối thiểu** ở cấp workflow/job.
+
+          **2. So sánh rủi ro `pull_request` vs `pull_request_target` & Giới hạn `GITHUB_TOKEN`**
+          | Cơ chế | Ngữ cảnh thực thi | Quyền `GITHUB_TOKEN` & Secrets (khi PR từ fork) | Rủi ro chính |
+          |---|---|---|---|
+          | **`pull_request`** | Chạy code từ nhánh/merge commit của PR | Token **chỉ đọc (`read`)**, **KHÔNG** có secrets (trừ `GITHUB_TOKEN`) | An toàn cho build/test; chỉ lưu ý không chạy trên self-hosted runner nội bộ |
+          | **`pull_request_target`** | Chạy workflow từ **base branch** (`main`) | Token **có quyền ghi (`write`)** + **TRUY CẬP ĐƯỢC SECRETS**! | **Cực kỳ nguy hiểm** nếu checkout `github.event.pull_request.head.sha` rồi chạy `./mvnw test` / `npm install` chứa mã độc của fork! |
+
+          - **Nơi giới hạn quyền `GITHUB_TOKEN`:**
+            1. Khóa mặc định ở cấp Organization/Repository Settings (*Workflow permissions: Read repository contents and packages permissions*).
+            2. Đặt `permissions: {}` hoặc `permissions: read-all` ở **cấp root workflow** để khóa toàn bộ quyền mặc định, rồi chỉ mở từng quyền nhỏ nhất (`contents: read`, `pull-requests: write`) ngay tại **từng job** cần dùng.
+
+          **3. Ví dụ minh họa khóa `permissions` tối thiểu theo nguyên tắc Least Privilege**
+          ```yaml
+          permissions: {} # Khóa sạch mọi quyền mặc định ở cấp workflow!
+          jobs:
+            test-fork-pr:
+              runs-on: ubuntu-latest
+              permissions:
+                contents: read
+              steps:
+                - uses: actions/checkout@v4
+                - run: ./mvnw test
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Dùng `pull_request_target` để comment kết quả test lên PR từ fork":** Nếu buộc phải dùng `pull_request_target` để bình luận kết quả lên fork PR, hãy áp dụng mô hình **2 workflow tách biệt (`workflow_run`)**: workflow 1 dùng `pull_request` chạy code không tin cậy (0 secrets) rồi upload artifact kết quả; workflow 2 dùng `workflow_run` (chỉ đọc file dữ liệu tĩnh từ artifact, **không** chạy code từ fork) để đăng comment bằng `pull-requests: write`.
+          - **Bẫy Script Injection (`${{ github.event.pull_request.title }}`):** Không nội suy trực tiếp input do người dùng kiểm soát (PR title, branch name, comment body) vào chuỗi `run: echo ...` — hãy gán qua biến `env:` để tránh shell injection lấy token!
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Bạn sẽ thiết lập xác thực OIDC từ GitHub Actions tới nhà cung cấp đám mây như thế nào để phát hành mà không lưu khóa truy cập dài hạn, và cần ràng buộc những thuộc tính tin cậy nào?"
         knowledge: "Cơ chế liên kết định danh OpenID Connect (OIDC) giữa GitHub Actions và cloud provider: yêu cầu quyền `id-token: write` để runner lấy JWT ngắn hạn từ GitHub OIDC provider rồi đổi lấy credential tạm thời qua STS/Workload Identity; và tầm quan trọng của việc ràng buộc các claim trong trust policy (`sub`, `repository`, `ref`, `environment`, `job_workflow_ref`) nhằm ngăn chặn repository hoặc nhánh trái phép mạo danh."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Xác thực **OIDC (OpenID Connect)** cho phép GitHub Actions cấp phát **JWT token ngắn hạn (chỉ vài phút)** gắn với danh tính job hiện tại để đổi lấy credential tạm thời từ AWS STS / GCP Workload Identity / Azure AD — loại bỏ hoàn toàn static cloud keys trong GitHub Secrets.
+
+          **2. Cơ chế hoạt động & Các Claim tin cậy bắt buộc ràng buộc**
+          - **Luồng trao đổi Token (3 bước):**
+            1. Job khai báo `permissions: id-token: write` để lấy JWT đã ký bởi `https://token.actions.githubusercontent.com`.
+            2. Action đám mây (như `aws-actions/configure-aws-credentials@v4`) gửi JWT đó tới Cloud STS / IAM.
+            3. Cloud xác minh chữ ký qua OIDC public JWKS và đối chiếu các claim trong **Trust Policy** trước khi trả về temporary session credentials.
+          - **Các Claim bắt buộc phải siết chặt trong Trust Policy:**
+            - `aud` (Audience): Khớp đúng đối tượng đích (vd `sts.amazonaws.com`).
+            - `sub` (Subject): Ràng buộc chính xác `repo:<org>/<repo>:environment:<env>` (hoặc `:ref:refs/heads/main`), tuyệt đối **không** dùng wildcard `repo:org/*` hay bỏ qua `ref`/`environment`!
+            - `job_workflow_ref` (nên dùng cho Production): Khóa đúng đường dẫn file workflow được phép nhận Role (vd `org/repo/.github/workflows/deploy-prod.yml@refs/heads/main`).
+
+          **3. Ví dụ minh họa Workflow & AWS IAM Trust Policy**
+          ```yaml
+          jobs:
+            deploy-prod:
+              environment: production
+              permissions:
+                id-token: write
+                contents: read
+              steps:
+                - uses: aws-actions/configure-aws-credentials@v4
+                  with:
+                    role-to-assume: arn:aws:iam::123456789012:role/github-deploy-prod
+                    aws-region: ap-southeast-1
+          ```
+          ```json
+          "Condition": {
+            "StringEquals": {
+              "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+              "token.actions.githubusercontent.com:sub": "repo:org-prod/orders:environment:production"
+            }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn kinh điển ("Tin tưởng `repo:org/*` hoặc chỉ check `repository_owner`"):** Nếu Trust Policy chỉ ghi `StringLike: { "sub": "repo:my-org/*" }`, bất kỳ nhánh feature/test hay một repo sandbox mới tạo trong cùng org đều có thể `AssumeRole` vào tài khoản Production! Phải khóa chặt theo đúng `repo` + `environment:production` (kết hợp Environment Protection Rules).
+          - **Lưu ý độ dài & định dạng `sub`:** Khi job gắn `environment: production`, GitHub tự động đổi giá trị mặc định của `sub` từ `repo:...:ref:refs/heads/main` sang `repo:...:environment:production` — đây là thiết kế giúp kiểm soát chặt việc chỉ job qua bước duyệt Environment mới đổi được Role Production.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Nếu hai lần chạy workflow cùng triển khai lên production và một lần phát hành gặp lỗi, bạn sẽ vận dụng environment protection, approval, concurrency và cơ chế rollback ra sao để giảm rủi ro?"
         knowledge: "Kiểm soát an toàn triển khai (CD Guardrails) trong GitHub Actions: cấu hình GitHub Environments kèm Required Reviewers, Wait Timer và Deployment Branch Policies để chặn triển khai tự động ngoài ý muốn; thiết lập `concurrency` group (chọn `cancel-in-progress: false` cho production để xếp hàng thay vì ngắt ngang deploy đang chạy); và chiến lược rollback nhanh bằng tái triển khai artifact/digest ổn định trước đó."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để bảo vệ triển khai Production khi nhiều workflow chạy song song hoặc có sự cố, ta kết hợp **GitHub Environment Protection Rules** (Required Reviewers + Branch Policy), **`concurrency` với `cancel-in-progress: false`** (xếp hàng thay vì chặt ngang deploy đang chạy), và **Rollback bằng tái triển khai immutable artifact/digest ổn định trước đó**.
+
+          **2. Cơ chế phối hợp 3 hàng rào bảo vệ CD**
+          - **GitHub Environments Protection Rules (`environment: production`):**
+            - *Deployment branches & tags:* Chỉ cho phép `main` hoặc tag `v*.*.*` triển khai vào `production` (chặn tuyệt đối nhánh feature).
+            - *Required Reviewers & Prevent Self-Review:* Bắt buộc người có thẩm quyền phê duyệt trước khi job nhận Environment secrets/OIDC token Production (kèm *Wait Timer* nếu cần cửa sổ hủy trước khi chạy).
+          - **Concurrency Control (`cancel-in-progress: false` cho Production):**
+            - Khác với PR CI (nên đặt `cancel-in-progress: true` để hủy commit cũ tiết kiệm runner), triển khai Production **bắt buộc** đặt `cancel-in-progress: false` — giúp các lượt deploy xếp hàng tuần tự chứ không chặt ngang giữa lúc đang chạy DB migration hay Helm upgrade gây lỗi trạng thái dở dang.
+          - **Rollback nhanh & an toàn:**
+            - Chạy lại workflow (`workflow_dispatch` truyền tag/digest ổn định trước đó, hoặc `git revert` trên GitOps manifest) để triển khai lại **chính xác immutable digest/artifact đã build sẵn** thay vì `rebuild` lại mã nguồn cũ.
+
+          **3. Ví dụ minh họa cấu hình Production Deploy Guardrails**
+          ```yaml
+          jobs:
+            deploy-production:
+              runs-on: ubuntu-latest
+              environment:
+                name: production
+                url: https://app.company.internal
+              concurrency:
+                group: deploy-production-${{ github.repository }}
+                cancel-in-progress: false # BẮT BUỘC false: xếp hàng deploy thay vì ngắt ngang!
+              steps:
+                - run: echo "Deploy immutable digest=${{ inputs.image_digest }}"
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy giới hạn hàng đợi của `concurrency`:** GitHub Actions chỉ giữ **tối đa 1 job đang chạy + 1 job đang chờ (pending)** trong cùng một `concurrency.group`! Nếu có lượt deploy thứ 3 kích hoạt trong lúc lượt 1 đang chạy và lượt 2 đang đợi, lượt 2 sẽ bị hủy tự động bởi lượt 3 — hãy lưu ý điều này khi giải thích hành vi xếp hàng.
+          - **Bẫy đặt `concurrency` ở cấp root workflow vs cấp job:** Nếu đặt `concurrency: cancel-in-progress: true` ở cấp root workflow dùng chung cho cả Build và Deploy, một commit mới có thể vô tình hủy cả lượt Deploy Production trước đó; luôn đặt `concurrency` riêng theo từng job/environment với chính sách khác nhau giữa CI và CD.
         readmeRelated:
           anchorList: []

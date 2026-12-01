@@ -6,14 +6,139 @@ caseStudy:
         situation: "Một doanh nghiệp vận hành máy ảo, cơ sở dữ liệu quản lý và bộ cân bằng tải trên hai tài khoản đám mây; danh sách tài nguyên hiện được ghi thủ công trong bảng tính và không cập nhật khi nhóm dự án tạo môi trường tạm. Sau đợt kiểm tra chi phí, xuất hiện nhiều địa chỉ IP và đĩa không rõ chủ sở hữu, trong khi một dịch vụ quan trọng chưa có thông tin người chịu trách nhiệm. Nhóm hạ tầng cần xác định cách kiểm kê, gắn thuộc tính và đối chiếu tài nguyên đang tồn tại để hỗ trợ vận hành và truy vết."
         resolve: "Thiết lập cơ chế kiểm kê tài nguyên tự động trực tiếp từ API của nhà cung cấp đám mây (cloud resource inventory) thay cho bảng tính thủ công, đồng bộ định kỳ vào một danh mục tập trung. Ban hành chuẩn gắn nhãn (tagging/labeling) bắt buộc ở cấp chính sách trước khi khởi tạo (như owner, service, environment, cost-center và ttl cho môi trường tạm), kèm quy tắc từ chối hoặc gắn cờ tài nguyên thiếu nhãn. Thực hiện đối chiếu chéo giữa dữ liệu kiểm kê, hóa đơn và cấu hình IaC để xử lý IP/đĩa mồ côi, xác định người chịu trách nhiệm cho dịch vụ trọng yếu trước khi thu hồi tài nguyên không dùng."
         knowledge: "Kiểm kê tài nguyên hạ tầng dựa trên nguồn dữ liệu động từ API đám mây và hệ thống gắn nhãn nhất quán (tagging taxonomy) là nền tảng của quản trị vận hành và kiểm soát chi phí (FinOps). Chính sách ép buộc siêu dữ liệu (policy-as-code / tag enforcement) giúp gắn kết mỗi tài nguyên kỹ thuật với chủ sở hữu, dịch vụ nghiệp vụ và vòng đời sử dụng, ngăn ngừa tình trạng tài nguyên mồ côi gây lãng phí và mất khả năng truy vết khi có sự cố."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Dựa vào bảng tính Excel/Google Sheets cập nhật thủ công hoàn toàn mất tác dụng khi nhóm dự án tạo/xóa môi trường động qua API/Console; đồng thời thiếu cơ chế **Tag Enforcement** bắt buộc lúc khởi tạo nên IP tĩnh (Elastic IP) và đĩa (EBS Volume) sau khi xóa VM vẫn tồn tại ở trạng thái *unattached* mà không biết thuộc về ai.
+          - **Phản ví dụ gây sự cố:** Nhóm dự án tạo 4 môi trường test, sau đó xóa mỗi VM mà quên xóa ổ đĩa và IP kèm theo; 6 tháng sau hóa đơn đội lên hàng nghìn USD từ tài nguyên mồ côi, còn lúc sự cố dịch vụ cốt lõi xảy ra lúc 2:00 sáng, trực ban không tìm thấy tên `Owner` hoặc `OnCall` để gọi xử lý.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Quy chuẩn Tag Taxonomy & Chính sách ép buộc trước khi cấp phát (AWS Tag Policy + OPA Rego chặn Terraform plan nếu thiếu `Owner`/`Service`/`Environment`):**
+          ```rego
+          # policy/mandatory_tags.rego
+          package infra.tags
+
+          required_tags := {"Owner", "Service", "Environment", "CostCenter"}
+
+          deny[msg] {
+            rc := input.resource_changes[_]
+            rc.change.actions[_] in {"create", "update"}
+            after := rc.change.after
+            # Ap dung cho tai nguyen ho tro tags_all / tags
+            has_tag_support(after)
+            tags := object.get(after, "tags_all", object.get(after, "tags", {}))
+            missing := [t | t := required_tags[_]; not tags[t]]
+            count(missing) > 0
+            msg := sprintf("TAG_VIOLATION: %s thieu nhan bat buoc: %v", [rc.address, missing])
+          }
+
+          has_tag_support(obj) {
+            _ = obj.tags
+          }
+          has_tag_support(obj) {
+            _ = obj.tags_all
+          }
+          ```
+
+          **B. Script kiểm kê tự động từ API nhiều tài khoản & phát hiện IP/Đĩa mồ côi (`cloud_inventory_reconcile.sh`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          # Chay dinh ky cho tung profile/account de thay the hoan toan bang tinh thu cong
+          ACCOUNTS=("account-a" "account-b")
+          OUT_JSON="/var/tmp/cloud_inventory_$(date +%Y%m%d).json"
+
+          for prof in "${ACCOUNTS[@]}"; do
+            echo "=== [${prof}] 1. Liet ke o dia (EBS) o trang thai available (khong gan VM nao) ==="
+            aws ec2 describe-volumes --profile "${prof}" --filters "Name=status,Values=available" \
+              --query 'Volumes[*].[VolumeId,Size,CreateTime,Tags[?Key==`Owner`].Value|[0]]' --output table
+
+            echo "=== [${prof}] 2. Liet ke Elastic IP khong gan AssociationId (IP mo coi) ==="
+            aws ec2 describe-addresses --profile "${prof}" \
+              --query 'Addresses[?AssociationId==`null`].[PublicIp,AllocationId,Tags[?Key==`Owner`].Value|[0]]' --output table
+
+            echo "=== [${prof}] 3. Liet ke toan bo tai nguyen thieu tag Owner hoac Service ==="
+            aws resourcegroupstaggingapi get-resources --profile "${prof}" \
+              --query 'ResourceTagMappingList[?!Tags[?Key==`Owner`] || !Tags[?Key==`Service`]].ResourceARN' --output text
+          done
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng tĩnh & đối chiếu trước khi dọn rác:**
+            ```bash
+            opa check policy/mandatory_tags.rego
+            conftest test tfplan.json -p policy/
+            bash -n cloud_inventory_reconcile.sh
+            ```
+          - **Case biên tự thử:** Đừng xóa ngay đĩa hoặc IP mồ côi khi vừa phát hiện! Hãy gắn tag `MarkedForDeletion=true` kèm ngày thu hồi dự kiến (+14 ngày) và gửi báo cáo tới kênh chung/chủ tài khoản (hoặc tạo snapshot lưu tạm đối với đĩa chưa rõ nguồn gốc) trước khi xóa vĩnh viễn để tránh xóa nhầm đĩa dữ liệu dự phòng hoặc IP đã khai báo whitelist cho đối tác.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Đội phát triển sử dụng chung một tài khoản đám mây cho staging và production, chỉ phân biệt môi trường bằng tiền tố tên tài nguyên. Một pipeline thử nghiệm đã chọn nhầm biến môi trường khiến thay đổi security group của staging áp dụng lên máy production; hai môi trường còn dùng chung khóa truy cập của tài khoản dịch vụ. Nhóm cần đánh giá cách phân tách tài nguyên, cấu hình và quyền giữa các môi trường trước khi mở rộng hệ thống."
         resolve: "Tách biệt staging và production ở cấp ranh giới cô lập mạnh hơn tiền tố tên: sử dụng tài khoản đám mây (account/project/subscription) riêng biệt cho từng môi trường, hoặc tối thiểu là VPC/namespace độc lập kèm ranh giới IAM tách rời. Cấp phát tài khoản dịch vụ, khóa truy cập và kho lưu trữ bí mật riêng cho mỗi môi trường để pipeline thử nghiệm không thể xác thực sang production. Đồng thời áp dụng khóa ngữ cảnh biến môi trường theo nhánh và yêu cầu bước phê duyệt (approval gate) trước khi thực thi thay đổi mạng hay bảo mật trên production."
         knowledge: "Phân tách môi trường (Environment Isolation) chỉ bảo đảm an toàn khi cô lập đồng thời ở tầng tài khoản, mạng, danh tính và cấu hình thay vì chỉ dựa vào quy ước đặt tên. Khi hai môi trường dùng chung tài khoản và chung thông tin xác thực dịch vụ, một sai sót chọn nhầm tham số ở pipeline thử nghiệm có thể làm mở rộng bán kính ảnh hưởng (blast radius) trực tiếp lên hệ thống production."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Đặt Staging và Production trong cùng một tài khoản AWS/GCP và chỉ phân biệt bằng tên (`stg-sg-web` vs `prod-sg-web`) không tạo ra bất kỳ ranh giới cô lập kỹ thuật nào. Cộng thêm việc dùng chung 1 `Service Account` / Access Key cho phép pipeline Staging toàn quyền sửa tài nguyên gắn tiền tố `prod-*` chỉ vì một biến môi trường `ENV=prod` bị chọn nhầm.
+          - **Phản ví dụ gây sự cố:** Lập trình viên chạy workflow trên nhánh `feature/test-port` nhưng copy nhầm file `.tfvars` của Production (hoặc quên đổi biến `TF_VAR_env`): pipeline dùng khóa dịch vụ dùng chung áp dụng rule mở/đóng cổng của Staging đè thẳng lên Security Group Production, làm đứt kết nối người dùng thật ngay lập tức.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Cặp kiến trúc Before (chung 1 tài khoản, phân biệt bằng prefix) -> After: Phân tách 2 tài khoản đám mây độc lập (`Staging Account` vs `Production Account`) với OIDC Role tách rời, kho secret riêng và GitHub Environment Approval Gate:**
+          ```hcl
+          # accounts-isolation.tf (Phan tach Staging & Production thanh 2 Account doc lap duoi AWS Organizations)
+          resource "aws_organizations_organizational_unit" "workloads" {
+            name      = "Workloads"
+            parent_id = "r-root-example"
+          }
+
+          resource "aws_organizations_account" "staging_account" {
+            name      = "corp-staging"
+            email     = "aws-staging@company.example"
+            parent_id = aws_organizations_organizational_unit.workloads.id
+          }
+
+          resource "aws_organizations_account" "production_account" {
+            name      = "corp-production"
+            email     = "aws-production@company.example"
+            parent_id = aws_organizations_organizational_unit.workloads.id
+          }
+          ```
+          ```yaml
+          # .github/workflows/infra-deploy.yml (Khoa ngu canh nhanh + tach Role tung Account + Approval Gate)
+          name: Isolated Environment Infra Deploy
+          on:
+            push:
+              branches: ["main", "staging"]
+          permissions:
+            id-token: write
+            contents: read
+
+          jobs:
+            deploy-staging:
+              if: github.ref == 'refs/heads/staging'
+              environment: staging
+              runs-on: ubuntu-latest
+              steps:
+                - name: Assume STAGING-ONLY OIDC Role (Khong co bat ky quyen nao sang Prod Account)
+                  run: echo "Assuming arn:aws:iam::111122223333:role/ci-infra-staging"
+
+            deploy-production:
+              if: github.ref == 'refs/heads/main'
+              environment: production # Bat buoc Branch=main + Manual Approval Gate truoc khi apply
+              runs-on: ubuntu-latest
+              steps:
+                - name: Assume PROD-ONLY OIDC Role (Account ID hoan toan khac biet)
+                  run: echo "Assuming arn:aws:iam::444455556666:role/ci-infra-production"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng tĩnh cô lập tài khoản & workflow:**
+            ```bash
+            terraform fmt -check && terraform validate
+            python3 -c "import yaml; w=yaml.safe_load(open('.github/workflows/infra-deploy.yml')); assert w['jobs']['deploy-production']['environment']=='production'"
+            # Kiem tra OIDC Trust Policy tren Role Production chi cho phep ref:refs/heads/main va environment:production:
+            aws iam get-role --role-name ci-infra-production --query 'Role.AssumeRolePolicyDocument'
+            ```
+          - **Case biên tự thử:** Đảm bảo tầng lưu trữ **Terraform State** và **Secrets Manager / KMS** cũng nằm tách biệt hoàn toàn giữa tài khoản Staging và tài khoản Production: ngay cả khi ai đó truyền nhầm tham số biến `env=prod` khi chạy trên runner Staging, Role của Staging không đọc được state lẫn không có quyền ghi vào bất kỳ tài nguyên nào của Production.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -23,14 +148,136 @@ caseStudy:
         situation: "Nhóm dự án đã chuyển cấu hình mạng, máy ảo và cơ sở dữ liệu sang Infrastructure as Code, nhưng mỗi kỹ sư chạy công cụ từ máy cá nhân với phiên bản provider khác nhau và lưu state ở ổ đĩa riêng. Trong hai lượt triển khai gần nhau, một lượt tạo trùng tài nguyên, lượt còn lại báo muốn thay thế máy chủ đang phục vụ khách hàng. Đội nền tảng cần phân tích điều kiện để hạ tầng có thể tái lập, quản lý state và phối hợp thay đổi an toàn giữa các thành viên."
         resolve: "Chuyển tệp trạng thái (state) lên kho lưu trữ từ xa tập trung (remote backend) có mã hóa, lưu lịch sử phiên bản và hỗ trợ khóa phân tán (state locking) để chặn các lượt chạy đồng thời ghi đè lên nhau. Cố định phiên bản công cụ IaC, module và provider bằng tệp khóa (version lock file) nhằm bảo đảm hành vi lập kế hoạch nhất quán giữa mọi thành viên. Đưa quá trình chạy plan và apply về pipeline CI/CD tập trung để thống nhất ngữ cảnh thực thi, kiểm soát quyền ghi state và rà soát thay đổi trước khi áp dụng."
         knowledge: "Hạ tầng có thể tái lập (Reproducible Infrastructure) đòi hỏi mã khai báo được quản lý phiên bản, ràng buộc phiên bản provider cố định và một trạng thái nguồn chuẩn duy nhất (single source of truth state) có cơ chế khóa đồng thời. Khi state phân tán trên ổ đĩa cá nhân, công cụ IaC mất ánh xạ chuẩn với tài nguyên thực tế trên đám mây, dẫn đến tạo trùng tài nguyên hoặc hiểu sai cần hủy-tạo lại máy chủ đang phục vụ."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:**
+            1. **State phân tán cục bộ (`terraform.tfstate` trên laptop cá nhân):** Kỹ sư A chạy `apply` tạo VM `web-01`, state chỉ nằm trên máy A; kỹ sư B kéo Git code về máy mình thấy state trống -> tưởng chưa có tài nguyên nên tạo trùng một cụm thứ 2!
+            2. **Thiếu State Locking:** Hai người chạy `apply` cùng lúc làm tệp state bị ghi đè mất đồng bộ hoặc hỏng cấu trúc.
+            3. **Provider version trôi nổi (không commit `.terraform.lock.hcl`):** Máy A dùng provider v4, máy B dùng provider v5 với mặc định thuộc tính khác -> `plan` đòi xóa và tạo lại máy chủ đang chạy.
+          - **Phản ví dụ:** Hai kỹ sư chạy `terraform apply` từ hai laptop lệch nhau 5 phút vào cùng môi trường -> kết quả tạo ra 2 Load Balancer trùng tên/lỗi xung đột, làm lệch hoàn toàn mapping giữa mã nguồn và hạ tầng thật.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **Cấu hình Terraform chuẩn Reproducible Infrastructure: Remote Backend tập trung có mã hóa + Versioning + State Locking (`use_lockfile = true` / DynamoDB) + Khóa cứng phiên bản Terraform & Provider (`.terraform.lock.hcl`):**
+          ```hcl
+          # versions_and_backend.tf
+          terraform {
+            required_version = "= 1.9.8" # Co dinh dung phien ban CLI giua moi may & CI runner
+
+            required_providers {
+              aws = {
+                source  = "hashicorp/aws"
+                version = "~> 5.70.0" # Rang buoc phien ban & commit file .terraform.lock.hcl vao Git
+              }
+            }
+
+            backend "s3" {
+              bucket         = "corp-iac-remote-state-prod"
+              key            = "core-network/terraform.tfstate"
+              region         = "ap-southeast-1"
+              encrypt        = true
+              dynamodb_table = "corp-iac-state-locks" # State locking ngan 2 luot apply dong thoi
+            }
+          }
+          ```
+          ```hcl
+          # bootstrap_state_backend.tf (Khoi tao S3 co Versioning chong mat state + DynamoDB Lock)
+          resource "aws_s3_bucket_versioning" "state_versioning" {
+            bucket = "corp-iac-remote-state-prod"
+            versioning_configuration {
+              status = "Enabled"
+            }
+          }
+
+          resource "aws_dynamodb_table" "terraform_locks" {
+            name         = "corp-iac-state-locks"
+            billing_mode = "PAY_PER_REQUEST"
+            hash_key     = "LockID"
+            attribute {
+              name = "LockID"
+              type = "S"
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng khóa provider đa nền tảng & tính nhất quán trên CI:**
+            ```bash
+            # Sinh lockfile ho tro ca Linux CI runner lan macOS/Windows dev:
+            terraform providers lock -platform=linux_amd64 -platform=darwin_arm64 -platform=windows_amd64
+            terraform fmt -check
+            terraform validate
+            # Kiem tra trang thai lock hien hanh (chi dung force-unlock khi xac minh chac chan khong co job nao dang chay):
+            # terraform force-unlock <LOCK_ID>
+            ```
+          - **Case biên tự thử:** Đưa quyền ghi lên `s3://corp-iac-remote-state-prod` chỉ cho **IAM Role của CI/CD Pipeline** (kỹ sư cá nhân chỉ có quyền đọc để chạy `terraform plan` kiểm tra cục bộ nếu cần, tuyệt đối không có quyền chạy `apply` từ laptop), bảo đảm 100% thay đổi hạ tầng đều đi qua PR review và pipeline thống nhất.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một cụm máy chủ ứng dụng được cấu hình tự động theo trạng thái mong muốn: cùng phiên bản runtime, chính sách firewall và tệp cấu hình dịch vụ. Khi ứng dụng gặp lỗi, kỹ sư sửa trực tiếp một máy để khôi phục kết nối nhưng không cập nhật định nghĩa cấu hình; lần đồng bộ sau tự đưa máy về cấu hình cũ và lỗi tái diễn. Nhóm cần đánh giá sự khác biệt giữa trạng thái khai báo và trạng thái thực tế, khả năng hội tụ và cách xử lý thay đổi khẩn cấp."
         resolve: "Xác định nguyên nhân lỗi từ cấu hình chuẩn, đưa bản sửa lỗi vào định nghĩa trạng thái mong muốn trong kho mã nguồn và triển khai đồng bộ có kiểm soát cho cả cụm thay vì sửa tay cục bộ. Trong tình huống khẩn cấp buộc phải can thiệp trực tiếp (break-glass), cần ghi nhận thay đổi, tạm cô lập hoặc tạm hoãn tự động đồng bộ trên nút đó trong thời hạn ngắn có giám sát và nhanh chóng hợp nhất bản vá vào mã nguồn khai báo để các chu kỳ hội tụ sau không hoàn nguyên lỗi."
         knowledge: "Cấu hình theo trạng thái mong muốn (Desired State Configuration) vận hành dựa trên vòng lặp hội tụ liên tục (convergence/reconciliation loop), luôn đối chiếu trạng thái thực tế của máy chủ với mô tả khai báo và cưỡng chế đưa về đúng khai báo. Mọi chỉnh sửa thủ công ngoài luồng (out-of-band change) chỉ tạo sự sai lệch cục bộ tạm thời (configuration drift) và sẽ tự động bị ghi đè ở chu kỳ đồng bộ tiếp theo."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Hệ thống dùng công cụ quản trị cấu hình theo trạng thái mong muốn (như Ansible Pull, Puppet, Chef, Salt, hoặc systemd/cloud-init reconciliation loop) liên tục đối chiếu *Actual State* trên từng máy chủ với *Desired State* trong Git. Khi kỹ sư SSH vào máy `app-03` sửa tay `/etc/app/config.yaml` để mở lại kết nối nhưng không sửa trong Git, hành động đó chỉ tạo ra **Configuration Drift** tạm thời; ở chu kỳ hội tụ tiếp theo (ví dụ sau 30 phút), agent thấy file bị lệch liền ghi đè lại cấu hình cũ trong Git -> lỗi tái diễn đúng lúc trực ban tưởng đã xử lý xong!
+          - **Phản ví dụ vận hành:** Kỹ sư sửa tay tham số `max_connections` trực tiếp trên 1 node lúc 14:00 -> dịch vụ chạy lại bình thường; lúc 14:30 Puppet/Ansible agent chạy định kỳ đẩy file cũ đè lên -> hệ thống sập lại lần 2 và gây lệch cấu hình giữa `app-03` với các node còn lại (hiện tượng *Snowflake Server*).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Playbook Idempotent Desired State (Ansible) giữ tính nhất quán đồng bộ toàn cụm + Cơ chế Break-Glass khẩn cấp an toàn (tạo khóa tạm có TTL + tự cảnh báo nếu quên hợp nhất về Git):**
+          ```yaml
+          # ansible/playbooks/app_desired_state.yml
+          ---
+          - name: Converge App Cluster to Desired State
+            hosts: app_cluster
+            become: true
+            tasks:
+              - name: Kiem tra xem node co dang trong che do Break-Glass tam hoan dong bo khong
+                ansible.builtin.stat:
+                  path: /var/run/infra-reconcile-pause.lock
+                register: pause_lock
+
+              - name: Fail-safe canh bao neu khoa Break-Glass da qua han 2 gio
+                ansible.builtin.fail:
+                  msg: "BREAK_GLASS_EXPIRED: Phai hop nhat ban sua tay vao Git va go lock!"
+                when:
+                  - pause_lock.stat.exists
+                  - (ansible_date_time.epoch | int - pause_lock.stat.mtime | int) > 7200
+
+              - name: Ap dung tep cau hinh chuan tu Git (chi chay khi khong pause hop le)
+                ansible.builtin.template:
+                  src: templates/service.conf.j2
+                  dest: /etc/app/service.conf
+                  owner: appuser
+                  group: appuser
+                  mode: "0640"
+                when: not pause_lock.stat.exists
+                notify: Restart App Service
+
+            handlers:
+              - name: Restart App Service
+                ansible.builtin.systemd:
+                  name: app-service
+                  state: restarted
+          ```
+
+          **B. Quy trình chuẩn xử lý Break-Glass khi sự cố khẩn cấp (Script tạo lock có thời hạn + nhắc tự động đưa vào Git):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          # Chi dung khi su co P1 can sua nong tam thoi truoc khi PR Git duoc merge
+          REASON="${1:?Usage: enter_breakglass_pause.sh <incident_ticket>}"
+          LOCK_FILE="/var/run/infra-reconcile-pause.lock"
+          echo "ticket=${REASON} user=$(whoami) started_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "${LOCK_FILE}"
+          echo "PAUSED reconciliation on $(hostname) for max 2h. Open Git PR immediately and remove ${LOCK_FILE}!"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng cú pháp Playbook & chạy thử chế độ `--check --diff` (Dry-run phát hiện Drift không ghi đè ngay):**
+            ```bash
+            ansible-playbook --syntax-check ansible/playbooks/app_desired_state.yml
+            ansible-playbook -i inventory/prod --check --diff ansible/playbooks/app_desired_state.yml
+            bash -n enter_breakglass_pause.sh
+            ```
+          - **Case biên tự thử:** Đảm bảo cơ chế hội tụ **không bao giờ tắt im lặng vĩnh viễn** sau sự cố: nếu lock `/var/run/infra-reconcile-pause.lock` tồn tại quá 2 giờ (`7200s`), pipeline đồng bộ phải bắn cảnh báo mức `HIGH` về kênh Ops để ép đưa bản vá vào Git PR và xóa lock (hoặc đưa toàn cụm về mô hình *Immutable Infrastructure*: vá trong Git, build lại AMI/Container Image mới và thay thế node thay vì SSH sửa máy đang chạy).
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -40,14 +287,113 @@ caseStudy:
         situation: "Trong buổi duyệt thay đổi hạ tầng, bản plan cho một lần tái cấu trúc module IaC cho thấy sẽ xóa rồi tạo lại một cơ sở dữ liệu production có dung lượng lớn, mặc dù người gửi pull request mô tả đây chỉ là đổi tên biến. Chưa có bằng chứng về thời gian gián đoạn, dữ liệu có thể mất hoặc phương án phục hồi; lịch triển khai đã được đặt vào cuối ngày. Nhóm cần xác định những thông tin phải thẩm định và điều kiện phê duyệt trước khi áp dụng thay đổi."
         resolve: "Từ chối phê duyệt và dời lịch triển khai cuối ngày cho đến khi làm rõ nguyên nhân bản plan yêu cầu xóa-tạo lại cơ sở dữ liệu (thường do thay đổi định danh tài nguyên trong module hoặc đụng thuộc tính bất biến). Yêu cầu đánh giá phương án chuyển đổi định danh trong state an toàn (như di chuyển tham chiếu state thay vì hủy tài nguyên) để bảo toàn CSDL đang chạy. Nếu bắt buộc thay thế, chỉ được phê duyệt khi có ước lượng thời gian gián đoạn, bản sao lưu đã kiểm chứng khả năng phục hồi, kịch bản hoàn nguyên (rollback) và cửa sổ bảo trì được thống nhất."
         knowledge: "Trong IaC, việc tái cấu trúc module hoặc đổi tên định danh có thể làm thay đổi địa chỉ tài nguyên trong state, khiến công cụ lập kế hoạch phá hủy tài nguyên cũ và dựng tài nguyên mới. Quy trình kiểm soát thay đổi hạ tầng bắt buộc thẩm định kết quả thực thi dự kiến (plan output) thay vì dựa vào mô tả của người gửi, đặc biệt với tài nguyên lưu trạng thái (stateful) có rủi ro mất dữ liệu và downtime kéo dài."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Khi tái cấu trúc module IaC (ví dụ bọc `aws_db_instance.main` vào `module.database.aws_db_instance.primary` hoặc đổi tên biến khóa `for_each`), địa chỉ tài nguyên trong Terraform State thay đổi. Vì không khai báo khối **`moved`** (hoặc `terraform state mv`), công cụ hiểu rằng tài nguyên cũ cần **Destroy** và một tài nguyên mới toanh cần **Create** (`-/+ destroy and then create replacement`), hoặc việc đổi tên tham số vô tình chạm vào thuộc tính bất biến (*ForceNew* như `identifier`, `availability_zone`, `kms_key_id`).
+          - **Phản ví dụ thảm họa:** Người duyệt PR chỉ đọc tiêu đề *"refactor: rename db module var"* mà không đọc `terraform plan` -> ấn Approve lúc 17:00 cuối ngày -> pipeline xóa sạch DB Production dung lượng lớn gây mất dữ liệu và downtime nhiều giờ.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Khắc phục bằng khối `moved` (không xóa-tạo lại DB) + Rào chắn `prevent_destroy` trên tài nguyên stateful + Chính sách OPA Rego tự động chặn PR có hành động `delete` lên Production DB:**
+          ```hcl
+          # refactoring-safe-db.tf
+          # 1. Di chuyen dia chi State an toan (0 downtime, 0 xoa DB) khi doi ten module/resource:
+          moved {
+            from = aws_db_instance.legacy_orders_db
+            to   = module.orders_database.aws_db_instance.primary
+          }
+
+          # 2. Luon dat lifecycle prevent_destroy tren moi CSDL Production de chan apply nham:
+          resource "aws_db_instance" "primary" {
+            identifier = "orders-prod-db"
+            engine     = "postgres"
+            # ...
+            lifecycle {
+              prevent_destroy = true
+            }
+          }
+          ```
+          ```rego
+          # policy/protect_stateful_destroy.rego (Chay tren tfplan.json trong CI truoc khi cho phep merge PR)
+          package infra.change_control
+
+          stateful_types := {"aws_db_instance", "aws_rds_cluster", "aws_s3_bucket", "aws_ebs_volume"}
+
+          deny[msg] {
+            rc := input.resource_changes[_]
+            rc.type == stateful_types[_]
+            "delete" in rc.change.actions
+            msg := sprintf("CHANGE_BLOCKED: Ke hoach du kien XOA tai nguyen luu trang thai %s! Kiem tra moved{} hoac ho so phe duyet bao tri.", [rc.address])
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng kết quả `terraform plan` phải hiện `moved` (0 to destroy) và kiểm tra OPA:**
+            ```bash
+            terraform plan -out=tfplan.binary
+            terraform show -json tfplan.binary > tfplan.json
+            opa check policy/protect_stateful_destroy.rego
+            conftest test tfplan.json -p policy/
+            # Ky vong output plan chi bao: "# aws_db_instance.legacy_orders_db has moved to module.orders_database.aws_db_instance.primary" (0 destroy!)
+            ```
+          - **Case biên tự thử:** Kiểm tra trường hợp thuộc tính bị **ForceNew** (ví dụ đổi `storage_encrypted` từ `false` sang `true` hoặc đổi `db_subnet_group_name`): khối `moved` không cứu được vì bản thân Cloud API không hỗ trợ sửa tại chỗ. Lúc đó bắt buộc phải chuẩn bị **cửa sổ bảo trì chính thức**, kiểm chứng phục hồi từ snapshot, và thực hiện chiến lược **Blue-Green DB Migration (DMS/CDC)** thay vì để IaC xóa-tạo lại trực tiếp.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Sau một sự cố kết nối, quản trị viên mở thủ công một cổng vào security group trên production để chẩn đoán rồi quên thu hồi. Công cụ kiểm tra drift sau đó báo cấu hình thực tế khác định nghĩa IaC, nhưng một thành viên định chấp nhận thay đổi vào mã nguồn vì hệ thống đang hoạt động bình thường. Nhóm vận hành cần phân tích nguồn gốc sai lệch, ảnh hưởng bảo mật và quy trình quyết định hoàn nguyên hoặc hợp thức hóa cấu hình."
         resolve: "Không chấp nhận mù quáng thay đổi drift vào mã IaC chỉ vì hệ thống vẫn vận hành bình thường. Trước tiên cần kiểm tra nhật ký thay đổi để xác định nguồn gốc cổng mở, phạm vi IP được phép truy cập và đánh giá rủi ro phơi nhiễm bề mặt tấn công trên production. Nếu quy tắc mở cổng chỉ phục vụ xử lý sự cố tạm thời, tiến hành hoàn nguyên (remediate) về trạng thái chuẩn bằng việc áp dụng lại từ IaC; chỉ hợp thức hóa vào mã nguồn khi có nhu cầu nghiệp vụ chính đáng đã qua rà soát bảo mật và phê duyệt thay đổi."
         knowledge: "Phát hiện drift (Drift Detection) giúp nhận diện sai lệch giữa trạng thái hạ tầng thực tế và định nghĩa nguồn chuẩn phát sinh từ thao tác thủ công ngoài quy trình. Hệ thống hoạt động bình thường về chức năng không đồng nghĩa với an toàn bảo mật; việc đồng bộ ngược mọi sai lệch vào mã IaC sẽ vô tình hợp thức hóa các ngoại lệ bảo mật thiếu kiểm soát và phá vỡ tính kỷ luật của quản trị thay đổi."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Trong lúc xử lý sự cố kết nối, admin bấm tay trên Console mở một cổng inbound (ví dụ cổng `5432` hoặc `9200` cho `0.0.0.0/0` hoặc IP tạm) trên Production Security Group rồi quên đóng lại. Khi công cụ phát hiện drift báo khác biệt, thành viên đội vận hành nghĩ "chắc là rule cần thiết để app chạy vì đang hoạt động bình thường" nên định copy rule đó vào Git IaC (*drift absorption* mù quáng).
+          - **Phản ví dụ nguy hiểm:** Rule mở tạm `0.0.0.0/0` cổng `22`/`5432` được hợp thức hóa vào Terraform Git -> biến một sơ suất tạm thời thành **lỗ hổng bảo mật vĩnh viễn** được IaC tái tạo trên mọi lần deploy sau.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Script tự động phát hiện Drift hằng ngày & Truy vết CloudTrail xem ai đã sửa tay, vào lúc nào, mở CIDR/cổng nào (`drift_triage.sh`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          SG_ID="${1:?Usage: drift_triage.sh <security_group_id>}"
+
+          echo "=== 1. Chay Terraform Plan kiem tra Drift chi doc (exit 2 = co sai lech) ==="
+          set +e
+          terraform plan -refresh-only -detailed-exitcode -no-color
+          RC=$?
+          set -e
+          echo "Drift check exit code=${RC}"
+
+          echo "=== 2. Truy vet CloudTrail xem ai da sua Security Group ngoai luong IaC ==="
+          aws cloudtrail lookup-events \
+            --lookup-attributes AttributeKey=ResourceName,AttributeValue="${SG_ID}" \
+            --max-results 10 \
+            --query 'Events[*].[EventTime,Username,EventName]' --output table
+
+          echo "=== 3. Doi chieu chi tiet Ingress rules thuc te tren AWS ==="
+          aws ec2 describe-security-groups --group-ids "${SG_ID}" \
+            --query 'SecurityGroups[0].IpPermissions[*].[FromPort,ToPort,IpProtocol,IpRanges[*].CidrIp]' --output json
+          ```
+
+          **B. Cây quyết định xử lý Drift chuẩn vận hành (Triage Decision Runbook):**
+          ```text
+          Khi phát hiện Drift:
+            Bước 1: Truy vết CloudTrail/Audit Log (Ai sửa? Gắn với Incident Ticket nào? Mở từ CIDR nào?).
+            Bước 2: Đánh giá rủi ro bề mặt tấn công (Phơi ra Internet 0.0.0.0/0 hay mở cổng nhạy cảm?).
+            Bước 3: Chọn 1 trong 2 nhánh:
+              [Nhánh A - Thao tác chẩn đoán/tạm thời hoặc trái phép]:
+                -> HOÀN NGUYÊN ngay về trạng thái chuẩn trong Git bằng `terraform apply` (sau khi xác nhận traffic thật không dùng cổng đó qua VPC Flow Logs).
+              [Nhánh B - Yêu cầu nghiệp vụ dài hạn chính đáng]:
+                -> KHÔNG copy nguyên bản thủ công; thu hẹp CIDR/cổng theo đặc quyền tối thiểu -> mở PR kèm Security Approval -> mới hợp thức hóa vào IaC.
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng trước khi hoàn nguyên để chắc chắn không cắt nhầm traffic hợp pháp:**
+            ```bash
+            bash -n drift_triage.sh
+            # Kiem tra VPC Flow Logs xem co traffic that dang di qua cong bi mo tay hay khong truoc khi terraform apply:
+            aws logs filter-log-events --log-group-name vpc-flow-logs --filter-pattern "[version, account, eni, srcaddr, dstaddr, srcport, dstport=9200, ...]"
+            # Hoan nguyen ve dung ma IaC chuan:
+            terraform apply -target=aws_security_group.prod_app_sg
+            ```
+          - **Case biên tự thử:** Đừng chạy `terraform apply` tự động hóa (*auto-remediate*) trên toàn bộ hạ tầng khi vừa thấy drift mà chưa qua phân tích tác động: đôi khi kỹ sư vừa mở một rule khẩn để giữ dịch vụ sống trong lúc chưa kịp mở PR; auto-remediate mù quáng có thể làm dịch vụ sập lại ngay lập tức. Thay vào đó, cảnh báo tức thì qua Slack/PagerDuty kèm tên người sửa từ CloudTrail và chỉ auto-remediate với các rule vi phạm chí mạng (như `0.0.0.0/0` vào cổng DB/SSH).
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -57,14 +403,152 @@ caseStudy:
         situation: "Một pipeline triển khai hạ tầng có credential dùng chung với quyền quản trị mọi tài nguyên trên cả ba môi trường và thông tin này được cấp cho runner CI xử lý pull request. Nhóm kiểm thử chỉ cần tạo máy ảo trong một vùng staging, nhưng pipeline vẫn có thể xóa kho lưu trữ và thay đổi quyền của production; lịch sử thao tác không phân biệt được người yêu cầu ban đầu. Nhóm cần đánh giá phân quyền tối thiểu, ranh giới tin cậy và khả năng kiểm toán hoạt động tự động."
         resolve: "Thu hồi credential tĩnh dùng chung toàn quyền và thay bằng cơ chế cấp phát phiên ngắn hạn (như OIDC federation) gắn với từng vai trò riêng biệt theo môi trường và loại tác vụ. Thiết lập ranh giới tin cậy rõ ràng: runner xử lý pull request từ nhánh chưa tin cậy chỉ được phép chạy đọc/kiểm tra (plan) trên phạm vi staging, trong khi quyền ghi hạ tầng và thay đổi quyền trên production phải tách sang pipeline của nhánh bảo vệ có bước phê duyệt độc lập. Truyền thông tin người khởi tạo, mã PR và mã pipeline vào ngữ cảnh định danh để nhật ký kiểm toán truy vết được chủ thể thực sự."
         knowledge: "Nguyên tắc đặc quyền tối thiểu (Least Privilege) và phân định ranh giới tin cậy (Trust Boundary) giúp giới hạn phạm vi thao tác của các tác nhân tự động đúng với nhiệm vụ được giao. Việc cấp chung một credential quản trị cho runner xử lý pull request không chỉ mở rộng nguy cơ leo thang đặc quyền sang production mà còn làm mất tính quy trách nhiệm (accountability) trong lịch sử kiểm toán."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:**
+            1. **Phá vỡ ranh giới tin cậy (Untrusted PR Runner):** Pull Request từ nhánh bên ngoài hoặc thành viên mới là mã **chưa được kiểm duyệt**; cấp credential admin cho runner chạy PR cho phép bất kỳ ai mở PR chứa đoạn `run: aws iam ...` hoặc `external` data source trong Terraform để lấy cắp bí mật hoặc phá hủy Production.
+            2. **Vi phạm đặc quyền tối thiểu (Over-privileged Static Key):** Runner chỉ cần tạo VM ở Staging nhưng cầm khóa xóa được cả kho lưu trữ lẫn sửa IAM của Production.
+            3. **Mất quy trách nhiệm (No Attribution):** CloudTrail chỉ ghi nhận tên 1 IAM user chung (`ci-admin`), không biết developer nào đã kích hoạt PR/pipeline đó.
+          - **Phản ví dụ tấn công thực tế:** Một PR thử nghiệm sửa file `.tf` thêm `local-exec` in biến môi trường hoặc chạy `aws s3 rm` lên bucket production -> pipeline PR thực thi ngay trước khi có ai review code!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **Cặp cấu hình Before (1 Static Admin Key cấp cho cả PR runner) -> After: OIDC Federation phân tách 2 Role (`pr-staging-readonly-plan` chỉ được chạy trên PR vs `prod-apply-role` chỉ được chạy từ `main` + `environment: production`) kèm `sts:SetSourceIdentity` gắn tên người khởi tạo vào CloudTrail:**
+          ```hcl
+          # --- BEFORE (LO HONG: 1 static IAM key quyen AdministratorAccess dung chung cho PR va Prod) ---
+          # resource "aws_iam_user_policy_attachment" "bad_ci" { policy_arn = "arn:aws:iam::aws:policy/AdministratorAccess" }
+
+          # --- AFTER (CHUAN: OIDC ngan han tach biet Trust Boundary giua PR Plan va Protected Main Apply) ---
+          resource "aws_iam_role" "ci_pr_plan_only" {
+            name = "ci-pr-staging-plan-readonly"
+            assume_role_policy = jsonencode({
+              Version = "2012-10-17"
+              Statement = [{
+                Effect    = "Allow"
+                Principal = { Federated = "arn:aws:iam::111122223333:oidc-provider/token.actions.githubusercontent.com" }
+                Action    = ["sts:AssumeRoleWithWebIdentity", "sts:SetSourceIdentity", "sts:TagSession"]
+                Condition = {
+                  StringEquals = { "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com" }
+                  StringLike   = { "token.actions.githubusercontent.com:sub" = "repo:corp/infra:pull_request" }
+                }
+              }]
+            })
+          }
+
+          # Role Apply Production CHI cho phep tu Environment "production" (co reviewer duyet) & KHONG bao gio chay tren PR!
+          resource "aws_iam_role" "ci_prod_apply" {
+            name = "ci-prod-infra-apply"
+            assume_role_policy = jsonencode({
+              Version = "2012-10-17"
+              Statement = [{
+                Effect    = "Allow"
+                Principal = { Federated = "arn:aws:iam::444455556666:oidc-provider/token.actions.githubusercontent.com" }
+                Action    = ["sts:AssumeRoleWithWebIdentity", "sts:SetSourceIdentity", "sts:TagSession"]
+                Condition = {
+                  StringEquals = {
+                    "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
+                    "token.actions.githubusercontent.com:sub" = "repo:corp/infra:environment:production"
+                  }
+                }
+              }]
+            })
+          }
+          ```
+          ```yaml
+          # .github/workflows/iac-pipeline.yml (Truyen github.actor lam SourceIdentity vao STS & CloudTrail)
+          permissions:
+            id-token: write
+            contents: read
+          jobs:
+            pr-plan:
+              if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+              runs-on: ubuntu-latest
+              steps:
+                - uses: aws-actions/configure-aws-credentials@v4
+                  with:
+                    role-to-assume: arn:aws:iam::111122223333:role/ci-pr-staging-plan-readonly
+                    role-session-name: "pr-${{ github.event.number }}-${{ github.actor }}"
+                    aws-region: ap-southeast-1
+                - run: terraform plan -no-color
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng tĩnh OIDC Trust Policy & dấu vết truy trách nhiệm:**
+            ```bash
+            terraform fmt -check && terraform validate
+            python3 -c "import yaml; yaml.safe_load(open('.github/workflows/iac-pipeline.yml'))"
+            # Kiem tra trong CloudTrail xem roleSessionName co chua PR number va ten nguoi khoi tao (github.actor):
+            aws cloudtrail lookup-events --lookup-attributes AttributeKey=EventName,AttributeValue=AssumeRoleWithWebIdentity --max-results 5
+            ```
+          - **Case biên tự thử:** Đảm bảo chính sách quyền của `ci-pr-staging-plan-readonly` chỉ có quyền đọc (`ReadOnlyAccess` + quyền ghi lock table của Staging state nếu dùng locking), đồng thời chặn PR từ **fork công khai** (`head.repo.full_name == github.repository`) không bao giờ được chạy bước `configure-aws-credentials` hay nhận token OIDC.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một dịch vụ API chạy trên nhóm máy ảo tự mở rộng vừa có thay đổi cấu hình CPU và giới hạn kết nối. Sau triển khai, p95 latency tăng mạnh ở một vùng nhưng tổng tỷ lệ lỗi vẫn thấp; dashboard chỉ theo dõi số máy đang hoạt động, còn cảnh báo dựa vào ngưỡng CPU trung bình. Đội vận hành cần xác định dữ liệu quan sát nào liên hệ được thay đổi hạ tầng với chất lượng dịch vụ và cách đánh giá sức khỏe hệ thống khi lưu lượng phân bố không đều."
         resolve: "Bổ sung hệ thống đo lường phân tách theo từng vùng sẵn sàng (AZ/region) và từng máy chủ thay vì chỉ nhìn chỉ số tổng hợp: theo dõi p95/p99 latency, lưu lượng yêu cầu, độ bão hòa kết nối (connection pool, hàng đợi kết nối, tỷ lệ từ chối/timeout) và hiện tượng CPU throttling. Đối chiếu mốc thời gian triển khai cấu hình mới với phân bố lưu lượng giữa các vùng để xác định vùng đang chịu tải lệch hoặc nghẽn giới hạn kết nối. Chuyển trọng tâm cảnh báo sang chỉ số phản ánh trải nghiệm dịch vụ (SLI độ trễ và độ bão hòa) kết hợp điều kiện theo từng vùng."
         knowledge: "Giám sát hạ tầng dựa trên giá trị trung bình toàn cụm hoặc chỉ đếm số lượng máy đang chạy sẽ che lấp hiện tượng nghẽn cục bộ khi lưu lượng phân bố không đều (traffic skew). Để liên kết được thay đổi cấu hình hạ tầng với chất lượng dịch vụ, cần kết hợp dữ liệu phân vị độ trễ (tail latency) với các tín hiệu bão hòa tài nguyên (saturation) ở độ chi tiết theo từng vùng và từng thực thể."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Dashboard hiện tại mắc hai điểm mù quan sát (*Observability Blindspots*):
+            1. **Tổng hợp toàn cụm che mất lỗi cục bộ:** Lấy `avg(cpu)` và tổng `error_rate` toàn bộ 3 AZ làm phẳng hoàn toàn sự cố khi **AZ-1 nhận 70% lưu lượng** (do DNS/LB sticky hoặc mất cân bằng cross-zone) hoặc vừa áp dụng cấu hình giới hạn kết nối/CPU mới lệch với các AZ khác.
+            2. **Thiếu SLI & Saturation Metrics:** Chỉ đếm số lượng VM sống (`asg_in_service_instances`) không cho biết liệu VM đó có đang bị **TCP SYN queue drop**, **connection limit rejection**, hay **CPU throttling** làm tăng P95 latency hay không.
+          - **Phản ví dụ:** Sau đợt thay đổi `max_connections` và loại VM CPU, AZ-1 đạt `100%` giới hạn kết nối khiến request xếp hàng mất 2.5 giây (`P95 = 2.5s`), nhưng AZ-2 và AZ-3 rảnh (`CPU = 20%`) nên `avg(CPU) = 45%` và cảnh báo toàn hệ thống vẫn báo xanh!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **File quy tắc Prometheus / Alertmanager phân tách theo từng vùng (`az`) và từng instance, gắn SLI Tail Latency (`P95/P99`) trực tiếp với chỉ số bão hòa hạ tầng (CPU Steal/Throttling + Connection Queue/Rejections) và annotation mốc deploy:**
+          ```yaml
+          # prometheus-infra-sli-alerts.yaml
+          groups:
+            - name: per-az-infra-sli-correlation
+              rules:
+                # 1. Canh bao P95 Latency tang theo TUNG VUNG (khong tinh trung binh toan cum!)
+                - alert: ApiHighP95LatencyByAZ
+                  expr: |
+                    histogram_quantile(
+                      0.95,
+                      sum(rate(http_server_requests_seconds_bucket[3m])) by (le, az, service)
+                    ) > 0.8
+                  for: 5m
+                  labels:
+                    severity: page
+                  annotations:
+                    summary: "P95 latency > 800ms tai vung {{ $labels.az }} (kiem tra traffic skew & cau hinh moi)"
+
+                # 2. Bao hoa ket noi tai tang VM / Load Balancer theo tung AZ
+                - alert: ConnectionSaturationOrDropsByAZ
+                  expr: |
+                    (
+                      sum(rate(node_netstat_TcpExt_ListenOverflows[2m])) by (az, instance) > 0
+                      or
+                      (sum(app_active_connections) by (az, instance) / sum(app_max_connections) by (az, instance)) > 0.85
+                    )
+                  for: 3m
+                  labels:
+                    severity: warning
+                  annotations:
+                    summary: "Bao hoa ket noi / ListenOverflows tren {{ $labels.instance }} tai {{ $labels.az }}"
+
+                # 3. Lech tai giua cac vung (Traffic Skew Detection)
+                - alert: RegionalTrafficSkewDetected
+                  expr: |
+                    max(sum(rate(http_server_requests_seconds_count[5m])) by (az))
+                    /
+                    avg(sum(rate(http_server_requests_seconds_count[5m])) by (az)) > 1.5
+                  for: 5m
+                  labels:
+                    severity: warning
+                  annotations:
+                    summary: "Luu luong phan bo khong deu giua cac AZ (> 1.5x muc trung binh)"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng tĩnh rule PromQL & đối chiếu trạng thái kết nối thực tế trên VM vùng bị chậm:**
+            ```bash
+            promtool check rules prometheus-infra-sli-alerts.yaml
+            # Kiem tra tren VM thuoc AZ bi cham xem co drop TCP accept queue / conntrack hay CPU steal cao khong:
+            nstat -az TcpExtListenOverflows TcpExtListenDrops
+            mpstat -P ALL 1 3
+            ```
+          - **Case biên tự thử:** Đừng quên bật **Cross-Zone Load Balancing** trên Load Balancer (hoặc đảm bảo mỗi AZ có số lượng VM tự mở rộng độc lập theo tỷ lệ tải của chính AZ đó), và luôn gắn *Deployment Marker* (annotation mốc giờ deploy cấu hình mới) lên Grafana để đối chiếu ngay lập tức đường cong P95 với thời điểm thay đổi hạ tầng.
         readmeRelated:
           anchorList: []
   - groupID: 5
@@ -74,13 +558,147 @@ caseStudy:
         situation: "Công ty yêu cầu khôi phục cơ sở dữ liệu đặt hàng trong tối đa hai giờ và mất không quá mười lăm phút dữ liệu. Hệ thống hiện sao lưu mỗi đêm, nhân bản đồng bộ sang vùng khác và dashboard luôn báo bản sao lưu hoàn tất, nhưng chưa từng diễn tập restore; một lần xóa nhầm dữ liệu đã được nhân bản sang vùng dự phòng. Nhóm cần đánh giá khả năng đáp ứng yêu cầu RTO, RPO, tính toàn vẹn bản sao và những phép kiểm chứng cần thực hiện."
         resolve: "Tái thiết kế kiến trúc sao lưu vì cơ chế sao lưu mỗi đêm chỉ đạt RPO 24 giờ, không đáp ứng mức RPO <= 15 phút: bổ sung sao lưu nhật ký giao dịch liên tục phục vụ khôi phục theo thời điểm (PITR) với tần suất dưới 15 phút và lưu bản sao bất biến/tách biệt (immutable/isolated backup) để không bị lan truyền thao tác xóa nhầm từ nhân bản đồng bộ. Tổ chức diễn tập khôi phục định kỳ trên môi trường tách biệt để đo lường trực tiếp thời gian dựng lại dữ liệu thực tế so với ngưỡng RTO <= 2 giờ, đồng thời chạy truy vấn kiểm tra tính toàn vẹn dữ liệu thay vì chỉ tin trạng thái báo thành công của tác vụ backup."
         knowledge: "Nhân bản đồng bộ (synchronous replication) bảo vệ tính sẵn sàng khi mất vùng nhưng sẽ sao chép tức thời cả lỗi thao tác logic như xóa nhầm dữ liệu, nên không thay thế được bản sao lưu độc lập và bất biến. Hơn nữa, RPO được quyết định bởi tần suất chụp trạng thái và lưu nhật ký giao dịch, còn RTO và tính khả dụng của bản sao chỉ được chứng minh bằng các bài kiểm thử khôi phục thực tế."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:**
+            1. **Khoảng trống RPO nghiêm trọng:** Sao lưu 1 lần mỗi đêm đồng nghĩa nếu sự cố xảy ra lúc 23:00 trước giờ chạy backup đêm, hệ thống mất tới **23 giờ dữ liệu** (`RPO = 24h >> 15 phút`).
+            2. **Đánh đồng Replication với Backup:** Nhân bản đồng bộ (Multi-AZ / Sync Replica) chỉ giải quyết **High Availability** khi hỏng phần cứng/mất điện AZ; khi có lệnh `DELETE FROM orders;` không có `WHERE`, câu lệnh phá hoại được nhân bản tức thì sang vùng dự phòng trong vài mili-giây.
+            3. **Ảo giác "Backup Green" (Untested Backup):** Dashboard chỉ báo tác vụ backup tạo snapshot xong, chưa từng restore thật nên không biết file backup có bị hỏng hoặc mất bao lâu để dựng lại DB lớn (`RTO` thực tế có thể là 5 giờ > 2 giờ).
+          - **Phản ví dụ:** Kỹ sư chạy nhầm script dọn dữ liệu lúc 15:00; bản nhân bản cũng mất dữ liệu theo, còn bản backup gần nhất là từ 01:00 sáng -> mất 14 giờ đơn hàng của khách hàng!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Cấu hình PITR liên tục (WAL archiving mỗi 5 phút -> đạt RPO <= 5–15p) + Backup Vault bất biến tách biệt:**
+          ```hcl
+          # db-pitr-immutable-backup.tf
+          resource "aws_db_instance" "orders_db" {
+            identifier              = "orders-prod-db"
+            engine                  = "postgres"
+            instance_class          = "db.m6i.xlarge"
+            allocated_storage       = 500
+            multi_az                = true   # Chi de chiu loi phan cung AZ (HA)
+            backup_retention_period = 30     # Bat PITR (archived WAL logs lien tuc -> RPO ~ 5 phut)
+            deletion_protection     = true
+          }
+
+          resource "aws_backup_vault_lock_configuration" "immutable_orders_vault" {
+            backup_vault_name   = "orders-isolated-vault"
+            min_retention_days  = 30
+            changeable_for_days = 3 # Khoa bat bien chong xoa nham/ransomware
+          }
+          ```
+
+          **B. Script Diễn tập Restore Tự động định kỳ (`verify_pitr_restore.sh`) kiểm chứng cả `RTO <= 7200s` (2 giờ) lẫn tính toàn vẹn dữ liệu bằng SQL thật rồi tự dọn môi trường test:**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          SRC_DB="orders-prod-db"
+          DRILL_DB="orders-restore-drill-$(date +%Y%m%d)"
+          TARGET_TIME=$(date -u -d "15 minutes ago" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u +%Y-%m-%dT%H:%M:%SZ)
+          T_START=$(date +%s)
+
+          echo "[1/4] Khoi tao DB tam tu PITR tai moc ${TARGET_TIME} (chung minh RPO <= 15m)..."
+          aws rds restore-db-instance-to-point-in-time \
+            --source-db-instance-identifier "${SRC_DB}" \
+            --target-db-instance-identifier "${DRILL_DB}" \
+            --restore-time "${TARGET_TIME}"
+
+          echo "[2/4] Cho DB tam san sang..."
+          aws rds wait db-instance-available --db-instance-identifier "${DRILL_DB}"
+
+          ENDPOINT=$(aws rds describe-db-instances --db-instance-identifier "${DRILL_DB}" \
+            --query 'DBInstances[0].Endpoint.Address' --output text)
+
+          echo "[3/4] Chay truy van SQL kiem chung tinh toan ven schema & ban ghi moi nhat..."
+          PGPASSWORD="<EXAMPLE_DB_PASSWORD>" psql -h "${ENDPOINT}" -U audit_ro -d orders -c \
+            "SELECT count(*) AS total_orders, max(created_at) AS latest_order FROM orders;"
+
+          T_END=$(date +%s)
+          ELAPSED=$((T_END - T_START))
+          echo "[4/4] Don dep DB tam & kiem tra SLA RTO <= 7200s: actual=${ELAPSED}s"
+          aws rds delete-db-instance --db-instance-identifier "${DRILL_DB}" --skip-final-snapshot
+          if (( ELAPSED > 7200 )); then
+            echo "FAIL: Restore elapsed ${ELAPSED}s exceeded RTO 7200s!" >&2
+            exit 1
+          fi
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng tĩnh & đối chiếu:**
+            ```bash
+            terraform fmt -check && terraform validate
+            bash -n verify_pitr_restore.sh
+            # Kiem tra moc thoi gian som/muon nhat co the restore PITR tren DB hien tai:
+            aws rds describe-db-instances --db-instance-identifier orders-prod-db --query 'DBInstances[0].[BackupRetentionPeriod,LatestRestorableTime]'
+            ```
+          - **Case biên tự thử:** Thử tính luôn **thời gian phát hiện lỗi + thời gian cấu hình lại DNS/Connection String + warmup cache** vào tổng `RTO` thực tế: nếu riêng khâu `restore-db-instance-to-point-in-time` cho DB 500 GB mất 95 phút, thì chỉ còn 25 phút cho việc đổi endpoint và khởi động ứng dụng; do đó cần tự động hóa bước cập nhật endpoint/IaC thay vì làm thủ công.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Trong kế hoạch ngừng hoạt động dịch vụ báo cáo cũ, nhóm dự định xóa máy ảo và load balancer để giảm chi phí. Tuy nhiên, bản ghi DNS vẫn trỏ về địa chỉ cũ, snapshot đĩa chứa dữ liệu khách hàng còn được giữ vô thời hạn và một batch job của bộ phận tài chính vẫn gọi API vào cuối tháng; kho IaC có thể tạo lại tài nguyên ở lần chạy tiếp theo. Người phụ trách cần xác định các phụ thuộc, nghĩa vụ lưu giữ dữ liệu và tiêu chí hoàn tất vòng đời hạ tầng trước khi thu hồi tài nguyên."
         resolve: "Xây dựng danh sách kiểm tra ngừng hoạt động (decommissioning checklist) thực thi theo thứ tự phụ thuộc trước khi xóa máy ảo và load balancer: phối hợp bộ phận tài chính chuyển đổi hoặc tắt batch job cuối tháng, xác nhận không còn lưu lượng gọi API thực tế qua log, sau đó gỡ bỏ bản ghi DNS trước hoặc đồng thời với việc thu hồi IP nhằm phòng tránh lỗi hoặc chiếm dụng tên miền (dangling DNS). Đồng thời rà soát nghĩa vụ tuân thủ để ẩn danh hóa, lưu trữ có thời hạn hoặc hủy snapshot chứa dữ liệu khách hàng đúng quy định, và gỡ bỏ định nghĩa dịch vụ khỏi kho IaC để ngăn pipeline tái tạo lại tài nguyên ở lần chạy sau."
         knowledge: "Quản lý vòng đời hạ tầng ở pha kết thúc (Decommissioning) đòi hỏi giải quyết triệt để các phụ thuộc dịch vụ, tài nguyên đi kèm, dữ liệu tồn dư và mã nguồn khai báo thay vì chỉ tắt máy chủ. Bỏ sót bản ghi DNS có thể tạo rủi ro dangling DNS takeover, giữ snapshot vô thời hạn gây phơi nhiễm dữ liệu cá nhân và chi phí ẩn, còn giữ nguyên cấu hình trong kho IaC sẽ làm hệ thống tự phục hồi trái ý muốn."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Ngắt dịch vụ bằng cách xóa trực tiếp VM và Load Balancer mà không xử lý các phần phụ thuộc theo đúng thứ tự vòng đời (*Decommissioning Lifecycle*) gây ra bốn hậu quả nghiêm trọng:
+            1. **Gãy quy trình nghiệp vụ chu kỳ dài:** Batch job tài chính chỉ chạy vào **ngày cuối tháng** nên kiểm tra log 7 ngày không thấy traffic, đến cuối tháng job báo cáo tài chính sập hàng loạt.
+            2. **Dangling DNS Takeover:** Bản ghi CNAME/A vẫn trỏ vào địa chỉ IP/Load Balancer cũ đã trả về pool chung -> kẻ tấn công thuê lại đúng IP/domain cloud đó và chiếm quyền tên miền công ty!
+            3. **Rò rỉ PII & Chi phí ẩn từ Snapshot mồ côi:** Snapshot đĩa chứa dữ liệu khách hàng không bị hủy hoặc ẩn danh hóa theo chính sách lưu giữ, nằm lại vô thời hạn.
+            4. **IaC Re-creation:** Lần chạy `terraform apply` kế tiếp trong CI lại dựng lại toàn bộ máy ảo/LB vừa xóa vì mã nguồn Terraform chưa gỡ module đó ra.
+          - **Phản ví dụ:** Xóa VM và ALB sáng thứ Hai; thứ Ba một job Terraform khác chạy làm tạo lại ALB rỗng tốn tiền, hoặc 2 tuần sau tên miền phụ `legacy-reports.company.com` trỏ vào IP đã cấp cho người lạ.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Checklist & Script kiểm chứng tiền điều kiện Decommissioning theo thứ tự phụ thuộc (`decommission_preflight.sh`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          DOMAIN="legacy-reports.company.com"
+          TARGET_HOST="legacy-alb-123.ap-southeast-1.elb.amazonaws.com"
+          SERVICE_TAG="legacy-reporting"
+
+          echo "=== [1/4] Kiem tra phu thuoc batch job & luu luong trong 35 ngay qua (bao phu ca ky cuoi thang) ==="
+          # Doi chieu cron / scheduler / access log it nhat 35 ngay gan nhat + xac nhan voi Doi Tai chinh
+          echo "Check ALB access logs / API Gateway metrics for >= 35 days before proceeding."
+
+          echo "=== [2/4] Kiem tra ban ghi DNS hien tai (PHAI xoa DNS TRUOC khi thu hoi IP/ALB) ==="
+          dig +short "${DOMAIN}" || true
+
+          echo "=== [3/4] Kiem ke Snapshot & Volume chua du lieu khach hang gan tag ${SERVICE_TAG} ==="
+          aws ec2 describe-snapshots --owner-ids self \
+            --filters "Name=tag:Service,Values=${SERVICE_TAG}" \
+            --query 'Snapshots[*].[SnapshotId,StartTime,VolumeSize,Encrypted]' --output table
+
+          echo "=== [4/4] Kiem tra tham chieu con ton tai trong ma nguon IaC ==="
+          grep -rn "${SERVICE_TAG}" ./terraform/ || echo "Clean in IaC codebase"
+          ```
+
+          **B. Quy trình 5 bước hoàn tất Vòng đời Thu hồi Hạ tầng chuẩn (Decommissioning Definition of Done):**
+          ```yaml
+          # decommission-dod-checklist.yaml
+          service: "legacy-reporting"
+          decommission_sequence:
+            - step: 1
+              action: "Verify consumer migration & disable Finance month-end batch job"
+              evidence: "Sign-off ticket from Finance + 0 hits in 35-day access logs"
+            - step: 2
+              action: "Scream Test (Optional): Return HTTP 410 Gone or stop VM/scale to 0 for 7 days while keeping DNS"
+            - step: 3
+              action: "Delete DNS records (A/AAAA/CNAME) BEFORE releasing Elastic IP / Load Balancer (prevent Dangling DNS)"
+            - step: 4
+              action: "Archive compliant audit export if legally required, then purge/expire PII EBS snapshots & S3 buckets"
+            - step: 5
+              action: "Remove service module from IaC Git repository and apply via CI/CD so state & infra match 0 resources"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng sau khi hoàn tất thu hồi (Exit Verification):**
+            ```bash
+            bash -n decommission_preflight.sh
+            python3 -c "import yaml; d=yaml.safe_load(open('decommission-dod-checklist.yaml')); assert len(d['decommission_sequence'])==5"
+            # 1. Xac minh DNS da tra NXDOMAIN (khong con dangling record):
+            dig +short legacy-reports.company.com   # Ky vong: rong (NXDOMAIN)
+            # 2. Xac minh IaC state khong con tai nguyen cua dich vu va plan bao 0 changes:
+            terraform state list | grep legacy-reporting || echo "PASS: State clean"
+            ```
+          - **Case biên tự thử:** Chú ý bước **"Scream Test"** trước khi hủy vĩnh viễn: thay vì xóa ngay lập tức, hãy giữ lại DNS trỏ về một response tĩnh `410 Gone` (hoặc tắt VM nhưng giữ nguyên EBS snapshot mã hóa trong 14–30 ngày với ngày hết hạn `DeleteAfter` rõ ràng); nếu một hệ thống ẩn nào đó kêu lỗi ở cuối tháng, ta vẫn phục hồi lại trong vài phút trước khi hủy sạch dữ liệu vĩnh viễn ở bước cuối.
         readmeRelated:
           anchorList: []

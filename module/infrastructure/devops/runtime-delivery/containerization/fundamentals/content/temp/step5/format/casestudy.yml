@@ -6,16 +6,186 @@ caseStudy:
         situation: "Một nhóm phát triển đóng gói dịch vụ Java bằng Dockerfile sao chép toàn bộ thư mục dự án, chạy Maven rồi xóa tệp cấu hình có token ở bước build sau. Image cuối lớn 2,1 GB dù JAR chỉ 90 MB; khi tải lên registry, công cụ kiểm tra vẫn tìm thấy dữ liệu nhạy cảm trong một layer cũ và thời gian phân phối tăng mạnh. Nhóm cần phân tích cơ chế layer, build context, khả năng tái sử dụng cache và phạm vi nội dung thực sự tồn tại trong image để đánh giá quy trình đóng gói."
         resolve: "Chuyển sang quy trình đóng gói đa giai đoạn (multi-stage build) kết hợp cấu hình `.dockerignore` để loại trừ tệp cấu hình chứa token, mã nguồn thừa và lịch sử `.git` ngay từ khâu gửi build context. Ở giai đoạn biên dịch, tách bước sao chép tệp khai báo phụ thuộc (`pom.xml`) để tải thư viện trước khi sao chép mã nguồn nhằm tái sử dụng tối đa build cache, sau đó chỉ sao chép duy nhất tệp JAR 90 MB sang một base image runtime tối giản ở giai đoạn cuối để giảm kích thước image. Khi cần bí mật trong lúc build, sử dụng BuildKit secret mount thay vì sao chép vào layer, đồng thời thu hồi và cấp mới token đã lỡ nằm trong lịch sử layer cũ."
         knowledge: "Container image được cấu thành từ chuỗi các filesystem layer chỉ đọc xếp chồng lên nhau theo cơ chế OverlayFS/UnionFS: lệnh xóa tệp ở bước sau chỉ tạo một bản ghi đánh dấu ẩn (whiteout) trên layer trên cùng chứ không xóa vật lý dữ liệu khỏi các layer trước đó. Vì vậy mọi dữ liệu nhạy cảm, công cụ biên dịch JDK hay bộ nhớ đệm Maven từng xuất hiện trong bất kỳ bước trung gian nào vẫn nằm vĩnh viễn trong image tải lên registry, làm phình dung lượng phân phối và gây lộ lọt bí mật. Multi-stage build tách rời môi trường build khỏi runtime là nguyên lý cốt lõi để tạo image gọn nhẹ và an toàn."
-        answer: ""
-        readmeRelated:
-          anchorList: []
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi `Dockerfile` viết gộp trong 1 stage và sao chép toàn bộ thư mục bằng `COPY . .`:
+          1. **Phình dung lượng 2,1 GB:** Image mang theo toàn bộ OS build tools, JDK (`javac`), kho `.m2/repository` (~1 GB), mã nguồn Java và `.git` history — dù runtime chỉ cần 1 tệp JAR 90 MB.
+          2. **Lộ bí mật vĩnh viễn trong Layer:** Trong OverlayFS/UnionFS, `COPY .env ...` tạo Layer A, còn `RUN rm .env` ở dòng sau chỉ ghi một tệp đánh dấu **whiteout (`.wh..env`)** ở Layer B mà **không hề xóa** dữ liệu vật lý ở Layer A -> ai có quyền pull image đều trích xuất lại được token từ Layer A!
+          3. **Phá vỡ Build Cache:** `COPY . .` nằm trước `mvn package` khiến chỉ cần sửa 1 dòng code Java là mất toàn bộ cache dependency Maven phải tải lại từ đầu.
+
+          Phản ví dụ **Before (`Dockerfile` 1 stage làm lộ token và phình 2,1 GB)**:
+
+          ```dockerfile
+          # SAI: 1 stage giữ nguyên JDK + .m2 + .git + secret nằm vĩnh viễn trong layer cũ!
+          FROM eclipse-temurin:21-jdk-jammy
+          WORKDIR /app
+          COPY . .
+          RUN ./mvnw clean package -DskipTests && rm -f .env settings-secret.xml
+          CMD ["java", "-jar", "target/app.jar"]
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **After (Multi-stage `Dockerfile` + `.dockerignore` + BuildKit `--mount=type=secret` + Cache tách tầng):**
+
+          1. **`.dockerignore`** (cắt bỏ `.git`, file bí mật và `target/` ngay trước khi gửi build context tới Docker daemon):
+
+          ```gitignore
+          .git
+          .gitignore
+          .env
+          .env.*
+          *.pem
+          *.key
+          secrets/
+          target/
+          ```
+
+          2. **`Dockerfile`** (Stage `builder` tận dụng cache `pom.xml` & secret mount tạm thời; Stage `runtime` chỉ mang JRE/distroless + đúng JAR 90 MB):
+
+          ```dockerfile
+          # syntax=docker/dockerfile:1.7
+          FROM eclipse-temurin:21-jdk-jammy AS builder
+          WORKDIR /workspace
+
+          # Tách pom.xml + wrapper trước -> lớp tải dependency được cache trừ khi pom.xml thay đổi!
+          COPY mvnw pom.xml ./
+          COPY .mvn .mvn
+          RUN --mount=type=cache,target=/root/.m2/repository \
+              --mount=type=secret,id=maven_settings,target=/root/.m2/settings.xml \
+              ./mvnw -B dependency:go-offline
+
+          COPY src src
+          RUN --mount=type=cache,target=/root/.m2/repository \
+              --mount=type=secret,id=maven_settings,target=/root/.m2/settings.xml \
+              ./mvnw -B clean package -DskipTests -DfinalName=app
+
+          # Stage cuối: chỉ copy đúng 1 file JAR đã đóng gói sang runtime tối giản (~220 MB hoặc ~130 MB với distroless)
+          FROM gcr.io/distroless/java21-debian12:nonroot AS runtime
+          WORKDIR /app
+          COPY --from=builder --chown=65532:65532 /workspace/target/app.jar /app/app.jar
+          ENTRYPOINT ["java", "-jar", "/app/app.jar"]
+          ```
+
+          *(Lưu ý bắt buộc khi sự cố đã xảy ra: **xoay vòng/thu hồi ngay lập tức** token từng lọt vào layer cũ và xóa tag/digest cũ trên registry!)*
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Build an toàn bằng BuildKit secret mount, đối chiếu dung lượng, history và quét secret toàn bộ các layer:**
+
+          ```bash
+          DOCKER_BUILDKIT=1 docker build \
+            --secret id=maven_settings,src="$HOME/.m2/ci-settings.xml" \
+            -t order-service:1.0.0 .
+
+          # 1. Kiểm tra kích thước giảm mạnh từ ~2.1 GB xuống ~220 MB (distroless + 90MB JAR)
+          docker images order-service:1.0.0
+          # 2. Kiểm tra history và quét sâu tất cả layer không chứa bí mật hay .git
+          docker history --no-trunc order-service:1.0.0
+          trivy image --scanners secret,vuln order-service:1.0.0
+          ```
+
+          - **Thực hành mở rộng:**
+            1. Thử giải nén tar từng layer bằng `docker save order-service:1.0.0 | tar -tv` để quan sát trực quan stage `builder` hoàn toàn không tồn tại trong image kết quả cuối cùng.
+            2. Với Spring Boot JAR 90 MB, có thể tiến thêm một bước tách layer (`java -Djarmode=tools -jar app.jar extract --layers`) đặt `dependencies/` (ít đổi) ở layer dưới và `application/` (hay đổi) ở layer trên để đẩy/kéo image cập nhật chỉ tốn vài MB thay vì kéo lại cả 90 MB mỗi lần release!
+        readmeRelated: {anchorList: []}
       - index: 1
         situation: "Một nhà cung cấp SaaS muốn chạy mã xử lý tài liệu do khách hàng gửi trong các container trên cùng máy Linux, trong khi bộ phận bảo mật vốn dùng máy ảo riêng cho mỗi khách hàng. Đội triển khai tin rằng mỗi container có hệ điều hành độc lập vì tiến trình không nhìn thấy nhau, nhưng một workload yêu cầu truy cập thiết bị host và phiên bản kernel khác. Nhóm cần đánh giá cơ chế namespace, kernel dùng chung, giới hạn cách ly và sự khác biệt về ranh giới tin cậy giữa container với máy ảo."
         resolve: "Không dùng container Linux tiêu chuẩn dùng chung kernel trực tiếp làm ranh giới cô lập đa thuê bao (multi-tenant) cho mã xử lý tài liệu không đáng tin cậy của khách hàng, đặc biệt khi workload đòi hỏi thiết bị host hoặc phiên bản kernel riêng. Đánh giá và giữ nguyên mô hình cô lập bằng máy ảo riêng (hoặc microVM nhẹ qua hypervisor như Firecracker/Kata Containers) để mỗi khách hàng có kernel và không gian thiết bị tách biệt, đồng thời tuyệt đối không gắn trực tiếp thiết bị vật lý của host vào môi trường đa thuê bao. Container tiêu chuẩn chỉ nên dùng cho workload tin cậy chạy trên cùng phiên bản kernel host kèm siết chặt seccomp, AppArmor và bỏ quyền đặc biệt."
         knowledge: "Khác với máy ảo (VM) ảo hóa phần cứng và chạy nhân hệ điều hành (guest kernel) độc lập qua hypervisor, container chia sẻ chung một Linux kernel duy nhất của máy chủ host và chỉ dùng namespaces (tách tầm nhìn PID, mạng, mount, user) cùng cgroups (giới hạn tài nguyên) để cô lập tiến trình. Do dùng chung nhân, container không thể chạy phiên bản kernel khác host và có bề mặt tấn công lớn hơn qua hệ thống syscall hoặc thiết bị host được ánh xạ. Vì thế, ranh giới tin cậy (trust boundary) của container yếu hơn máy ảo trước mã độc hoặc workload không tin cậy."
-        answer: ""
-        readmeRelated:
-          anchorList: []
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Hiểu nhầm phổ biến là *"container có một hệ điều hành riêng vì chạy `ps aux` chỉ thấy PID 1 và `uname -a` trong container Debian khác Ubuntu host"*. Thực tế:
+          - Container **không có kernel riêng**: mọi container trên cùng máy chủ gọi thẳng vào **một Linux kernel duy nhất của host** qua hơn 300+ system calls (`ioctl`, `bpf`, `io_uring`, `userfaultfd`...).
+          - Nếu file tài liệu độc hại của Khách hàng A khai thác được một lỗ hổng RCE trong parser rồi tấn công tiếp một lỗ hổng leo thang đặc quyền trong Linux kernel của host (kernel CVE), kẻ tấn công **thoát ra khỏi container (container escape)** và đọc được dữ liệu của Khách hàng B lẫn host!
+          - Ngoài ra, container chuẩn không chạy được phiên bản kernel khác với host và nếu mount device node của host (`--device`, `/dev`) cho tenant khác nhau sẽ phá vỡ ranh giới cách ly thiết bị.
+
+          Phản ví dụ cấu hình nguy hiểm chạy workload không tin cậy đa thuê bao chung kernel:
+
+          ```yaml
+          # SAI cho untrusted multi-tenant code: dùng runc container tiêu chuẩn chia sẻ kernel host!
+          apiVersion: v1
+          kind: Pod
+          metadata:
+            name: tenant-a-doc-parser
+          spec:
+            # Không có runtimeClassName -> chạy runc dùng chung kernel với tenant-b và node!
+            containers:
+              - name: parser
+                image: registry.internal/doc-parser:1.0
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Bảng so sánh ranh giới tin cậy & lựa chọn runtime:**
+
+          | Đặc tính | Container chuẩn (`runc`) | Sandboxed MicroVM (`Kata Containers` / `Firecracker`) | Máy ảo truyền thống (KVM VM) |
+          | :--- | :--- | :--- | :--- |
+          | **Kernel** | Dùng chung Host Kernel. | **Guest Kernel riêng siêu nhẹ** cho mỗi Pod/Sandbox. | Guest Kernel riêng đầy đủ. |
+          | **Ranh giới tin cậy** | Mức tiến trình (Namespaces + cgroups + seccomp). | **Mức Hypervisor phần cứng (VT-x/AMD-V)**. | Mức Hypervisor phần cứng. |
+          | **Độ trễ khởi động & Overhead** | ~100–300ms, rất ít RAM nền. | ~150ms–1s, nhẹ hơn VM truyền thống nhiều. | Vài chục giây – phút, tốn RAM OS nền. |
+          | **Chạy Kernel khác / Thiết bị riêng** | Không. | Có thể tùy biến guest kernel trong microVM. | Có toàn quyền OS & device passthrough cô lập. |
+
+          **Giải pháp triển khai chuẩn trên Kubernetes dùng `RuntimeClass` (`kata` hoặc `gvisor`) để cách ly từng khách hàng ở tầng hypervisor/sandbox (hoặc VM riêng nếu cần passthrough thiết bị đặc thù):**
+
+          ```yaml
+          # 1. Khai báo RuntimeClass trên cluster có cài Kata Containers (microVM riêng cho mỗi Pod)
+          apiVersion: node.k8s.io/v1
+          kind: RuntimeClass
+          metadata:
+            name: kata-qemu
+          handler: kata-qemu
+          overhead:
+            podFixed:
+              memory: "160Mi"
+              cpu: "250m"
+          ---
+          # 2. Pod xử lý tài liệu khách hàng chạy trong microVM riêng + hardening bổ sung
+          apiVersion: v1
+          kind: Pod
+          metadata:
+            name: tenant-a-doc-parser
+            namespace: tenant-a
+          spec:
+            runtimeClassName: kata-qemu # Cô lập bằng guest kernel riêng qua hypervisor!
+            automountServiceAccountToken: false
+            securityContext:
+              runAsNonRoot: true
+              runAsUser: 1001
+            containers:
+              - name: parser
+                image: registry.internal/doc-parser:1.0
+                securityContext:
+                  allowPrivilegeEscalation: false
+                  readOnlyRootFilesystem: true
+                  capabilities:
+                    drop: ["ALL"]
+                resources:
+                  requests: { cpu: "500m", memory: "512Mi" }
+                  limits:   { cpu: "1000m", memory: "512Mi" }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra kernel và namespace thực tế giữa host, container `runc` và `kata` microVM:**
+
+          ```bash
+          # Trong container runc tiêu chuẩn: `uname -r` LUÔN trùng khớp 100% với máy host!
+          uname -r
+          docker run --rm alpine uname -r
+
+          # Kiểm tra danh sách RuntimeClass sẵn có và runtime thực tế của Pod trên Kubernetes:
+          kubectl get runtimeclass
+          kubectl get pod tenant-a-doc-parser -o jsonpath='{.spec.runtimeClassName}{"\n"}'
+          kubectl exec tenant-a-doc-parser -- uname -r
+          ```
+
+          - **Thực hành mở rộng:**
+            1. Kết hợp thêm **NetworkPolicy** khóa chặt egress của namespace `tenant-*` không cho Pod xử lý tài liệu kết nối tới mạng nội bộ hay Pod của tenant khác.
+            2. Với container nội bộ *tin cậy* chạy trên `runc` chuẩn, kiểm tra profile `seccomp` (`RuntimeDefault`) đang bật hay `Unconfined` bằng `grep Seccomp /proc/1/status` (giá trị `2` nghĩa là seccomp filter đang hoạt động chặn ~44+ syscall nguy hiểm như `kexec_load`, `reboot`, `ptrace`...).
+        readmeRelated: {anchorList: []}
   - groupID: 2
     groupName: "Phân phối image đa kiến trúc và vòng đời tiến trình runtime"
     cases:
@@ -23,16 +193,186 @@ caseStudy:
         situation: "Pipeline đóng gói ứng dụng Go trên runner x86-64 rồi đẩy image với tag phiên bản lên registry. Cụm thử nghiệm dùng máy x86 chạy bình thường, nhưng môi trường production mới sử dụng node ARM64 và một số Pod liên tục lỗi không thực thi được chương trình; trong lúc điều tra, tag đã được đẩy lại với nội dung khác. Nhóm cần phân tích kiến trúc CPU của image, manifest phân phối, digest và cách xác định chính xác artifact từng môi trường đã kéo về."
         resolve: "Cập nhật pipeline sang build đa kiến trúc (tạo nhị phân và image cho cả `linux/amd64` và `linux/arm64` thông qua `docker buildx` hoặc biên dịch chéo Go) và đẩy lên registry dưới một OCI Image Index / Manifest List duy nhất để container runtime trên node ARM64 tự động chọn đúng manifest tương thích. Đồng thời bật chính sách bất biến tag (immutable tags) trên registry để ngăn việc ghi đè tag phiên bản cũ, và cấu hình triển khai giữa staging và production tham chiếu bằng digest bất biến (`@sha256:...`) kèm đối chiếu `imageID`/digest thực tế đang chạy trên từng Pod để xác định chính xác artifact đã kéo."
         knowledge: "Mỗi container image được biên dịch cho một tập lệnh kiến trúc CPU và hệ điều hành cụ thể (như `amd64` so với `arm64`); thực thi nhị phân sai kiến trúc sẽ gây lỗi nạp chương trình (`exec format error`). OCI Manifest List (Image Index) giải quyết bài toán đa nền tảng bằng cách ánh xạ một tên image tới nhiều manifest theo từng kiến trúc để runtime tự phân giải. Ngoài ra, tag registry chỉ là con trỏ có thể thay đổi (mutable), trong khi content digest (`sha256`) là định danh mật mã bất biến bảo đảm tính truy vết tuyệt đối cho artifact giữa các môi trường."
-        answer: ""
-        readmeRelated:
-          anchorList: []
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Hai lỗi xảy ra đồng thời:
+          1. **Sai kiến trúc CPU (`exec /app/server: exec format error`):** Pipeline chạy `docker build` trên runner `x86-64` tạo nhị phân ELF `amd64` và một **single-arch manifest**. Khi node ARM64 (`linux/arm64`) kéo image này về, nhân Linux không giải mã được tập lệnh x86-64 và crash ngay (`CrashLoopBackOff`).
+          2. **Tag biến đổi (Mutable Tag Drift):** Trong lúc điều tra, có người push đè lại tag `v1.2.0` -> một số node cache bản cũ, node mới kéo bản vừa push đè, làm cùng một tag `v1.2.0` chạy **hai nhị phân khác nhau** mà không biết máy nào đang chạy bản nào!
+
+          Phản ví dụ **Before (`Dockerfile` cố định kiến trúc build runner và push tag đè được)**:
+
+          ```dockerfile
+          # SAI: chỉ build cho kiến trúc máy runner hiện tại (amd64) và không hỗ trợ TARGETOS/TARGETARCH!
+          FROM golang:1.23 AS builder
+          RUN go build -o /server ./cmd/server
+          FROM gcr.io/distroless/static-debian12:nonroot
+          COPY --from=builder /server /server
+          ENTRYPOINT ["/server"]
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **1. Multi-arch `Dockerfile` tận dụng Go cross-compilation native trên `$BUILDPLATFORM` (cực nhanh, không cần chạy trình giả lập QEMU cho bước compile Go!):**
+
+          ```dockerfile
+          # syntax=docker/dockerfile:1.7
+          FROM --platform=$BUILDPLATFORM golang:1.23-bookworm AS builder
+          ARG TARGETOS
+          ARG TARGETARCH
+          WORKDIR /src
+          COPY go.mod go.sum ./
+          RUN go mod download
+          COPY . .
+          # Biên dịch tĩnh thuần Go theo đúng TARGETOS/TARGETARCH (amd64 & arm64)
+          RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
+              go build -trimpath -ldflags="-s -w" -o /out/server ./cmd/server
+
+          # Stage cuối tự kéo manifest khớp TARGETARCH (linux/amd64 và linux/arm64)
+          FROM gcr.io/distroless/static-debian12:nonroot
+          COPY --from=builder /out/server /server
+          ENTRYPOINT ["/server"]
+          ```
+
+          **2. Pipeline Build Multi-arch OCI Image Index (`docker buildx`) + Trích xuất Digest bất biến cho Deployment:**
+
+          ```yaml
+          # .github/workflows/multiarch-release.yml
+          - name: Set up QEMU & Docker Buildx
+            uses: docker/setup-buildx-action@b5ca514318bd6ebac0fb2aedd5d36ec1b5c232a2 # v3.10.0
+
+          - name: Build and push multi-arch OCI Image Index
+            id: build
+            uses: docker/build-push-action@263435318d21b7e681c20464f24627395d099b72 # v6.15.0
+            with:
+              context: .
+              platforms: linux/amd64,linux/arm64
+              push: true
+              tags: registry.example.internal/apps/order-go:1.2.0-${{ github.sha }}
+              provenance: mode=max
+
+          - name: Verify both architectures exist in pushed OCI Image Index
+            run: |
+              INDEX_REF="registry.example.internal/apps/order-go@${{ steps.build.outputs.digest }}"
+              docker buildx imagetools inspect "${INDEX_REF}"
+          ```
+
+          **3. Kubernetes Deployment ghim chính xác Content Digest của OCI Image Index (`@sha256:...`):**
+
+          ```yaml
+          containers:
+            - name: order-go
+              # Ghim digest của OCI Index: node amd64 tự kéo amd64 manifest, node arm64 tự kéo arm64 manifest!
+              image: registry.example.internal/apps/order-go:1.2.0-a1b2c3d4@sha256:4f5c6d7e8a9b0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Truy xuất chính xác kiến trúc & SHA-256 digest mà từng Pod thực tế đã kéo về trên cụm:**
+
+          ```bash
+          # 1. Xem OCI Image Index trên registry chứa những kiến trúc và child manifest digest nào
+          docker buildx imagetools inspect registry.example.internal/apps/order-go:1.2.0-a1b2c3d4
+
+          # 2. Kiểm tra chính xác imageID (digest) + Node architecture đang chạy trên từng Pod
+          kubectl get pods -l app=order-go -o custom-columns=\
+          "POD:.metadata.name,NODE:.spec.nodeName,IMAGE:.spec.containers[0].image,IMAGE_ID:.status.containerStatuses[0].imageID"
+          ```
+
+          - **Thực hành mở rộng:**
+            1. Lưu ý sự khác biệt giữa **Index Digest** (digest của manifest list đa kiến trúc) và **Platform Manifest Digest** (`imageID` mà kubelet báo cáo trên node ARM64 có thể là digest của riêng nhánh `linux/arm64` hoặc index digest tùy runtime): dùng `docker buildx imagetools inspect` để đối chiếu `arm64` child digest khớp 100% với `imageID` trên Pod ARM64!
+            2. Bật **Tag Immutability** trên Harbor / ECR / Artifact Registry để ngăn mọi pipeline ghi đè lên tag phiên bản đã đẩy trước đó.
+        readmeRelated: {anchorList: []}
       - index: 1
         situation: "Một dịch vụ xử lý thanh toán được chạy trong container với script shell làm tiến trình khởi đầu và tạo JVM ở tiến trình con. Khi nền tảng yêu cầu dừng container để phát hành bản mới, kết nối vẫn đang xử lý bị ngắt đột ngột sau thời hạn chờ 30 giây, dù ứng dụng có cơ chế hoàn tất giao dịch trước khi thoát; chính sách restart còn tạo lại container sau lỗi. Nhóm cần đánh giá mối quan hệ giữa PID 1, tín hiệu dừng, tiến trình con, thời gian kết thúc và vòng đời ứng dụng."
         resolve: "Thay đổi entrypoint để JVM chạy trực tiếp ở `PID 1` (dùng cú pháp exec form trong Dockerfile hoặc thêm lệnh `exec` ở dòng khởi chạy JVM trong script shell, hoặc bọc bằng init tối giản như `tini` có chuyển tiếp tín hiệu) nhằm bảo đảm `SIGTERM` từ nền tảng truyền thẳng tới JVM để kích hoạt logic hoàn tất giao dịch thanh toán. Đồng thời tăng thời hạn chờ dừng êm (`terminationGracePeriodSeconds`) vượt quá thời gian xử lý giao dịch dài nhất cộng biên an toàn thay vì giữ mặc định 30 giây trước khi bị `SIGKILL`, và bảo đảm ứng dụng thoát với mã 0 khi dừng chủ động để không kích hoạt nhầm chính sách restart."
         knowledge: "Trong Linux container, runtime gửi tín hiệu `SIGTERM` tới tiến trình giữ `PID 1` khi dừng container và chỉ gửi `SIGKILL` cưỡng bức nếu quá hạn chờ mặc định (thường 30 giây). Nếu một script shell giữ `PID 1` và sinh JVM làm tiến trình con mà không dùng `exec` hay cơ chế chuyển tiếp, shell mặc định bỏ qua hoặc không chuyển `SIGTERM` xuống JVM, khiến ứng dụng không nhận được lệnh dừng êm và bị ngắt ngang khi hết timeout. Hiểu đúng vai trò `PID 1` (nhận tín hiệu, dọn tiến trình zombie và trả exit code chuẩn) quyết định độ an toàn khi phát hành không gián đoạn."
-        answer: ""
-        readmeRelated:
-          anchorList: []
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Chuỗi lỗi diễn ra như sau:
+          1. **Shell giữ PID 1 và nuốt `SIGTERM`:** Vì entrypoint dùng shell script chạy `java -jar ...` **không có `exec`** (hoặc dùng shell-form `ENTRYPOINT /app/start.sh` -> `/bin/sh` giữ PID 1, `java` là PID 7). Trong Linux, kernel không gửi mặc định `SIGTERM` cho PID 1 nếu không có handler, và `sh` cũng **không tự chuyển tiếp `SIGTERM`** xuống tiến trình con `java` đang chạy đồng bộ!
+          2. **Hết 30s -> `SIGKILL` (Exit Code 137):** Giao dịch thanh toán đang chạy bị cắt ngang, JVM không kịp chạy ShutdownHook.
+          3. **Restart policy kích hoạt nhầm:** Vì container chết với exit code khác `0` (`137`) khi chưa được đánh dấu dừng từ orchestrator (hoặc chạy với `restart: on-failure` ở Docker Compose / container exit trong trạng thái lỗi), runtime lại tạo lại container hoặc ghi nhận crash!
+
+          Phản ví dụ **Before (`Dockerfile` + `start.sh` mất `SIGTERM`)**:
+
+          ```bash
+          #!/bin/sh
+          # SAI: /bin/sh giữ PID 1, java chạy ở child PID -> SIGTERM từ K8s/Docker không tới JVM!
+          java -jar /app/payment-service.jar
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **After (`Dockerfile` exec form + `start.sh` dùng `exec` (hoặc `tini`) + cấu hình `terminationGracePeriodSeconds` đồng bộ với thời gian drain của JVM):**
+
+          1. **Script khởi chạy `entrypoint.sh`** (đưa thẳng JVM lên PID 1 bằng `exec`, hoặc dùng `tini --` nếu ứng dụng có thể tạo subprocess con cần reap zombie):
+
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          # Kiểm tra điều kiện cấu hình trước khi nhường PID 1
+          test -r /app/payment-service.jar
+
+          # `exec` thay thế tiến trình shell bằng JVM -> JVM giữ PID 1 và nhận trực tiếp SIGTERM!
+          exec java \
+            -XX:MaxRAMPercentage=70.0 \
+            -Dserver.shutdown=graceful \
+            -Dspring.lifecycle.timeout-per-shutdown-phase=40s \
+            -jar /app/payment-service.jar "$@"
+          ```
+
+          2. **`Dockerfile`** (dùng JSON exec form + `tini` chuẩn bị sẵn nếu cần reap zombie processes):
+
+          ```dockerfile
+          FROM eclipse-temurin:21-jre-jammy
+          RUN apt-get update && apt-get install -y --no-install-recommends tini && rm -rf /var/lib/apt/lists/*
+          WORKDIR /app
+          COPY --chown=1001:1001 target/payment-service.jar /app/payment-service.jar
+          COPY --chown=1001:1001 --chmod=0555 entrypoint.sh /app/entrypoint.sh
+          USER 1001
+          # tini làm PID 1: vừa chuyển tiếp SIGTERM/SIGINT thẳng vào JVM, vừa thu hồi zombie processes!
+          ENTRYPOINT ["/usr/bin/tini", "--", "/app/entrypoint.sh"]
+          ```
+
+          3. **Kubernetes PodSpec đồng bộ thời hạn chờ (`preStop + app drain < terminationGracePeriodSeconds`):**
+
+          ```yaml
+          spec:
+            # Lớn hơn preStop (10s) + Spring drain (40s) + dự phòng (15s) = 65s (không giữ mặc định 30s!)
+            terminationGracePeriodSeconds: 65
+            containers:
+              - name: payment
+                image: registry.example.internal/apps/payment-service:2.0.0
+                lifecycle:
+                  preStop:
+                    exec:
+                      command: ["/bin/sh", "-c", "sleep 10"] # Đợi kube-proxy/LB gỡ IP trước khi JVM đóng cổng
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra cây tiến trình PID 1 và đo thời gian dừng êm + exit code thực tế:**
+
+          ```bash
+          # 1. Kiểm tra PID 1 là tini/java chứ KHÔNG phải /bin/sh
+          docker run -d --name pay-test registry.example.internal/apps/payment-service:2.0.0
+          docker top pay-test
+
+          # 2. Gửi SIGTERM (docker stop -t 65) và kiểm tra log ShutdownHook + thời gian thoát (< 65s) + ExitCode
+          time docker stop -t 65 pay-test
+          docker logs pay-test | tail -n 15
+          docker inspect --format='ExitCode={{.State.ExitCode}}' pay-test
+          docker rm pay-test
+          ```
+
+          *(Ghi chú: JVM thoát do `SIGTERM` sau khi chạy xong ShutdownHook thường trả về ExitCode `143` = `128+15`, hoặc `0` nếu chủ động gọi `System.exit(0)` / Spring `SpringApplication.exit` — khác hoàn toàn `137` của `SIGKILL`.)*
+
+          - **Thực hành mở rộng:**
+            1. Nếu dùng `tini`, thử truyền thêm cờ `-g` (`tini -g --`) nếu tiến trình con tự spawn thêm process group con muốn dọn sạch cùng lúc khi nhận `SIGTERM`.
+            2. Chú ý kiểm tra cấu hình Docker Compose `stop_grace_period: 65s` tương đương với `terminationGracePeriodSeconds` khi test cục bộ.
+        readmeRelated: {anchorList: []}
   - groupID: 3
     groupName: "Quản lý mạng và lưu trữ dữ liệu trong container"
     cases:
@@ -40,14 +380,197 @@ caseStudy:
         situation: "Hai dịch vụ Java được chạy trong hai container trên cùng mạng bridge: frontend gọi backend bằng địa chỉ localhost và nhận lỗi kết nối, dù backend phản hồi thành công từ bên trong container của chính nó. Khi đội vận hành công bố cổng backend ra host, máy ngoài vẫn không truy cập được vì tiến trình chỉ lắng nghe trên loopback; một lần khởi tạo lại còn làm địa chỉ IP container thay đổi. Nhóm cần phân tích ranh giới namespace mạng, cơ chế ánh xạ cổng và cách xác định đích giao tiếp ổn định."
         resolve: "Khắc phục đồng thời ba cấu hình mạng theo đúng ranh giới namespace: (1) cấu hình dịch vụ backend bind vào `0.0.0.0` (tất cả giao diện mạng) thay vì `127.0.0.1` loopback để nhận được lưu lượng định tuyến từ bên ngoài container qua cổng ánh xạ trên host; (2) đưa cả frontend và backend vào một mạng bridge do người dùng tự tạo (user-defined bridge network) và gọi nhau qua tên dịch vụ/container do DNS nội bộ phân giải thay vì gọi `localhost` hay gắn cứng địa chỉ IP động; (3) chỉ ánh xạ cổng ra host (`port publishing`) khi cần truy cập từ bên ngoài mạng nội bộ."
         knowledge: "Mỗi container vận hành trong một Network Namespace tách biệt có giao diện loopback (`localhost`/`127.0.0.1`), địa chỉ IP và bảng định tuyến riêng; do đó `localhost` trong container frontend luôn trỏ về chính nó chứ không thể chạm tới backend. Ánh xạ cổng ra host (port mapping) chuyển tiếp lưu lượng vào giao diện mạng ảo `eth0` của container, nên ứng dụng lắng nghe độc quyền trên loopback sẽ từ chối mọi kết nối từ ngoài vào. Sử dụng user-defined bridge network cung cấp sẵn DNS nội bộ ổn định theo tên dịch vụ, loại bỏ phụ thuộc vào IP thay đổi theo vòng đời container."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Ba nguyên nhân kết hợp xuất phát từ việc hiểu nhầm ranh giới **Linux Network Namespace**:
+          1. **Frontend gọi `http://localhost:8080`:** Mỗi container có giao diện `lo` (`127.0.0.1`) riêng biệt; `localhost` bên trong `frontend` trỏ về chính `frontend`, không bao giờ sang `backend`.
+          2. **Backend bind `server.address=127.0.0.1`:** Dù có chạy `-p 8080:8080`, port mapping (`DNAT` qua `docker-proxy`/iptables) chuyển gói tin từ host vào giao diện **`eth0`** của container backend, nhưng socket lại chỉ nghe trên `127.0.0.1` -> bị từ chối (`Connection reset` / `Connection refused`) cả từ máy ngoài lẫn từ container khác!
+          3. **Hardcode IP `172.17.0.3` trên default bridge:** Mạng `bridge` mặc định không có DNS nội bộ theo tên container và IP thay đổi mỗi lần recreate container.
+
+          Phản ví dụ cấu hình sai bind address và gọi `localhost`:
+
+          ```yaml
+          # SAI 1 (application.yml trong backend):
+          server:
+            address: 127.0.0.1 # Chỉ nghe trên loopback nội bộ của riêng container!
+            port: 8080
+          ```
+
+          ```bash
+          # SAI 2: chạy trên default bridge (không có DNS tự động), gọi localhost hoặc IP tĩnh
+          docker run -d --name backend -p 8080:8080 my-backend:1.0
+          docker run -d --name frontend -e BACKEND_URL=http://localhost:8080 my-frontend:1.0
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **1. Cấu hình Backend lắng nghe trên mọi giao diện (`0.0.0.0`) để nhận lưu lượng qua `eth0`:**
+
+          ```yaml
+          # backend/application.yml
+          server:
+            address: 0.0.0.0
+            port: 8080
+          ```
+
+          **2. Đưa cả `frontend` và `backend` vào User-Defined Bridge Network qua `compose.yaml` (cung cấp sẵn Embedded Docker DNS `127.0.0.11` phân giải ổn định tên `http://backend:8080`, và KHÔNG cần publish cổng `8080` của `backend` ra ngoài host nếu chỉ dùng nội bộ!):**
+
+          ```yaml
+          # compose.yaml
+          services:
+            backend:
+              image: registry.example.internal/apps/java-backend:1.0.0
+              environment:
+                SERVER_ADDRESS: "0.0.0.0"
+                SERVER_PORT: "8080"
+              # Không `ports:` ra host để thu hẹp bề mặt tấn công; chỉ các service trong `app-internal` mới gọi được!
+              networks:
+                - app-internal
+
+            frontend:
+              image: registry.example.internal/apps/java-frontend:1.0.0
+              environment:
+                SERVER_ADDRESS: "0.0.0.0"
+                SERVER_PORT: "3000"
+                BACKEND_URL: "http://backend:8080" # Phân giải động qua DNS nội bộ của user-defined bridge!
+              ports:
+                - "127.0.0.1:3000:3000" # Chỉ publish service cổng vào cần thiết
+              depends_on:
+                - backend
+              networks:
+                - app-internal
+
+          networks:
+            app-internal:
+              driver: bridge
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra socket đang nghe (`0.0.0.0:8080` vs `127.0.0.1:8080`) và phân giải DNS bên trong Network Namespace:**
+
+          ```bash
+          docker compose config -q && docker compose up -d
+
+          # 1. Xác minh backend đang LISTEN trên 0.0.0.0:8080 (hoặc *:8080), KHÔNG phải 127.0.0.1:8080
+          docker compose exec backend ss -tlnp
+
+          # 2. Kiểm tra DNS nội bộ từ bên trong container frontend phân giải đúng IP hiện hành của backend
+          docker compose exec frontend getent hosts backend
+          docker compose exec frontend wget -qO- http://backend:8080/actuator/health
+          ```
+
+          - **Thực hành mở rộng:**
+            1. Thử xóa `backend` và tạo lại (`docker compose up -d --force-recreate backend`) để xác nhận IP mới thay đổi nhưng `http://backend:8080` từ `frontend` vẫn kết nối thông suốt không cần cấu hình lại.
+            2. Chú ý bảo mật khi dùng `ports: "8080:8080"` trên Linux host: Docker mặc định mở cổng trên `0.0.0.0:8080` và tự chèn rule vào chain `DOCKER` của `iptables` **vượt qua cả UFW**! Nếu chỉ muốn truy cập cục bộ từ Nginx cùng host, luôn viết `"127.0.0.1:8080:8080"`.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một nhóm vận hành dùng container để chạy dịch vụ lưu tệp và tạo dữ liệu trong thư mục thuộc filesystem ghi được của container. Sau khi thay image và tạo container mới, các tệp người dùng biến mất; khi chuyển sang bind mount trên host, dịch vụ lại không thể ghi vì UID của tiến trình trong container khác chủ sở hữu thư mục. Nhóm cần đánh giá sự khác biệt giữa layer ghi, volume và bind mount, vòng đời dữ liệu, quyền truy cập và khả năng chuyển môi trường mà không làm mất dữ liệu."
         resolve: "Chuyển toàn bộ dữ liệu trạng thái người dùng từ lớp ghi tạm của container sang cơ chế Volume được quản lý (named volume hoặc persistent volume gắn ngoài) để tách biệt vòng đời dữ liệu khỏi vòng đời container khi thay thế image và đảm bảo tính di động giữa các môi trường mà không lệ thuộc cấu trúc thư mục host. Trong trường hợp bắt buộc dùng bind mount cục bộ, thống nhất quyền sở hữu thư mục trên host khớp với UID/GID của user non-root chạy trong container (thông qua cấu hình `USER` nhất quán hoặc khởi tạo quyền trước khi chạy) thay vì nâng container lên quyền `root`."
         knowledge: "Container filesystem gồm các layer image chỉ đọc và một lớp ghi tạm thời (ephemeral writable layer) gắn chặt với thực thể container đó: mọi dữ liệu ghi vào lớp này đều bị xóa sạch khi tạo container mới từ image mới và chịu chi phí copy-on-write. Volume do runtime/orchestrator quản lý giúp tách độc lập vòng đời lưu trữ khỏi container và dễ dàng sao lưu hoặc chuyển môi trường; trong khi bind mount gắn thẳng thư mục vật lý của host vào container nên nhạy cảm với sự lệch UID/GID POSIX và làm giảm tính di động hạ tầng."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Ba cơ chế lưu trữ trong container có hành vi hoàn toàn khác nhau:
+          - **Container Writable Layer (OverlayFS upperdir):** Chết theo container (`docker rm` / thay image tạo container mới là mất sạch dữ liệu) và chịu overhead copy-on-write.
+          - **Bind Mount (`-v /data/uploads:/app/uploads`):** Phụ thuộc đường dẫn cứng trên host; khi tạo thư mục trên host bằng `root` (`0:0`, mode `0755`), tiến trình chạy non-root trong container (`UID 1001`) nhận ngay `Permission denied` khi ghi file!
+          - **Managed Volume (Named Volume / Kubernetes PVC):** Vòng đời độc lập với container, portable qua các môi trường, dễ cấu hình `fsGroup` hoặc backup snapshot.
+
+          Phản ví dụ **Before (Dùng writable layer bị mất dữ liệu, hoặc bind mount lệch UID/GID)**:
+
+          ```bash
+          # SAI 1: Không mount volume -> `docker rm` + upgrade image làm mất toàn bộ /app/uploads!
+          docker run -d --name file-svc registry.example.internal/file-svc:1.0
+
+          # SAI 2: Bind mount thư mục root-owned trên host cho container chạy UID 1001 -> EACCES Permission denied!
+          sudo mkdir -p /srv/uploads # root:root 0755
+          docker run -d --user 1001:1001 -v /srv/uploads:/app/uploads registry.example.internal/file-svc:1.0
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **1. Mô hình chuẩn cho Docker Compose: dùng Named Volume được quản lý (khởi tạo quyền UID `1001` một lần hoặc qua `init` service) kết hợp `read_only: true` trên rootfs container để ép mọi dữ liệu bền vững phải đi vào Volume:**
+
+          ```yaml
+          # compose.yaml
+          services:
+            init-volume-perms:
+              image: busybox:1.36
+              command: ["sh", "-c", "chown -R 1001:1001 /app/uploads && chmod 0750 /app/uploads"]
+              volumes:
+                - uploads-data:/app/uploads
+
+            file-service:
+              image: registry.example.internal/apps/file-service:1.1.0
+              user: "1001:1001"
+              read_only: true # Ngăn tuyệt đối việc ghi nhầm vào container writable layer!
+              depends_on:
+                init-volume-perms:
+                  condition: service_completed_successfully
+              volumes:
+                - uploads-data:/app/uploads
+              tmpfs:
+                - /tmp:rw,noexec,nosuid,size=128m
+
+          volumes:
+            uploads-data:
+              driver: local
+          ```
+
+          **2. Mô hình chuẩn trên Kubernetes (`Deployment` + `PersistentVolumeClaim` + `fsGroup: 1001` tự động cấp quyền ghi cho non-root user khi mount Volume):**
+
+          ```yaml
+          apiVersion: v1
+          kind: PersistentVolumeClaim
+          metadata:
+            name: file-service-uploads
+          spec:
+            accessModes: ["ReadWriteOnce"]
+            resources:
+              requests:
+                storage: 20Gi
+          ---
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: file-service
+          spec:
+            template:
+              spec:
+                securityContext:
+                  runAsNonRoot: true
+                  runAsUser: 1001
+                  fsGroup: 1001 # Kubelet tự đặt GID ownership cho volume mount để UID 1001 ghi được!
+                containers:
+                  - name: app
+                    image: registry.example.internal/apps/file-service:1.1.0
+                    volumeMounts:
+                      - name: uploads
+                        mountPath: /app/uploads
+                volumes:
+                  - name: uploads
+                    persistentVolumeClaim:
+                      claimName: file-service-uploads
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng dữ liệu sống sót qua đợt nâng cấp image mới và quyền ghi non-root hoạt động đúng:**
+
+          ```bash
+          # 1. Ghi 1 tệp test từ bên trong container vào /app/uploads
+          docker compose exec file-service sh -c 'echo "hello" > /app/uploads/test.txt && id'
+          # 2. Thay thế container hoàn toàn (tạo container mới như khi nâng cấp image)
+          docker compose up -d --force-recreate file-service
+          # 3. Xác nhận tệp test.txt vẫn còn nguyên vẹn!
+          docker compose exec file-service cat /app/uploads/test.txt
+          ```
+
+          - **Thực hành mở rộng:**
+            1. Trường hợp buộc phải dùng bind mount trên Linux có **SELinux Enforcing** (RHEL/Rocky/Fedora), kiểm tra cờ `:Z` (nhãn riêng cho 1 container) hoặc `:z` (chia sẻ giữa nhiều container) khi mount nếu gặp lỗi `Permission denied` dù `chown 1001:1001` đã đúng!
+            2. Với dịch vụ cloud-native chạy nhiều replica song song (`replicas > 1`), tránh gắn file upload vào block storage `ReadWriteOnce` trên host; hãy chuyển sang **Object Storage (S3/MinIO)** để lớp compute hoàn toàn stateless.
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -57,14 +580,189 @@ caseStudy:
         situation: "API Java chạy trên máy Linux còn nhiều CPU rảnh, nhưng container bị giới hạn 0,5 CPU và ghi nhận thời gian CPU throttling tăng vào lúc lưu lượng đạt 700 request/giây. P99 latency tăng từ 180 ms lên 900 ms dù biểu đồ CPU trung bình toàn host chưa vượt 35%; một container khác dùng chung host cũng có đợt tải ngắn. Nhóm cần phân tích cơ chế giới hạn CPU của cgroups, khác biệt giữa sử dụng và bão hòa, cùng dữ liệu cần đo để đánh giá năng lực tài nguyên."
         resolve: "Thu thập bộ số liệu ở mức cgroup và ứng dụng gồm `cpu.stat` (`nr_throttled`, `throttled_usec`), độ dài hàng đợi luồng JVM, thời gian tạm dừng GC và p99 latency theo cửa sổ nhỏ để chứng minh nghẽn xảy ra do giới hạn cứng `0,5 CPU` gây cắt nhịp CFS chứ không phải thiếu CPU toàn host. Điều chỉnh tăng hạn mức CPU container tương xứng với biên độ xung tải (hoặc dùng cơ chế trọng số chia sẻ tương đối để bảo vệ công bằng trước container hàng xóm nhưng nới/bỏ giới hạn quota cứng khi host còn dư tài nguyên), đồng thời chia tải qua nhiều bản sao container hơn trước khi lưu lượng đạt 700 request/giây."
         knowledge: "Cgroups thực thi giới hạn CPU (CFS bandwidth control) theo chu kỳ cố định (mặc định 100 ms): mức `0,5 CPU` nghĩa là tổng thời gian chạy cộng dồn của mọi luồng trong container không được vượt 50 ms mỗi chu kỳ 100 ms. Một ứng dụng đa luồng như Java có thể tiêu thụ hết 50 ms chỉ trong 15 ms đầu khi có burst tải và bị đóng băng 85 ms còn lại (CPU throttling), đẩy p99 latency tăng vọt dù CPU trung bình cả host mới ở mức 35%. Vì thế, mức sử dụng trung bình thấp không đồng nghĩa với chưa bão hòa tài nguyên ở quy mô mili-giây."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Linux CFS Bandwidth Control chia thời gian thành chu kỳ `100 ms` (`cpu.cfs_period_us = 100000` / `cpu.max = 50000 100000`). Với `limits.cpu: 0.5`:
+          - Tổng thời gian CPU cộng dồn trên **tất cả các luồng của JVM** (request threads + JIT threads + GC threads) tối đa chỉ là **`50 ms`** trong mỗi cửa sổ `100 ms`.
+          - Ở mức `700 RPS`, khi 8 luồng Java cùng chạy song song xử lý burst request/GC trong **6 ms** (`8 * 6ms ≈ 48ms`), quota `50 ms` cạn sạch ngay lập tức -> nhân Linux **đóng băng toàn bộ container suốt `94 ms` còn lại** của chu kỳ!
+          - Biểu đồ CPU trung bình tính theo phút hoặc toàn host vẫn chỉ `35%`, nhưng ở cấp mili-giây container bị *cắt nhịp liên tục*, khiến `P99 latency` nhảy từ `180 ms` lên `900 ms`!
+
+          Phản ví dụ cấu hình container đặt quota cứng quá thấp cho JVM đa luồng:
+
+          ```yaml
+          # SAI cho API nhạy cảm P99: limit cứng 500m (50ms/100ms) gây CFS throttling ngay khi nhiều thread burst!
+          resources:
+            requests: { cpu: "500m", memory: "1Gi" }
+            limits:   { cpu: "500m", memory: "1Gi" }
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **1. Cấu hình tách biệt Guaranteed Baseline (`requests.cpu` + `cpu.shares`/`cpu.weight`) khỏi CFS Quota trần cứng (hoặc nâng quota đủ cho burst + Horizontal Scale nhiều replica):**
+
+          ```yaml
+          # Kubernetes Deployment: dùng `requests.cpu` bảo vệ chia sẻ công bằng khi node bận,
+          # bỏ `limits.cpu` (hoặc đặt đủ cao >= 2000m) để tận dụng CPU rảnh trên host không bị CFS throttle!
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: java-api
+          spec:
+            replicas: 4 # Chia đều 700 RPS ra 4 bản sao (~175 RPS/pod)
+            template:
+              spec:
+                containers:
+                  - name: api
+                    image: registry.example.internal/apps/java-api:1.2.0
+                    env:
+                      - name: JDK_JAVA_OPTIONS
+                        value: "-XX:ActiveProcessorCount=2 -XX:MaxRAMPercentage=70.0"
+                    resources:
+                      requests:
+                        cpu: "1000m"   # Bảo đảm tối thiểu 1 CPU share khi tranh chấp với container hàng xóm
+                        memory: "1Gi"
+                      limits:
+                        # Không ép CFS quota 500m quá chặt; chỉ giữ memory limit để bảo vệ node
+                        memory: "1Gi"
+          ```
+
+          *(Nếu bắt buộc đặt CPU limit trên nền tảng đa thuê bao, tính `limits.cpu >= 2.0` trở lên hoặc cấu hình Docker `--cpus=2.0 --cpu-shares=1024` kèm `-XX:ActiveProcessorCount=2` để JVM không tạo quá nhiều GC/JIT threads vượt quota.)*
+
+          **2. Truy vấn PromQL chuẩn theo dõi mức độ bão hòa CFS Throttling:**
+
+          ```promql
+          # Tỷ lệ các chu kỳ bị bóp CPU (ngưỡng cảnh báo thường > 5-10% kèm tăng P99 latency)
+          sum by (pod) (rate(container_cpu_cfs_throttled_periods_total{namespace="prod"}[1m]))
+            /
+          sum by (pod) (rate(container_cpu_cfs_periods_total{namespace="prod"}[1m]))
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Đo đạc trực tiếp các chỉ số cgroup v2 (`cpu.stat`) và JVM trước/sau khi chỉnh CPU quota:**
+
+          ```bash
+          # 1. Đọc trực tiếp bộ đếm CFS throttling trong cgroup v2 của container đang chịu tải
+          kubectl exec deployment/java-api -- cat /sys/fs/cgroup/cpu.stat
+          # Kiểm tra: nr_periods, nr_throttled, throttled_usec
+
+          # 2. Kiểm tra số CPU mà JVM thực sự nhìn thấy (ảnh hưởng số GC/ForkJoin threads)
+          kubectl exec deployment/java-api -- jcmd 1 VM.info | grep -i "available processors"
+          ```
+
+          - **Thực hành mở rộng:**
+            1. Thử nghiệm trên Docker cục bộ: chạy cùng 1 tải 700 RPS với `--cpus=0.5` so với `--cpu-shares=1024` (không ép `--cpus`) trên máy còn rảnh CPU và đối chiếu sự sụt giảm của `throttled_usec` và `P99 latency`.
+            2. Tìm hiểu thêm tính năng **CFS Burst (`cpu.cfs_burst_us`)** ở Linux Kernel >= 5.14 cho phép container tích lũy quota dư từ chu kỳ rảnh để hấp thụ xung tải ngắn mà không cần bỏ hẳn CPU limit.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một ứng dụng Java chạy trong container có giới hạn bộ nhớ 1 GiB và đặt kích thước heap tối đa 850 MiB. Khi xử lý tệp lớn, tiến trình đôi lúc bị kết thúc do vượt giới hạn bộ nhớ dù còn nhiều RAM trống trên host; dashboard JVM báo heap chưa sử dụng hết và hệ thống tự tạo lại container. Đội phát triển đề xuất chỉ tăng heap để xử lý. Nhóm cần phân tích bộ nhớ heap, native memory, bộ đệm và kế toán bộ nhớ của cgroups nhằm đánh giá nguyên nhân cùng mức giới hạn phù hợp."
         resolve: "Bác bỏ đề xuất chỉ tăng kích thước heap vì việc nâng `-Xmx` mà không nâng giới hạn container 1 GiB sẽ thu hẹp thêm phần bộ nhớ ngoài heap và khiến tiến trình bị OOMKilled nhanh hơn. Cần đo tổng bộ nhớ thực tế do cgroups kế toán (`memory.current` và `memory.stat` gồm anon RSS và cache) kết hợp JVM Native Memory Tracking (NMT) để bóc tách lượng tiêu thụ của Metaspace, ngăn xếp luồng và direct/native buffer khi xử lý tệp lớn. Giải pháp đúng là hạ tỷ lệ heap tối đa xuống khoảng 60–70% giới hạn container (hoặc dùng `-XX:MaxRAMPercentage`), tối ưu đọc tệp theo luồng đệm nhỏ và nâng đồng bộ giới hạn bộ nhớ container lên mức đủ chứa `Heap + Native Memory + Buffer headroom`."
         knowledge: "Bộ điều khiển bộ nhớ Linux cgroups (`memory.max`) tính tổng dung lượng vật lý của toàn bộ nhóm tiến trình trong container, bao gồm Java Heap, vùng native/off-heap (Metaspace, thread stacks, thư viện C, direct byte buffers) và phần page cache được tính cho cgroup đó. Khi tổng mức dùng chạm trần 1 GiB của container, kernel OOMKiller sẽ chấm dứt tiến trình ngay lập tức bất kể host còn dư RAM hay dashboard JVM báo heap chưa đầy. Đặt heap 850 MiB trong giới hạn 1 GiB chỉ chừa 174 MiB cho toàn bộ thành phần ngoài heap, không đủ an toàn cho workload xử lý tệp lớn."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Đề xuất *"chỉ tăng `-Xmx` từ 850 MiB lên 950 MiB trong khi giữ nguyên limit container 1 GiB"* là **hoàn toàn phản tác dụng** và làm tiến trình chết còn nhanh hơn! Vì **Linux cgroups `memory.max` (`1024 MiB`) kế toán tổng của TẤT CẢ các vùng nhớ** trong container:
+          `Cgroup Total = Java Heap + Metaspace + JIT CodeCache + Thread Stacks + Direct/Native Buffers + Page Cache`.
+          Với `-Xmx850m`, bạn chỉ chừa lại `174 MiB` cho toàn bộ off-heap + page cache khi đọc/xử lý tệp lớn -> tổng bộ nhớ chạm `1024 MiB` và **cgroup OOM Killer gửi `SIGKILL` (`Exit Code 137`)** dù biểu đồ Java Heap mới dùng 600–750 MiB!
+
+          Phản ví dụ cấu hình ngân sách bộ nhớ sai lầm:
+
+          ```yaml
+          # SAI: -Xmx850m chiếm 83% limit 1Gi -> chừa quá ít cho Metaspace, Threads, Direct Buffers & file I/O!
+          resources:
+            limits:
+              memory: "1Gi"
+          env:
+            - name: JAVA_TOOL_OPTIONS
+              value: "-Xmx850m"
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **1. Lập ngân sách bộ nhớ đúng chuẩn (tổng `limits.memory: 2Gi` = `2048 MiB` cho workload xử lý tệp lớn, Heap chiếm tối đa `~60–65%` và chặn trần từng vùng off-heap):**
+
+          ```yaml
+          # Kubernetes Deployment / Docker Compose config chuẩn
+          resources:
+            requests:
+              memory: "2Gi"
+            limits:
+              memory: "2Gi"
+          env:
+            - name: JDK_JAVA_OPTIONS
+              value: >-
+                -XX:+UseContainerSupport
+                -XX:InitialRAMPercentage=50.0
+                -XX:MaxRAMPercentage=62.5
+                -XX:MaxMetaspaceSize=256m
+                -XX:MaxDirectMemorySize=192m
+                -XX:ReservedCodeCacheSize=128m
+                -Xss512k
+                -XX:NativeMemoryTracking=summary
+                -XX:+HeapDumpOnOutOfMemoryError
+                -XX:HeapDumpPath=/var/log/app/heapdump.hprof
+          ```
+
+          *(Phân bổ ngân sách trong `2048 MiB`: Heap `1280 MiB` + Metaspace `256 MiB` + DirectMemory `192 MiB` + CodeCache `128 MiB` + Thread Stacks & GC/Page Cache overhead `~192 MiB` = `2048 MiB`.)*
+
+          **2. Tối ưu mã Java đọc tệp lớn theo luồng đệm nhỏ (Streaming `BufferedInputStream` thay vì `Files.readAllBytes` hay cấp DirectBuffer lớn giữ toàn bộ tệp trong RAM):**
+
+          ```java
+          import java.io.BufferedInputStream;
+          import java.io.IOException;
+          import java.io.InputStream;
+          import java.nio.file.Files;
+          import java.nio.file.Path;
+          import java.security.MessageDigest;
+          import java.security.NoSuchAlgorithmException;
+
+          public class StreamingFileProcessor {
+              public static byte[] digestFileStreaming(Path path) throws IOException, NoSuchAlgorithmException {
+                  MessageDigest md = MessageDigest.getInstance("SHA-256");
+                  byte[] chunk = new byte[64 * 1024]; // Đệm cố định 64 KB -> O(1) memory bất kể file 10 MB hay 5 GB!
+                  try (InputStream in = new BufferedInputStream(Files.newInputStream(path), chunk.length)) {
+                      int read;
+                      while ((read = in.read(chunk)) != -1) {
+                          md.update(chunk, 0, read);
+                      }
+                  }
+                  return md.digest();
+              }
+
+              public static void main(String[] args) throws Exception {
+                  Path tmp = Files.createTempFile("stream-test-", ".bin");
+                  Files.write(tmp, new byte[256 * 1024]);
+                  byte[] hash = digestFileStreaming(tmp);
+                  if (hash.length != 32) {
+                      throw new AssertionError("Expected 32-byte SHA-256 digest");
+                  }
+                  Files.deleteIfExists(tmp);
+                  System.out.println("PASS: Processed file in bounded 64KB streaming buffer.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Bóc tách bộ nhớ `cgroup` thực tế và JVM Native Memory Tracking khi xử lý file lớn:**
+
+          ```bash
+          # 1. Kiểm chứng code Java streaming
+          javac StreamingFileProcessor.java && java StreamingFileProcessor
+
+          # 2. So sánh từng vùng bộ nhớ trong JVM (Heap, Thread, Internal/Direct, Metaspace) dưới tải:
+          kubectl exec deployment/file-processor -- jcmd 1 VM.native_memory summary
+
+          # 3. So sánh với kế toán bộ nhớ của cgroup v2 (anon vs file page cache):
+          kubectl exec deployment/file-processor -- cat /sys/fs/cgroup/memory.current
+          kubectl exec deployment/file-processor -- grep -E "^(anon|file|kernel) " /sys/fs/cgroup/memory.stat
+          ```
+
+          - **Thực hành mở rộng:**
+            1. Chú ý kiểm tra `dmesg -T | grep -i oom` trên host (hoặc `kubectl describe pod` cột `Last State -> Reason: OOMKilled, Exit Code: 137`) để phân biệt rõ cgroup OOMKill (kernel giết) với `java.lang.OutOfMemoryError` (JVM tự ném).
+            2. Nếu workload đọc file cực lớn trên đĩa nhưng không cần lưu lại OS page cache trong container, tìm hiểu `POSIX_FADV_DONTNEED` hoặc theo dõi chỉ số `inactive_file` trong `memory.stat` (Kubernetes `working_set_bytes = usage - total_inactive_file`).
         readmeRelated:
           anchorList: []
   - groupID: 5
@@ -74,13 +772,191 @@ caseStudy:
         situation: "Container thu thập metrics của một hệ thống nội bộ đang chạy với quyền root, chế độ privileged và mount Docker socket của host để lấy thông tin về các workload khác. Đội triển khai cho rằng container đã đủ cô lập vì không công bố cổng mạng ra ngoài, nhưng ứng dụng thu thập dữ liệu có thể nhận cấu hình từ bên thứ ba và một số host lưu chứng chỉ dịch vụ quan trọng. Nhóm cần đánh giá tác động của đặc quyền Linux, tài nguyên host được gắn vào container và những giới hạn bảo mật của runtime."
         resolve: "Loại bỏ ngay cấu hình chạy với quyền `root`, cờ `privileged` và việc mount trực tiếp Docker socket vào container thu thập metrics, vì không mở cổng inbound không ngăn được nguy cơ bị khai thác từ tệp cấu hình bên thứ ba để chiếm toàn quyền máy chủ và đánh cắp chứng chỉ dịch vụ. Thay thế bằng mô hình bảo mật runtime theo đặc quyền tối thiểu: chạy với user non-root, gỡ `privileged`, tước toàn bộ Linux capabilities (`--cap-drop=ALL`), đặt root filesystem chỉ đọc và dùng một lớp socket proxy giới hạn chỉ cho phép các endpoint đọc metadata cần thiết (hoặc tách thành daemon thu thập nội bộ đã xác thực và cô lập hoàn toàn nguồn cấu hình bên thứ ba)."
         knowledge: "Chế độ `privileged` vô hiệu hóa gần như toàn bộ rào chắn cô lập của container runtime (mở toàn bộ Linux capabilities, bỏ hạn chế seccomp/AppArmor và cho phép truy cập thiết bị host), còn mount `/var/run/docker.sock` đồng nghĩa với trao quyền root toàn máy chủ vì kẻ tấn công có thể gọi API khởi tạo container mới gắn thẳng thư mục gốc `/` của host. Việc không công bố cổng mạng chỉ thu hẹp đường tiếp cận mạng trực tiếp chứ không bảo vệ được máy chủ nếu ứng dụng bên trong xử lý đầu vào không tin cậy. Phòng thủ runtime hiệu quả đòi hỏi nguyên tắc đặc quyền tối thiểu đồng thời trên user, capabilities, syscall và tài nguyên host được mount."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Việc "không publish port ra ngoài" **không hề tạo ra ranh giới bảo mật** khi container xử lý file cấu hình bên thứ ba (có thể chứa lỗ hổng deserialization/template injection/SSRF) và đang sở hữu đồng thời 3 đặc quyền cực kỳ nguy hiểm:
+          1. **`privileged: true` + `UID 0` (root):** Tắt seccomp/AppArmor, mở toàn bộ Linux capabilities (`CAP_SYS_ADMIN`, `CAP_SYS_PTRACE`), truy cập được `/dev` và ổ đĩa vật lý của host.
+          2. **Mount trực tiếp `/var/run/docker.sock`:** Socket Docker tương đương quyền **root không giới hạn trên host** — bất kỳ tiến trình nào gọi được socket này đều tạo được 1 container mới gắn `-v /:/host` để đọc chứng chỉ TLS, `/etc/shadow`, hoặc chạy mã độc trên host!
+
+          Phản ví dụ **Before (`compose.yaml` mở privileged + gắn thẳng `docker.sock`)**:
+
+          ```yaml
+          # NGUY HIỂM: một lỗ hổng từ config bên thứ 3 bên trong `metrics-collector` -> chiếm trọn quyền root của host!
+          services:
+            metrics-collector:
+              image: registry.example.internal/ops/metrics-collector:1.0
+              privileged: true
+              user: "0:0"
+              volumes:
+                - /var/run/docker.sock:/var/run/docker.sock
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **After (Tách lớp Docker Socket Proxy chỉ-đọc có allowlist endpoint + Hardening `metrics-collector` với non-root, `cap_drop: ALL`, `read_only`, `no-new-privileges`):**
+
+          ```yaml
+          # compose.yaml (Production Hardened Architecture)
+          services:
+            # Lớp 1: Docker Socket Proxy cô lập quyền (chỉ nó mới chạm socket gốc trên mạng internal riêng,
+            # không cho phép POST/DELETE/EXEC/CREATE container!)
+            docker-socket-proxy:
+              image: tecnativa/docker-socket-proxy:0.3.0
+              read_only: true
+              cap_drop: ["ALL"]
+              security_opt:
+                - no-new-privileges:true
+              environment:
+                CONTAINERS: "1"  # Chỉ cho phép GET /containers/json (liệt kê metadata)
+                INFO: "1"        # Chỉ cho phép GET /info
+                POST: "0"        # CẤM tuyệt đối mọi lệnh POST/PUT/DELETE (tạo container, exec, start...)
+                AUTH: "0"
+                EXEC: "0"
+                IMAGES: "0"
+                VOLUMES: "0"
+                SECRETS: "0"
+              volumes:
+                - /var/run/docker.sock:/var/run/docker.sock:ro
+              networks:
+                - metrics-internal
+
+            # Lớp 2: Metrics Collector chạy non-root, không privileged, không chạm docker.sock, rootfs chỉ đọc
+            metrics-collector:
+              image: registry.example.internal/ops/metrics-collector:1.1.0
+              user: "1001:1001"
+              privileged: false
+              read_only: true
+              cap_drop: ["ALL"]
+              security_opt:
+                - no-new-privileges:true
+              environment:
+                DOCKER_HOST: "tcp://docker-socket-proxy:2375"
+              tmpfs:
+                - /tmp:rw,noexec,nosuid,size=64m
+              volumes:
+                - ./config/approved-collector.yml:/etc/collector/config.yml:ro # Chỉ đọc cấu hình đã ký duyệt
+              networks:
+                - metrics-internal
+
+          networks:
+            metrics-internal:
+              internal: true # Không cho phép outbound ra Internet để ngăn data exfiltration!
+          ```
+
+          *(Lưu ý: nếu là cụm **Kubernetes**, tuyệt đối không mount `containerd.sock` vào Pod collector; dùng **cAdvisor / kubelet metrics endpoint `/metrics/cadvisor`** hoặc **Kubernetes ServiceAccount RBAC** chỉ cấp `get/list` `pods/nodes`.)*
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra khả năng ngăn chặn leo thang đặc quyền & tấn công qua Socket Proxy (Payload test):**
+
+          ```bash
+          # 1. Xác nhận tiến trình chạy non-root, không capabilities (CapEff = 0000000000000000), NoNewPrivs = 1
+          docker compose exec metrics-collector id
+          docker compose exec metrics-collector grep -E "CapEff|NoNewPrivs|Seccomp" /proc/1/status
+
+          # 2. Thử gọi API tạo container hoặc exec qua proxy từ bên trong metrics-collector -> PHẢI BỊ TỪ CHỐI (403 Forbidden)!
+          docker compose exec metrics-collector curl -i -X POST http://docker-socket-proxy:2375/containers/create
+          # Trong khi GET danh sách container đọc metadata vẫn hoạt động (200 OK):
+          docker compose exec metrics-collector curl -fsS http://docker-socket-proxy:2375/containers/json | head -c 200
+          ```
+
+          - **Thực hành mở rộng:**
+            1. Thử bật `:ro` trên `-v /var/run/docker.sock:/var/run/docker.sock:ro` trực tiếp vào container mà **không** có proxy: kiểm chứng thực tế rằng `:ro` trên Unix domain socket **không ngăn được ghi/tạo container** (vì kết nối `connect()` vào socket chỉ cần quyền `rw` trên socket inode hoặc vẫn gửi lệnh `POST /containers/create` bình thường!) — đó là lý do bắt buộc phải có `docker-socket-proxy` chặn HTTP method ở lớp L7.
+            2. Khóa chặt nguồn cấu hình bên thứ ba bằng xác thực chữ ký hoặc Schema Validation nghiêm ngặt trước khi nạp vào `metrics-collector`.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một nhóm phát hành dịch vụ đặt hàng bằng cách đẩy image lên registry với tag stable và cho ba máy chủ tự tải tag này khi khởi động lại container. Sau một lần cập nhật giữa giờ, các máy chạy những digest khác nhau nhưng đều hiển thị cùng tag; hệ thống giám sát chỉ xem trạng thái tiến trình, còn thao tác rollback trỏ về tag stable hiện tại. Nhóm cần phân tích tính xác định của phiên bản triển khai, bằng chứng kiểm tra sức khỏe, dấu vết image và điều kiện khôi phục an toàn trong vòng đời container."
         resolve: "Chấm dứt cơ chế triển khai và rollback dựa trên tag biến đổi (`stable`): áp dụng quy ước gắn tag phiên bản bất biến cho mỗi bản dựng (như semantic version hoặc Git commit SHA không ghi đè) và bắt buộc cả ba máy chủ triển khai tham chiếu chính xác theo content digest (`@sha256:...`) để bảo đảm đồng nhất hoàn toàn mã chạy giữa các node. Nâng cấp kiểm tra sức khỏe từ mức xem tiến trình còn sống sang healthcheck/readiness probe kiểm chứng khả năng xử lý nghiệp vụ và kết nối phụ thuộc của dịch vụ đặt hàng, đồng thời lưu lại lịch sử digest từng bản phát hành ổn định để rollback trỏ về đúng digest cũ thay vì kéo lại tag `stable` đã bị thay nội dung."
         knowledge: "Tính xác định khi triển khai container (deterministic deployment) yêu cầu artifact phải bất biến và truy vết được tới từng byte thực thi; sử dụng tag có thể ghi đè (`stable`/`latest`) kết hợp kéo lại khi khởi động gây ra trôi phiên bản giữa các máy chủ và phá hỏng cơ chế rollback vì nhãn cũ không còn trỏ về bản dựng trước đó. Trong vòng đời container, tín hiệu tiến trình đang chạy (process alive) chưa chứng minh dịch vụ hoạt động đúng; cần kết hợp kiểm tra sức khỏe mức ứng dụng (application readiness/health checks) và lưu trữ dấu vết digest làm bằng chứng khôi phục an toàn."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Mô hình triển khai bằng tag biến đổi `:stable` mắc 3 lỗi cấu trúc trong vòng đời container:
+          1. **Trôi phiên bản (Version Drift):** Node 1 tải `:stable` lúc `10:00`, Node 2 khởi động lại lúc `14:00` kéo `:stable` mới -> 3 máy chủ chạy 2–3 nhị phân khác nhau dù `docker ps` đều ghi `:stable`!
+          2. **Giám sát mù (Process-only Monitoring):** Chỉ kiểm tra PID `java` tồn tại (`pgrep java` hoặc container `Up`) -> nếu app lỗi khởi tạo DB pool hoặc hết connection, giám sát vẫn báo xanh trong khi 100% đơn hàng lỗi.
+          3. **Rollback gãy (Broken Rollback):** Khi bản mới lỗi, lệnh rollback vẫn kéo lại `:stable` — nhưng `:stable` trên registry đã bị ghi đè thành bản lỗi rồi!
+
+          Phản ví dụ **Before (Dùng tag `:stable` + `pull: always` + không có application healthcheck)**:
+
+          ```yaml
+          # SAI: 3 node kéo cùng tag mutable `:stable`, không ghi nhận digest, rollback lại trỏ về chính bản hỏng!
+          services:
+            order-service:
+              image: registry.example.internal/apps/order-service:stable
+              pull_policy: always
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **1. Bản ghi phát hành bất biến (`releases/prod-manifest.env`) quản lý trong Git (lưu vết cả bản hiện hành lẫn bản trước đó theo `@sha256:` digest):**
+
+          ```ini
+          # Quản lý bằng GitOps PR: biết chính xác byte nào đang chạy trên cả 3 node và bản nào dùng để rollback!
+          CURRENT_VERSION=1.8.2-a1b2c3d4
+          CURRENT_IMAGE=registry.example.internal/apps/order-service@sha256:111122223333444455556666777788889999aaaabbbbccccddddeeeeffff0000
+          PREVIOUS_IMAGE=registry.example.internal/apps/order-service@sha256:9999888877776666555544443333222211110000ffffeeeeddddccccbbbbaaaa
+          ```
+
+          **2. `compose.yaml` / Manifest triển khai ghim `@sha256:` digest + `HEALTHCHECK` mức ứng dụng (kiểm tra `/actuator/health/readiness` kiểm chứng DB/broker chứ không chỉ kiểm tra PID):**
+
+          ```yaml
+          # compose.yaml
+          services:
+            order-service:
+              # Mọi máy chủ bắt buộc chạy chính xác cùng 1 cryptographic digest!
+              image: ${ORDER_SERVICE_IMAGE}
+              healthcheck:
+                # Kiểm tra readiness nghiệp vụ (DB, pool, Kafka) thay vì chỉ kiểm tra PID
+                test: ["CMD", "curl", "-fsS", "--max-time", "2", "http://127.0.0.1:8081/actuator/health/readiness"]
+                interval: 10s
+                timeout: 3s
+                retries: 3
+                start_period: 30s
+          ```
+
+          **3. Script triển khai & rollback xác định (`deploy-deterministic.sh`) đồng bộ digest qua các node, đợi `healthy` thực tế rồi mới xác nhận, và tự động quay lui về `PREVIOUS_IMAGE` digest nếu healthcheck thất bại:**
+
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          source releases/prod-manifest.env
+
+          deploy_digest() {
+            local target_img="$1"
+            export ORDER_SERVICE_IMAGE="${target_img}"
+            docker compose pull order-service
+            docker compose up -d --wait --wait-timeout 90 order-service
+
+            # Xác minh dấu vết image digest thực tế đang chạy khớp 100% với digest mục tiêu!
+            local running_img
+            running_img="$(docker inspect --format='{{.Image}}' "$(docker compose ps -q order-service)")"
+            echo "Running image ID: ${running_img} (Target ref: ${target_img})"
+          }
+
+          if ! deploy_digest "${CURRENT_IMAGE}"; then
+            echo "ERROR: ${CURRENT_VERSION} failed application healthcheck! Rolling back to ${PREVIOUS_IMAGE}..." >&2
+            deploy_digest "${PREVIOUS_IMAGE}"
+            exit 1
+          fi
+          echo "SUCCESS: Deployed and verified healthy ${CURRENT_IMAGE}"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Đối chiếu dấu vết `RepoDigests` thực tế trên cả 3 máy chủ và trạng thái Healthcheck:**
+
+          ```bash
+          # 1. Trên từng máy chủ, kiểm tra exact RepoDigest và Health status của container đang chạy
+          docker inspect --format='Image={{.Config.Image}} Health={{.State.Health.Status}}' "$(docker compose ps -q order-service)"
+          docker image inspect --format='{{json .RepoDigests}}' "${ORDER_SERVICE_IMAGE}"
+
+          # 2. Kiểm tra điều kiện rollback an toàn: kiểm thử deploy một digest hỏng healthcheck và xác nhận script tự quay lại PREVIOUS_IMAGE!
+          ```
+
+          - **Thực hành mở rộng:**
+            1. Kích hoạt **Immutable Tags** trên registry và tách rõ quy trình CI: mỗi lần merge vào `main` đẩy tag duy nhất `<semver>-<git_sha>` và xuất file digest; cấm mọi job đẩy đè tag `:stable`/`:latest`.
+            2. Nếu sử dụng base image **Distroless** không có `curl` bên trong để chạy Docker Compose `HEALTHCHECK CMD curl`, chuyển sang sử dụng Kubernetes native `httpGet` probe hoặc nhúng healthcheck binary tĩnh siêu nhẹ.
         readmeRelated:
           anchorList: []

@@ -5,19 +5,103 @@ interviewQuestion:
       - index: 0
         question: "Khi quản lý máy chủ development, staging và production có địa chỉ thường xuyên thay đổi, bạn sẽ thiết kế inventory tĩnh hoặc động, nhóm host và phạm vi chạy playbook như thế nào để tránh tác động nhầm môi trường?"
         knowledge: "Cần nắm rõ sự khác biệt giữa static inventory (INI/YAML) và dynamic inventory plugin truy vấn trực tiếp cloud API/CMDB kèm cơ chế cache khi địa chỉ IP thay đổi. Phải vận dụng nguyên tắc tách biệt inventory theo từng môi trường, tổ chức nhóm host theo vai trò và môi trường kết hợp `group_vars`/`host_vars` và biến `ansible_host`, đồng thời kiểm soát phạm vi thực thi bằng `hosts:`, cờ `-i`, `--limit` và cơ chế phòng ngừa chạy nhầm."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Khi IP máy chủ thay đổi liên tục trên cả dev, staging và production, cần dùng **Dynamic Inventory Plugin** (truy vấn cloud API/CMDB kèm cache ngắn hạn) hoặc tách **thư mục inventory hoàn toàn độc lập cho từng môi trường**, kết hợp đặt tên nhóm theo vai trò + môi trường (`hosts: env_prod:&role_web`) và khóa an toàn bằng `-i`, `--limit` để không thể chạy nhầm sang production.
+
+          **2. Static vs Dynamic Inventory và nguyên tắc tổ chức chống chạy nhầm**
+
+          | Yếu tố thiết kế | Static Inventory (INI/YAML) | Dynamic Inventory Plugin (`aws_ec2`, `azure_rm`...) |
+          |---|---|---|
+          | **Nguồn dữ liệu** | File tĩnh khai báo thủ công host & `ansible_host` | Tự truy vấn Cloud API/CMDB theo tag/nhãn lúc chạy |
+          | **Khi IP thay đổi / autoscale** | Dễ lỗi thời, phải sửa tay hoặc đồng bộ từ Terraform output | Tự cập nhật IP mới nhất; bật `cache` ngắn hạn để tăng tốc đọc |
+          | **Tách môi trường an toàn** | Chia thư mục riêng: `inventories/dev/`, `inventories/staging/`, `inventories/prod/` | Lọc chặt theo tag `Environment=prod` và sinh từng file plugin riêng cho từng môi trường |
+
+          - **Phân tầng nhóm & biến (`group_vars`/`host_vars`):** Tách biến theo 2 chiều độc lập là **môi trường** (`env_prod`) và **vai trò** (`role_web`, `role_db`), đặt `group_vars/` ngay trong thư mục inventory từng môi trường để biến dev không bao giờ rò sang prod.
+          - **Kiểm soát phạm vi chạy playbook:** Dùng `-i inventories/prod/aws_ec2.yml`, thu hẹp mục tiêu bằng `--limit role_web` hoặc giao tập trong play (`hosts: "{{ target_hosts }}"`), không đặt `hosts: all` mặc định cho playbook nguy hiểm. Nếu cần lớp bảo vệ thêm, yêu cầu truyền biến xác nhận hoặc khóa chỉ chạy prod từ CI pipeline có bước duyệt tay.
+
+          **3. Ví dụ cấu trúc thư mục tách môi trường & lệnh khóa phạm vi**
+          ```text
+          inventories/
+          ├── dev/      (aws_ec2.yml lọc tag Env=dev   + group_vars/)
+          ├── staging/  (aws_ec2.yml lọc tag Env=stg   + group_vars/)
+          └── prod/     (aws_ec2.yml lọc tag Env=prod  + group_vars/)
+          ```
+          ```bash
+          ansible-playbook -i inventories/staging/aws_ec2.yml deploy.yml --limit role_web --check --diff
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy đặt chung cả `dev`, `staging`, `prod` vào một file `hosts.ini` mặc định trong `ansible.cfg`:** Chỉ một lần gõ thiếu `--limit` với `hosts: webservers` là toàn bộ production nhận cấu hình thử nghiệm ngay lập tức; bắt buộc tách thư mục inventory và **không** trỏ `inventory =` mặc định trong `ansible.cfg` vào `prod`.
+          - **Bẫy cache Dynamic Inventory quá lâu:** Nếu đặt `cache_timeout` 1 ngày mà VM vừa scale thay IP sau 10 phút, Ansible sẽ SSH vào IP cũ hoặc nhầm máy mới thay thế — nên đặt cache ngắn (60–300 giây) hoặc `--flush-cache` trước các lần chạy quan trọng.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Nếu Ansible kết nối SSH thành công nhưng task cài gói hệ thống thất bại vì thiếu quyền, bạn sẽ chẩn đoán tài khoản kết nối, become, phương thức nâng quyền và quyền trên máy đích ra sao?"
         knowledge: "Cần phân biệt tài khoản SSH ban đầu (`remote_user`/`ansible_user`) với ngữ cảnh thực thi đặc quyền (`become`, `become_user`, `become_method` như `sudo`/`su`) ở cấp play, task hoặc biến inventory. Đồng thời hiểu cơ chế truyền mật khẩu nâng quyền (`--ask-become-pass`), cấu hình `/etc/sudoers`, tác động của thư mục tạm `remote_tmp` khi chuyển user và quy trình chẩn đoán bằng `-vvv`, kiểm tra quyền `sudo -l` cùng lớp bảo vệ hệ điều hành (SELinux/AppArmor, khóa trình quản lý gói)."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          SSH thành công chỉ chứng minh **`ansible_user` đăng nhập được**, không đồng nghĩa tài khoản đó có quyền quản trị để cài gói (`apt`/`dnf`); cần tách bạch tài khoản SSH với ngữ cảnh nâng quyền **`become`** (`become: true`, `become_method`, `become_user`), kiểm tra `/etc/sudoers`, thư mục tạm `remote_tmp` và chẩn đoán trực tiếp bằng `-vvv` cùng `sudo -l` trên máy đích.
+
+          **2. Phân biệt SSH User vs Become và Quy trình chẩn đoán 4 bước**
+          - **Tách biệt 2 lớp định danh:** `remote_user`/`ansible_user` là tài khoản dùng để mở phiên SSH ban đầu (ví dụ `ansible` hoặc `ubuntu`); còn `become: true` + `become_method: sudo` + `become_user: root` mới nâng ngữ cảnh thực thi module lên root ở cấp task hoặc play.
+          - **Quy trình chẩn đoán theo thứ tự:**
+            1. **Bật log chi tiết `-vvv`:** Quan sát câu lệnh SSH và wrapper sudo mà Ansible gửi sang máy đích (`sudo -H -S -n ...`) để xem lỗi là thiếu `become: true`, sai password sudo (`Missing sudo password`), hay bị sudoers từ chối (`user is not allowed to execute...`).
+            2. **Kiểm tra cấp truyền mật khẩu & `sudoers`:** SSH vào máy đích chạy `sudo -l -U <ansible_user>` để xem tài khoản có quyền `(ALL) NOPASSWD: ALL` (hoặc cần truyền `--ask-become-pass` / `ansible_become_password` từ Vault) và chú ý xem `/etc/sudoers` có bị giới hạn `requiretty` hay chỉ cho phép chạy vài lệnh cố định (vì Ansible bọc module bằng `/bin/sh -c` + Python chứ không gọi trực tiếp `/usr/bin/apt`).
+            3. **Kiểm tra chuyển user & `remote_tmp`:** Khi `become_user` đổi sang một user non-root khác (ví dụ `postgres`), cả `ansible_user` lẫn `become_user` đều cần quyền truy cập/chuyển giao script tạm; cần chỉnh `ansible_remote_tmp` về thư mục phù hợp như `/tmp/.ansible-${USER}/tmp`.
+            4. **Kiểm tra lớp OS chặn ngầm:** Xem SELinux/AppArmor (`ausearch`/`audit.log`), immutable flag, hoặc file lock của `apt`/`dpkg`/`dnf` đang bị tiến trình unattended-upgrades giữ.
+
+          **3. Ví dụ khai báo `become` đúng cách và lệnh debug**
+          ```yaml
+          - name: Cài đặt Nginx với đặc quyền root chỉ tại task cần thiết
+            ansible.builtin.apt:
+              name: nginx
+              state: present
+            become: true
+            become_method: sudo
+            become_user: root
+          ```
+          ```bash
+          ansible web01 -i inventories/staging -m ansible.builtin.command -a "id" --become -vvv
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "cấp quyền trong `/etc/sudoers` chỉ cho phép `/usr/bin/apt-get` là đủ cho Ansible chạy `apt` module":** Sai! Vì Ansible truyền một script Python tạm sang máy đích rồi thực thi qua `sudo /bin/sh -c 'echo ... && /usr/bin/python3 ...'`, nên rule sudoers hẹp kiểu chỉ cho `/usr/bin/apt-get` sẽ khiến Ansible báo lỗi thiếu quyền ngay lập tức.
+          - **Bẫy bật `become: true` toàn cục ở đầu play một cách mù quáng:** Task copy tệp vào repo cá nhân hoặc gọi API nội bộ sẽ chạy bằng `root`, làm hỏng ownership thư mục người dùng về `root:root`; chỉ nên bật `become` ở mức **task** hoặc **block** thật sự cần đặc quyền.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Bạn giải thích tính idempotent trong Ansible như thế nào và sẽ kiểm chứng một playbook chạy lặp lại không tạo thay đổi ngoài ý muốn, đặc biệt khi có task dùng command hoặc shell, ra sao?"
         knowledge: "Cần hiểu mô hình trạng thái mong muốn (desired state) giúp playbook chạy nhiều lần cho kết quả đồng nhất và chỉ báo `ok` ở các lần sau khi hệ thống đã đạt chuẩn. Với module `command`/`shell` vốn luôn thực thi và mặc định báo `changed`, cần biết cách bổ sung `creates`/`removes`, điều kiện kiểm tra trước (`stat`/`when`), `changed_when`/`failed_when`, cũng như kiểm chứng bằng cách chạy lặp lại liên tiếp kết hợp `--check` và `--diff`."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          **Idempotency (tính lũy đẳng)** trong Ansible nghĩa là dù chạy playbook 1 lần hay 100 lần, kết quả cuối cùng trên máy đích luôn hội tụ về đúng **trạng thái mong muốn (desired state)** và từ lần chạy thứ 2 trở đi mọi task phải trả về **`ok` (`changed=0`)** thay vì sửa lại hệ thống. Với `command`/`shell` vốn mặc định luôn chạy và báo `changed`, ta phải bọc điều kiện kiểm tra và quy tắc **`creates`/`removes`/`changed_when`** rồi kiểm chứng bằng chạy lặp 2 lần liên tiếp.
+
+          **2. Cơ chế và cách biến `command`/`shell` thành idempotent**
+          - **Module khai báo chuẩn (`apt`, `copy`, `template`, `user`, `systemd`):** Tự kiểm tra trạng thái hiện tại trên máy đích (so checksum, kiểm tra gói đã cài chưa); nếu đã khớp thì bỏ qua và báo `ok`, chỉ báo `changed` khi thật sự sửa hệ thống.
+          - **Xử lý khi buộc phải dùng `command` / `shell`:**
+            1. Ưu tiên tìm module chuyên dụng trước (ví dụ dùng `get_url` thay `curl`, `unarchive` thay `tar`, `lineinfile` thay `sed`).
+            2. Dùng **`creates: /path/to/output`** (chỉ chạy nếu file chưa tồn tại) hoặc **`removes: /path/to/old`** (chỉ chạy nếu file tồn tại).
+            3. Kiểm tra trước bằng `stat` / lệnh read-only (`check_mode: false` + `changed_when: false`) rồi gán **`when:`** cho lệnh ghi thay đổi.
+            4. Định nghĩa rõ **`changed_when`** (dựa trên `stdout`/exit code để Ansible biết lúc nào thật sự có thay đổi, đặc biệt với lệnh chỉ đọc phải đặt `changed_when: false`) và **`failed_when`** (phân biệt mã lỗi thật với trạng thái bình thường như `grep` trả về exit code `1`).
+
+          **3. Ví dụ làm idempotent cho tác vụ CLI & kiểm chứng 2 lần chạy**
+          ```yaml
+          - name: Kiểm tra phiên bản schema DB đã migrate chưa
+            ansible.builtin.command: flyway info -outputType=json
+            register: flyway_info
+            changed_when: false
+            check_mode: false
+
+          - name: Chạy migration chỉ khi còn pending
+            ansible.builtin.command: flyway migrate
+            when: "'Pending' in flyway_info.stdout"
+          ```
+          Kiểm chứng: chạy playbook lần 1 (đạt trạng thái chuẩn), chạy tiếp lần 2 trên cùng inventory — mọi task phải cho **`changed=0`**, sau đó chạy `ansible-playbook site.yml --check --diff` cũng phải sạch thay đổi.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "gắn `changed_when: false` vào lệnh thực sự có ghi/cài đặt để ép số `changed=0` cho đẹp mắt":** Đây là hành vi **giả idempotency** — báo cáo ghi `changed=0` nhưng bên dưới lệnh vẫn chạy lại, tiêu tốn tài nguyên hoặc ghi đè file cấu hình mỗi lần thực thi! Phải ngăn lệnh chạy lại bằng `creates` hoặc điều kiện `when` thực sự.
+          - **Bẫy đặt timestamp động bên trong file template:** Nếu dùng `{{ ansible_date_time.iso8601 }}` trong file cấu hình `.j2`, mỗi lần chạy file đều khác hash, khiến module `template` báo `changed` vĩnh viễn và restart dịch vụ liên tục dù chẳng có gì đổi.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -26,19 +110,113 @@ interviewQuestion:
       - index: 0
         question: "Với yêu cầu cập nhật cấu hình một dịch vụ rồi chỉ khởi động lại khi nội dung thật sự thay đổi, bạn sẽ phối hợp module quản lý tệp, template Jinja2 và handler như thế nào?"
         knowledge: "Cần nắm cơ chế so sánh thay đổi nội dung của các module như `ansible.builtin.template` hoặc `copy` để chỉ phát tín hiệu `notify` khi task trả về trạng thái `changed`. Đồng thời hiểu vòng đời chạy `handlers` (chạy một lần ở cuối play theo thứ tự khai báo trừ khi dùng `meta: flush_handlers`), cách dùng tham số `validate` kiểm tra cú pháp tệp trước khi ghi đè, điều khiển dịch vụ qua `service`/`systemd` và xử lý tình huống lỗi giữa chừng bằng `force_handlers`."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Ta dùng `ansible.builtin.template` (hoặc `copy`/`lineinfile`) gắn **`validate`** để kiểm tra cú pháp trước khi ghi đè file cấu hình và gắn **`notify`** trỏ tới một **`handler`** gọi `systemd`/`service`. Nhờ cơ chế so sánh checksum của Ansible, chỉ khi file thật sự đổi nội dung thì task mới báo `changed` và handler mới được kích hoạt một lần ở cuối play.
+
+          **2. Cơ chế phối hợp Template, Validate, Handler và vòng đời thực thi**
+          - **Chỉ kích hoạt khi có thay đổi (`changed`):** `template` render file `.j2` ra tạm trên controller/remote, so checksum với file đích. Nếu giống hệt → trạng thái `ok`, không phát `notify`; nếu khác → ghi đè file và phát `notify` tới handler.
+          - **Bảo vệ chống sập dịch vụ bằng `validate`:** Tham số `validate` (như `nginx -t -c %s` hay `visudo -cf %s`) chạy kiểm tra file tạm `%s` **trước** khi chép đè lên file cấu hình đang chạy; nếu sai cú pháp, task fail ngay và file cũ vẫn còn nguyên.
+          - **Vòng đời chạy `handlers`:**
+            - Mặc định mọi handler được `notify` chỉ chạy **duy nhất 1 lần ở cuối play**, theo **thứ tự khai báo trong mục `handlers:`** (không phải thứ tự gọi `notify`), giúp tránh restart dịch vụ 3 lần nếu có 3 file config cùng sửa.
+            - Nếu cần restart ngay giữa play để task phía sau kết nối được dịch vụ mới → dùng `- ansible.builtin.meta: flush_handlers`.
+            - Nếu một task sau `template` bị `failed`, mặc định handler không chạy khiến file config mới nằm trên đĩa nhưng process vẫn chạy config cũ (hoặc lần chạy lại `template` báo `ok` nên mất cơ hội restart!) → bật **`force_handlers: true`** (hoặc xử lý bằng `block/rescue`).
+
+          **3. Ví dụ phối hợp `template` + `validate` + `notify` + `handler`**
+          ```yaml
+          tasks:
+            - name: Cập nhật nginx.conf an toàn
+              ansible.builtin.template:
+                src: nginx.conf.j2
+                dest: /etc/nginx/nginx.conf
+                mode: '0644'
+                validate: '/usr/sbin/nginx -t -c %s'
+              notify: Reload Nginx
+          handlers:
+            - name: Reload Nginx
+              ansible.builtin.systemd:
+                name: nginx
+                state: reloaded
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "lỡ tay mất trạng thái `notify` khi chạy playbook bị ngắt giữa chừng":** Nếu `template` đã ghi file mới (báo `changed`) nhưng task tiếp theo lỗi và `force_handlers` không bật, handler chưa chạy; khi bạn sửa lỗi và chạy lại playbook, `template` thấy file trên đĩa đã khớp rồi nên trả về **`ok`** → handler vẫn không chạy và dịch vụ mãi không nhận cấu hình mới!
+          - **Bẫy đặt tên `notify` lệch 1 ký tự hoặc dùng biến trong tên handler:** `notify` phải khớp chính xác `name` của handler (hoặc dùng `listen: <topic>` để một `notify` kích hoạt nhiều handler).
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Khi cùng một biến được khai báo trong role defaults, group_vars, host_vars và extra vars, bạn sẽ phân tích thứ tự ưu tiên và truy tìm nguyên nhân giá trị thực tế khác dự kiến như thế nào?"
         knowledge: "Cần nắm chính xác thứ tự ưu tiên biến (variable precedence) trong Ansible từ thấp đến cao: `role defaults`, inventory `group_vars`, `host_vars`, biến play/task, `set_fact`/`register`, và cao nhất là `extra vars` (`-e`). Ngoài ra phải hiểu hành vi ghi đè mặc định đối với dictionary (`replace` thay vì gộp sâu), sự khác biệt vị trí `group_vars` cạnh playbook hay inventory, và kỹ năng truy vết bằng `ansible-inventory --host`, `debug` và `-vvv`."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Trong Ansible, thứ tự ưu tiên từ thấp lên cao qua 4 lớp bạn nêu là: **`role defaults` < `group_vars` < `host_vars` < `extra vars (-e)`** (trong đó `-e` luôn thắng tuyệt đối). Tuy nhiên khi giá trị thực tế lệch dự kiến, nguyên nhân hay gặp không chỉ ở bậc ưu tiên mà còn ở hành vi **ghi đè nguyên dictionary (`replace`)**, vị trí đặt `group_vars` (cạnh playbook đè cạnh inventory) hoặc nhiều nhóm ngang cấp sắp theo bảng chữ cái.
+
+          **2. Bảng phân tích thứ tự ưu tiên và các cạm bẫy ghi đè**
+
+          | Bậc ưu tiên (Thấp → Cao) | Nguồn khai báo biến | Điểm dễ gây nhầm lẫn |
+          |---|---|---|
+          | **Thấp nhất** | `role/defaults/main.yml` | Dùng cho mặc định an toàn dễ ghi đè |
+          | **Trung bình thấp** | Inventory `group_vars/all` → `group_vars/<nhóm>` → Playbook `group_vars/` | Cùng cấp trong nhiều nhóm: nhóm sau theo **thứ tự ABC** thắng; `group_vars` đặt cạnh playbook thắng `group_vars` cạnh inventory |
+          | **Trung bình cao** | Inventory `host_vars/<host>` → Playbook `host_vars/<host>` | Ghi đè được `group_vars`, nhưng lại **thua** `role/vars/main.yml`, `vars:` trong play/task và `set_fact` |
+          | **Cao gần nhất** | `play vars` → `role/vars/main.yml` → `block/task vars` → `set_fact` / `register` | Biến đặt trong `role/vars` vô tình thắng cả `host_vars` của inventory! |
+          | **Cao nhất (Tuyệt đối)** | **`extra vars` (`-e key=val`)** | Ghi đè mọi thứ kể cả `set_fact`, rất dễ gây "kẹt giá trị" nếu CI truyền sẵn `-e` |
+
+          - **Hành vi mặc định với Dictionary (`replace` thay vì deep merge):** Mặc định `hash_behaviour = replace`, nghĩa là nếu `group_vars` khai báo `app: { port: 8080, workers: 4 }` và `host_vars` chỉ đặt `app: { workers: 8 }`, biến `app.port` sẽ **biến mất hoàn toàn** chứ không được giữ lại! Muốn gộp sâu phải dùng filter `combine(recursive=True)`.
+          - **Quy trình truy vết 3 bước:** (1) Chạy `ansible-inventory -i inv --host web01` để xem biến sau khi hợp nhất ở tầng inventory; (2) Chèn `ansible.builtin.debug: var=ten_bien` ngay trước task lỗi (kèm `-vvv`) để xem giá trị tại thời điểm play chạy; (3) `grep` kiểm tra xem `role/vars`, `set_fact` hay `-e` của CI có đang ghim cứng biến đó không.
+
+          **3. Ví dụ truy tìm biến inventory và gộp dictionary an toàn**
+          ```bash
+          # Kiểm tra toàn bộ biến inventory đã gộp cho host web01 và tên file định nghĩa
+          ansible-inventory -i inventories/prod --host web01
+          ```
+          ```yaml
+          # Gộp sâu thay vì mất khóa con khi ghi đè dictionary
+          effective_app: "{{ app_defaults | combine(app_overrides, recursive=True) }}"
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy đặt biến cấu hình vào `role/vars/main.yml` thay vì `role/defaults/main.yml`:** `role/vars` đứng **cao hơn cả `inventory group_vars` và `host_vars`**, làm cho người dùng role gần như không thể ghi đè tham số qua inventory như kỳ vọng thông thường.
+          - **Bẫy truyền kiểu dữ liệu qua `-e key=value` trên CLI:** Truyền `-e debug_mode=false` dạng `key=value` có thể bị hiểu thành **chuỗi `"false"`** (vốn mang giá trị `truthy` trong điều kiện `when:` nếu thiếu `| bool`), phải truyền dạng JSON `-e '{"debug_mode": false}'` hoặc ép filter `| bool`.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Bạn sử dụng facts, biến của từng host và biểu thức Jinja2 như thế nào để sinh cấu hình riêng cho nhiều máy, đồng thời xử lý dữ liệu thiếu hoặc giá trị không hợp lệ trước khi ghi tệp?"
         knowledge: "Cần vận dụng cơ chế thu thập `ansible_facts`, truy cập biến giữa các máy thông qua `hostvars` và nhóm `groups` kết hợp cú pháp Jinja2 (`for`, `if`, filter `default`, `mandatory`, ép kiểu). Để đảm bảo an toàn trước khi ghi tệp, cần biết kiểm tra ràng buộc đầu vào bằng `ansible.builtin.assert` hoặc `fail`, bắt buộc biến tồn tại trong template và kiểm định tệp sinh ra bằng `validate`."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Ta kết hợp **`ansible_facts`** (thông số phần cứng/IP của chính máy đang chạy), **`hostvars` + `groups`** (đọc thông tin chéo của các node khác trong cụm) với các vòng lặp/bộ lọc **Jinja2** để render file cấu hình riêng từng máy; trước khi ghi xuống đĩa phải chặn dữ liệu lỗi bằng **`ansible.builtin.assert`**, filter **`mandatory`**, và kiểm tra file kết quả qua **`validate`**.
+
+          **2. Cách kết hợp Facts, `hostvars`, Jinja2 và 3 lớp chặn lỗi**
+          - **Sinh cấu hình động theo từng máy và toàn cụm:**
+            - Dùng `ansible_facts['processor_vcpus']`, `ansible_facts['default_ipv4']['address']`, `ansible_facts['memtotal_mb']` để tự tính `worker_processes` hay địa chỉ bind riêng cho từng server.
+            - Dùng `{% for host in groups['app_nodes'] %}{{ hostvars[host]['ansible_facts']['eth0']['ipv4']['address'] }}...{% endfor %}` trong `nginx_upstream.conf.j2` để tự động điền danh sách backend IP vào load balancer (lưu ý chỉ đọc được `ansible_facts` của nhóm `app_nodes` nếu các host đó đã chạy `setup`/gather facts trong play trước đó hoặc bật fact caching).
+          - **Xử lý thiếu dữ liệu hoặc giá trị sai bằng 3 hàng rào:**
+            1. **Kiểm tra đầu vào trước khi chạy (`pre_tasks`):** Dùng `ansible.builtin.assert` kiểm tra kiểu dữ liệu, phạm vi số (`port | int > 1024`), không rỗng (`length > 0`) và danh sách cho phép (`env in ['dev', 'staging', 'prod']`) — fail sớm ở giây đầu tiên trước khi sửa bất kỳ máy nào.
+            2. **Trong template Jinja2:** Dùng `{{ db_password | mandatory('Thiếu db_password') }}` cho biến bắt buộc (thất bại ngay lập tức thay vì render ra chuỗi rỗng nguy hiểm), dùng `{{ pool_size | default(20) | int }}` cho tùy chọn không bắt buộc, và dùng `| bool` để ép kiểu chuẩn.
+            3. **Sau khi render tạm:** Dùng **`validate`** trên module `template` để chính binary dịch vụ (`nginx -t`, `haproxy -c -f %s`, `sshd -t -f %s`) xác nhận tệp sinh ra hoàn toàn hợp lệ trước khi ghi đè file thật.
+
+          **3. Ví dụ `assert` đầu vào + render `hostvars` an toàn trong Jinja2**
+          ```yaml
+          - name: Kiểm tra biến bắt buộc trước khi sinh cấu hình
+            ansible.builtin.assert:
+              that:
+                - app_port is defined and (app_port | int) between 1024 and 65535
+                - groups['backends'] | length > 0
+              fail_msg: "Cấu hình app_port hoặc nhóm backends không hợp lệ!"
+          ```
+          ```jinja2
+          # templates/upstream.conf.j2
+          worker_processes {{ ansible_facts['processor_vcpus'] | default(2) }};
+          upstream backend {
+          {% for h in groups['backends'] %}
+              server {{ hostvars[h]['private_ip'] | mandatory }}:{{ app_port }};
+          {% endfor %}
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy gọi `hostvars[h]['ansible_facts']` khi chạy với `--limit lb_nodes`:** Nếu chỉ chạy playbook trên nhóm `lb_nodes` mà không bật **Fact Caching** (Redis/JSON) và không gather facts cho `backends`, `hostvars[h]['ansible_facts']` sẽ bị rỗng (`UndefinedError`)! Phải bật fact caching hoặc thêm một play nhẹ thu thập facts của nhóm `backends`, hoặc lưu IP vào inventory/biến riêng.
+          - **Bẫy hiểu nhầm `var | default('abc')` khi biến có giá trị `None` hoặc chuỗi rỗng `""`:** Mặc định `default('abc')` **chỉ áp dụng khi biến `undefined`**, không bắt được giá trị rỗng `""` trừ khi truyền tham số thứ hai `default('abc', true)`.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -47,13 +225,76 @@ interviewQuestion:
       - index: 0
         question: "Trong dự án có nhiều playbook cùng dùng cấu hình web server và database, bạn sẽ tổ chức roles, collections, dependency và phiên bản thành phần ra sao để dễ tái sử dụng, kiểm thử và nâng cấp an toàn?"
         knowledge: "Cần hiểu cấu trúc chuẩn của Role (`tasks`, `handlers`, `templates`, `defaults`, `vars`, `meta`) để tách logic dùng chung và giữ tham số mặc định dễ ghi đè. Đồng thời nắm cách đóng gói theo Ansible Collection (`galaxy.yml`, namespace), khai báo phụ thuộc trong `meta/main.yml` và `requirements.yml` kèm ghim phiên bản (SemVer), cài đặt cô lập qua `ansible-galaxy` và quy trình lint/kiểm thử độc lập trước khi nâng cấp."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để chia sẻ cấu hình web server và database giữa nhiều playbook mà không bị phụ thuộc chồng chéo, ta đóng gói mỗi đơn vị chức năng thành **Ansible Role** theo cấu trúc thư mục chuẩn, gom các role nội bộ/module liên quan vào **Ansible Collection (`namespace.name`)**, ghim cứng **phiên bản SemVer trong `requirements.yml`** và kiểm thử độc lập bằng **`ansible-lint` + Molecule** trước mỗi đợt nâng cấp.
+
+          **2. Tổ chức Role, Collection, Dependency và Quản lý phiên bản**
+          - **Cấu trúc chuẩn của Role (`roles/webserver/`):**
+            - `defaults/main.yml`: Tham số mặc định dễ ghi đè (`nginx_port: 80`), tuyệt đối tách khỏi `vars/main.yml` (dành cho hằng số nội bộ theo hệ điều hành).
+            - `tasks/`, `handlers/`, `templates/`, `files/`: Tách rõ từng phần; khai báo `meta/argument_specs.yml` để xác thực kiểu đầu vào của role.
+            - `meta/main.yml`: Chỉ khai báo phụ thuộc **tối thiểu và có ý nghĩa** (`dependencies`), tránh tạo chuỗi phụ thuộc chằng chịt khó tháo gỡ (thà gọi lần lượt trong playbook rõ ràng còn hơn giấu sâu trong `meta`).
+          - **Đóng gói Collection & Ghim phiên bản:**
+            - Gom nhóm role + plugin nội bộ vào Collection (`company.platform`) có tệp `galaxy.yml` đánh số SemVer (`1.4.0`).
+            - Trong từng repo playbook dự án, khai báo `collections/requirements.yml` với phiên bản **ghim cụ thể (ví dụ `version: "==1.4.0"` hoặc `">=1.4.0,<1.5.0"`)**, cài đặt vào thư mục cô lập của dự án (`-p ./collections`) hoặc Execution Environment container để build giữa các máy và CI hoàn toàn tái lập được.
+          - **Nâng cấp an toàn:** Tách nâng cấp version trong `requirements.yml` thành PR riêng → chạy `ansible-lint`, kiểm tra idempotency với **Molecule** trên container/VM test → triển khai thử ở staging trước khi đẩy lên prod.
+
+          **3. Ví dụ `requirements.yml` ghim phiên bản & cài cô lập**
+          ```yaml
+          # collections/requirements.yml
+          collections:
+            - name: ansible.posix
+              version: "1.5.4"
+            - name: company.webserver
+              source: https://galaxy.internal.company/
+              version: "2.1.0"
+          ```
+          ```bash
+          ansible-galaxy collection install -r collections/requirements.yml -p ./collections --force
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "gắn `version: '*'` hoặc bỏ trống phiên bản trong `requirements.yml`":** Lần chạy hôm nay tải collection `1.x`, tuần sau CI tự tải `2.0.0` chứa breaking change tên biến làm sập playbook production dù code dự án không đổi dòng nào.
+          - **Bẫy lồng `dependencies` sâu nhiều tầng trong `meta/main.yml`:** Khi Role A phụ thuộc Role C và Role B cũng phụ thuộc Role C với tham số khác nhau, Ansible mặc định chỉ chạy Role C **một lần** (trừ khi bật `allow_duplicates: true`), rất dễ dẫn đến cấu hình sai ngoài dự đoán.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Khi playbook phải phân phối mật khẩu hoặc khóa riêng đến máy chủ, bạn sẽ sử dụng Ansible Vault và các biện pháp bảo vệ log, tệp tạm, quyền truy cập cùng quy trình luân chuyển bí mật như thế nào?"
         knowledge: "Cần nắm cách mã hóa bằng Ansible Vault (`encrypt` tệp hoặc `encrypt_string` biến), phân tách `vault_id` theo môi trường và không lưu mật khẩu giải mã trong kho mã nguồn. Phải kết hợp `no_log: true` trên task nhạy cảm để tránh lộ log, thiết lập quyền tệp đích tối thiểu (`owner`, `group`, `mode`), hạn chế để lại tệp tạm chứa bí mật, cùng quy trình luân chuyển khóa (`ansible-vault rekey`) hoặc thay thế giá trị định kỳ."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Ta mã hóa bí mật ngay trong Git bằng **Ansible Vault** phân tách theo môi trường qua **`--vault-id`**, đặt **`no_log: true`** và **`diff: false`** trên mọi task chạm tới bí mật, siết quyền tệp đích (`mode: '0600'`), không để rò rỉ mật khẩu giải mã vào kho mã nguồn và duy trì quy trình **luân chuyển cả vault key (`rekey`) lẫn bản thân secret đích**.
+
+          **2. Bảo vệ toàn vòng đời bí mật từ Git đến máy đích**
+          - **Mã hóa có cấu trúc theo môi trường:**
+            - Dùng **`ansible-vault encrypt`** cho tệp chứa toàn bộ bí mật (như `inventories/prod/group_vars/all/vault.yml`) hoặc **`encrypt_string`** cho từng giá trị nhạy cảm nằm xen trong file cấu hình YAML để dễ review git diff phần không nhạy cảm.
+            - Dùng **`--vault-id prod@...`** tách khóa riêng cho dev, staging và prod (CI/CD tiêm mật khẩu Vault từ Secret Manager/OAuth vault-password-script lúc chạy, tuyệt đối không commit `.vault_pass` vào Git).
+          - **Chống lộ ra Log, Diff và Tệp tạm:**
+            - Gắn **`no_log: true`** vào task `copy`/`template`/`user`/`debug` xử lý mật khẩu hoặc private key (nếu không, khi chạy `-v` hoặc task lỗi, Ansible sẽ in toàn bộ tham số `content:` ra stdout/CI log!).
+            - Đặt **`diff: false`** ở task ghi private key/certificate để cờ `--diff` không in nội dung khóa lên màn hình CI.
+            - Dùng `copy: content: "{{ secret_key }}"` thay vì tạo file tạm giải mã trên controller; Ansible truyền qua kết nối SSH vào tệp tạm có phân quyền chặt rồi tự xóa.
+          - **Quyền truy cập tối thiểu trên máy đích:** Chỉ định rõ `owner`, `group` (đúng user chạy dịch vụ) và **`mode: '0600'`** (hoặc `0400`) trên module `copy`/`template` ngay lúc tạo file (tránh tạo với umask mặc định `0644` rồi mới chạy task `file` đổi quyền sau — tạo ra cửa sổ lộ khóa!).
+          - **Luân chuyển bí mật (Rotation):** Phân biệt 2 việc: dùng `ansible-vault rekey` định kỳ (hoặc ngay khi có nhân sự nghỉ việc) để đổi **khóa giải mã tệp Vault**, và cập nhật nội dung mật khẩu/SSH key mới vào vault rồi chạy lại playbook rollout để thay bí mật thực tế trên server (hoặc lý tưởng hơn: tích hợp plugin tra cứu trực tiếp Vault/Secrets Manager lúc chạy thay vì lưu tĩnh lâu dài).
+
+          **3. Ví dụ task phân phối Private Key an toàn**
+          ```yaml
+          - name: Phân phối khóa riêng TLS an toàn
+            ansible.builtin.copy:
+              content: "{{ vault_tls_private_key }}"
+              dest: /etc/ssl/private/app.key
+              owner: root
+              group: nginx
+              mode: '0640'
+            no_log: true
+            diff: false
+          ```
+          ```bash
+          ansible-playbook -i inventories/prod site.yml --vault-id prod@scripts/get_vault_pass.sh
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "bật `no_log: true` nhưng task trước đó dùng `set_fact` hoặc `debug` in ra mất rồi":** Nếu một task đăng ký dữ liệu nhạy cảm (`register: token_res`) hoặc dùng `with_items` lặp qua danh sách chứa password mà quên `no_log: true`, toàn bộ nội dung vẫn bị lộ ở log của task vòng lặp/đăng ký đó.
+          - **Bẫy chỉ chạy `ansible-vault rekey` mà tưởng đã xoay bí mật:** `rekey` chỉ đổi chìa khóa mở két sắt (file `.yml` trong Git); nếu mật khẩu DB bên trong vẫn giữ nguyên giá trị cũ và kẻ tấn công đã đọc được từ trước thì mật khẩu đó vẫn còn hiệu lực cho tới khi bạn đổi trên cả DB lẫn máy chủ ứng dụng.
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -62,24 +303,152 @@ interviewQuestion:
       - index: 0
         question: "Trước khi áp dụng một thay đổi lớn lên production, bạn sẽ phối hợp kiểm tra cú pháp, check mode, diff mode và chạy thử trên staging như thế nào, kể cả với những task không hỗ trợ mô phỏng đầy đủ?"
         knowledge: "Cần biết chuỗi kiểm tra từ phân tích tĩnh (`--syntax-check`, `ansible-lint`) đến chạy mô phỏng bằng `--check` kết hợp `--diff` để quan sát trước thay đổi. Phải nhận thức rõ giới hạn của check mode (như `command`/`shell` mặc định bị bỏ qua hoặc biến `register` thiếu dữ liệu cho task sau) để dùng `check_mode: false` cho lệnh chỉ đọc, nhánh điều kiện `not ansible_check_mode` và xác thực thực tế trên staging tương đương production."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Ta triển khai thay đổi lớn qua phễu 4 lớp: **kiểm tra tĩnh (`--syntax-check` + `ansible-lint`) → chạy thật trên Staging (giống Prod) → chạy mô phỏng `--check --diff` trên Production** trước khi bấm chạy thật; đối với các task không hỗ trợ mô phỏng, ta tách lệnh đọc sang **`check_mode: false`** và rào điều kiện **`not ansible_check_mode`** để dry-run không bị gãy giữa chừng.
+
+          **2. Chuỗi kiểm định 4 lớp và xử lý giới hạn của Check Mode**
+          - **Lớp 1 — Kiểm tra tĩnh & chuẩn hóa:** Chạy `ansible-playbook --syntax-check` và `ansible-lint` trong CI để bắt sớm lỗi YAML, biến deprecated, thiếu quyền file hay module `command` thiếu idempotency.
+          - **Lớp 2 — Xác thực trên Staging tương đồng Production:** Chạy thật playbook lên Staging (cùng phiên bản OS, SELinux, kiến trúc role) và chạy tiếp **lần thứ hai** để xác nhận `changed=0` (idempotent).
+          - **Lớp 3 — Chạy thử Production với `--check --diff`:**
+            - `--check` yêu cầu các module hỗ trợ chạy ở chế độ dry-run (chỉ báo dự kiến thay đổi, không sửa hệ thống), còn `--diff` in chi tiết từng dòng thay đổi trước/sau của template và file.
+            - **Xử lý giới hạn của `--check`:**
+              - Module `command`/`shell` mặc định bị **bỏ qua (skipped)** trong check mode → nếu đó là lệnh chỉ đọc để lấy thông tin (`stat`, `cat`, `kubectl get`, `systemctl is-active`), gắn **`check_mode: false`** (kèm `changed_when: false`) để nó vẫn chạy thật trong dry-run và nạp dữ liệu cho `register`.
+              - Nếu task sau phụ thuộc vào một tệp hoặc gói phần mềm mà task trước chưa thực sự tạo ra vì đang ở `--check` (ví dụ `nginx -t` fail vì thư mục `/etc/nginx` chưa tồn tại ở máy trắng), gắn điều kiện **`when: not ansible_check_mode`** hoặc kiểm tra `stat` trước.
+
+          **3. Ví dụ xử lý Check Mode cho tác vụ đọc vs tác vụ kiểm định phụ thuộc**
+          ```yaml
+          - name: Đọc phiên bản đang cài (chạy cả trong --check)
+            ansible.builtin.command: myapp --version
+            register: app_ver
+            check_mode: false
+            changed_when: false
+
+          - name: Chạy migration DB thực sự (bỏ qua khi --check)
+            ansible.builtin.command: myapp-migrate up
+            when: not ansible_check_mode and "'v2' not in app_ver.stdout"
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "thấy `--check` chạy xanh rờn nên kết luận Production chắc chắn thành công 100%":** `--check` không thể phát hiện lỗi runtime thật (như thiếu RAM lúc compile, lỗi timeout kết nối DB khi `service` khởi động, hoặc phần mềm xung đột thư viện thực tế lúc `apt install`). Chạy trên Staging vẫn là bắt buộc.
+          - **Bẫy gắn nhầm `check_mode: false` lên lệnh có ghi thay đổi:** Nếu người viết playbook gắn `check_mode: false` cho một lệnh `shell` làm thay đổi hệ thống (chỉ để né lỗi task sau), người vận hành chạy `--check` tưởng an toàn hóa ra lại vừa sửa thẳng vào Production!
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Nếu cần cập nhật cấu hình trên hàng trăm máy đang phục vụ lưu lượng, bạn sẽ lựa chọn serial, forks, giới hạn host và kiểm tra sức khỏe theo từng đợt ra sao để hạn chế gián đoạn dịch vụ?"
         knowledge: "Cần phân biệt `serial` (chia luồng triển khai cuốn chiếu theo từng lô hoặc phần trăm tăng dần) với `forks` (số kết nối song song trong mỗi lô), kết hợp `max_fail_percentage` và `--limit` để khoanh vùng rủi ro. Đồng thời nắm mô hình phối hợp `pre_tasks` rút máy khỏi load balancer qua `delegate_to` và `post_tasks` kiểm tra sức khỏe bằng `wait_for`/`uri` trước khi cho node nhận lại lưu lượng và sang đợt kế tiếp."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Với hàng trăm máy đang chạy traffic, tuyệt đối không cập nhật đồng loạt tất cả một lúc; cần phối hợp **`serial` tăng dần theo từng đợt (canary → lô nhỏ → lô lớn)** kết hợp **`forks`** đủ cao để tối ưu tốc độ trong mỗi lô, **`max_fail_percentage`** để tự ngắt khi có sự cố, và chu trình **`pre_tasks` rút khỏi Load Balancer → cập nhật → `post_tasks` kiểm tra health check** trước khi chuyển sang đợt kế tiếp.
+
+          **2. Phân biệt `serial` vs `forks` và thiết kế Rolling Update an toàn**
+
+          | Tham số / Kỹ thuật | Ý nghĩa điều khiển | Cách thiết lập tối ưu cho 200 máy prod |
+          |---|---|---|
+          | **`serial`** | Chia 200 máy thành các **lô cuốn chiếu (batches)**; xong hết mọi task (cả `post_tasks` và `handlers`) ở lô này mới sang lô tiếp theo | Dùng danh sách tăng dần: `serial: [1, "10%", "25%"]` (1 máy canary trước → 20 máy → 50 máy/lô cho đến hết) |
+          | **`forks`** | Số kết nối SSH **song song cùng lúc** trong nội bộ 1 lô (mặc định là `5`) | Tăng lên `20–30` (tùy CPU/RAM controller) để lô 50 máy chạy song song nhanh thay vì xếp hàng 5 máy/lượt |
+          | **`max_fail_percentage`** | Ngưỡng % máy lỗi tối đa trong 1 lô trước khi Ansible dừng toàn bộ đợt deploy | Đặt `max_fail_percentage: 5` (chỉ cần >1–2 máy chết là ngắt phanh ngay trước khi làm sập phần còn lại) |
+          | **`--limit`** | Thu hẹp phạm vi chạy thực tế vào một nhóm/AZ cụ thể | Dùng `--limit az_1` để triển khai theo từng Availability Zone cô lập bán kính ảnh hưởng |
+
+          - **Phối hợp Load Balancer & Health Check:**
+            - `pre_tasks`: Dùng `delegate_to: localhost` (hoặc gọi API LB/Consul) để **drain và rút các node trong lô hiện tại** khỏi pool nhận traffic (chờ connection cũ đóng sạch).
+            - `roles` / `tasks` + `meta: flush_handlers`: Cập nhật cấu hình và reload dịch vụ.
+            - `post_tasks`: Kiểm tra cổng mở bằng `ansible.builtin.wait_for`, gọi HTTP endpoint `/healthz` qua `ansible.builtin.uri` đòi hỏi `status_code: 200` (retry vài lần) rồi mới **đưa node quay lại Load Balancer** trước khi lô `serial` tiếp theo bắt đầu.
+
+          **3. Ví dụ khung Playbook Rolling Update chuẩn mực**
+          ```yaml
+          - hosts: web_prod
+            serial: [1, "10%", "25%"]
+            max_fail_percentage: 5
+            pre_tasks:
+              - name: Rút node khỏi Load Balancer trước khi sửa
+                ansible.builtin.uri: { url: "https://lb.internal/drain/{{ inventory_hostname }}", method: POST }
+                delegate_to: localhost
+            roles: [webserver]
+            post_tasks:
+              - name: Đợi ứng dụng trả 200 OK mới mở lại traffic
+                ansible.builtin.uri: { url: "http://{{ inventory_hostname }}:8080/healthz", status_code: 200 }
+                retries: 10
+                delay: 3
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy nhầm lẫn `forks` và `serial`:** Nhiều ứng viên nghĩ đặt `forks: 10` là đã chia lô cập nhật cuốn chiếu — sai! Với `forks: 10` và không có `serial`, Ansible chạy task 1 trên 10 máy rồi chạy tiếp task 1 trên 10 máy khác cho đủ 200 máy **cùng xong task 1 rồi tất cả cùng nhảy sang task `restart service` một lượt**, khiến cả 200 máy cùng restart đồng thời và sập toàn hệ thống!
+          - **Bẫy đặt tỷ lệ `serial` lớn hơn năng lực chịu tải dự phòng:** Nếu cụm chạy ở 70% tải và bạn đặt `serial: "50%"`, khi rút một nửa số máy ra bảo trì, 50% máy còn lại gánh tải lên 140% và sập dây chuyền ngay lập tức.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Khi một task cấu hình thất bại giữa playbook nhưng cần thu thập thông tin chẩn đoán và dọn dẹp tài nguyên, bạn sẽ vận dụng block, rescue, always cùng điều kiện xác định failed hoặc changed như thế nào?"
         knowledge: "Cần vận dụng cấu trúc `block` / `rescue` / `always`: `block` gom nhóm tác vụ chính, `rescue` chạy khi xảy ra lỗi trong `block` để thu thập log hoặc khắc phục, và `always` luôn thực thi để giải phóng tài nguyên tạm. Cần lưu ý `rescue` khiến play coi như đã xử lý lỗi trừ khi chủ động kích hoạt lại thất bại (như `fail`), đồng thời kết hợp `register`, `failed_when` và `changed_when` để xác định chính xác điều kiện lỗi và thay đổi."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Ta sử dụng cấu trúc **`block` / `rescue` / `always`** (tương tự `try / catch / finally`) để gom tác vụ chính vào `block`, thu thập log chẩn đoán hoặc hoàn tác trong `rescue` khi gặp lỗi, và luôn dọn tài nguyên tạm trong `always`; đồng thời chủ động dùng **`ansible.builtin.fail`** cuối `rescue` để không nuốt mất trạng thái thất bại cùng với **`register` + `failed_when` + `changed_when`** để kiểm soát chính xác điều kiện lỗi.
+
+          **2. Cơ chế hoạt động và các điểm then chốt cần kiểm soát**
+          - **Vai trò của từng nhánh:**
+            - `block`: Chứa chuỗi tác vụ cấu hình chính (có thể gán chung `become`, `when`, `tags` cho cả khối).
+            - `rescue`: **Chỉ chạy trên những host gặp lỗi** bên trong `block`. Dùng để gọi `command: journalctl -u myapp -n 100`, `fetch` file log về controller, hoặc khôi phục file backup cấu hình cũ.
+            - `always`: **Luôn luôn chạy** bất kể `block` thành công hay vào `rescue` — lý tưởng để xóa thư mục staging tạm, nhả file lock hoặc gỡ trạng thái maintenance tạm.
+          - **Lưu ý cực quan trọng về `rescue`:** Mặc định, khi `rescue` chạy xong không có lỗi, Ansible coi lỗi trong `block` **đã được cứu thành công**, xóa cờ `failed` của host đó và **cho phép playbook chạy tiếp các play/task phía sau bình thường**! Nếu đây là sự cố triển khai cần dừng pipeline ngay, bạn **bắt buộc phải kết thúc `rescue` bằng task `ansible.builtin.fail`**.
+          - **Chính xác hóa trạng thái với `register`, `failed_when`, `changed_when`:**
+            - Không phải mã thoát != 0 nào cũng là lỗi (ví dụ `diff` trả về `1` khi có khác biệt, `grep` trả về `1` khi không tìm thấy) và ngược lại, một số CLI trả `0` nhưng in `"ERROR:"` ra stdout.
+            - Lưu kết quả qua `register: res`, đặt `failed_when: res.rc not in [0, 1] or 'FATAL' in res.stdout` và `changed_when: res.rc == 1` để kích hoạt `rescue` đúng tình huống thật.
+
+          **3. Ví dụ `block / rescue / always` thu thập log và báo lỗi chuẩn**
+          ```yaml
+          - name: Triển khai cấu hình dịch vụ an toàn
+            block:
+              - name: Kiểm tra & kích hoạt cấu hình mới
+                ansible.builtin.command: myapp-apply --config /etc/myapp.yml
+                register: apply_res
+                changed_when: "'Updated' in apply_res.stdout"
+                failed_when: apply_res.rc != 0 or 'ERROR' in apply_res.stderr
+            rescue:
+              - name: Thu thập 50 dòng log gần nhất khi lỗi
+                ansible.builtin.command: journalctl -u myapp -n 50 --no-pager
+                register: err_logs
+                changed_when: false
+              - name: Chấm dứt deploy với thông báo rõ nguyên nhân
+                ansible.builtin.fail:
+                  msg: "Apply thất bại. Logs: {{ err_logs.stdout }}"
+            always:
+              - name: Dọn file staging tạm bất kể thành công hay thất bại
+                ansible.builtin.file: { path: /tmp/myapp.stage.yml, state: absent }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "dùng `rescue` nhưng quên `fail` lại ở cuối":** Dẫn đến tình huống cài đặt app lỗi giữa chừng nhưng Ansible báo `failed=0`, CI/CD xanh và chạy tiếp task đưa node hỏng vào Load Balancer phục vụ khách hàng!
+          - **Bẫy đặt `block` nhưng quên rằng lỗi ở trong `rescue` sẽ không bị `rescue` tự bắt lại, nhưng `always` vẫn chạy:** Vì vậy các lệnh thu thập log chẩn đoán trong `rescue` nên gắn `ignore_errors: true` (hoặc `failed_when: false`) để nếu dịch vụ log lỗi, các lệnh chẩn đoán còn lại và bước `fail` có kiểm soát vẫn kịp thực thi.
         readmeRelated:
           anchorList: []
       - index: 3
         question: "Nếu máy chủ bị chỉnh sửa cấu hình thủ công sau nhiều tuần vận hành, bạn sẽ phát hiện drift, xác định nguyên nhân và thiết kế lịch chạy Ansible cùng cơ chế kiểm toán như thế nào để đưa hạ tầng về trạng thái mong muốn?"
         knowledge: "Cần hiểu khái niệm configuration drift và cách phát hiện sai lệch thông qua chạy định kỳ `--check --diff` kèm thu thập báo cáo/callback để nhận diện các tài nguyên bị sửa ngoài ý muốn. Trước khi chạy hội tụ (converge) đưa về trạng thái chuẩn, cần đối chiếu diff với lịch sử Git và máy đích để không ghi đè nhầm sửa đổi khẩn cấp hợp lệ, đồng thời thiết lập lịch chạy tự động, log kiểm toán tập trung và kiểm soát quyền sửa thủ công."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          **Configuration drift** phát sinh khi có người SSH sửa tay trên server khiến máy đích lệch khỏi mã nguồn Ansible. Để xử lý an toàn mà không phá hỏng một hotfix khẩn cấp đang giữ production sống, ta phải **phát hiện drift tự động qua lịch chạy `--check --diff`**, **đối chiếu nguyên nhân từ diff + audit log trước khi hội tụ (converge)**, và siết quyền sửa tay song song với chạy Ansible định kỳ.
+
+          **2. Quy trình phát hiện, điều tra nguyên nhân và hội tụ chống drift**
+          1. **Phát hiện Drift định kỳ (Drift Detection):**
+             - Lập lịch (CI scheduled job hoặc Ansible Automation Platform/AWX hàng ngày/mỗi giờ) chạy playbook chuẩn với cờ **`--check --diff`** kèm callback plugin (`json`/`yaml` đẩy báo cáo về Slack/SIEM).
+             - Trong trạng thái sạch, mọi host phải có **`changed=0`**. Bất kỳ host nào xuất hiện `changed > 0` ngay lập tức phát cảnh báo kèm chi tiết dòng cấu hình bị lệch (`diff`).
+          2. **Xác định nguyên nhân trước khi ghi đè mù quáng:**
+             - Đối chiếu nội dung `--diff` với `git log` của repo Ansible và kiểm tra lịch sử SSH/`auditd`/`sudo` trên máy đích xem ai đã sửa file đó, vào lúc nào, có gắn với ticket sự cố khẩn cấp nào không.
+             - *Nếu là thao tác sửa nhầm/thử nghiệm quên dọn:* An toàn để chạy Ansible **converge** đưa về trạng thái chuẩn.
+             - *Nếu là hotfix khẩn cấp hợp lệ đêm qua (ví dụ tăng `max_connections` tạm thời để cứu DB):* Phải **đưa thay đổi đó ngược vào code Ansible (backport vào Git + review)** trước rồi mới chạy hội tụ, tránh làm tái phát sự cố!
+          3. **Ngăn ngừa tái diễn bằng Tự động hóa & Kiểm toán:**
+             - Thiết lập lịch chạy hội tụ (auto-remediation) cho các cấu hình an toàn (bảo mật/OS baseline/firewall), hoặc cảnh báo để duyệt chạy đối với dịch vụ nhạy cảm có khả năng trigger restart.
+             - Thu hồi quyền `sudo` sửa cấu hình thường trực của người dùng trên production (chỉ mở break-glass access tạm thời có audit log), ép mọi thay đổi đi qua Git PR + Ansible CI/CD.
+
+          **3. Ví dụ lịch kiểm tra Drift & thu thập báo cáo trên CI**
+          ```bash
+          # Chạy kiểm tra drift hàng đêm không làm thay đổi server, lỗi exit code nếu phát hiện sai lệch
+          ANSIBLE_STDOUT_CALLBACK=json ansible-playbook -i inventories/prod site.yml --check --diff > drift_report.json
+          # Kiểm tra stats: nếu tổng changed > 0 -> gửi diff lên Slack #infra-alerts để review trước khi converge
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "lập cronjob chạy Ansible thật (không `--check`) mỗi 15 phút để tự ép server quay lại chuẩn":** Nếu playbook có handler restart/reload dịch vụ hoặc ai đó vừa thực hiện hotfix khẩn cấp trên server mà chưa kịp commit Git, cronjob tự động hội tụ sẽ **âm thầm xóa sạch hotfix cứu nguy và làm sập lại production**! Phát hiện drift luôn cần đi kèm đối chiếu hoặc phân loại rule nào được phép auto-heal.
+          - **Bẫy không dọn các task bị bỏ ngỏ tính idempotent trước khi bật Drift Detection:** Nếu một task `template` hay `shell` lúc nào chạy cũng báo `changed` giả (false positive), báo cáo drift ngày nào cũng đỏ rực khiến đội vận hành chai lì cảnh báo (alert fatigue) và bỏ qua sai lệch thật.
         readmeRelated:
           anchorList: []

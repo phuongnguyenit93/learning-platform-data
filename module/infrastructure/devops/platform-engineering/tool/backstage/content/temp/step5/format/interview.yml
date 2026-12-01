@@ -5,25 +5,143 @@ interviewQuestion:
       - index: 0
         question: "Khi một doanh nghiệp muốn xây dựng cổng thông tin lập trình viên bằng Backstage thay cho nhiều trang công cụ rời rạc, bạn sẽ phân định vai trò của frontend, backend, plugin, Software Catalog, Software Templates và TechDocs như thế nào để thiết kế trải nghiệm tự phục vụ có thể mở rộng?"
         knowledge: "Cần nắm kiến trúc mô-đun của Backstage gồm frontend app (React SPA dựng giao diện từ các plugin UI), backend app (cung cấp API, xác thực, lưu trữ và xử lý nền) cùng hệ sinh thái plugin mở rộng chức năng. Đồng thời hiểu ranh giới ba trụ cột cốt lõi: Software Catalog quản lý thực thể và quyền sở hữu, Software Templates (Scaffolder) chuẩn hóa khởi tạo tự phục vụ, và TechDocs tập trung tài liệu kỹ thuật gắn với từng thực thể."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Backstage là một nền tảng cổng thông tin lập trình viên (Internal Developer Portal) theo **kiến trúc mô-đun**: lớp ứng dụng (**frontend** React SPA và **backend** Node.js) đóng vai trò khung vỏ và hạ tầng chung, các **plugin** mở rộng năng lực theo từng miền công cụ, còn ba trụ cột cốt lõi là **Software Catalog**, **Software Templates** và **TechDocs** tạo thành vòng đời tự phục vụ khép kín quanh từng phần mềm.
+
+          **2. Phân định vai trò kiến trúc và 3 trụ cột cốt lõi**
+          | Thành phần | Vai trò chính | Trách nhiệm cốt lõi để mở rộng |
+          |---|---|---|
+          | **Frontend App** | Ứng dụng React SPA hợp nhất giao diện | Định tuyến, bố cục Entity Page, cung cấp Utility API (như `discoveryApi`, `fetchApi`) cho plugin UI |
+          | **Backend App** | Dịch vụ máy chủ trung tâm (Node.js) | Xác thực, phân quyền, kết nối PostgreSQL, chạy tác vụ nền và giữ secret/proxy tới công cụ ngoài |
+          | **Plugins** | Đơn vị mở rộng chức năng (UI + Backend) | Đóng gói tích hợp CI/CD, Kubernetes, monitoring để nhúng trực tiếp vào trang thực thể |
+          | **Software Catalog** | Nguồn sự thật về phần mềm & quyền sở hữu | Thu thập `catalog-info.yaml`, lập đồ thị thực thể và trả lời câu hỏi "ai sở hữu cái gì" |
+          | **Software Templates** | Công cụ khởi tạo tự phục vụ (Scaffolder) | Tạo repo, pipeline CI và đăng ký luôn vào Catalog theo *golden path* chuẩn hóa |
+          | **TechDocs** | Tài liệu kỹ thuật theo mô hình docs-as-code | Dựng tài liệu từ `mkdocs.yml` trong repo và gắn liền trang xem vào đúng thực thể trên Catalog |
+
+          **3. Ví dụ minh họa**
+          Một luồng tự phục vụ chuẩn khi tạo dịch vụ mới kết nối cả 3 trụ cột:
+          ```text
+          Developer chọn Template (Software Templates)
+            ├─▶ Scaffolder tạo Repo Git + CI/CD + file catalog-info.yaml + docs/index.md
+            ├─▶ Catalog Engine tự phát hiện catalog-info.yaml ─▶ Lên trang Software Catalog
+            └─▶ TechDocs đọc annotation backstage.io/techdocs-ref ─▶ Hiển thị tab Docs & Plugin CI/CD
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - **Bẫy biến Backstage thành "cổng dẫn link" tĩnh:** Nếu chỉ nhúng bookmark thủ công mà không dùng Catalog và Software Templates, dữ liệu sẽ nhanh chóng lỗi thời và không tạo được trải nghiệm tự phục vụ thực sự.
+          - **Đưa logic gọi API công cụ ngoài (kèm token) thẳng lên frontend plugin:** Mọi khóa xác thực tới Git, Jenkins hay Cloud phải nằm ở backend plugin hoặc proxy cấu hình trên backend, tuyệt đối không để rò rỉ xuống trình duyệt.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Một tổ chức có microservice, thư viện dùng chung, API và hệ thống nghiệp vụ liên quan với nhau; bạn sẽ mô hình hóa các thực thể Component, API, System, Resource, Group và User trong Software Catalog ra sao để phản ánh quan hệ phụ thuộc và trách nhiệm sở hữu?"
         knowledge: "Cần hiểu System Model trong Backstage Software Catalog và vai trò của từng thực thể (`System`, `Component`, `API`, `Resource`, `Group`, `User`). Phải biết cách biểu diễn quan hệ phụ thuộc (`providesApis`, `consumesApis`, `dependsOn`, `partOf`, `subcomponentOf`) và trách nhiệm sở hữu (`owner`) trong `catalog-info.yaml` bằng entity reference chuẩn, tránh nhầm lẫn giữa ranh giới sở hữu của nhóm với cấu trúc phân cấp kỹ thuật."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Trong Backstage System Model, ta tách bạch **nhóm kiến trúc kỹ thuật** (`System`, `Component`, `API`, `Resource`) với **cơ cấu tổ chức và quyền sở hữu** (`Group`, `User`), rồi nối chúng bằng các quan hệ có hướng (`partOf`, `providesApis`, `consumesApis`, `dependsOn`, `subcomponentOf`) và trường bắt buộc `spec.owner` dùng entity reference chuẩn.
+
+          **2. Vai trò từng thực thể và cách biểu diễn quan hệ**
+          - **Thực thể phần mềm & hạ tầng:**
+            - `System`: Tập hợp các thành phần cùng phục vụ một nghiệp vụ hoàn chỉnh (ví dụ `checkout-system`).
+            - `Component`: Đơn vị phần mềm thực thi hoặc tái sử dụng (`service`, `website`, `library`). Dùng `spec.partOf` để thuộc về một `System`, hoặc `spec.subcomponentOf` nếu là mô-đun con thuộc một `Component` lớn hơn.
+            - `API`: Giao diện/khế ước giao tiếp (`openapi`, `grpc`, `graphql`). `Component` khai báo cung cấp qua `spec.providesApis` và tiêu thụ qua `spec.consumesApis`.
+            - `Resource`: Hạ tầng dùng chung hoặc stateful mà `Component` phụ thuộc (database, message broker, object storage) — kết nối qua `spec.dependsOn`.
+          - **Thực thể tổ chức & sở hữu:**
+            - `User` và `Group`: Phản ánh con người và đội nhóm trong tổ chức. Mọi thực thể kỹ thuật gắn `spec.owner` trỏ tới `group:<namespace>/<name>` (khuyên dùng `Group` thay vì cá nhân để tránh đứt gãy khi nhân sự đổi vị trí).
+
+          **3. Ví dụ minh họa**
+          ```yaml
+          apiVersion: backstage.io/v1alpha1
+          kind: Component
+          metadata:
+            name: order-service
+          spec:
+            type: service
+            lifecycle: production
+            owner: group:default/team-checkout
+            system: checkout-system
+            providesApis:
+              - order-grpc-api
+            consumesApis:
+              - api:default/payment-rest-api
+            dependsOn:
+              - resource:default/orders-postgres
+              - component:default/shared-auth-lib
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - **Bẫy nhầm `owner` với `system`:** Một `System` có thể chứa nhiều `Component` thuộc các `Group` khác nhau quản lý; `partOf` thể hiện kiến trúc nghiệp vụ, còn `owner` thể hiện trách nhiệm vận hành và chịu trách nhiệm khi có sự cố.
+          - **Viết tắt entity reference sai `kind`:** Trong `dependsOn` nên ghi đầy đủ dạng `<kind>:<namespace>/<name>` (như `resource:default/orders-postgres`) vì nếu bỏ qua tiền tố `kind`, Backstage có thể hiểu nhầm hoặc không khớp quan hệ với `Resource`/`API`.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Khi metadata trong các tệp catalog-info.yaml của nhiều repository được đưa vào Backstage, bạn sẽ thiết kế cơ chế đăng ký, phát hiện tự động, làm mới và xử lý thực thể trùng hoặc không còn tồn tại như thế nào để Catalog không trở nên lỗi thời?"
         knowledge: "Cần nắm vòng đời thu thập dữ liệu của Catalog Engine: đăng ký `Location` thủ công hoặc tự động phát hiện qua Entity Provider (như GitHub/GitLab discovery), cơ chế xử lý định kỳ và làm mới theo sự kiện/webhook. Đồng thời hiểu quy tắc định danh duy nhất của thực thể (`kind`, `namespace`, `name`), cách phát hiện xung đột trùng lặp và xử lý thực thể không còn tồn tại ở nguồn gốc (unregister/dọn dẹp thực thể mồ côi)."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để Software Catalog luôn đồng bộ trên quy mô lớn, cần chuyển từ đăng ký thủ công sang **tự động phát hiện qua Entity Provider** kết hợp **làm mới theo sự kiện (webhook) và lịch quét dự phòng**, đồng thời áp đặt quy tắc định danh duy nhất `<kind>:<namespace>/<name>` cùng cơ chế dọn dẹp tự động thực thể mồ côi khi file nguồn bị xóa.
+
+          **2. Vòng đời thu thập và kiểm soát tính toàn vẹn dữ liệu**
+          - **Đăng ký & Phát hiện tự động:** Dùng `Location` thủ công cho trường hợp lẻ hoặc dùng **Discovery Entity Provider** (ví dụ GitHub/GitLab Discovery) tự quét các repository theo mẫu `catalog-info.yaml` hoặc `**/catalog-info.yaml`.
+          - **Cơ chế làm mới hai tầng:**
+            - *Event-driven (Webhook/Event module):* Khi có commit sửa `catalog-info.yaml` hoặc xóa repo, sự kiện kích hoạt làm mới ngay gần thời gian thực.
+            - *Scheduled polling (Chu kỳ nền):* Quét định kỳ để đảm bảo không sót thay đổi nếu webhook bị rớt mạng.
+          - **Định danh duy nhất & Xử lý trùng lặp:** Mỗi thực thể được định danh duy nhất bởi bộ ba `(kind, namespace, name)`. Nếu hai repository cùng khai báo một thực thể trùng bộ ba này, Catalog Engine sẽ phát hiện xung đột (conflict/error trên location) và không ghi đè im lặng; cần khắc phục bằng cách phân tách `namespace` hoặc đặt tên chuẩn theo prefix hệ thống/domain.
+          - **Dọn dẹp thực thể không còn tồn tại:** Với Entity Provider, cơ chế đồng bộ `mutation` (apply delta hoặc full replace) tự động gỡ các thực thể không còn tồn tại ở nguồn; với `Location` đăng ký tay, cần bật **orphan cleanup** hoặc chính sách unregister khi URL nguồn trả về 404.
+
+          **3. Ví dụ minh họa**
+          Cấu hình `app-config.yaml` dùng GitHub Discovery theo lịch kết hợp lọc tên repo để tự phát hiện và đồng bộ metadata:
+          ```yaml
+          catalog:
+            providers:
+              github:
+                orgDiscovery:
+                  organization: 'my-enterprise-org'
+                  catalogPath: '/catalog-info.yaml'
+                  filters:
+                    branch: 'main'
+                    repository: '.*'
+                  schedule:
+                    frequency: { minutes: 30 }
+                    timeout: { minutes: 5 }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - **Bẫy đặt chu kỳ quét quá dày (ví dụ mỗi 1 phút) cho hàng nghìn repo:** Sẽ nhanh chóng cạn GitHub/GitLab API rate limit; thực tế nên đặt lịch quét nền thưa hơn (30–60 phút) và dựa vào **webhook** cho cập nhật tức thời.
+          - **Bỏ quên xử lý `orphan` entities:** Khi một repo bị lưu trữ (archive) hoặc đổi tên file `catalog-info.yaml`, nếu chỉ dùng `Location` thủ công mà không có chính sách kiểm tra/gỡ bỏ, thực thể "ma" vẫn hiển thị trên giao diện gây sai lệch thống kê sở hữu.
         readmeRelated:
           anchorList: []
       - index: 3
         question: "Một nhóm phát triển đã chuyển quyền sở hữu dịch vụ nhưng trang Catalog vẫn hiển thị nhóm cũ; bạn sẽ truy vết sự khác biệt giữa metadata khai báo, quan hệ owner trong Catalog và nguồn dữ liệu tổ chức như thế nào trước khi sửa và phòng ngừa tái diễn?"
         knowledge: "Cần nắm cơ chế đồng bộ `spec.owner` trong `catalog-info.yaml` với các thực thể `Group`/`User` được nhập từ Org Entity Provider (như LDAP, Okta, GitHub Teams). Khi hiển thị sai lệch, cần biết cách kiểm tra trạng thái xử lý, cảnh báo tham chiếu lỗi (`relations`/processing errors) trên thực thể, đối chiếu lịch đồng bộ nguồn tổ chức, kiểm tra độ trễ làm mới và rà soát quy trình cập nhật `CODEOWNERS` cùng bước kiểm tra metadata trong PR."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Khi Catalog hiển thị sai nhóm sở hữu sau bàn giao, nguyên nhân thường nằm ở một trong ba điểm: **tệp `catalog-info.yaml` chưa cập nhật đúng reference**, **độ trễ/lỗi xử lý của Catalog Engine**, hoặc **nhóm mới chưa tồn tại trong Catalog do Org Entity Provider chưa đồng bộ**. Cần truy vết từ trạng thái thực thể trên Catalog trước khi sửa nguồn dữ liệu và khóa quy trình phòng tái diễn.
+
+          **2. Quy trình truy vết từng lớp và biện pháp phòng ngừa**
+          - **Bước 1 — Kiểm tra nguồn khai báo (`catalog-info.yaml`):** Xác nhận nhánh mặc định (`main`) đã merge thay đổi `spec.owner` chưa, và tên tham chiếu có khớp chính xác `kind`/`namespace`/`name` của `Group` mới hay không.
+          - **Bước 2 — Kiểm tra xử lý của Catalog Engine:** Xem tab **Inspect Entity** (hoặc Catalog API) để kiểm tra `status.items` tìm **processing errors**, xem `relations` (`ownedBy`) đã được tái tạo chưa và kiểm tra thời điểm `refresh` gần nhất xem có bị trễ lịch hay rớt webhook không.
+          - **Bước 3 — Đối chiếu nguồn tổ chức (Org Entity Provider):** Kiểm tra thực thể `Group` mới đã được đồng bộ từ IdP (Okta/LDAP/GitHub Teams) vào Catalog chưa. Nếu `Group` chưa tồn tại, Backstage vẫn giữ tham chiếu chuỗi nhưng trang nhóm mới sẽ không liên kết được hoặc báo thiếu mục tiêu quan hệ.
+          - **Phòng ngừa tái diễn:** Đồng bộ quy trình bàn giao dịch vụ bằng cách kiểm tra chéo `CODEOWNERS` và `catalog-info.yaml` ngay trong Pull Request (CI lint kiểm tra `catalog-info.yaml` hợp lệ và `owner` tồn tại trong Catalog).
+
+          **3. Ví dụ minh họa**
+          Khi kiểm tra JSON thực thể từ Catalog API (`GET /api/catalog/entities/by-name/component/default/order-service`), hai điểm cần soi ngay:
+          ```json
+          {
+            "spec": { "owner": "group:default/team-payments" },
+            "relations": [
+              { "type": "ownedBy", "targetRef": "group:default/team-payments" }
+            ],
+            "status": {
+              "items": []
+            }
+          }
+          ```
+          Nếu `spec.owner` vẫn là `team-checkout`, vấn đề nằm ở Git/PR chưa merge hoặc sai nhánh; nếu `spec.owner` đã đổi nhưng `status.items` báo lỗi processing hoặc `team-payments` không tìm thấy khi click vào link, vấn đề nằm ở Catalog refresh hoặc Org Entity Provider.
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - **Bẫy sửa trực tiếp trong DB PostgreSQL của Catalog:** Dữ liệu trong bảng Catalog chỉ là cache/trạng thái dẫn xuất từ nguồn (Git + Org Provider); sửa tay trong DB sẽ bị ghi đè ngay ở chu kỳ xử lý kế tiếp.
+          - **Đặt tên nhóm trong `catalog-info.yaml` khác với tên slug từ IdP:** Ví dụ GitHub Team/Okta tạo Group tên `team-payments-prod` nhưng dev viết `owner: team-payments` khiến quan hệ `ownedBy` trỏ vào thực thể không tồn tại.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -32,19 +150,115 @@ interviewQuestion:
       - index: 0
         question: "Doanh nghiệp sử dụng nhà cung cấp danh tính OIDC và muốn đăng nhập Backstage bằng tài khoản công ty; bạn sẽ thiết kế sign-in resolver, ánh xạ danh tính tới User/Group trong Catalog và phân quyền theo nguyên tắc tối thiểu như thế nào để tránh gán sai tài khoản hoặc truy cập trái phép?"
         knowledge: "Cần hiểu luồng xác thực của Backstage: OIDC Auth Provider xác minh danh tính từ IdP, sau đó `signInResolver` phát hành Backstage token gắn với entity reference của `User` và danh sách ownership `Group` trong Catalog. Để phòng ngừa gán nhầm hoặc vượt quyền, cần nắm nguyên tắc đối khớp thuộc tính định danh tin cậy, xử lý trường hợp user chưa có trong Catalog và tích hợp Permission Framework theo RBAC tối thiểu."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Trong Backstage, xác thực và định danh là hai bước tách rời: **OIDC Auth Provider** chỉ xác minh người dùng với IdP, còn **`signInResolver`** quyết định người dùng đó ánh xạ vào thực thể `User` nào và mang những quyền sở hữu `Group` nào trong Catalog; do đó cần đối khớp theo thuộc tính định danh bất biến (không dựa vào tên hiển thị), từ chối khi không khớp hoặc user chưa có trong Catalog (hoặc cấp quyền tối thiểu riêng), và ép RBAC qua **Permission Framework**.
+
+          **2. Thiết kế `signInResolver`, ánh xạ và RBAC tối thiểu**
+          - **Xác thực & Đối khớp tin cậy trong `signInResolver`:** Chỉ đối khớp bằng claim đã được IdP xác minh (như `sub`, `email` có `email_verified: true`, hoặc `upn` duy nhất) với annotation/trường tương ứng của thực thể `User` trong Catalog được đồng bộ từ nguồn tổ chức (Okta/Entra ID/LDAP), tuyệt đối không khớp theo `displayName` hay phần local-part của email nếu có nguy cơ trùng giữa các domain.
+          - **Cơ chế phân giải Ownership (`issueToken`):** Backstage phát hành token chứa `sub` (entity ref của `User`) và `ent` (danh sách `User` và các `Group` cha mà user là thành viên theo đồ thị Catalog) để Permission Framework kiểm tra quyền sở hữu.
+          - **Xử lý trường hợp user chưa có trong Catalog:** Nếu nhân viên mới đăng nhập trước chu kỳ đồng bộ Org Entity Provider, mặc định `signInWithCatalogUser` sẽ từ chối (fail-closed) để tránh gán nhầm hoặc vượt quyền; nếu doanh nghiệp muốn cho phép xem cơ bản, chỉ nên phát hành token với vai trò tối thiểu (read-only public catalog) thay vì tự động gán vào nhóm nào.
+          - **Phân quyền tối thiểu (Permission Framework):** Bật Permission Backend theo mặc định từ chối hoặc phân tách vai trò (Developer chỉ đọc/tạo từ template được phép, Platform Admin mới xóa thực thể hoặc đổi cấu hình nhạy cảm) dựa trên `ownershipEntityRefs` trong Backstage token.
+
+          **3. Ví dụ minh họa**
+          Cấu trúc `signInResolver` kiểm tra thuộc tính đã xác minh trước khi phát hành Backstage token:
+          ```ts
+          async function enterpriseOidcResolver(info, ctx) {
+            const email = info.result.fullProfile.userinfo.email;
+            const verified = info.result.fullProfile.userinfo.email_verified;
+            if (!email || !verified) {
+              throw new Error('OIDC profile thiếu email đã xác minh');
+            }
+            return ctx.signInWithCatalogUser({
+              annotations: { 'company.com/verified-email': email.toLowerCase() },
+            });
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - **Bẫy đối khớp `email` chưa verify hoặc tự suy luận `user:default/<local-part>`:** Nếu IdP cho phép đổi email phụ hoặc có nhiều tenant, việc cắt chuỗi trước dấu `@` để suy ra tên `User` dễ dẫn đến chiếm quyền tài khoản trùng tên (account takeover).
+          - **Nhầm lẫn OIDC login với quyền đọc Catalog:** Khi chưa cấu hình Permission Framework, Backstage mặc định cho phép mọi người dùng đã đăng nhập thực hiện hầu hết thao tác đọc/unregister; cần kích hoạt Permission Policy rõ ràng cho môi trường doanh nghiệp.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Một Software Template cần tạo repository dịch vụ mới, cấu hình CI và đăng ký thực thể vào Catalog; bạn sẽ thiết kế tham số đầu vào, bước thực thi Scaffolder, điều kiện xác thực và cơ chế xử lý khi một bước thất bại như thế nào để người dùng có thể tạo dịch vụ một cách đáng tin cậy?"
         knowledge: "Cần hiểu cấu trúc Software Template trong Backstage Scaffolder: `spec.parameters` (JSON Schema định nghĩa form và kiểm tra đầu vào), `spec.steps` (chuỗi action như sinh mã từ mẫu, tạo repository, đăng ký Catalog) và `spec.output`. Phải nắm cách kiểm chứng dữ liệu ở cả giao diện lẫn backend action, điều kiện rẽ nhánh `if` cho từng bước và thiết kế xử lý lỗi giữa chừng nhằm tránh để lại tài nguyên dở dang."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Một Software Template đáng tin cậy gồm ba phần chặt chẽ: `spec.parameters` (JSON Schema chuẩn hóa và chặn sai sót từ form nhập liệu), `spec.steps` (chuỗi action idempotent hoặc có kiểm tra trước kèm điều kiện `if`), và `spec.output` (trả về liên kết repo/thực thể cho người dùng); đồng thời phải kiểm chứng lại ở backend và có chiến lược xử lý lỗi giữa chừng để không để lại repository hay hạ tầng "mồ côi".
+
+          **2. Thiết kế từng phần để đảm bảo độ tin cậy**
+          - **Tham số đầu vào (`spec.parameters`):** Chia thành nhiều bước form rõ ràng, dùng **JSON Schema** (`pattern`, `enum`, `required`) và các UI field chuẩn của Backstage (`EntityPicker`, `OwnerPicker`, `RepoUrlPicker`) để ngăn sai chính tả tên dịch vụ hoặc chọn nhầm `Group` sở hữu không tồn tại.
+          - **Bước thực thi (`spec.steps`) & Điều kiện (`if`):** Tách rõ thứ tự logic:
+            1. `fetch:template` sinh mã nguồn + `catalog-info.yaml` + file CI từ skeleton vào workspace tạm.
+            2. Kiểm tra điều kiện hợp lệ ở backend (validation step) trước khi tạo tài nguyên thật.
+            3. Dùng thuộc tính `if` cho bước tùy chọn (ví dụ chỉ tạo cấu hình Helm/Kubernetes khi người dùng chọn bật deploy).
+            4. `publish:github` (hoặc GitLab) tạo repository/PR, sau đó `catalog:register` đăng ký thực thể.
+          - **Xử lý lỗi giữa chừng & Tránh tài nguyên dở dang:** Scaffolder thực thi tuần tự trong workspace tạm: các bước trước khi publish (`fetch:template`, kiểm thử cấu trúc) fail sẽ không chạm tới hệ thống ngoài. Với các bước tạo tài nguyên ngoài (tạo repo, cấp quyền, mở PR), ưu tiên đẩy việc thay đổi hạ tầng/CI qua **Pull Request** thay vì tạo thẳng, hoặc thiết kế action mang tính **idempotent** (kiểm tra tồn tại trước khi tạo) và ghi rõ hướng dẫn/bước bù trừ (cleanup) nếu bước sau thất bại.
+
+          **3. Ví dụ minh họa**
+          ```yaml
+          spec:
+            parameters:
+              - title: Thông tin dịch vụ
+                required: [name, owner, createHelm]
+                properties:
+                  name: { type: string, pattern: '^[a-z0-9-]+$' }
+                  owner: { type: string, ui:field: OwnerPicker }
+                  createHelm: { type: boolean, default: true }
+            steps:
+              - id: fetch-base
+                action: fetch:template
+                input: { url: ./skeleton, values: { name: '${{ parameters.name }}' } }
+              - id: fetch-helm
+                if: ${{ parameters.createHelm }}
+                action: fetch:template
+                input: { url: ./helm-addon, values: { name: '${{ parameters.name }}' } }
+              - id: publish
+                action: publish:github
+                input: { repoUrl: '${{ parameters.repoUrl }}' }
+              - id: register
+                action: catalog:register
+                input: { repoContentsUrl: '${{ steps.publish.output.repoContentsUrl }}', catalogInfoPath: '/catalog-info.yaml' }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - **Bẫy chỉ validate ở JSON Schema frontend:** Người dùng hoặc script gọi thẳng REST API của Scaffolder có thể bỏ qua UI form; mọi ràng buộc quan trọng (tên repo hợp lệ, quyền owner, tránh path traversal) bắt buộc phải kiểm tra lại bên trong action backend.
+          - **Đặt bước tạo hạ tầng cloud nặng trước bước tạo repo Git:** Nếu tạo repo thất bại do trùng tên nhưng DB/cloud đã tạo xong, bạn sẽ để lại tài nguyên mồ côi tốn chi phí; hãy luôn sắp xếp kiểm tra va chạm sớm và ưu tiên luồng tạo qua GitOps PR.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Khi nhiều nhóm xây dựng custom Scaffolder action có khả năng truy cập Git và tài nguyên hạ tầng, bạn sẽ kiểm soát secret, phạm vi quyền của action, dữ liệu đầu vào và quá trình phê duyệt như thế nào để tránh template bị lợi dụng thực hiện thao tác ngoài ý muốn?"
         knowledge: "Cần nhận thức rủi ro đặc quyền khi custom Scaffolder action sử dụng token Git hoặc quyền hạ tầng cao hơn quyền của người gọi template. Phải vận dụng nguyên tắc tách biệt secret ở cấu hình backend (không truyền hoặc in lộ qua `parameters` và task log), kiểm tra và làm sạch dữ liệu đầu vào, thu hẹp phạm vi quyền của token/action, kết hợp Permission Framework và cơ chế phê duyệt (như Pull Request) trước khi tác động hạ tầng."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Rủi ro lớn nhất của custom Scaffolder action là hiện tượng **leo thang đặc quyền (confused deputy)**: người gọi template có thể mượn quyền Git hoặc hạ tầng mạnh hơn của Backstage backend để thực thi thao tác ngoài ý muốn. Để ngăn chặn, phải **giữ secret hoàn toàn ở backend config**, **thu hẹp quyền token theo phạm vi tối thiểu**, **kiểm tra/làm sạch nghiêm ngặt đầu vào** và **chuyển mọi tác động nhạy cảm qua cơ chế phê duyệt như Pull Request**.
+
+          **2. Bốn lớp kiểm soát an toàn cho Custom Scaffolder Action**
+          - **Bảo vệ Secret (Backend-only & Log Redaction):** Credential tới Git, Cloud hay Terraform tuyệt đối không nhận từ `parameters` hay truyền qua file sinh ra; phải lấy từ cấu hình bảo mật backend (`app-config` / secret manager), dùng `ctx.secrets` đúng chuẩn và gọi cơ chế che log (masking) để tránh in token ra Scaffolder task log nếu lệnh con gặp lỗi.
+          - **Thu hẹp phạm vi quyền (Least Privilege & Permission Framework):** Không dùng một "siêu token" quản trị toàn tổ chức cho mọi action. Phân tách tích hợp/token theo từng nhóm tài nguyên (hoặc ưu tiên dùng OAuth token của chính người gọi khi action chỉ thao tác repo cá nhân/nhóm), đồng thời dùng **Permission Framework** giới hạn ai được phép chạy template chứa action nhạy cảm (`scaffolder.action.execute` / `scaffolder.task.create`).
+          - **Kiểm tra & Làm sạch đầu vào (Input Sanitization):** Không nối chuỗi trực tiếp từ `ctx.input` vào lệnh shell (`exec`), câu lệnh SQL hay đường dẫn file để tránh **command injection** và **path traversal**; dùng Zod schema trong action để kiểm tra chặt kiểu dữ liệu, độ dài, regex whitelist và gọi API SDK thay vì dựng chuỗi shell.
+          - **Phê duyệt trước khi áp dụng hạ tầng (Approval Gate):** Thay vì để action chạy trực tiếp `terraform apply` hay sửa IAM trên production ngay lúc bấm nút trên portal, hãy thiết kế action chỉ mở **Pull Request** vào repo GitOps hạ tầng; bước áp dụng thật phải chờ người có thẩm quyền review/approve và chạy qua CI/CD riêng có audit trail.
+
+          **3. Ví dụ minh họa**
+          Kiểm tra chặt chẽ và tránh command injection trong một custom action bằng cách dùng schema cố định + API có tham số thay cho shell string:
+          ```ts
+          // An toàn: whitelist ký tự + không ghép chuỗi vào shell
+          const SAFE_NAME = /^[a-z0-9-]{3,40}$/;
+          if (!SAFE_NAME.test(ctx.input.serviceName)) {
+            throw new Error('serviceName không hợp lệ');
+          }
+          // Gọi GitHub/GitLab SDK tạo PR trên nhánh mới thay vì apply trực tiếp hạ tầng
+          await createInfrastructurePullRequest({
+            serviceName: ctx.input.serviceName,
+            requestedBy: ctx.user?.entity?.metadata.name,
+            token: backendScopedToken, // Đọc từ config backend, không in ra ctx.logger
+          });
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - **Bẫy in toàn bộ `ctx.input` hoặc biến môi trường khi debug lỗi action:** Rất dễ làm rò rỉ token nội bộ ra màn hình Scaffolder Logs mà bất kỳ người dùng nào xem task cũng đọc được.
+          - **Cho phép template dùng `debug:log` hoặc action chạy shell tùy ý:** Nếu cho phép nhóm tự do khai báo shell command tùy biến trong YAML template hoặc trong custom action không lọc tham số, kẻ tấn công nội bộ có thể đọc tệp cấu hình hoặc trích xuất biến môi trường của container Backstage backend.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -53,19 +267,109 @@ interviewQuestion:
       - index: 0
         question: "Một nhóm muốn xuất bản tài liệu kỹ thuật ngay từ repository của dịch vụ, bạn sẽ triển khai TechDocs theo cách docs-as-code, lựa chọn nơi build và lưu trữ nội dung đã sinh, đồng thời quản lý cập nhật và quyền truy cập tài liệu như thế nào?"
         knowledge: "Cần nắm mô hình docs-as-code của TechDocs sử dụng MkDocs (`mkdocs.yml`) và annotation `backstage.io/techdocs-ref` trong `catalog-info.yaml`. Quan trọng là phân biệt kiến trúc build `local` (backend tự dựng khi có truy cập) với `external` (CI của từng repo build bằng `techdocs-cli` và đẩy lên object storage như S3/GCS) để chọn phương án an toàn khi mở rộng, cùng cơ chế làm mới tài liệu và kiểm soát quyền truy cập theo Catalog."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Với TechDocs theo mô hình **docs-as-code**, mỗi repository giữ tài liệu Markdown kèm `mkdocs.yml` và gắn annotation `backstage.io/techdocs-ref: dir:.` trong `catalog-info.yaml`; khi vận hành cho nhiều nhóm ở quy mô production, ta **bắt buộc dùng kiến trúc `external` builder** (CI của từng repo build sẵn bằng `techdocs-cli` và đẩy lên **Object Storage như S3/GCS**) thay vì để Backstage backend tự build `local`, đồng thời áp dụng phân quyền theo thực thể Catalog tại tầng TechDocs backend.
+
+          **2. So sánh kiến trúc build và quản lý cập nhật, quyền truy cập**
+          | Tiêu chí | `builder: local` (Dev / Thử nghiệm) | `builder: external` (Khuyên dùng Production) |
+          |---|---|---|
+          | **Nơi sinh tài liệu** | Backstage backend chạy container/MkDocs khi có người mở trang | Pipeline CI của từng repo (`techdocs-cli generate` & `publish`) khi merge code |
+          | **Tải & Độ ổn định** | Tốn CPU/RAM backend, dễ nghẽn nếu nhiều repo build cùng lúc | Backend chỉ phục vụ file tĩnh từ S3/GCS; tải nhanh và ổn định |
+          | **Bảo mật build** | Chạy plugin MkDocs của các repo ngay trong backend trung tâm (rủi ro RCE/lộ secret) | Cô lập hoàn toàn trong runner CI riêng của từng repo |
+
+          - **Quản lý cập nhật:** Khi có thay đổi thư mục `docs/` hoặc `mkdocs.yml` trên nhánh chính, bước CI chạy `techdocs-cli generate` rồi `techdocs-cli publish` đẩy tệp HTML tĩnh lên bucket theo khóa `<namespace>/<kind>/<name>`. TechDocs backend đọc file mới nhất từ Object Storage (kết hợp cache/ETag) mà không cần khởi động lại Backstage.
+          - **Kiểm soát quyền truy cập:** Mọi yêu cầu xem trang TechDocs đi qua **TechDocs Backend** (không mở public bucket S3 trực tiếp ra Internet) để Backstage kiểm tra xác thực người dùng và **Permission Framework** gắn với thực thể Catalog (ai được xem `Component` nào mới đọc được TechDocs của `Component` đó).
+
+          **3. Ví dụ minh họa**
+          Cấu hình `catalog-info.yaml` ở repo dịch vụ và `app-config.yaml` của Backstage ở chế độ `external`:
+          ```yaml
+          # catalog-info.yaml trong repo dịch vụ
+          metadata:
+            name: order-service
+            annotations:
+              backstage.io/techdocs-ref: dir:.
+          ```
+          ```yaml
+          # app-config.yaml của Backstage production
+          techdocs:
+            builder: 'external'
+            publisher:
+              type: 'awsS3'
+              awsS3:
+                bucketName: 'internal-backstage-techdocs'
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - **Bẫy dùng `builder: local` trên production:** Ngoài chuyện làm chậm/treo container Backstage, `mkdocs.yml` cho phép khai báo extension/script; nếu chạy trực tiếp trên backend server chung có gắn secret DB/Git thì đây là lỗ hổng bảo mật nghiêm trọng.
+          - **Đặt sai đường dẫn hoặc quên đồng bộ tên thực thể khi publish:** `techdocs-cli publish` phải truyền đúng `--entity <namespace>/<kind>/<name>` khớp với `catalog-info.yaml`, nếu lệch tên hoặc lệch chữ hoa/thường thì trang Docs trên Catalog sẽ báo chưa có dữ liệu.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Khi phát triển một plugin Backstage hiển thị trạng thái pipeline và lần triển khai gần nhất, bạn sẽ phân chia phần frontend và backend, tổ chức kết nối API của công cụ DevOps, xử lý lỗi mạng và kiểm soát quyền dữ liệu như thế nào?"
         knowledge: "Cần hiểu mô hình phân tách frontend plugin (React UI giao tiếp qua `discoveryApi` và `fetchApi`) với backend plugin hoặc proxy/BFF trong Backstage để giữ secret và token công cụ DevOps ở phía máy chủ. Phải nắm nguyên tắc xử lý lỗi mạng (timeout, retry có kiểm soát, hiển thị trạng thái lỗi cục bộ không làm hỏng trang thực thể), chuẩn hóa dữ liệu trả về và áp đặt kiểm tra quyền truy cập dữ liệu ở backend."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để xây dựng plugin hiển thị trạng thái CI/CD an toàn và ổn định, phải tách rõ **Frontend Plugin (React UI)** với **Backend Plugin (hoặc Backend Proxy/BFF)**: frontend chỉ gọi về API nội bộ của Backstage qua `discoveryApi` và `fetchApi`, còn toàn bộ token kết nối công cụ DevOps, chuẩn hóa dữ liệu, timeout/retry và kiểm tra quyền truy cập được thực hiện ở backend.
+
+          **2. Phân chia Frontend/Backend, xử lý lỗi và bảo mật**
+          - **Frontend Plugin (Trình bày & Khả năng chịu lỗi cục bộ):**
+            - Đọc annotation từ thực thể Catalog (ví dụ `ci.company.com/project-id`) qua `useEntity()`.
+            - Tra địa chỉ endpoint backend bằng `discoveryApi.getBaseUrl('my-cicd')` và gọi bằng `fetchApi.fetch(...)` (tự động đính kèm Backstage identity token).
+            - Bọc widget bằng **Error Boundary** và hiển thị trạng thái loading/error cục bộ ngay trong thẻ card/tab, đảm bảo nếu công cụ CI/CD đang sập thì phần còn lại của trang Entity vẫn dùng bình thường.
+          - **Backend Plugin / BFF (Bảo mật, Chuẩn hóa & Chống lỗi mạng):**
+            - Giữ API token/OAuth client secret của Jenkins/GitLab/ArgoCD hoàn toàn ở cấu hình backend (`Config`), tuyệt đối không gửi token xuống trình duyệt.
+            - Chuẩn hóa dữ liệu thô từ công cụ ngoài thành DTO gọn nhẹ (trạng thái, commit, thời gian chạy, phiên bản deploy gần nhất) thay vì chuyển nguyên cục JSON khổng lồ về frontend.
+            - Áp dụng **timeout ngắn** (ví dụ 3–5 giây), **retry có giới hạn** với backoff cho lỗi tạm thời (`502/503/timeout`), tuyệt đối không retry với lỗi `400/401/403/404`.
+            - Áp đặt **Permission Framework** ở router backend: kiểm tra quyền đọc thực thể Catalog hoặc quyền xem thông tin triển khai trước khi gọi API công cụ ngoài trả về cho người dùng.
+
+          **3. Ví dụ minh họa**
+          Luồng gọi API chuẩn từ Frontend Plugin tới Backend Plugin trong Backstage:
+          ```ts
+          // Frontend API client: không chứa URL cứng và không giữ token công cụ ngoài
+          const baseUrl = await this.discoveryApi.getBaseUrl('deployment-status');
+          const res = await this.fetchApi.fetch(
+            `${baseUrl}/entities/${encodeURIComponent(entityRef)}/latest`,
+          );
+          if (!res.ok) {
+            throw new Error(`Không tải được trạng thái triển khai (${res.status})`);
+          }
+          return await res.json();
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - **Bẫy gọi thẳng API Jenkins/ArgoCD từ trình duyệt hoặc gắn cứng URL backend:** Gọi trực tiếp từ frontend sẽ vướng CORS và lộ token; gắn cứng `http://localhost:7007` sẽ hỏng ngay khi triển khai lên staging/production, vì vậy luôn phải dùng `discoveryApi`.
+          - **Dùng `proxy` thuần túy cho mọi trường hợp phức tạp:** `proxy` mặc định chỉ phù hợp chuyển tiếp đơn giản; khi cần lọc dữ liệu nhạy cảm, kiểm tra quyền theo từng thực thể Catalog hay gộp API từ nhiều hệ thống, cần viết **Backend Plugin** riêng thay vì mở rộng proxy thiếu kiểm soát.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Một trang chi tiết Component phải tổng hợp thông tin từ Catalog, Git, CI/CD và công cụ giám sát nhưng thường tải chậm hoặc hiển thị trạng thái không đồng nhất; bạn sẽ thiết kế cơ chế truy xuất, cache, xử lý giới hạn API và quan sát lỗi tích hợp như thế nào?"
         knowledge: "Cần nhận diện nguyên nhân chậm và thiếu nhất quán khi trang Component phụ thuộc nhiều API ngoài: độ trễ tổng hợp, giới hạn tốc độ (rate limit) và độ trễ đồng bộ giữa các nguồn. Cần vận dụng kỹ thuật gom/điều phối truy vấn qua backend kèm lớp cache có TTL hợp lý, tải bất đồng bộ độc lập theo từng widget, chiến lược backoff khi gặp rate limit và thu thập log/metrics/trace để quan sát lỗi tích hợp."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Trang Component bị chậm và lệch trạng thái vì phải chờ tuần tự nhiều API ngoài có tốc độ và tần suất cập nhật khác nhau. Giải pháp là **tải bất đồng bộ độc lập theo từng widget ở frontend**, kết hợp **backend BFF điều phối truy vấn song song cùng lớp cache dùng chung (Redis/in-memory) có TTL phù hợp**, **xử lý rate limit chủ động** và **đo lường observability cho từng nguồn tích hợp**.
+
+          **2. Kiến trúc tối ưu độ trễ, tính nhất quán và khả năng quan sát**
+          - **Truy xuất song song & Tách độc lập theo widget:** Không chặn toàn bộ trang Component chỉ để chờ một API chậm (như metrics/monitoring). Phần metadata cốt lõi lấy ngay từ **Catalog DB** nội bộ để render tức thì, còn từng card (Git PR, CI builds, Error rate) gọi API bất đồng bộ độc lập và hiển thị skeleton riêng.
+          - **Chiến lược Cache phân tầng & Kiểm soát TTL:** Cache kết quả theo khóa `(provider, entityRef, resource)` ở backend (ưu tiên Redis nếu chạy nhiều replica):
+            - Dữ liệu ít đổi (danh sách repo/metadata): TTL dài hơn (5–15 phút) hoặc làm mới theo webhook.
+            - Dữ liệu biến động nhanh (pipeline đang chạy, cảnh báo): TTL ngắn (15–60 giây) kèm cơ chế **stale-while-revalidate** (trả dữ liệu cũ kèm mốc thời gian cập nhật `lastSyncedAt` nếu nguồn ngoài tạm chậm, tránh vừa hiển thị sai vừa chặn UI).
+          - **Xử lý giới hạn API (Rate Limit & Circuit Breaker):** Theo dõi header `X-RateLimit-Remaining` / `Retry-After` từ GitHub/GitLab/Monitoring; áp dụng **exponential backoff with jitter**, request deduplication (gộp nhiều tab đang hỏi cùng một repo thành 1 upstream call), và **circuit breaker** ngắt tạm nếu công cụ nguồn đang quá tải.
+          - **Quan sát lỗi tích hợp (Observability):** Ghi structured log và xuất metrics theo từng `upstream_provider` (latency p95, error rate theo HTTP status, cache hit ratio, số lần chạm rate limit) cùng distributed trace để biết ngay chậm ở nguồn nào.
+
+          **3. Ví dụ minh họa**
+          Minh họa phân bổ TTL cache và fallback hiển thị mốc thời gian để giải thích minh bạch độ lệch trạng thái cho người dùng:
+          ```text
+          Trang Component mở ra:
+            ├─ Catalog Info (DB nội bộ)         ──▶ < 50ms  (hiển thị ngay)
+            ├─ Git / PR Card (Cache TTL 120s)   ──▶ Hit cache hoặc gọi song song
+            ├─ CI/CD Card (Cache TTL 30s)       ──▶ Kèm nhãn "Cập nhật 20s trước"
+            └─ Monitoring Card (Timeout 3s)     ──▶ Nếu timeout: hiện stale cache + nút Retry
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - **Bẫy dùng cache in-memory cục bộ khi chạy nhiều replica Backend:** Mỗi pod sẽ giữ một bản cache khác nhau, khiến người dùng F5 trang web thấy trạng thái lúc mới lúc cũ (không đồng nhất); trên môi trường multi-replica phải dùng cache tập trung như Redis (hoặc Backstage CacheService gắn Redis).
+          - **Cố ép mọi nguồn phải "real-time 100%" bằng polling 5 giây/lần:** Điều này sẽ đánh sập quota API của Git/CI công ty ngay lập tức khi có vài trăm lập trình viên mở Backstage cùng lúc; cần cân bằng giữa webhook event, cache ngắn và hiển thị rõ timestamp dữ liệu.
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -74,12 +378,72 @@ interviewQuestion:
       - index: 0
         question: "Khi triển khai Backstage cho hàng trăm nhóm phát triển, bạn sẽ thiết kế cơ sở dữ liệu backend, vùng lưu trữ TechDocs, quản lý cấu hình và secret, khả năng mở rộng, sao lưu cùng giám sát ra sao để portal duy trì độ tin cậy trong production?"
         knowledge: "Cần nắm các thành phần lưu trữ và vận hành cốt lõi của Backstage trên production: PostgreSQL dùng chung cho Catalog, Scaffolder và Search; object storage lưu TechDocs; cùng cấu hình `app-config.yaml` phân tách theo môi trường và nạp secret động thay vì lưu cứng. Để đạt độ tin cậy cho hàng trăm nhóm, cần hiểu cách chạy nhiều replica backend không trạng thái, tách tác vụ nền nặng, thiết lập sao lưu DB/storage và theo dõi qua healthcheck, metrics, log."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để Backstage vận hành tin cậy cho hàng trăm nhóm trên production, cần thiết kế kiến trúc **backend không trạng thái (stateless multi-replica)** kết hợp **PostgreSQL quản lý tập trung**, **Object Storage cho TechDocs**, **tách biệt cấu hình theo môi trường kèm nạp secret động**, đồng thời tối ưu tác vụ nền, sao lưu định kỳ và giám sát toàn diện.
+
+          **2. Kiến trúc triển khai và vận hành production**
+          - **Cơ sở dữ liệu backend (PostgreSQL):** Dùng PostgreSQL HA (managed DB như RDS/Cloud SQL với Multi-AZ) thay cho SQLite mặc định; mỗi plugin cốt lõi (`catalog`, `scaffolder`, `search`, `permission`, `auth`) sử dụng database/schema hoặc connection pool kiểm soát chặt chẽ, đặt giới hạn `max` connection phù hợp số replica để tránh cạn kết nối DB.
+          - **Lưu trữ TechDocs:** Lưu toàn bộ nội dung tĩnh của TechDocs trên **Object Storage** (S3/GCS/Azure Blob) có versioning và lifecycle policy thay vì ổ đĩa cục bộ của container, giúp mọi replica đọc chung một nguồn nhất quán.
+          - **Cấu hình & Secret:** Giữ `app-config.yaml` làm nền chung và ghi đè qua `app-config.production.yaml`; tuyệt đối không lưu cứng mật khẩu DB, OIDC client secret hay GitHub App key trong Git mà nạp lúc chạy thông qua biến môi trường từ Secret Manager / Vault / Kubernetes External Secrets.
+          - **Khả năng mở rộng & Tách tác vụ nền:** Chạy nhiều replica container Backstage sau Load Balancer (chủ động cấu hình điều phối task bằng DB lock / `TaskScheduler` của Backstage để các job nền như Catalog discovery, Search indexing không chạy trùng lặp trên mọi pod), hoặc tách nhóm worker xử lý Scaffolder/Catalog nặng khỏi cụm phục vụ API giao diện người dùng.
+          - **Sao lưu & Giám sát:** Bật sao lưu tự động + point-in-time recovery (PITR) cho PostgreSQL và bật versioning/replication cho bucket TechDocs; gắn liveness/readiness probe vào endpoint healthcheck (`/healthcheck`), thu thập JSON structured log, metrics OpenTelemetry (độ trễ HTTP, queue Scaffolder, thời gian chu kỳ Catalog refresh, lỗi provider) và đặt cảnh báo SLO.
+
+          **3. Ví dụ minh họa**
+          Cấu trúc tách cấu hình DB và nạp secret qua biến môi trường trong `app-config.production.yaml`:
+          ```yaml
+          backend:
+            database:
+              client: pg
+              connection:
+                host: ${POSTGRES_HOST}
+                port: ${POSTGRES_PORT}
+                user: ${POSTGRES_USER}
+                password: ${POSTGRES_PASSWORD}
+                ssl: { rejectUnauthorized: true }
+          techdocs:
+            builder: 'external'
+            publisher:
+              type: 'awsS3'
+              awsS3:
+                bucketName: ${TECHDOCS_S3_BUCKET}
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - **Bẫy giữ Search engine in-memory (`lunr`) trên nhiều replica:** Khi số lượng thực thể và tài liệu TechDocs lên tới hàng nghìn, `lunr` tốn rất nhiều RAM trên từng pod và không đồng bộ tốt; trên production nên dùng backend Search trên PostgreSQL (`pg` search) hoặc Elasticsearch/OpenSearch.
+          - **Quên cơ chế lock cho scheduled tasks khi scale ngang:** Nếu chạy 4 replica mà các job tự viết không dùng `SchedulerService` (có distributed lock qua PostgreSQL), cả 4 pod sẽ cùng quét Git/API ngoài cùng lúc, gây nhân bốn tải và nhanh chóng vượt rate limit.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Một doanh nghiệp cần nâng cấp Backstage và các plugin do nội bộ phát triển mà không làm gián đoạn việc đăng nhập, tra cứu Catalog hoặc tạo dịch vụ; bạn sẽ đánh giá tương thích phiên bản, kiểm thử các luồng chính, lập kế hoạch phát hành và rollback như thế nào?"
         knowledge: "Cần nắm cơ chế quản lý phiên bản của Backstage (`backstage.json`, chuỗi nâng cấp các gói `@backstage/*` và nguy cơ thay đổi API ảnh hưởng plugin nội bộ). Quá trình nâng cấp an toàn đòi hỏi rà soát changelog, kiểm tra biên dịch/kiểu của plugin tùy biến, thử nghiệm đầy đủ luồng đăng nhập, Catalog và Scaffolder trên staging có dữ liệu tương đồng, áp dụng migration cơ sở dữ liệu tương thích ngược và chuẩn bị kế hoạch rollback cả ứng dụng lẫn dữ liệu."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Nâng cấp Backstage an toàn không chỉ là nâng số phiên bản trong `backstage.json`, mà là quy trình quản lý thay đổi gồm **đánh giá breaking changes trên các gói `@backstage/*` và plugin nội bộ**, **kiểm thử hồi quy end-to-end trên staging có dữ liệu giống production**, **triển khai với database migration tương thích ngược** và **phương án rollback cả mã ứng dụng lẫn trạng thái dữ liệu**.
+
+          **2. Quy trình đánh giá, kiểm thử, phát hành và rollback**
+          - **Đánh giá tương thích phiên bản:**
+            - Kiểm tra `backstage.json` và dùng công cụ nâng cấp chuẩn (`backstage-cli versions:bump`) kết hợp đọc release notes/changelog cho toàn bộ khoảng nhảy phiên bản (tránh nhảy cóc quá nhiều bản một lúc nếu có deprecation lớn).
+            - Chạy kiểm tra TypeScript typecheck (`tsc`), build frontend/backend, unit test và kiểm tra đặc biệt các **plugin tùy biến nội bộ** xem có dùng API đã bị deprecate hoặc đổi chữ ký (đặc biệt khi nâng cấp giữa legacy backend sang New Backend System).
+          - **Kiểm thử luồng trọng yếu trên Staging:** Dựng môi trường staging dùng cấu hình OIDC test, bản sao ẩn danh của PostgreSQL và tập dữ liệu Catalog/TechDocs tương đương production; kiểm thử bắt buộc 4 luồng sống còn:
+            1. Đăng nhập OIDC + `signInResolver` + Permission Policy.
+            2. Tra cứu Software Catalog, đồ thị quan hệ và làm mới thực thể.
+            3. Chạy thử một Software Template thực tế (Scaffolder) tới bước tạo repo/PR test.
+            4. Xem tài liệu TechDocs và tìm kiếm (Search).
+          - **Kế hoạch phát hành & Migration tương thích ngược:** Đảm bảo các migration DB của phiên bản mới tuân theo mẫu **expand-and-contract** (không xóa/đổi tên cột ngay khiến phiên bản cũ đang chạy song song bị lỗi trong lúc rolling update). Thực hiện **snapshot/backup PostgreSQL** ngay trước giờ cắt chuyển và phát hành theo chiến lược Rolling/Blue-Green.
+          - **Kế hoạch Rollback đầy đủ:** Nếu phát hiện lỗi sau release (lỗi sign-in, hỏng Catalog processor hoặc tăng lỗi 5xx), quay lại artifact/image container cũ đã gắn tag bất biến. Nếu phiên bản mới đã chạy schema migration làm thay đổi cấu trúc không tương thích ngược, phải khôi phục DB từ snapshot trước nâng cấp (chỉ chuyển traffic lại sau khi đồng bộ ứng dụng và DB cùng phiên bản).
+
+          **3. Ví dụ minh họa**
+          Checklist lệnh và cổng kiểm chứng CI cho nhánh nâng cấp Backstage trước khi đưa ra staging/production:
+          ```bash
+          # 1. Nâng cấp đồng bộ các gói @backstage/* theo backstage.json
+          yarn backstage-cli versions:bump
+          # 2. Kiểm tra kiểu, lint và build toàn bộ workspace (gồm cả plugin nội bộ)
+          yarn tsc && yarn build:all && yarn test
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - **Bẫy nâng cấp lệch phiên bản giữa các gói `@backstage/*`:** Tự sửa tay vài gói trong `package.json` thay vì nâng đồng bộ theo release manifest sẽ gây xung đột type, lỗi runtime ở plugin frontend/backend hoặc trùng lặp singleton API.
+          - **Nghĩ rằng rollback chỉ cần quay lại Docker image cũ:** Nếu bản nâng cấp đã chạy `knex` migration sửa đổi bảng PostgreSQL của Catalog hay Scaffolder, việc hạ cấp mỗi image container mà giữ nguyên DB mới có thể làm backend cũ crash lúc khởi động; do đó **backup DB trước nâng cấp** là bắt buộc.
         readmeRelated:
           anchorList: []

@@ -6,28 +6,444 @@ caseStudy:
         situation: "Một nhóm triển khai tự động sau khi pull request được merge, nhưng trong giờ cao điểm hệ thống nhận nhiều sự kiện webhook trùng lặp và một workflow cũ hoàn tất sau workflow của commit mới hơn; môi trường kiểm thử vì thế chạy mã cũ dù nhánh chính đã cập nhật. Bảng điều khiển CI chỉ hiển thị tên nhánh và thời điểm chạy, còn các job sử dụng cả commit SHA lẫn tham chiếu nhánh có thể thay đổi; nhóm cần phân tích mối liên hệ giữa sự kiện Git, phiên bản nguồn được build và điều kiện cho phép triển khai."
         resolve: "Cố định mọi bước checkout, build, gắn nhãn artifact và báo cáo triển khai theo `commit SHA` bất biến từ payload sự kiện thay vì checkout lại theo tên nhánh (vì tên nhánh có thể di chuyển sang commit mới trong lúc job đang chờ). Để chặn sự kiện webhook trùng lặp và tình trạng workflow cũ hoàn tất sau ghi đè bản mới (out-of-order deployment), bật kiểm soát đồng thời theo môi trường/nhánh (`concurrency` group với hàng đợi giữ bản mới nhất hoặc hủy job cũ chưa bước vào giai đoạn deploy) kết hợp khóa triển khai tuần tự (deployment lock) và kiểm tra điều kiện tại bước deploy: chỉ cho phép triển khai nếu `commit SHA` của job đang chạy khớp với `HEAD` hiện tại của nhánh mục tiêu hoặc mới hơn bản đang chạy trên môi trường."
         knowledge: "Trong CI/CD kích hoạt theo sự kiện Git, webhook chỉ đảm bảo giao ít nhất một lần (có thể trùng lặp hoặc sai thứ tự khi hàng đợi runner bận), còn tham chiếu nhánh (`refs/heads/main`) là con trỏ khả biến. Nếu một pipeline vừa dùng tên nhánh khi lấy mã vừa chạy song song nhiều lần trên cùng môi trường, hiện tượng race condition sẽ khiến bản build cũ ghi đè bản mới. Gắn chặt toàn bộ chuỗi từ Git SHA -> artifact tag/digest -> deployment state kết hợp cơ chế serialization/staleness check là nguyên lý cốt lõi để bảo đảm tính đơn điệu của phát hành."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Sự cố "mã cũ ghi đè mã mới" (out-of-order deployment) xảy ra khi hội tụ 3 sai lầm:
+          1. **Không có Concurrency Lock theo môi trường:** Khi merge PR #101 (`sha_A`) rồi PR #102 (`sha_B`) sát nhau, hoặc webhook bị gửi lặp, hai pipeline chạy song song; nếu `sha_A` chạy chậm hơn (hoặc retry trễ) và kết thúc sau `sha_B`, nó triển khai đè `sha_A` lên môi trường test!
+          2. **Trộn lẫn tham chiếu nhánh khả biến (`main`) và `commit SHA`:** Checkout `git pull origin main` tại thời điểm chạy job có thể kéo nhầm commit khác với commit đã chạy unit test trước đó.
+          3. **Bảng điều khiển chỉ ghi tên nhánh:** Không thể biết bản đang chạy thực tế là `sha_A` hay `sha_B`.
+
+          **Phản ví dụ (không khóa concurrency, checkout theo nhánh khả biến, gắn tag theo timestamp):**
+          ```yaml
+          # SAI: Hai commit merge sát nhau chạy song song và ghi đè nhau tự do!
+          on:
+            push:
+              branches: [main]
+          jobs:
+            deploy-test:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                  with:
+                    ref: main # Con trỏ main có thể đã nhảy sang commit mới hơn!
+                - run: docker build -t registry.example.com/app:main . && ./deploy.sh main
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Pipeline CI/CD (GitHub Actions) khóa tuần tự theo môi trường, cố định 100% theo `${{ github.sha }}`, chống webhook trùng lặp và kiểm tra độ mới (staleness check) ngay trước bước deploy:
+
+          ```yaml
+          name: Build and Monotonic Deploy to Test
+          on:
+            push:
+              branches: [main]
+
+          # Chốt 1: Khóa đồng thời theo nhánh/môi trường.
+          # Hủy các job cũ CHƯA tới bước deploy, nhưng nếu không muốn cắt ngang bước deploy đang chạy,
+          # hãy tách concurrency: nhóm build hủy job cũ (cancel-in-progress: true),
+          # nhóm deploy xếp hàng tuần tự (cancel-in-progress: false).
+          jobs:
+            build:
+              runs-on: ubuntu-latest
+              concurrency:
+                group: build-${{ github.ref }}
+                cancel-in-progress: true
+              outputs:
+                image_tag: ${{ steps.meta.outputs.tag }}
+              steps:
+                - name: Checkout exact immutable commit SHA
+                  uses: actions/checkout@v4
+                  with:
+                    ref: ${{ github.sha }} # Bất biến tuyệt đối theo payload sự kiện
+
+                - name: Set immutable artifact tag
+                  id: meta
+                  run: |
+                    SHORT_SHA="${GITHUB_SHA::12}"
+                    echo "tag=sha-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+
+                - name: Build and push immutable image
+                  run: |
+                    docker build -t registry.example.com/order-svc:${{ steps.meta.outputs.tag }} .
+                    echo "Built commit=${GITHUB_SHA} tag=${{ steps.meta.outputs.tag }}"
+
+            deploy-test:
+              needs: build
+              runs-on: ubuntu-latest
+              environment:
+                name: test
+                url: https://test.example.com
+              concurrency:
+                group: deploy-test-env
+                cancel-in-progress: false # Xếp hàng tuần tự, KHÔNG cắt ngang lúc đang apply manifest!
+              steps:
+                - name: Staleness & Duplicate Webhook Guard
+                  env:
+                    GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                  run: |
+                    # 1. Lấy HEAD mới nhất hiện tại của nhánh main
+                    LATEST_MAIN_SHA=$(git ls-remote "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git" refs/heads/main | awk '{print $1}')
+                    echo "Job SHA: ${GITHUB_SHA} | Current main HEAD: ${LATEST_MAIN_SHA}"
+                    if [ "${GITHUB_SHA}" != "${LATEST_MAIN_SHA}" ]; then
+                      echo "::warning::Stale workflow detected (${GITHUB_SHA} != ${LATEST_MAIN_SHA}). Skipping deploy to prevent rollback!"
+                      exit 0
+                    fi
+
+                    # 2. Chống webhook trùng lặp (Idempotency): nếu môi trường đã chạy đúng SHA này thì bỏ qua
+                    DEPLOYED_SHA=$(curl -sf https://test.example.com/version | jq -r '.gitSha // ""' || true)
+                    if [ "${DEPLOYED_SHA}" = "${GITHUB_SHA}" ]; then
+                      echo "Commit ${GITHUB_SHA} is already deployed on test. Skipping duplicate webhook."
+                      exit 0
+                    fi
+
+                    # 3. Triển khai theo tag/digest bất biến và ghi nhận metadata hiển thị lên Job Summary
+                    ./scripts/deploy.sh --env test --image "registry.example.com/order-svc:${{ needs.build.outputs.image_tag }}" --git-sha "${GITHUB_SHA}"
+                    echo "### Deployed SHA: \`${GITHUB_SHA}\` | Run: #${GITHUB_RUN_NUMBER}" >> "$GITHUB_STEP_SUMMARY"
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Kiểm tra tĩnh cú pháp & logic workflow:**
+            ```bash
+            actionlint .github/workflows/deploy-test.yml
+            yamllint .github/workflows/deploy-test.yml
+            ```
+          - **Mô phỏng race condition & webhook trùng lặp:**
+            1. Đẩy liên tiếp 2 commit `C1` và `C2` lên nhánh test cách nhau 1 giây -> Xác nhận job `build` của `C1` bị hủy hoặc `deploy-test` của `C1` dừng tại `Staleness & Duplicate Webhook Guard` vì `C1 != LATEST_MAIN_SHA`, chỉ `C2` thực sự triển khai.
+            2. Gửi lại (redeliver) webhook của `C2` -> Xác nhận bước kiểm tra `DEPLOYED_SHA == GITHUB_SHA` bỏ qua an toàn không deploy trùng.
+          - **Case biên cần tự thử:** Trường hợp hợp lệ muốn rollback về một commit cũ hơn `HEAD` (ví dụ `workflow_dispatch` nhập tay `target_sha`): tách riêng nhánh điều kiện `if [ "${GITHUB_EVENT_NAME}" = "push" ]` mới kiểm tra khớp `LATEST_MAIN_SHA`, còn `workflow_dispatch` bắt buộc ghi rõ `rollback_reason` và tạo audit record mới.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một dự án lưu định nghĩa pipeline cùng repository để mọi thay đổi đều qua pull request; gần đây một bản sửa workflow đã bỏ qua bước phân tích bảo mật trên nhánh tính năng, trong khi pull request từ fork bên ngoài vẫn có thể yêu cầu chạy một số job với quyền ghi vào repository. Các thành viên cho rằng pipeline chỉ là cấu hình nên áp dụng quy trình duyệt đơn giản hơn mã ứng dụng; nhóm quản trị cần đánh giá ranh giới tin cậy, quyền thực thi và khả năng truy vết các thay đổi đối với pipeline dưới dạng mã."
         resolve: "Coi định nghĩa pipeline (`.github/workflows/`, `.gitlab-ci.yml`, `Jenkinsfile`) là mã nhạy cảm bậc nhất vì nó có quyền đọc bí mật và sửa đổi quy trình phát hành: cấu hình CODEOWNERS bắt buộc đội bảo mật/nền tảng phê duyệt mọi PR chạm vào thư mục pipeline, kết hợp Branch Protection chỉ cho phép merge khi bước kiểm tra bảo mật bắt buộc chạy từ cấu hình nhánh mặc định đã xanh (không cho phép nhánh tính năng tự tắt cổng kiểm tra của nhánh chính). Tách biệt ranh giới tin cậy cho PR từ fork bên ngoài: chạy kiểm thử trên ngữ cảnh chỉ đọc (`GITHUB_TOKEN` read-only, không cấp quyền ghi repository hay truy cập secret), tuyệt đối không dùng ngữ cảnh có quyền cao (`pull_request_target` hoặc runner chia sẻ nội bộ) để thực thi trực tiếp mã chưa được kiểm duyệt từ fork. Mọi thay đổi pipeline đều phải giữ lịch sử Git PR review làm bằng chứng truy vết."
         knowledge: "Pipeline as Code mang lại lợi ích kiểm soát phiên bản, tái sử dụng và đánh giá ngang hàng (peer review), nhưng đồng thời đặt tệp cấu hình pipeline vào cùng bề mặt tấn công với mã ứng dụng. Nếu một PR từ nhánh không tin cậy hoặc fork bên ngoài có thể sửa tệp pipeline rồi tự thực thi trong runner có quyền ghi hoặc truy cập secret (poisoned pipeline execution), kẻ tấn công có thể bỏ qua cổng kiểm soát hoặc đánh cắp thông tin xác thực. Do đó cần kết hợp tách biệt trigger tin cậy/không tin cậy, nguyên tắc đặc quyền tối thiểu cho token pipeline và quy tắc bảo vệ tệp cấu hình trên nhánh chính."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Coi tệp pipeline là "file cấu hình vô hại" dẫn tới 2 lỗ hổng **Poisoned Pipeline Execution (PPE)** cực kỳ nguy hiểm:
+          1. **Tự tắt cổng kiểm tra trong PR:** Kẻ tấn công hoặc dev mở PR sửa `.github/workflows/ci.yml` xóa job `security-scan`, làm PR tự xanh và lọt qua merge nếu không có `CODEOWNERS` + Organization Ruleset ép chạy kiểm tra từ nhánh chuẩn.
+          2. **Dùng `pull_request_target` kết hợp checkout mã từ fork:** `pull_request_target` chạy workflow của nhánh `main` nhưng **có quyền ghi repo và đọc secrets** — nếu checkout `github.event.pull_request.head.sha` của fork rồi chạy `npm test` / `make`, mã độc trong fork sẽ đánh cắp toàn bộ secret hoặc đẩy commit độc vào `main`!
+
+          **Phản ví dụ (dùng `pull_request_target` + quyền mặc định `write-all` trên PR từ fork):**
+          ```yaml
+          # SAI NGHIÊM TRỌNG (PPE): Fork PR có thể thực thi script độc trong ngữ cảnh có quyền ghi & đọc secret!
+          on:
+            pull_request_target:
+          permissions: write-all
+          jobs:
+            test-pr:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                  with:
+                    ref: ${{ github.event.pull_request.head.sha }} # Checkout mã chưa kiểm duyệt từ fork!
+                - run: ./scripts/test.sh
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Phân quyền chủ sở hữu bắt buộc cho Pipeline as Code (`.github/CODEOWNERS`):**
+          ```text
+          # Mọi thay đổi quy trình CI/CD, script build/deploy, Dockerfile bắt buộc phải có review từ Platform & Security
+          /.github/workflows/      @org/platform-engineering @org/appsec-team
+          /.github/actions/        @org/platform-engineering @org/appsec-team
+          /scripts/deploy/         @org/platform-engineering
+          Dockerfile*              @org/platform-engineering @org/appsec-team
+          ```
+
+          **B. Workflow PR an toàn tuyệt đối (Least-Privilege `permissions: read-all`, chạy trên trigger `pull_request` cô lập cho fork) + Central Reusable Security Check (`.github/workflows/pr-verify.yml`):**
+          ```yaml
+          name: PR Untrusted Verification
+          on:
+            pull_request:
+              branches: [main]
+
+          # Nguyên tắc đặc quyền tối thiểu ở cấp workflow: chỉ đọc nội dung repo, KHÔNG có quyền ghi hay đọc secrets từ fork
+          permissions:
+            contents: read
+
+          jobs:
+            unit-test:
+              runs-on: ubuntu-latest # Ephemeral runner cô lập, KHÔNG dùng self-hosted runner nội bộ cho public/fork PR!
+              steps:
+                - uses: actions/checkout@v4 # Trên event pull_request, fork PR không nhận secrets và token chỉ đọc
+                - name: Run isolated unit tests
+                  run: ./gradlew test --no-daemon
+
+            security-sast:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - name: Run SAST scanner (cannot be bypassed if enforced via Org Required Workflow / Branch Ruleset)
+                  run: semgrep scan --config=auto --error
+          ```
+
+          **C. Chính sách Branch Protection / Repository Ruleset chuẩn (GitHub REST API / Terraform payload áp dụng cho `main`):**
+          ```json
+          {
+            "name": "protect-main-and-pipelines",
+            "target": "branch",
+            "enforcement": "active",
+            "conditions": {
+              "ref_name": { "include": ["refs/heads/main"] }
+            },
+            "rules": [
+              {
+                "type": "pull_request",
+                "parameters": {
+                  "required_approving_review_count": 2,
+                  "require_code_owner_review": true,
+                  "dismiss_stale_reviews_on_push": true
+                }
+              },
+              {
+                "type": "required_status_checks",
+                "parameters": {
+                  "strict_required_status_checks_policy": true,
+                  "required_status_checks": [
+                    { "context": "unit-test" },
+                    { "context": "security-sast" }
+                  ]
+                }
+              }
+            ]
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Kiểm tra tĩnh cấu hình workflow & lỗ hổng PPE bằng `actionlint` / `zizmor`:**
+            ```bash
+            actionlint .github/workflows/pr-verify.yml
+            # Quét bảo mật cấu hình GitHub Actions (phát hiện pull_request_target + checkout, token over-privilege, script injection)
+            zizmor .github/workflows/
+            ```
+          - **Kiểm thử kiểm soát truy cập thực tế:** Tạo một PR từ fork hoặc nhánh feature chỉ sửa 1 dòng trong `.github/workflows/pr-verify.yml` để xóa job `security-sast` -> Xác nhận GitHub tự động yêu cầu phê duyệt từ `@org/appsec-team` (`CODEOWNERS`) và chặn nút Merge vì thiếu status check `security-sast` bắt buộc.
+          - **Case biên cần tự thử:** Nếu tổ chức bắt buộc phải chạy phân tích phụ thuộc/comment nhãn trên PR từ fork bằng workflow trung tâm, hãy áp dụng **Organization Required Workflows** (chạy từ repo quản trị tập trung ngoài repo ứng dụng để nhánh PR không bao giờ sửa được tệp workflow bảo mật).
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Hai lần build ứng dụng từ cùng một commit trên các runner khác nhau tạo ra artifact có checksum khác nhau; bản đầu chạy tốt nhưng bản sau lỗi lúc khởi động dù cả hai đều qua bước biên dịch. Pipeline đang dùng cache phụ thuộc dùng chung giữa nhiều nhánh, cho phép một số dependency cập nhật tự động và không ghi lại chính xác phiên bản công cụ build; đội phát triển cần điều tra tính tái lập của build và độ tin cậy của kết quả kiểm thử trước khi phát hành."
         resolve: "Loại bỏ các yếu tố không tất định khỏi quá trình build để bảo đảm tính tái lập (reproducible build): bắt buộc dùng tệp khóa phiên bản đầy đủ (lockfile như `package-lock.json`, `pom.xml`/`gradle.lockfile`, `go.sum`) kết hợp lệnh cài đặt nghiêm ngặt (`npm ci`, `--frozen-lockfile`) và cấm dải phiên bản tự nâng cấp. Cô lập môi trường biên dịch bằng container image chứa công cụ build được ghim theo digest bất biến thay vì phụ thuộc vào công cụ cài sẵn trên từng runner khác nhau. Tách khóa cache phụ thuộc theo hàm băm của lockfile và phiên bản công cụ/nhánh (không dùng một cache ghi-chung giữa các nhánh dễ nhiễm bẩn chéo), đồng thời chỉ chạy kiểm thử và phát hành trên chính artifact bất biến đã build một lần thay vì build lại trên môi trường khác."
         knowledge: "Tính tái lập của build (Build Reproducibility) đảm bảo cùng một mã nguồn đầu vào và môi trường biên dịch luôn cho ra artifact hành vi đồng nhất. Sự khác biệt checksum và lỗi khi khởi động từ cùng commit thường bắt nguồn từ việc thiếu lockfile (dependency drift), nâng cấp ngầm công cụ biên dịch trên runner không đồng nhất hoặc nhiễm bẩn cache dùng chung (cache poisoning/cross-branch pollution). Khi build không tái lập được, kết quả kiểm thử ở bước trước mất giá trị bảo chứng cho gói được triển khai ở bước sau."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Cùng 1 commit Git nhưng tạo ra 2 nhị phân khác nhau (1 chạy được, 1 lỗi lúc khởi động) là triệu chứng của **Non-reproducible Build (Dependency & Environment Drift)**:
+          1. **Thiếu Lockfile / Cho phép phiên bản trôi nổi (`^`, `~`, `LATEST`):** Giữa hai lần chạy cách nhau 1 giờ, một thư viện con phát hành bản vá mới có lỗi runtime -> runner 2 kéo bản mới hơn dù cùng commit!
+          2. **Runner không đồng nhất:** Runner A cài Node 18 / JDK 17.0.8, runner B cài Node 20 / JDK 21 -> kết quả biên dịch khác hẳn.
+          3. **Cache dùng chung không phân mảnh theo lockfile hash (`key: shared-deps`):** Nhánh thử nghiệm ghi đè thư viện vào cache dùng chung rồi nhánh `main` đọc lại cache bẩn đó.
+
+          **Phản ví dụ (chạy trực tiếp trên runner host, dùng `npm install` và cache key tĩnh dùng chung):**
+          ```yaml
+          # SAI: Không ghim image digest, dùng npm install (ghi đè version), và cache key tĩnh dùng chung mọi nhánh!
+          - uses: actions/cache@v4
+            with:
+              path: ~/.npm
+              key: global-npm-cache
+          - run: npm install && npm run build
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. `Dockerfile` Multi-stage Reproducible Build (ghim base image theo `sha256` digest + dùng `npm ci` theo `package-lock.json` + cố định `SOURCE_DATE_EPOCH`):**
+          ```dockerfile
+          # Ghim CHÍNH XÁC digest bất biến của build toolchain (không dùng :18-alpine khả biến!)
+          FROM node:20.18.0-alpine3.20@sha256:c13b26e7e602ef2f1074aef304ce6e9b7dd284c419b35d89fcf3cc8e44a8def9 AS builder
+          WORKDIR /app
+
+          # Chỉ copy lockfile trước để tối ưu layer cache & ép buộc kiểm tra tính toàn vẹn lockfile
+          COPY package.json package-lock.json ./
+          RUN npm ci --ignore-scripts --audit=false
+
+          COPY src/ ./src/
+          COPY tsconfig.json ./
+          ARG GIT_COMMIT_TIMESTAMP=1700000000
+          ENV SOURCE_DATE_EPOCH=${GIT_COMMIT_TIMESTAMP}
+          RUN npm run build
+
+          FROM gcr.io/distroless/nodejs20-debian12@sha256:1b4214b37b16a468c8a28794c51e5b528c45eb180d379277f9d737f2685b832a AS runtime
+          WORKDIR /app
+          COPY --from=builder /app/dist ./dist
+          COPY --from=builder /app/node_modules ./node_modules
+          USER nonroot
+          CMD ["dist/main.js"]
+          ```
+
+          **B. CI Workflow tách Cache theo Lockfile Hash + Ghi nhận Tool Versions & Checksum (`reproducible-build.yml`):**
+          ```yaml
+          name: Deterministic Build & Verify
+          on: [push, pull_request]
+
+          jobs:
+            build:
+              runs-on: ubuntu-22.04 # Cố định OS runner
+              container:
+                # Toàn bộ lệnh CI chạy trong container toolchain ghim digest thay vì phụ thuộc phần mềm cài trên host runner
+                image: node:20.18.0-bullseye@sha256:45804f186d80c82e8e23960508c7e13d199b91878e1b5ec1f377582a23561347
+              steps:
+                - uses: actions/checkout@v4
+                  with:
+                    ref: ${{ github.sha }}
+
+                - name: Verify lockfile exists and cache strictly scoped to branch + lockfile hash
+                  uses: actions/cache@v4
+                  with:
+                    path: ~/.npm
+                    # Khóa cache theo tên nhánh + hash chính xác của package-lock.json -> không bao giờ nhiễm bẩn chéo!
+                    key: npm-${{ runner.os }}-${{ github.ref_name }}-${{ hashFiles('**/package-lock.json') }}
+                    restore-keys: |
+                      npm-${{ runner.os }}-${{ github.ref_name }}-
+
+                - name: Deterministic install & build
+                  run: |
+                    node --version && npm --version
+                    npm ci
+                    npm run build
+                    sha256sum dist/main.js | tee dist/artifact.sha256
+
+                - name: Upload immutable build artifact for downstream test & deploy
+                  uses: actions/upload-artifact@v4
+                  with:
+                    name: app-bundle-${{ github.sha }}
+                    path: dist/
+                    retention-days: 14
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Kiểm tra tĩnh Dockerfile & Workflow:**
+            ```bash
+            hadolint Dockerfile
+            actionlint .github/workflows/reproducible-build.yml
+            ```
+          - **Kiểm chứng tính tái lập (Reproducibility Verification):** Chạy job `build` **2 lần** từ cùng một commit SHA trên hai runner khác nhau (hoặc tắt cache ở lần 2), tải `dist/artifact.sha256` về so sánh: `sha256sum` của gói output phải khớp nhau 100%, và sửa `package.json` mà không cập nhật `package-lock.json` thì `npm ci` phải **fail ngay lập tức**.
+          - **Case biên cần tự thử:** Với dự án Java/Gradle/Maven, bật **Gradle Dependency Verification (`verification-metadata.xml` kiểm tra SHA-256 của từng `.jar`)** và `--write-locks` (hoặc Maven Enforcer `requireReleaseDeps` cấm `-SNAPSHOT`) để ngăn chặn cả tấn công supply-chain thay đổi artifact trên Maven Central.
         readmeRelated:
           anchorList: []
       - index: 3
         situation: "Bộ kiểm thử tích hợp của dịch vụ đặt hàng thường thất bại ngẫu nhiên khi nhiều job CI chạy song song, nhưng gần như luôn thành công sau khi người phát triển nhấn chạy lại; một số bài kiểm thử dùng chung dữ liệu trong cơ sở dữ liệu và phụ thuộc vào thời gian xử lý hàng đợi. Nhóm sản phẩm muốn bỏ qua các lỗi này để giữ tốc độ merge, trong khi đội vận hành coi kiểm thử xanh là điều kiện bắt buộc; cần đánh giá chất lượng tín hiệu kiểm thử, ảnh hưởng của việc chạy lại và cách đặt cổng chất lượng phù hợp."
         resolve: "Không bỏ qua lỗi kiểm thử tích hợp và cũng không lạm dụng nút chạy lại thủ công vì việc đó biến lỗi thật (như race condition) thành tiếng ồn bị phớt lờ và làm mất niềm tin vào tín hiệu CI. Xử lý tận gốc tính bất ổn (flaky tests): cô lập hoàn toàn dữ liệu giữa các job song song (mỗi job khởi tạo database/schema tạm riêng hoặc container dùng cổng/tên duy nhất) và thay thế các câu lệnh chờ thời gian cứng (`sleep`) bằng cơ chế polling có điều kiện/hàng đợi giả lập hoặc đồng bộ sự kiện rõ ràng. Trong giai đoạn chuyển tiếp sửa mã kiểm thử, tách các test đang bị đánh dấu flaky sang bộ kiểm dịch (quarantine suite) để theo dõi tỷ lệ lỗi và ép SLA sửa dứt điểm thay vì tắt toàn bộ cổng chất lượng; giữ nguyên quy tắc chặn merge đối với bộ kiểm thử ổn định cốt lõi và ghi nhận số lần retry để đo chất lượng tín hiệu CI."
         knowledge: "Kiểm thử không ổn định (Flaky Test) là kiểm thử cho kết quả lúc đạt lúc trượt trên cùng một mã nguồn, thường do dùng chung trạng thái (shared database), xung đột tài nguyên khi chạy song song hoặc phụ thuộc thời gian bất đồng bộ. Thói quen nhấn chạy lại cho đến khi xanh (retry-until-green) làm xói mòn giá trị của cổng chất lượng (Quality Gate), che giấu lỗi đồng thời thực tế và kéo dài thời gian phản hồi CI. Quản trị cổng chất lượng bền vững đòi hỏi tách biệt dữ liệu kiểm thử, loại bỏ điều kiện tranh chấp và cô lập có kiểm soát (quarantine có thời hạn) thay vì bỏ qua lỗi."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi bộ kiểm thử tích hợp vừa dùng chung một DB giữa các job CI song song, vừa dùng `Thread.sleep(500)` chờ consumer hàng đợi, hai lỗi nghiêm trọng xảy ra:
+          1. **Cross-Job Data Race:** Job của PR #10 xóa bảng `orders` đúng lúc Job của PR #11 vừa `INSERT` và chuẩn bị `SELECT` assert -> Fail ngẫu nhiên khi chạy song song, nhưng khi bấm Rerun một mình thì lại Xanh!
+          2. **Timing Flakiness:** Khi runner CI bị nghẽn CPU, consumer mất 650 ms mới xử lý xong message -> `Thread.sleep(500)` kết thúc sớm và fail giả; ngược lại nếu lỗi concurrency thật xảy ra trong code production, thói quen bấm Rerun che giấu hoàn toàn lỗi đó.
+
+          **Phản ví dụ (trỏ CI vào 1 DB staging dùng chung + chờ bằng `Thread.sleep` + cho `continue-on-error: true`):**
+          ```java
+          // SAI: Trỏ vào DB dùng chung & dùng sleep cứng!
+          orderProducer.publish(orderEvent);
+          Thread.sleep(500); // Hỏng khi CI chậm hoặc lãng phí thời gian khi nhanh!
+          assertEquals("CONFIRMED", sharedDb.queryStatus(orderId));
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Cô lập dữ liệu & Loại bỏ `Thread.sleep` bằng Testcontainers (ephemeral DB/RabbitMQ riêng per-job) + Awaitility Polling trong Java JUnit 5 (`OrderIntegrationTest.java`):**
+          ```java
+          package com.example.orders;
+
+          import org.awaitility.Awaitility;
+          import org.junit.jupiter.api.Tag;
+          import org.junit.jupiter.api.Test;
+          import org.testcontainers.containers.PostgreSQLContainer;
+          import org.testcontainers.junit.jupiter.Container;
+          import org.testcontainers.junit.jupiter.Testcontainers;
+
+          import java.time.Duration;
+          import java.util.UUID;
+
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+
+          @Testcontainers
+          public class OrderIntegrationTest {
+
+              // Mỗi job CI khởi tạo một PostgreSQL Container cô lập hoàn toàn trên random host port -> 100 job song song không đụng nhau!
+              @Container
+              static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine")
+                      .withDatabaseName("orders_" + UUID.randomUUID().toString().replace("-", ""));
+
+              @Test
+              void shouldProcessOrderEventWithoutSharedStateOrFixedSleep() {
+                  String orderId = "ORD-" + UUID.randomUUID(); // Dữ liệu duy nhất cho từng test case
+                  OrderService svc = new OrderService(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
+                  svc.submitOrderAsync(orderId);
+
+                  // Thay Thread.sleep(500) bằng Awaitility điều kiện polling có timeout rõ ràng
+                  Awaitility.await()
+                          .atMost(Duration.ofSeconds(5))
+                          .pollInterval(Duration.ofMillis(100))
+                          .untilAsserted(() -> assertEquals("CONFIRMED", svc.findOrderStatus(orderId)));
+              }
+
+              // Đánh dấu các test bất đồng bộ đang trong diện kiểm dịch tạm thời để sửa dứt điểm
+              @Test
+              @Tag("quarantine")
+              void legacyQueueTestUnderRemediation() {
+                  // Chạy ở job riêng không chặn merge trong thời hạn SLA 7 ngày, nhưng bắt buộc tạo ticket & tracking rate
+              }
+
+              static final class OrderService {
+                  private final String jdbcUrl;
+                  private final String username;
+                  private final String password;
+                  OrderService(String jdbcUrl, String username, String password) {
+                      this.jdbcUrl = jdbcUrl; this.username = username; this.password = password;
+                  }
+                  void submitOrderAsync(String orderId) { /* push event & persist PENDING -> CONFIRMED */ }
+                  String findOrderStatus(String orderId) { return "CONFIRMED"; }
+              }
+          }
+          ```
+
+          **B. Pipeline tách luồng Core Quality Gate (chặn merge cứng) và Quarantine Suite (theo dõi tỷ lệ flaky) (`.github/workflows/ci-quality-gate.yml`):**
+          ```yaml
+          name: Quality Gate & Flaky Quarantine
+          on: [pull_request]
+
+          jobs:
+            # CỔNG CHẤT LƯỢNG BẮT BUỘC: Loại trừ @Tag("quarantine"), không cho phép continue-on-error!
+            core-integration-gate:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - uses: actions/setup-java@v4
+                  with:
+                    distribution: temurin
+                    java-version: "21"
+                - name: Run deterministic core integration tests (Hard Gate)
+                  run: mvn test -DexcludedGroups=quarantine
+
+            # LUỒNG KIỂM DỊCH: Theo dõi riêng flaky tests + tự động thống kê để ép SLA sửa lỗi
+            quarantine-monitor:
+              runs-on: ubuntu-latest
+              continue-on-error: true # Chỉ áp dụng riêng cho bộ quarantine đã được phê duyệt có thời hạn!
+              steps:
+                - uses: actions/checkout@v4
+                - uses: actions/setup-java@v4
+                  with:
+                    distribution: temurin
+                    java-version: "21"
+                - name: Run quarantined tests and report flakiness metric
+                  run: mvn test -Dgroups=quarantine
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Kiểm tra cú pháp Java & Workflow:**
+            ```bash
+            actionlint .github/workflows/ci-quality-gate.yml
+            # Chạy stress test lặp 20 lần liên tiếp để xác minh test không còn flaky trước khi gỡ khỏi @Tag("quarantine"):
+            mvn test -Dtest=OrderIntegrationTest -Dsurefire.rerunFailingTestsCount=0
+            ```
+          - **Chỉ số cần theo dõi ở Quality Gate:** Đo **Flake Rate** (`số lần rerun khác kết quả / tổng số lần chạy`) và đặt chính sách: bất kỳ test nào vào `@Tag("quarantine")` quá 14 ngày chưa sửa sẽ tự động quay lại làm `core-integration-gate` fail để tránh "quarantine trở thành nghĩa địa test"!
+          - **Case biên cần tự thử:** Mô phỏng chạy đồng thời 4 container test trên cùng máy hoặc bật `parallel` JUnit 5 (`junit.jupiter.execution.parallel.enabled = true`) để chứng minh `UUID` orderId + schema/container tách biệt hoàn toàn không xảy ra xung đột khóa chính.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -37,21 +453,336 @@ caseStudy:
         situation: "Một monorepo chứa ba dịch vụ và thư viện xác thực dùng chung đã áp dụng bộ lọc đường dẫn để chỉ build dịch vụ có file thay đổi; sau một commit sửa thư viện chung, CI chỉ chạy kiểm thử thư viện và không tạo artifact mới cho hai dịch vụ phụ thuộc. Một lỗi xác thực chỉ xuất hiện khi triển khai ở môi trường tích hợp, còn nhánh chính vẫn hiển thị trạng thái kiểm tra thành công; nhóm cần phân tích quan hệ phụ thuộc giữa các thành phần và phạm vi xác minh cần thiết khi tối ưu thời gian pipeline."
         resolve: "Thay thế bộ lọc đường dẫn thủ công (chỉ nhìn vào thư mục có file thay đổi) bằng đồ thị phụ thuộc (dependency graph) tự động thông qua công cụ quản lý monorepo hoặc công cụ build thông minh (như Bazel, Nx, Turborepo, Gradle composite) để xác định tập hợp toàn bộ dịch vụ chịu ảnh hưởng bắc cầu (transitive dependents) khi thư viện xác thực dùng chung thay đổi. Mọi commit sửa thư viện chung phải tự động kích hoạt build, kiểm thử đơn vị và kiểm thử hợp đồng/tích hợp cho cả hai dịch vụ phụ thuộc, đồng thời sinh artifact mới cho từng dịch vụ bị ảnh hưởng. Nếu muốn tránh trạng thái nhánh chính hiển thị xanh giả khi có các kiểm tra bỏ qua (skipped), cấu hình bắt buộc một bước tổng hợp trạng thái (required check aggregator) hoặc cho bước kiểm tra chưa chạy tự động báo đạt chỉ khi đồ thị phụ thuộc xác nhận không bị ảnh hưởng."
         knowledge: "Trong kiến trúc Monorepo, bộ lọc đường dẫn tĩnh (static path filtering) chỉ phát hiện thay đổi trực tiếp ở cấp thư mục mà bỏ sót phụ thuộc ngược (reverse dependencies) khi thư viện dùng chung thay đổi, dẫn đến tín hiệu xanh giả (false green) trên nhánh chính. Tối ưu thời gian pipeline an toàn phải dựa trên phân tích đồ thị phụ thuộc (affected graph analysis) kết hợp build caching theo nội dung đầu vào (content-based caching), đảm bảo thu hẹp phạm vi build chỉ cho thành phần không bị tác động trong khi vẫn kiểm chứng đầy đủ mọi dịch vụ tiêu thụ thư viện vừa sửa."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Bộ lọc đường dẫn tĩnh (`paths: ["services/order/**"]`) chỉ nhìn thấy thư mục bị sửa trực tiếp (`libs/auth/**`), hoàn toàn mù trước **đồ thị phụ thuộc ngược (reverse dependencies)**: khi `libs/auth` đổi chữ ký hàm hoặc quy tắc token, `services/order` và `services/payment` (phụ thuộc `libs/auth`) bị bỏ qua không test, không build artifact mới, nhưng status check trên GitHub vẫn báo xanh giả (Skipped -> Passed)!
+
+          **Phản ví dụ (path filter ngây thơ bỏ sót `libs/auth` cho các service tiêu thụ):**
+          ```yaml
+          # SAI: Sửa libs/auth/** không kích hoạt build/test của services/order và services/payment!
+          on:
+            push:
+              paths:
+                - 'services/order/**' # Thiếu libs/auth/** và toàn bộ phụ thuộc bắc cầu!
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Khai báo đồ thị phụ thuộc rõ ràng (`nx.json` / `package.json` workspaces) + Pipeline phân tích Affected Graph + Required Status Aggregator (`.github/workflows/monorepo-affected.yml`):**
+          ```yaml
+          name: Monorepo Dependency-Aware CI
+          on:
+            pull_request:
+              branches: [main]
+            push:
+              branches: [main]
+
+          jobs:
+            compute-affected:
+              runs-on: ubuntu-latest
+              outputs:
+                # Xuất mảng JSON các project bị ảnh hưởng trực tiếp + bắc cầu (transitive dependents)
+                projects: ${{ steps.affected.outputs.list }}
+              steps:
+                - uses: actions/checkout@v4
+                  with:
+                    fetch-depth: 0 # Bắt buộc có lịch sử Git để tính diff với base branch
+
+                - name: Analyze dependency graph for affected targets
+                  id: affected
+                  run: |
+                    npm ci
+                    BASE_REF="${{ github.event.pull_request.base.sha || github.event.before }}"
+                    # Nx tự động duyệt đồ thị phụ thuộc: sửa libs/auth -> trả về ["auth-lib", "order-svc", "payment-svc"]
+                    AFFECTED=$(npx nx show projects --affected --base="$BASE_REF" --head="${{ github.sha }}" --json)
+                    echo "Affected projects: ${AFFECTED}"
+                    echo "list=${AFFECTED}" >> "$GITHUB_OUTPUT"
+
+            test-and-build-affected:
+              needs: compute-affected
+              if: ${{ needs.compute-affected.outputs.projects != '[]' }}
+              runs-on: ubuntu-latest
+              strategy:
+                fail-fast: false
+                matrix:
+                  project: ${{ fromJson(needs.compute-affected.outputs.projects) }}
+              steps:
+                - uses: actions/checkout@v4
+                - run: npm ci
+                - name: Test and build affected project (${{ matrix.project }})
+                  run: |
+                    npx nx test "${{ matrix.project }}"
+                    npx nx build "${{ matrix.project }}"
+
+            # Cổng tổng hợp duy nhất (Required Status Check trên Branch Protection):
+            # Tránh lỗi GitHub coi job bị skip vì [] là xanh giả hoặc kẹt chờ mãi matrix!
+            ci-gate:
+              if: always()
+              needs: [compute-affected, test-and-build-affected]
+              runs-on: ubuntu-latest
+              steps:
+                - name: Verify all affected builds succeeded or graph confirmed zero impact
+                  run: |
+                    echo "compute=${{ needs.compute-affected.result }} build=${{ needs.test-and-build-affected.result }}"
+                    if [ "${{ needs.compute-affected.result }}" != "success" ]; then
+                      exit 1
+                    fi
+                    if [ "${{ needs.compute-affected.outputs.projects }}" != "[]" ] && [ "${{ needs.test-and-build-affected.result }}" != "success" ]; then
+                      exit 1
+                    fi
+                    echo "Monorepo dependency graph check PASSED."
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Kiểm tra tĩnh đồ thị phụ thuộc & workflow:**
+            ```bash
+            actionlint .github/workflows/monorepo-affected.yml
+            # In đồ thị phụ thuộc và kiểm tra các thành phần bị tác động khi sửa libs/auth
+            npx nx graph --file=dep-graph.json
+            npx nx show projects --affected --files="libs/auth/src/jwt.ts"
+            ```
+          - **Xác minh thực tế trên 2 trường hợp:**
+            1. Chỉ sửa `services/billing/README.md` -> `compute-affected` chỉ chạy đúng `billing-svc` (tối ưu thời gian CI).
+            2. Sửa `libs/auth/src/validator.ts` -> `compute-affected` bắt buộc trả về cả `auth-lib`, `order-svc` và `payment-svc`, kích hoạt test + tạo artifact mới cho cả 2 dịch vụ phụ thuộc!
+          - **Case biên cần tự thử:** Sửa tệp gốc toàn cục (như `package-lock.json`, `tsconfig.base.json`, `.github/workflows/*`) -> cấu hình `namedInputs.sharedGlobals` trong `nx.json` để mọi dự án trong monorepo đều bị đánh dấu affected khi cấu hình chung thay đổi.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Ứng dụng được triển khai lần lượt qua môi trường kiểm thử, staging và production, nhưng mỗi môi trường lại chạy một job build riêng và cùng gắn artifact bằng nhãn `latest`; sau khi cập nhật dependency nền, phiên bản production có digest khác bản đã được duyệt ở staging. Khi xảy ra sự cố, hồ sơ phát hành chỉ ghi tên nhánh và nhãn artifact, không đủ xác định gói nào thực sự được triển khai; nhóm DevOps cần đánh giá tính nhất quán của artifact và bằng chứng truy xuất từ mã nguồn đến từng môi trường."
         resolve: "Áp dụng mô hình Build Once, Promote Everywhere và loại bỏ hoàn toàn việc gắn hoặc triển khai theo nhãn khả biến `latest`: pipeline chỉ build duy nhất một lần từ mã nguồn tại thời điểm tạo bản phát hành, gắn nhãn bất biến chứa phiên bản + commit SHA (ví dụ `1.4.2-a1b2c3d`) và lấy chính xác `digest` (`sha256:...`) làm định danh duy nhất khi đẩy qua các môi trường test, staging rồi production. Môi trường sau chỉ kéo đúng artifact digest đã vượt qua kiểm thử ở môi trường trước thay vì chạy lại job build riêng. Đồng thời lưu lại bằng chứng truy vết (provenance/attestation và metadata triển khai) nối từ Git commit SHA -> build job ID -> artifact digest -> người duyệt -> thời điểm triển khai trên từng môi trường để khi có sự cố có thể truy xuất ngay bản thực tế đang chạy."
         knowledge: "Build lại theo từng môi trường kết hợp nhãn `latest` phá vỡ tính bất biến của artifact: mọi thay đổi ngầm từ dependency bên ngoài hoặc base image giữa hai lần build đều tạo ra nhị phân khác với bản đã kiểm thử ở staging. Quản lý artifact chuẩn trong CI/CD tách biệt pha tạo gói (build once) với pha thăng hạng (promote by immutable digest) và lưu trữ chuỗi truy vết (traceability chain) từ mã nguồn đến môi trường chạy thực tế để phục vụ điều tra sự cố, kiểm toán và rollback chính xác."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Mô hình "mỗi môi trường chạy 1 job build lại + dùng tag `:latest`" phá vỡ hoàn toàn tính toàn vẹn phát hành:
+          1. **Staging và Production chạy hai binary khác nhau:** Nếu giữa lúc duyệt staging (10:00) và đẩy production (14:00) có một bản vá base image hoặc thư viện ngoài phát hành, job build lại cho production tạo ra image digest khác hoàn toàn bản đã test!
+          2. **Mất khả năng truy vết (Audit/Rollback mù):** Tag `:latest` liên tục bị ghi đè; khi sự cố xảy ra lúc 15:00, không thể biết container đang chạy trên production ứng với Git commit SHA nào hay build nào, và quay lui `:latest` không có nghĩa.
+
+          **Phản ví dụ (build lại cho production & deploy theo tag `:latest`):**
+          ```yaml
+          # SAI: Build lại cho từng môi trường và ghi đè tag :latest!
+          deploy-prod:
+            steps:
+              - run: docker build -t registry.example.com/api:latest . && docker push registry.example.com/api:latest
+              - run: kubectl set image deployment/api api=registry.example.com/api:latest
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Pipeline **Build Once, Promote by Immutable Digest (`@sha256:...`)** kèm SLSA Provenance / OCI Metadata truy vết xuyên suốt `Git SHA -> Image Digest -> Staging -> Prod`:
+
+          ```yaml
+          name: Build Once and Promote by Digest
+          on:
+            push:
+              branches: [main]
+
+          permissions:
+            contents: read
+            packages: write
+            id-token: write # Cho build provenance attestation
+
+          jobs:
+            build-once:
+              runs-on: ubuntu-latest
+              outputs:
+                image_ref: ${{ steps.push.outputs.immutable_ref }}
+                image_digest: ${{ steps.build.outputs.digest }}
+              steps:
+                - uses: actions/checkout@v4
+                  with:
+                    ref: ${{ github.sha }}
+
+                - uses: docker/setup-buildx-action@v3
+                - uses: docker/login-action@v3
+                  with:
+                    registry: ghcr.io
+                    username: ${{ github.actor }}
+                    password: ${{ secrets.GITHUB_TOKEN }}
+
+                - name: Build and push immutable tag (NO :latest!)
+                  id: build
+                  uses: docker/build-push-action@v6
+                  with:
+                    push: true
+                    tags: ghcr.io/${{ github.repository }}/api:sha-${{ github.sha }}
+                    labels: |
+                      org.opencontainers.image.revision=${{ github.sha }}
+                      org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+                    provenance: mode=max # Đính kèm SLSA build provenance vào OCI registry
+
+                - name: Record immutable digest reference
+                  id: push
+                  run: |
+                    REF="ghcr.io/${{ github.repository }}/api@${{ steps.build.outputs.digest }}"
+                    echo "immutable_ref=${REF}" >> "$GITHUB_OUTPUT"
+                    echo "Built immutable artifact: ${REF}" >> "$GITHUB_STEP_SUMMARY"
+
+            deploy-staging:
+              needs: build-once
+              runs-on: ubuntu-latest
+              environment: staging
+              steps:
+                - name: Promote exact digest to staging (NO rebuild)
+                  run: |
+                    echo "Deploying ${GITHUB_SHA} -> ${{ needs.build-once.outputs.image_ref }}"
+                    kubectl -n staging set image deployment/api api="${{ needs.build-once.outputs.image_ref }}"
+                    kubectl -n staging annotate deployment/api \
+                      ci.example.com/git-sha="${{ github.sha }}" \
+                      ci.example.com/build-run="${{ github.run_id }}" --overwrite
+
+            deploy-production:
+              needs: [build-once, deploy-staging]
+              runs-on: ubuntu-latest
+              environment: production # Bật Required Reviewers trên GitHub Environment
+              steps:
+                - name: Promote SAME tested digest to production
+                  run: |
+                    kubectl -n production set image deployment/api api="${{ needs.build-once.outputs.image_ref }}"
+                    kubectl -n production annotate deployment/api \
+                      ci.example.com/git-sha="${{ github.sha }}" \
+                      ci.example.com/promoted-from="staging" \
+                      ci.example.com/actor="${{ github.actor }}" --overwrite
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Kiểm tra tĩnh workflow & xác minh tính đồng nhất digest giữa staging và production:**
+            ```bash
+            actionlint .github/workflows/promote-digest.yml
+            # Đối chiếu trực tiếp ImageID/Digest đang chạy thực tế trên 2 cluster/namespace (phải GIỐNG HỆT NHAU):
+            kubectl -n staging get pod -l app=api -o jsonpath='{.items[0].status.containerStatuses[0].imageID}'
+            kubectl -n production get pod -l app=api -o jsonpath='{.items[0].status.containerStatuses[0].imageID}'
+            ```
+          - **Bật Registry Immutability + Admission Policy:** Cấu hình Container Registry (Harbor / ACR / ECR) ở chế độ **Immutable Tags** (cấm ghi đè tag đã push) và dùng Kyverno/OPA Gatekeeper chặn mọi Pod trên cluster production dùng `:latest` hoặc thiếu `@sha256:`.
+          - **Case biên cần tự thử:** Thử xem dữ liệu provenance của image vừa build bằng `docker buildx imagetools inspect <image>@sha256:<digest> --format '{{json .Provenance}}'` để thấy đầy đủ commit SHA, source repo và build parameters gắn chặt bên trong manifest.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Một pipeline tiếp nhận pull request của cộng tác viên ngoài tổ chức để chạy kiểm thử tự động, còn job triển khai sử dụng thông tin đăng nhập registry và khóa truy cập hạ tầng được lưu trong hệ thống CI. Sau lần bổ sung lệnh debug, log của một job thất bại xuất hiện một phần giá trị bí mật và token dùng chung có quyền truy cập cả môi trường thử nghiệm lẫn production; nhóm cần xác định phạm vi lộ lọt, ảnh hưởng của quyền thực thi theo loại sự kiện và cách kiểm soát bí mật trong quá trình build và triển khai."
         resolve: "Xử lý ngay sự cố lộ bí mật: thu hồi và xoay vòng toàn bộ thông tin đăng nhập registry và khóa hạ tầng bị in một phần ra log (vì coi như đã lộ hoàn toàn), xóa nhật ký job chứa dữ liệu nhạy cảm và rà soát audit log của registry/hạ tầng trong khoảng thời gian xảy ra rò rỉ. Tách biệt ranh giới bảo mật theo sự kiện Git và môi trường: không cấp secret triển khai hoặc khóa registry ghi cho pipeline chạy từ PR của cộng tác viên ngoài tổ chức (chỉ dùng runner cách ly và quyền chỉ đọc); tách riêng bộ bí mật và danh tính truy cập cho môi trường thử nghiệm với production (tốt nhất dùng cơ chế cấp token ngắn hạn theo OIDC federation gắn điều kiện nhánh/môi trường thay cho secret tĩnh dùng chung). Bật cơ chế tự động che giấu bí mật trên log (secret masking), cấm in toàn bộ biến môi trường (`env`/`printenv`) trong bước debug và bảo vệ môi trường production bằng yêu cầu phê duyệt thủ công trước khi cấp secret."
         knowledge: "Trong hệ thống CI/CD, bí mật (secrets) có hai rủi ro phổ biến: thực thi mã không tin cậy từ PR bên ngoài trong ngữ cảnh có secret (secret exfiltration) và rò rỉ ra stdout/log do lệnh debug hoặc cơ chế masking không che được giá trị biến đổi/một phần. Nguyên tắc bảo vệ bí mật gồm tách biệt phạm vi theo sự kiện (PR từ fork không nhận secrets), tách quyền theo môi trường (environment-scoped secrets/protection rules), ưu tiên token ngắn hạn qua OIDC thay cho khóa tĩnh dài hạn và coi bất kỳ bí mật nào từng xuất hiện trên log đều phải thu hồi ngay lập tức."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Sự cố rò rỉ bí mật xảy ra ở 3 cấp độ chồng chéo:
+          1. **Secret lộ ra log dù đã có secret masking:** Khi chạy lệnh debug (`env`, `set -x`, hoặc base64-encode/cắt chuỗi `echo "${TOKEN:0:12}"`), giá trị biến đổi không khớp chuỗi gốc nên bộ lọc `***` của CI bỏ sót — lộ một phần đủ để rút ngắn không gian brute-force hoặc làm lộ cấu trúc khóa! **Mọi secret xuất hiện dù chỉ một phần trong log đều phải coi như đã lộ 100%.**
+          2. **Dùng chung 1 token tĩnh cho cả `staging` và `production`:** Khiến một lỗ hổng ở job thử nghiệm mở toang đường vào production.
+          3. **Phạm vi sự kiện PR từ cộng tác viên ngoài:** Nếu dùng chung job/runner với secret, mã từ PR ngoài có nguy cơ đọc được biến môi trường.
+
+          **Phản ví dụ (bật `set -x` / `env` debug + dùng chung 1 static credential cho mọi môi trường):**
+          ```yaml
+          # SAI: Debug in biến môi trường & dùng chung khóa hạ tầng cho test và prod!
+          steps:
+            - run: |
+                set -x
+                printenv # Có nguy cơ lộ token đã transform hoặc biến cấu hình nhạy cảm!
+                ./deploy.sh --token "${{ secrets.SHARED_CLOUD_KEY }}"
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Quy trình ứng cứu & Kiểm toán khẩn cấp khi lộ Secret trong CI Log:**
+          ```bash
+          # 1. Thu hồi & xoay vòng NGAY lập tức token registry + khóa hạ tầng (KHÔNG đợi phân tích xong mới xoay!)
+          # 2. Xóa log job CI chứa secret bị lộ (GitHub API):
+          gh api -X DELETE "/repos/<OWNER>/<REPO>/actions/runs/<RUN_ID>/logs"
+          # 3. Kiểm tra Cloud Audit Log (CloudTrail/ActionTrail) xem có phiên đăng nhập/push image bất thường từ lúc log phát sinh
+          ```
+
+          **B. Kiến trúc bảo mật Secret chuẩn: OIDC Token ngắn hạn (Zero Static Secret) + Tách biệt Environment + Chặn `printenv` (`.github/workflows/secure-oidc-cd.yml`):**
+          ```yaml
+          name: Secure OIDC Delivery (Zero Long-Lived Secrets)
+          on:
+            pull_request:
+              branches: [main]
+            push:
+              branches: [main]
+
+          permissions:
+            contents: read
+
+          jobs:
+            # 1. Job cho PR (bao gồm fork ngoài): KHÔNG có environment, KHÔNG có id-token, KHÔNG secrets
+            pr-untrusted-tests:
+              if: github.event_name == 'pull_request'
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - run: npm ci && npm test
+
+            # 2. Job deploy Staging: chỉ chạy trên push nhánh main, dùng OIDC Role riêng của Staging
+            deploy-staging:
+              if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+              runs-on: ubuntu-latest
+              environment: staging # Chứa vars/OIDC role chỉ có quyền trên staging
+              permissions:
+                contents: read
+                id-token: write # Xin JWT OIDC từ GitHub (chỉ cấp cho push trên main!)
+              steps:
+                - uses: actions/checkout@v4
+                - name: Assume short-lived Staging Role via OIDC (no static key stored in CI)
+                  uses: aws-actions/configure-aws-credentials@v4
+                  with:
+                    role-to-assume: ${{ vars.STAGING_OIDC_ROLE_ARN }}
+                    aws-region: ap-southeast-1
+                - name: Deploy without exposing debug env
+                  run: |
+                    # Không bao giờ bật `set -x` hay `printenv` ở bước có credential!
+                    ./scripts/deploy.sh --env staging
+
+            # 3. Job deploy Production: Role OIDC tách biệt hoàn toàn + bắt buộc Environment Protection Rule duyệt tay
+            deploy-production:
+              needs: deploy-staging
+              if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+              runs-on: ubuntu-latest
+              environment: production # Yêu cầu reviewer duyệt trước khi OIDC token với claim `environment:production` được cấp!
+              permissions:
+                contents: read
+                id-token: write
+              steps:
+                - uses: actions/checkout@v4
+                - name: Assume short-lived Production Role via OIDC
+                  uses: aws-actions/configure-aws-credentials@v4
+                  with:
+                    role-to-assume: ${{ vars.PROD_OIDC_ROLE_ARN }}
+                    aws-region: ap-southeast-1
+                - run: ./scripts/deploy.sh --env production
+          ```
+
+          **C. Trust Policy trên Cloud IAM khóa cứng theo Repo + Environment (`prod-oidc-trust.json`) để token Staging không bao giờ đụng được Production:**
+          ```json
+          {
+            "Version": "2012-10-17",
+            "Statement": [
+              {
+                "Effect": "Allow",
+                "Principal": { "Federated": "arn:aws:iam::<ACCOUNT_ID>:oidc-provider/token.actions.githubusercontent.com" },
+                "Action": "sts:AssumeRoleWithWebIdentity",
+                "Condition": {
+                  "StringEquals": {
+                    "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+                    "token.actions.githubusercontent.com:sub": "repo:<ORG>/<REPO>:environment:production"
+                  }
+                }
+              }
+            ]
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Kiểm tra tĩnh workflow & Quét secret trong repo:**
+            ```bash
+            actionlint .github/workflows/secure-oidc-cd.yml
+            # Đảm bảo không còn static secret hay lệnh debug env trong toàn bộ pipeline
+            gitleaks detect --source . --verbose
+            grep -rnE "printenv|\benv\b|set -x" .github/workflows/
+            ```
+          - **Xác minh thực tế điều kiện OIDC:** Thử chạy một nhánh khác `main` (hoặc cố gọi `PROD_OIDC_ROLE_ARN` trong job `environment: staging`): Cloud STS sẽ từ chối ngay với `AccessDenied` vì JWT claim `sub` (`environment:staging`) không khớp điều kiện `environment:production`.
+          - **Case biên cần tự thử:** Tích hợp bước kiểm tra `gitleaks` làm pre-commit/PR gate để chặn trước cả khi developer push secret lên lịch sử Git, và nếu bắt buộc dùng secret động ở job, gọi `::add-mask::${GENERATED_TOKEN}` ngay sau khi sinh ra để CI tự che khỏi log.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -61,20 +792,328 @@ caseStudy:
         situation: "Đội phát hành yêu cầu mọi thay đổi lên production phải qua cổng kiểm tra lỗ hổng, đánh giá chất lượng mã và phê duyệt của người trực, nhưng bản vá khẩn cấp được triển khai khi dữ liệu của trình quét chưa cập nhật và người phê duyệt cũng chính là người tạo thay đổi. Báo cáo pipeline hiển thị trạng thái thành công dù một số bước ở chế độ chỉ cảnh báo, còn cấu hình production khác staging về biến môi trường; nhóm cần đánh giá ý nghĩa của từng cổng, điều kiện ngoại lệ và bằng chứng chấp thuận phát hành."
         resolve: "Thiết lập chế độ chặn cứng (hard fail / `continue-on-error: false`) cho các cổng chất lượng và bảo mật bắt buộc thay vì chế độ chỉ cảnh báo khiến báo cáo hiển thị xanh giả; đồng thời kiểm tra tuổi dữ liệu CVE của trình quét (fail nếu cơ sở dữ liệu lỗ hổng quá cũ, ví dụ > 24 giờ). Áp dụng nguyên tắc tách biệt nhiệm vụ (Separation of Duties) tại cổng phê duyệt triển khai production: cấu hình hệ thống CI/CD cấm người tạo commit/PR tự phê duyệt bản phát hành của chính mình, kể cả với bản vá khẩn cấp (hotfix vẫn phải có một người trực khác hoặc trưởng ca xác nhận). Khi cần quy trình ngoại lệ khẩn cấp, phải mở luồng break-glass có ghi log lý do, thời hạn khắc phục và rà soát hậu kiểm bắt buộc. Cuối cùng, đưa cấu hình biến môi trường (không nhạy cảm) vào quản lý theo mã và xác thực schema cấu hình production trước deploy để giảm khác biệt bất ngờ so với staging."
         knowledge: "Cổng chất lượng (Quality Gate) và cổng bảo mật chỉ có tác dụng khi kết hợp tiêu chí định lượng rõ ràng, cơ chế chặn cứng và tính hợp lệ của dữ liệu đầu vào (như độ mới của CVE DB). Phê duyệt phát hành tuân thủ nguyên tắc kiểm soát hai người (Four-Eyes Principle / Separation of Duties) nhằm ngăn lỗi chủ quan hoặc thao tác đơn lẻ đưa mã chưa kiểm chứng lên production. Ngay cả trong tình huống khẩn cấp, quy trình ngoại lệ (emergency change/break-glass) vẫn phải để lại bằng chứng kiểm toán đầy đủ và đồng bộ cấu hình môi trường theo mô hình khai báo."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Cổng kiểm soát phát hành bị vô hiệu hóa hoàn toàn dù vẫn có tên trên pipeline bởi 4 lỗ hổng quy trình:
+          1. **Soft-Fail trên các cổng bắt buộc (`continue-on-error: true` / `exit 0`):** Lỗ hổng `CRITICAL` hoặc Quality Gate lỗi vẫn trả trạng thái pipeline xanh.
+          2. **Dữ liệu CVE DB lạc hậu:** Trình quét chạy offline với database CVE cũ nhiều tuần cho kết quả "0 vulnerabilities" giả tạo.
+          3. **Vi phạm Separation of Duties (tự tạo -> tự duyệt):** Một người duy nhất vừa viết hotfix vừa bấm Approve lên production (nguy cơ cả lỗi chủ quan lẫn insider threat).
+          4. **Lệch cấu hình khai báo giữa Staging và Production:** Thiếu schema validation cho env vars trước khi deploy.
+
+          **Phản ví dụ (bật `continue-on-error: true`, bỏ qua kiểm tra tuổi DB quét và cho phép tự duyệt):**
+          ```yaml
+          # SAI: Quality Gate và Vulnerability Scan chỉ mang tính hình thức!
+          - name: Vulnerability Scan
+            continue-on-error: true # Lỗi CRITICAL vẫn cho đi tiếp lên production!
+            run: trivy image --skip-db-update my-app:${{ github.sha }}
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Pipeline Hard Quality/Security Gate + Kiểm tra tuổi CVE DB (< 24h) + Xác thực Schema cấu hình + Separation of Duties (`.github/workflows/release-gates.yml`):**
+          ```yaml
+          name: Release Quality & Compliance Gates
+          on:
+            push:
+              branches: [main]
+            workflow_dispatch:
+              inputs:
+                emergency_ticket:
+                  description: "Incident/Break-glass ticket ID (neu la hotfix khan cap)"
+                  required: false
+
+          jobs:
+            quality-and-cve-gate:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+
+                # 1. Cổng chất lượng mã (Hard Fail, không continue-on-error)
+                - name: SonarQube Quality Gate (Hard Fail)
+                  env:
+                    SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+                  run: |
+                    mvn -B verify sonar:sonar -Dsonar.qualitygate.wait=true
+
+                # 2. Kiểm tra độ mới của Trivy Vulnerability DB (< 24 giờ) rồi mới quét chặn CRITICAL/HIGH
+                - name: Verify CVE DB freshness & Scan Image (Hard Fail)
+                  run: |
+                    trivy image --download-db-only
+                    UPDATED_AT=$(trivy --version --format json | jq -r '.VulnerabilityDB.UpdatedAt')
+                    AGE_HOURS=$(( ( $(date -u +%s) - $(date -u -d "$UPDATED_AT" +%s) ) / 3600 ))
+                    echo "Trivy CVE DB age: ${AGE_HOURS}h (updated at ${UPDATED_AT})"
+                    if [ "$AGE_HOURS" -gt 24 ]; then
+                      echo "::error::CVE database is stale (${AGE_HOURS}h > 24h). Aborting release gate!"
+                      exit 1
+                    fi
+                    trivy image --exit-code 1 --severity CRITICAL,HIGH --ignore-unfixed "ghcr.io/${{ github.repository }}/api:sha-${{ github.sha }}"
+
+                # 3. Xác thực cấu hình môi trường Production khớp JSON Schema trước khi deploy
+                - name: Validate Production Config against Schema (prevent staging/prod drift)
+                  run: |
+                    ajv validate -s config/env.schema.json -d config/prod.env.json
+
+            # 4. Cổng Phê duyệt tách biệt nhiệm vụ (Four-Eyes Principle)
+            approve-and-deploy-prod:
+              needs: quality-and-cve-gate
+              runs-on: ubuntu-latest
+              environment: production # Bật "Prevent self-review" + Required Reviewers trong GitHub Environment!
+              steps:
+                - uses: actions/checkout@v4
+                - name: Enforce Four-Eyes & Audit Break-Glass Evidence
+                  env:
+                    GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                  run: |
+                    AUTHOR_LOGIN="${{ github.actor }}"
+                    # Kiểm tra qua GitHub Deployments/Approvals API đảm bảo người duyệt != người tạo thay đổi
+                    APPROVERS=$(gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/approvals" --jq '.[].user.login' || true)
+                    echo "Author=${AUTHOR_LOGIN} | Approvers=${APPROVERS}"
+                    if echo "$APPROVERS" | grep -qx "$AUTHOR_LOGIN"; then
+                      echo "::error::Separation of Duties violated: author cannot approve their own production release!"
+                      exit 1
+                    fi
+                    if [ -n "${{ inputs.emergency_ticket }}" ]; then
+                      echo "::notice::BREAK-GLASS RELEASE | Ticket=${{ inputs.emergency_ticket }} | SHA=${{ github.sha }}"
+                    fi
+                - run: ./scripts/deploy.sh --env production --config config/prod.env.json --sha "${{ github.sha }}"
+          ```
+
+          **B. JSON Schema khóa cứng biến môi trường bắt buộc giữa Staging và Production (`config/env.schema.json`):**
+          ```json
+          {
+            "$schema": "http://json-schema.org/draft-07/schema#",
+            "type": "object",
+            "required": ["APP_ENV", "DB_POOL_MAX", "PAYMENT_TIMEOUT_MS", "LOG_LEVEL"],
+            "additionalProperties": false,
+            "properties": {
+              "APP_ENV": { "type": "string", "enum": ["staging", "production"] },
+              "DB_POOL_MAX": { "type": "integer", "minimum": 10, "maximum": 200 },
+              "PAYMENT_TIMEOUT_MS": { "type": "integer", "minimum": 500, "maximum": 10000 },
+              "LOG_LEVEL": { "type": "string", "enum": ["INFO", "WARN", "ERROR"] }
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Kiểm tra tĩnh Workflow & Config Schema:**
+            ```bash
+            actionlint .github/workflows/release-gates.yml
+            ajv validate -s config/env.schema.json -d config/prod.env.json
+            ```
+          - **Xác minh thực tế các chốt chặn:**
+            1. Thử thiết lập `Prevent self-reviews` trên GitHub Environment `production`: chính người push commit sẽ thấy nút "Approve and deploy" bị vô hiệu hóa ngay cả khi họ có quyền Admin/Reviewer.
+            2. Xóa bớt khóa `PAYMENT_TIMEOUT_MS` trong `config/prod.env.json`: `ajv validate` chặn ngay pipeline trước khi chạm cụm production.
+          - **Case biên cần tự thử:** Thiết lập một bản vá khẩn cấp bằng `workflow_dispatch` nhập `emergency_ticket=INC-2026-991`: vẫn bắt buộc người trực thứ 2 bấm duyệt (`Prevent self-review`) và tự động tạo issue hậu kiểm (post-release review) gắn hạn SLA 24h để rà soát bù các kiểm tra bổ sung.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Trong lần triển khai mới, công cụ CD báo hoàn tất và toàn bộ pod đều ở trạng thái sẵn sàng, nhưng vài phút sau tỷ lệ lỗi thanh toán tăng mạnh chỉ với khách hàng ở một khu vực; bài smoke test hiện chỉ gọi endpoint sức khỏe và job triển khai kết thúc trước khi có đủ dữ liệu giám sát. Nhóm trực ca phát hiện lỗi qua cảnh báo từ người dùng sau khi thay đổi đã phục vụ phần lớn lưu lượng; cần xác định tiêu chí kiểm chứng sau triển khai và mối liên hệ giữa trạng thái hạ tầng với chất lượng dịch vụ thực tế."
         resolve: "Không kết thúc job CD ngay khi pod đạt trạng thái `Ready` và smoke test `/health` trả 200 OK; mở rộng quy trình xác minh sau triển khai (Post-Deployment Verification) theo hướng triển khai lũy tiến (Canary hoặc Blue-Green theo khu vực/tỷ lệ lưu lượng nhỏ). Sau khi chuyển một phần lưu lượng ban đầu, giữ giai đoạn quan sát (bake/observation window) từ 5 đến 15 phút để hệ thống CD tự động truy vấn các chỉ số nghiệp vụ và độ tin cậy thực tế theo từng khu vực (Golden Signals: tỷ lệ lỗi HTTP 5xx, độ trễ P95/P99 và tỷ lệ giao dịch thanh toán thành công trên từng region) kết hợp kiểm thử tổng hợp (synthetic tests) mô phỏng luồng thanh toán đầu-cuối thay cho kiểm tra endpoint tĩnh. Nếu chỉ số ở bất kỳ khu vực nào vượt ngưỡng SLI cho phép, tự động dừng tăng lưu lượng và kích hoạt rollback trước khi ảnh hưởng toàn bộ người dùng."
         knowledge: "Trạng thái sẵn sàng của hạ tầng (Infrastructure Readiness như pod `Running`/`Ready` hoặc cổng mở) chỉ chứng minh tiến trình đã khởi động, không đồng nghĩa dịch vụ hoạt động đúng về mặt nghiệp vụ (Service Health / SLI). Xác minh sau triển khai hiệu quả phải kiểm chứng chỉ số cấp ứng dụng và nghiệp vụ (tỷ lệ thành công giao dịch, độ trễ phân vị, lỗi theo phân đoạn khu vực) trong cửa sổ quan sát đủ dài để thu thập số liệu thống kê, làm đầu vào cho chiến lược Progressive Delivery và Auto-Rollback."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Sự cố xảy ra vì pipeline đồng nhất **Infrastructure Readiness** (`kubectl rollout status` thành công + `GET /healthz == 200`) với **Business Service Health**:
+          1. **Smoke test quá nông:** `/healthz` chỉ trả lời process đang chạy, không kiểm tra luồng thanh toán thực tế hay cấu hình cổng thanh toán theo từng khu vực (`region=vn` vs `region=sg`).
+          2. **Đẩy 100% traffic và kết thúc job CD ngay lập tức (Zero Bake Window):** Lỗi chỉ xuất hiện khi có lưu lượng người dùng thật ở một khu vực cụ thể sau 2–3 phút, nhưng khi đó job CD đã đánh dấu `Succeeded` và biến mất!
+
+          **Phản ví dụ (chỉ chờ `kubectl rollout status` + gọi `/healthz` rồi kết thúc CD):**
+          ```yaml
+          # SAI: Pod Ready != thanh toán hoạt động đúng! Kết thúc ngay sau 1 curl /healthz!
+          - run: |
+              kubectl rollout status deployment/payment-api --timeout=180s
+              curl -sf https://api.example.com/healthz
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Progressive Delivery Canary + Automated Metric Analysis theo từng Region (Argo Rollouts + Prometheus `AnalysisTemplate`):**
+          ```yaml
+          apiVersion: argoproj.io/v1alpha1
+          kind: AnalysisTemplate
+          metadata:
+            name: payment-regional-sli-check
+            namespace: production
+          spec:
+            args:
+              - name: service-name
+            metrics:
+              # 1. Tỷ lệ lỗi thanh toán thành công theo TỪNG KHU VỰC (tránh trung bình toàn cục che giấu 1 region lỗi!)
+              - name: regional-payment-success-rate
+                interval: 1m
+                count: 5            # Quan sát liên tục trong 5 phút ở mỗi bước Canary
+                failureLimit: 1     # Chỉ cần 1 lần vi phạm -> Auto-Rollback ngay lập tức!
+                successCondition: len(result) > 0 && all(result, # >= 0.995) # >= 99.5% ở MỌI region
+                provider:
+                  prometheus:
+                    address: http://prometheus.monitoring.svc:9090
+                    query: |
+                      min by (region) (
+                        sum by (region) (rate(payment_transactions_total{service="{{args.service-name}}",status="success"}[2m]))
+                        /
+                        clamp_min(sum by (region) (rate(payment_transactions_total{service="{{args.service-name}}"}[2m])), 1)
+                      )
+
+              # 2. Độ trễ P99 thanh toán theo khu vực (<= 1500ms)
+              - name: regional-payment-p99-ms
+                interval: 1m
+                count: 5
+                failureLimit: 1
+                successCondition: len(result) > 0 && all(result, # <= 1500)
+                provider:
+                  prometheus:
+                    address: http://prometheus.monitoring.svc:9090
+                    query: |
+                      max by (region) (
+                        histogram_quantile(0.99, sum by (le, region) (rate(http_request_duration_ms_bucket{service="{{args.service-name}}",route="/api/v1/pay"}[2m])))
+                      )
+          ---
+          apiVersion: argoproj.io/v1alpha1
+          kind: Rollout
+          metadata:
+            name: payment-api
+            namespace: production
+          spec:
+            replicas: 10
+            strategy:
+              canary:
+                steps:
+                  - setWeight: 5 # Chỉ đẩy 5% traffic vào bản mới
+                  - pause: { duration: 2m } # Làm nóng & thu mẫu ban đầu
+                  # Chạy đồng thời: (1) Synthetic E2E smoke test thanh toán giả lập + (2) Phân tích SLI Prometheus 5 phút
+                  - analysis:
+                      templates:
+                        - templateName: payment-regional-sli-check
+                      args:
+                        - name: service-name
+                          value: payment-api-canary
+                  - setWeight: 25
+                  - pause: { duration: 5m }
+                  - analysis:
+                      templates:
+                        - templateName: payment-regional-sli-check
+                      args:
+                        - name: service-name
+                          value: payment-api-canary
+                  - setWeight: 100
+          ```
+
+          **B. Synthetic End-to-End Payment Verification Script chạy trong CD (`scripts/synthetic-verify.sh`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          # Kiểm thử luồng thanh toán giả lập (sandbox test card) trên TỪNG khu vực sau khi canary lên 5%
+          for REGION in vn sg id; do
+            RESP=$(curl -sf -X POST "https://canary-${REGION}.example.com/api/v1/pay/dry-run" \
+              -H "Content-Type: application/json" \
+              -H "X-Canary-Route: always" \
+              -d '{"amount": 1000, "currency": "VND", "testMode": true}')
+            STATUS=$(echo "$RESP" | jq -r '.status')
+            if [ "$STATUS" != "AUTHORIZED" ]; then
+              echo "::error::Synthetic payment probe failed in region=${REGION}: ${RESP}"
+              exit 1
+            fi
+          done
+          echo "All regional synthetic payment probes PASSED."
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Kiểm tra tĩnh manifest Argo Rollouts và cú pháp shell:**
+            ```bash
+            kubectl apply --dry-run=client -f rollout-payment.yaml
+            kubectl argo rollouts lint -f rollout-payment.yaml
+            shellcheck scripts/synthetic-verify.sh
+            ```
+          - **Mô phỏng Auto-Rollback:** Triển khai bản canary cố ý trả lỗi `500` cho `region="vn"` (chỉ chiếm 10% tổng traffic): ở bước `setWeight: 5`, truy vấn `min by (region)` bắt ngay `region="vn"` tụt xuống `< 0.995` trong 1 phút và Argo Rollouts tự động hạ trọng số về `0%` (`Degraded` -> `Aborted`) mà 95% người dùng không bị ảnh hưởng.
+          - **Case biên cần tự thử:** Trường hợp traffic ban đêm tại một region rất thưa (0–2 giao dịch/phút) khiến mẫu thống kê không đủ ý nghĩa: bổ sung điều kiện lọc hoặc kết hợp thêm `synthetic-verify.sh` chạy đều mỗi 30 giây trong cửa sổ `pause` để luôn có dữ liệu kiểm chứng thật cho mọi region.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Một bản phát hành bổ sung cột dữ liệu mới và triển khai thay đổi cơ sở dữ liệu trước khi cập nhật ứng dụng; khi phát hiện lỗi nghiệp vụ, đội trực ca đưa image ứng dụng cũ trở lại nhưng các instance cũ và mới vẫn chạy đồng thời, còn một phần dữ liệu đã được ghi theo định dạng mới. Thao tác quay lui hoàn tất trên công cụ CD nhưng lỗi đọc dữ liệu vẫn tiếp diễn và lịch sử triển khai không ghi lại phiên bản migration; nhóm cần phân tích giới hạn của rollback, tính tương thích giữa các phiên bản và cách đánh giá khả năng khôi phục dịch vụ."
         resolve: "Nhận diện rằng việc chỉ quay lui image ứng dụng (stateless rollback) không giải quyết được xung đột trạng thái dữ liệu khi schema hoặc định dạng bản ghi đã thay đổi. Áp dụng mẫu Expand and Contract (thay đổi tương thích tiến và lùi) cho mọi migration: ở pha Expand, chỉ thêm cột mới ở trạng thái cho phép null/giá trị mặc định, giữ nguyên cột cũ và hỗ trợ đọc-ghi tương thích giữa phiên bản ứng dụng cũ và mới khi chạy song song (rolling update); chỉ ở pha Contract sau khi bản mới ổn định hoàn toàn mới xóa cột cũ hoặc siết ràng buộc. Ghi nhận chặt chẽ phiên bản schema migration gắn với bản ghi phát hành trên CD; khi dữ liệu mới đã ghi xuống làm bản ứng dụng cũ lỗi lúc đọc, cần đánh giá nhanh giữa việc vá tiến (roll-forward với bản sửa lỗi ứng dụng) hoặc chạy script chuyển đổi ngược dữ liệu song song với khôi phục ứng dụng thay vì chạy lệnh rollback ứng dụng mù quáng."
         knowledge: "Rollback tầng ứng dụng là thao tác nhanh trên các dịch vụ phi trạng thái, nhưng bị giới hạn bởi tính tương thích ngược của dữ liệu có trạng thái (schema CSDL, định dạng message hàng đợi, cache). Để hai phiên bản ứng dụng cũ và mới cùng tồn tại an toàn trong lúc nâng cấp cuốn chiếu hoặc khi phải quay lui khẩn cấp, thay đổi cơ sở dữ liệu phải tuân thủ tương thích N và N-1 theo kỹ thuật Expand-and-Contract (Parallel Change) và lưu vết đồng bộ giữa phiên bản migration với phiên bản artifact."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Rollback image ứng dụng là **stateless operation**, nhưng cơ sở dữ liệu lại **stateful**. Khi migration làm thay đổi định dạng cột/bảng không tương thích ngược (ví dụ xóa cột cũ, đặt `NOT NULL` không có default, hoặc đổi enum/JSON schema mà code `N-1` không đọc được), việc quay lui image ứng dụng `N -> N-1` gặp 2 bế tắc:
+          1. **Trong Rolling Update / Canary:** Instance `N` và `N-1` chạy đồng thời -> dữ liệu do `N` ghi ra khiến `N-1` crash khi đọc!
+          2. **Sau khi Rollback hoàn tất trên CD:** Dữ liệu mới ghi trong vài phút chạy `N` vẫn nằm nguyên trong DB, làm `N-1` tiếp tục lỗi đọc dữ liệu dù CD báo "Rollback Succeeded", và vì CD không ghi lại version migration nên đội trực ca không biết DB đang ở schema nào!
+
+          **Phản ví dụ (Breaking Migration chạy gộp trong 1 bản phát hành):**
+          ```sql
+          -- SAI: Đổi tên cột và ép NOT NULL ngay -> bản ứng dụng N-1 đang chạy lập tức chết SQLSyntaxError!
+          ALTER TABLE invoices CHANGE COLUMN total_amount amount_cents BIGINT NOT NULL;
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Mẫu Expand-and-Contract 3 pha tách qua các bản phát hành an toàn (Flyway SQL Migrations):**
+          ```sql
+          -- ============================================================
+          -- PHA 1 (Release v2.1 - EXPAND): Tương thích cả App v2.0 (N-1) lẫn v2.1 (N)
+          -- Thêm cột mới NULLABLE, giữ nguyên cột cũ, KHÔNG drop hoặc rename cột cũ!
+          -- ============================================================
+          -- V20261130_01__expand_invoice_amount_cents.sql
+          ALTER TABLE invoices
+              ADD COLUMN amount_cents BIGINT NULL DEFAULT NULL;
+
+          -- App v2.1 khi ghi: dual-write cả `total_amount` (cũ) lẫn `amount_cents` (mới).
+          -- App v2.1 khi đọc: ưu tiên đọc `amount_cents`, fallback sang `total_amount` nếu NULL.
+          -- -> Nếu App v2.1 lỗi nghiệp vụ và phải ROLLBACK về v2.0:
+          --    App v2.0 vẫn đọc/ghi bình thường trên `total_amount`, KHÔNG BAO GIỜ CRASH!
+          ```
+
+          ```sql
+          -- ============================================================
+          -- PHA 2 (Release v2.2 - BACKFILL): Điền dữ liệu lịch sử theo lô nhỏ (không lock bảng)
+          -- ============================================================
+          -- V20261207_01__backfill_invoice_amount_cents.sql (chạy batch job / migration idempotent)
+          UPDATE invoices
+             SET amount_cents = CAST(ROUND(total_amount * 100) AS BIGINT)
+           WHERE amount_cents IS NULL
+           LIMIT 5000;
+          ```
+
+          ```sql
+          -- ============================================================
+          -- PHA 3 (Release v2.3 - CONTRACT): Chỉ chạy SAU KHI v2.2 đã ổn định hết cửa sổ rollback!
+          -- ============================================================
+          -- V20261214_01__contract_drop_legacy_total_amount.sql
+          ALTER TABLE invoices
+              MODIFY COLUMN amount_cents BIGINT NOT NULL,
+              DROP COLUMN total_amount;
+          ```
+
+          **B. Quy tắc kiểm tra tương thích & Lưu vết Migration Version trên CD Pipeline + Rollback Decision Matrix:**
+          ```yaml
+          # Trích đoạn bước Migration & Traceability trong CD Pipeline
+          - name: Run Backward-Compatible DB Migration & Record Traceability
+            run: |
+              # Chặn cứng các lệnh phá vỡ N-1 (DROP COLUMN / RENAME / TRUNCATE) trong PR thường trừ khi gắn nhãn contract-approved
+              ./scripts/lint-safe-migrations.sh db/migration/
+              flyway -url="$DB_URL" -user="$DB_USER" -password="$DB_PASS" migrate
+              SCHEMA_VER=$(flyway -url="$DB_URL" -user="$DB_USER" -password="$DB_PASS" info -outputType=json | jq -r '.schemaVersion')
+              echo "DEPLOYED_SHA=${GITHUB_SHA} | IMAGE_DIGEST=${IMAGE_DIGEST} | DB_SCHEMA=${SCHEMA_VER}" >> "$GITHUB_STEP_SUMMARY"
+          ```
+
+          **Bảng quyết định ứng cứu khi phát hiện lỗi sau khi dữ liệu định dạng mới đã được ghi:**
+          | Tình huống dữ liệu đã ghi | Có tương thích N-1? | Hành động khôi phục đúng |
+          | --- | --- | --- |
+          | Đã áp dụng Expand (dual-write vẫn giữ cột cũ) | **Có** | Rollback thẳng image ứng dụng `N -> N-1` (không cần đụng DB) |
+          | Lỡ ghi dữ liệu mới phá vỡ định dạng đọc của `N-1` | **Không** | **Roll-forward** bản hotfix đọc được cả 2 định dạng (nhanh nhất), hoặc dừng ghi tạm thời -> chạy script backfill ngược về định dạng cũ -> rồi mới rollback app |
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Kiểm tra tĩnh Migration & Tương thích N / N-1 trong CI:**
+            ```bash
+            # Kiểm tra Flyway migration hợp lệ & không có xung đột checksum
+            flyway validate
+            # Test chéo bắt buộc trong CI: Chạy migration phiên bản N, rồi khởi chạy bộ integration test của container bản N-1!
+            docker run --rm --network ci-net "ghcr.io/org/app:v2.0" ./smoke-test.sh
+            ```
+          - **Case biên cần tự thử:** Viết script CI `lint-safe-migrations.sh` quét các file SQL mới trong PR phát hiện từ khóa nguy hiểm (`DROP COLUMN`, `ALTER TABLE ... RENAME`, `NOT NULL` không có `DEFAULT`) để bắt buộc tách PR theo 2 pha Expand và Contract thay vì gộp chung 1 lần phát hành.
         readmeRelated:
           anchorList: []

@@ -5,25 +5,129 @@ interviewQuestion:
       - index: 0
         question: "Khi đánh giá bảo mật một ứng dụng web có mã nguồn và môi trường staging, bạn sẽ phân biệt mục tiêu, thời điểm thực hiện, bằng chứng và giới hạn phát hiện của SAST so với DAST như thế nào?"
         knowledge: "Cần phân biệt rõ bản chất hộp trắng của SAST với hộp đen của DAST: SAST phân tích mã nguồn, AST và luồng dữ liệu từ sớm (trên IDE/PR) để chỉ ra tệp, dòng mã và đường truyền dữ liệu lỗi nhưng không nhìn thấy cấu hình runtime, reverse proxy, TLS hay tương tác giữa các dịch vụ; DAST gửi yêu cầu vào ứng dụng đang chạy trên staging để thu thập cặp HTTP request/response chứng minh khả năng khai thác và phát hiện lỗi cấu hình/phân quyền thực tế nhưng phụ thuộc vào độ phủ endpoint, trạng thái phiên và không tự chỉ ra dòng mã nguồn gốc. Hai phương pháp bổ trợ nhau theo từng giai đoạn phát triển."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          **SAST** kiểm tra bảo mật theo kiểu **hộp trắng** ngay trên mã nguồn/AST từ giai đoạn viết code và Pull Request, còn **DAST** kiểm tra theo kiểu **hộp đen** bằng cách gửi request vào ứng dụng đang chạy trên staging; hai kỹ thuật bổ trợ nhau chứ không thay thế nhau.
+
+          **2. Bảng phân biệt SAST và DAST**
+
+          | Tiêu chí | SAST (Static Application Security Testing) | DAST (Dynamic Application Security Testing) |
+          | :--- | :--- | :--- |
+          | **Mục tiêu & góc nhìn** | Quét mã nguồn, AST, luồng dữ liệu (data flow) của từng hàm/module | Kiểm tra hành vi HTTP thực tế từ góc độ kẻ tấn công bên ngoài |
+          | **Thời điểm thực hiện** | Rất sớm: IDE, commit, Pull Request (shift-left) | Sau khi build và triển khai được lên môi trường chạy (staging/QA) |
+          | **Bằng chứng thu được** | Tên tệp, số dòng code, đường truyền dữ liệu `Source -> Sink` | Cặp HTTP Request / Response chứng minh lỗi khai thác được lúc chạy |
+          | **Điểm mạnh phát hiện** | Code chết/nhánh ít chạy, SQLi/XSS trong hàm sâu, hardcoded secret | Thiếu HTTP security header, lỗi TLS/proxy, broken access control, CORS sai |
+          | **Giới hạn** | Không thấy cấu hình runtime (Nginx, ENV, WAF), dễ có false positive | Phụ thuộc độ phủ endpoint & phiên đăng nhập; không tự chỉ ra dòng code gốc |
+
+          **3. Ví dụ minh họa ngắn**
+          Cùng một ứng dụng đặt vé đang chạy trên staging:
+          ```text
+          - SAST (Semgrep/CodeQL) bắt được: `OrderRepo.java:48` nối chuỗi vào SQL trong một API admin ít dùng (DAST có thể crawl sót).
+          - DAST (OWASP ZAP) bắt được: Reverse proxy quên gắn header `Content-Security-Policy` và cookie phiên thiếu `HttpOnly; SameSite=Lax` (SAST không nhìn thấy cấu hình Nginx).
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn thường gặp:** Nghĩ rằng "đã bật SAST đầy đủ trên PR thì không cần DAST". Thực tế, rất nhiều lỗi nghiêm trọng như lộ đường dẫn quản trị qua Nginx, IDOR giữa hai user hay cấu hình cookie sai chỉ tồn tại ở tầng triển khai runtime mà mã nguồn ứng dụng hoàn toàn không thể hiện.
+          - **Trade-off vận hành:** SAST chạy nhanh (vài chục giây đến vài phút) phù hợp chặn trực tiếp trên PR; DAST Active Scan chạy lâu và dễ làm bẩn dữ liệu nên cần tách ra staging riêng theo lịch.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Với API Python nhận đầu vào người dùng rồi tạo truy vấn SQL, bạn sẽ dùng Semgrep để phát hiện đường đi dữ liệu nguy hiểm và điều chỉnh quy tắc ra sao nhằm phân biệt nối chuỗi trực tiếp với truy vấn có tham số?"
         knowledge: "Cần nắm cơ chế phân tích taint của Semgrep (mode: taint) gồm pattern-sources (đầu vào HTTP như request.args, request.json, tham số route), pattern-sinks (hàm thực thi SQL như cursor.execute) và pattern-sanitizers. Để phân biệt nối chuỗi trực tiếp (f-string, +, %, .format đưa vào câu truy vấn) với truy vấn có tham số an toàn (chuỗi SQL tĩnh kết hợp placeholder và tuple/dict tham số hoặc ORM filter), cần tinh chỉnh quy tắc bằng pattern/pattern-not nhắm đúng biểu thức ghép chuỗi động đi vào đối số câu lệnh của sink thay vì bắt mọi lời gọi execute."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Với API Python, mình cấu hình Semgrep ở chế độ **`mode: taint`** để theo dõi dữ liệu từ đầu vào HTTP (`pattern-sources`) đi tới hàm thực thi truy vấn (`pattern-sinks`), đồng thời khóa phạm vi sink vào **chính đối số câu SQL đầu tiên bị ghép chuỗi** (thay vì bắt mọi lời gọi `cursor.execute(...)`) để loại trừ đúng truy vấn có tham số an toàn.
+
+          **2. Cơ chế tinh chỉnh quy tắc Semgrep tránh bắt nhầm**
+          - **Khai báo `pattern-sources`:** Bắt đúng nguồn không tin cậy của framework đang dùng (Flask `request.args`, `request.json`, FastAPI query/body parameters).
+          - **Tinh chỉnh `pattern-sinks` chính xác vào biểu thức SQL:** Nếu chỉ viết `cursor.execute(...)`, Semgrep có thể báo lỗi ngay cả khi user input được truyền an toàn làm đối số thứ hai (`cursor.execute("SELECT ... WHERE id = %s", (user_id,))`). Ta phải dùng `patterns` kết hợp `pattern: $CURSOR.execute($QUERY, ...)` và ràng buộc `$QUERY` là phần bị taint do nối chuỗi (`f"..."`, `+`, `%`, `.format`).
+          - **Khai báo `pattern-sanitizers`:** Bổ sung hàm ép kiểu/chặn rõ ràng (như `int($X)` hoặc validator allowlist tên cột hợp lệ) để ngắt luồng taint khi dữ liệu đã được làm sạch đúng nghĩa.
+
+          **3. Ví dụ minh họa ngắn**
+          Quy tắc Semgrep chỉ đánh dấu taint vào `$QUERY` (đối số câu SQL thứ 1), không bắt đối số bind tham số thứ 2:
+          ```yaml
+          rules:
+            - id: python-sqli-taint-precise
+              mode: taint
+              languages: [python]
+              severity: ERROR
+              pattern-sources:
+                - pattern: flask.request.args.get(...)
+              pattern-sinks:
+                - patterns:
+                    - pattern: $CURSOR.execute($QUERY, ...)
+                    - focus-metavariable: $QUERY
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn kinh điển:** Cả hai dòng code sau đều gọi `cursor.execute`:
+            - *Nguy hiểm:* `cursor.execute(f"SELECT * FROM users WHERE name='{name}'")` (taint nằm ở đối số 1 `$QUERY`).
+            - *An toàn:* `cursor.execute("SELECT * FROM users WHERE name=%s", (name,))` (đối số 1 là chuỗi tĩnh, taint chỉ nằm ở tuple tham số). Nếu rule thiếu `focus-metavariable: $QUERY`, dev sẽ bị cảnh báo giả hàng loạt và mất niềm tin vào SAST.
+          - **Cảnh giác mở rộng:** Đừng quên kiểm tra phần **tên cột / `ORDER BY` động** — dù dùng `%s` cũng không bind được tên cột nên lập trình viên hay lén ghép f-string ở khúc đó.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Khi CodeQL báo một đường truyền dữ liệu từ tham số HTTP tới hàm thực thi lệnh hệ điều hành, bạn sẽ đọc kết quả phân tích nguồn, đích và các bước xử lý trung gian như thế nào để xác minh khả năng bị khai thác?"
         knowledge: "Cần biết đọc chuỗi truyền dữ liệu (data-flow path) trong cảnh báo CodeQL: xác định Source (nơi dữ liệu không tin cậy đi vào từ HTTP parameter/header/body), lần lượt kiểm tra từng bước chuyển tiếp trung gian liên hàm/liên tệp và đánh giá Sink (như os.system, subprocess với shell=True hay Runtime.exec). Khi xác minh khả năng khai thác thực tế, cần kiểm tra xem có bước ép kiểu chặt, kiểm tra allowlist giá trị cố định hoặc truyền mảng đối số với shell=False mà CodeQL chưa coi là sanitizer hay không, đồng thời xác nhận luồng gọi đó có thực sự tiếp cận được từ endpoint bên ngoài không."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Khi CodeQL báo lỗi Command Injection, mình đọc tuần tự **đồ thị đường đi dữ liệu (Path Explorer)** từ **Source -> các bước trung gian liên hàm -> Sink**, kiểm tra hai điều kiện quyết định: (1) dữ liệu ở Sink có bị diễn giải qua shell hay không, và (2) trên đường đi có bước làm sạch thực sự (allowlist/ép kiểu chặt) mà CodeQL chưa nhận diện làm sanitizer hay không.
+
+          **2. Cơ chế đọc và xác minh 3 điểm trên đường truyền CodeQL**
+          - **1. Kiểm tra Source (Đầu vào & khả năng tiếp cận):** Đầu vào đến từ tham số HTTP công khai (`@RequestParam`, `req.query`), header giả mạo được hay từ config nội bộ? Endpoint có đứng sau lớp phân quyền admin hay mở cho bất kỳ user nào?
+          - **2. Lần từng bước trung gian (Intermediate Flow Steps):** Theo dõi dữ liệu đi qua các hàm/file khác nhau xem giá trị bị biến đổi thế nào:
+            - Có bước kiểm tra tập giá trị cố định (*strict allowlist*, ví dụ `Set.of("pdf", "csv").contains(fmt)`) hay ép kiểu số nguyên (`Integer.parseInt`) không?
+            - Tránh ngộ nhận các bộ lọc yếu (*blacklist* kiểu `replace(";", "")`) là an toàn — kẻ tấn công vẫn chèn được `$(...)`, backtick hoặc newline.
+          - **3. Đánh giá ngữ cảnh tại Sink:**
+            - *Nguy cơ thực cao:* truyền chuỗi nối ghép vào `os.system(...)`, `subprocess.run(cmd, shell=True)` hoặc `sh -c "..."`.
+            - *Cần rà kỹ khả năng falsed:* gọi `ProcessBuilder(List.of("/usr/bin/convert", safeArg))` hay `subprocess.run(["ls", userDir], shell=False)` **không gọi shell** nên tránh được command injection (dù vẫn phải kiểm tra *argument injection* nếu user truyền được cờ `-exec` hoặc `--output=...`).
+
+          **3. Ví dụ minh họa ngắn**
+          So sánh hai nhánh trung gian trên cùng cảnh báo từ HTTP `format`:
+          ```python
+          # BỊ KHAI THÁC: truyền thẳng vào shell=True, blacklist replace(";") vẫn bypass bằng $(id)
+          cmd = "export-tool --fmt " + fmt.replace(";", "")
+          subprocess.run(cmd, shell=True)
+
+          # AN TOÀN (CodeQL đôi khi chưa tự hiểu là sanitizer): kiểm tra allowlist + shell=False
+          if fmt not in {"pdf", "csv"}: raise ValueError("Invalid format")
+          subprocess.run(["export-tool", "--fmt", fmt], shell=False)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Thấy `shell=False` hoặc dùng `ProcessBuilder` là kết luận ngay "100% an toàn". Thực tế, nếu người dùng kiểm soát **tên file bắt đầu bằng dấu `-`** (ví dụ `-rf` hoặc `--checkpoint-action=exec=...` truyền cho `tar`/`git`/`curl`), họ vẫn có thể thực thi **Argument Injection**!
+          - **Tận dụng CodeQL tốt hơn:** Khi đã xác nhận wrapper nội bộ là sanitizer chuẩn, nên bổ sung model tùy chỉnh (`additional-taint-steps` / sanitizer model) vào thư viện CodeQL của tổ chức thay vì chỉ bấm Dismiss cảnh báo từng cái.
         readmeRelated:
           anchorList: []
       - index: 3
         question: "Nếu Semgrep phát hiện chuỗi giống khóa bí mật trong mã kiểm thử, bạn sẽ xác định đó là thông tin nhạy cảm thực sự hay dữ liệu giả ra sao, đồng thời xử lý và ghi nhận phát hiện thế nào để không làm lộ giá trị bí mật?"
         knowledge: "Cần nắm tiêu chí phân biệt bí mật thật với dữ liệu giả (mock/fixture) trong mã kiểm thử: xem cấu trúc tiền tố khóa của nhà cung cấp, mức độ ngẫu nhiên (entropy), ngữ cảnh khởi tạo trong test, lịch sử Git và đối chiếu nội bộ có kiểm soát (không thử bừa lên hệ thống thật hoặc dán lên công cụ ngoài). Nếu là khóa thật từng được commit, phải thu hồi/xoay vòng (revoke và rotate) ngay vì lịch sử Git vẫn lưu lại; khi xử lý dữ liệu giả hoặc ghi nhận ticket/cấu hình bỏ qua (như nosemgrep kèm lý do rõ hoặc chuyển sang sinh khóa tạm lúc chạy test), luôn che mờ giá trị thô để không phát tán lại chuỗi bí mật."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để phân biệt khóa thật hay mock fixture trong mã kiểm thử, mình kiểm tra **định dạng tiền tố nhà cung cấp, độ ngẫu nhiên (entropy), ngữ cảnh test và đối chiếu kiểm soát trong hệ thống nội bộ** (tuyệt đối không dán khóa lên web ngoài để check); nếu là khóa thật thì **thu hồi/xoay vòng ngay** vì đã nằm trong lịch sử Git, còn mọi ticket/log ghi nhận đều phải che mờ giá trị thô.
+
+          **2. Quy trình phân biệt và xử lý an toàn**
+          - **Tiêu chí nhận diện thật vs giả:**
+            - *Dấu hiệu mock/fixture:* giá trị lặp quy luật (`EXAMPLE_ONLY`, `0000...`, `dummy-secret`), entropy thấp, nằm trong thư mục `test/fixtures/` và được dùng để kiểm tra hàm parser chứ không gọi dịch vụ ngoài.
+            - *Dấu hiệu khóa thật bị lỡ copy vào test:* khớp đúng prefix đặc trưng + checksum (hoặc định dạng PEM private key chuẩn), entropy cao, test có gắn integration chạy thật tới môi trường dev/staging.
+          - **Xác minh an toàn:** Tra cứu metadata khóa trên IAM/Secret Manager nội bộ (xem có khớp Key ID đang active không) — **không test thử lên production** và **không dán lên công cụ check online**.
+          - **Xử lý theo kết quả:**
+            - *Nếu là khóa thật:* Coi như đã lộ công khai (kể cả đã xóa ở commit mới vì vẫn còn trong `git log`) -> **Revoke & Rotate ngay lập tức**, rà soát audit log xem khóa có bị lợi dụng chưa, xóa khỏi code và cân nhắc `git filter-repo` nếu repo nội bộ cần làm sạch lịch sử.
+            - *Nếu là dữ liệu giả:* Thay chuỗi cứng giống khóa thật bằng hàm sinh ngẫu nhiên lúc chạy test hoặc placeholder rõ ràng; nếu bắt buộc giữ chuỗi cố định để test parser thì gắn chú thích bỏ qua có lý do (`# nosemgrep: ... // mock fixture for parser test`).
+          - **Nguyên tắc ghi nhận phát hiện:** Ticket Jira/Slack chỉ ghi *tên tệp, số dòng, loại khóa và 4 ký tự cuối đã che mờ*, không bao giờ copy nguyên chuỗi bí mật vào báo cáo.
+
+          **3. Ví dụ minh họa ngắn**
+          ```python
+          # TRÁNH: chuỗi giống khóa thật gây nhiễu scanner hoặc dễ bị copy nhầm
+          # ĐỔI SANG: sinh dữ liệu test động lúc chạy hoặc dùng placeholder không mang cấu trúc thật
+          def test_token_header_builder():
+              mock_token = "<EXAMPLE_TOKEN_PREFIX>-" + "unit-test-only"
+              assert build_auth_header(mock_token) == f"Bearer {mock_token}"
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn kinh điển:** "Tôi đã xóa dòng chứa API key ở commit tiếp theo và force-push/merge PR rồi nên an toàn." Sai! Bất kỳ ai có quyền đọc nhánh hoặc đã pull repo đều vẫn thấy giá trị đó trong lịch sử Git (hoặc cache CI). **Nguyên tắc bất di bất dịch: khóa thật đã lọt vào Git là phải Revoke & Rotate**.
+          - **Giảm nhiễu lâu dài:** Cấu hình `.semgrepignore` hoặc rule scope riêng cho test mock theo kiểm duyệt của Security thay vì tắt toàn bộ secret scanning ở thư mục `tests/` (vì rất nhiều dev hay paste token thật vào integration test!).
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -32,25 +136,129 @@ interviewQuestion:
       - index: 0
         question: "Khi lựa chọn giữa ZAP Baseline Scan thiên về kiểm tra thụ động và quét chủ động bằng ZAP, bạn sẽ cân nhắc mục tiêu kiểm thử, quyền tác động lên dữ liệu và độ an toàn của môi trường chạy như thế nào?"
         knowledge: "Cần phân biệt ZAP Baseline Scan (chủ yếu spider và kiểm tra thụ động trên traffic để phát hiện thiếu security header, cấu hình cookie, lộ thông tin mà không bắn payload tấn công) với Active Scan (chủ động gửi nhiều payload SQLi, XSS, path traversal, command injection vào mọi tham số). Baseline Scan chạy nhanh và an toàn nên phù hợp chạy thường xuyên trên PR/staging; Active Scan tốn thời gian, có thể làm hỏng/tạo rác dữ liệu, gửi thông báo hàng loạt hoặc gây quá tải nên chỉ chạy trên môi trường staging/test cô lập với dữ liệu giả, loại trừ endpoint phá hủy và giới hạn tốc độ."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          **ZAP Baseline Scan** chỉ crawl nhẹ và kiểm tra thụ động nên chạy nhanh và an toàn trên mọi môi trường (kể cả vừa deploy staging), còn **ZAP Active Scan** chủ động bắn hàng loạt payload tấn công làm thay đổi dữ liệu và tăng tải cao nên chỉ được chạy trên **môi trường staging/QA cô lập có dữ liệu giả**, loại trừ endpoint phá hủy và giới hạn tốc độ.
+
+          **2. Bảng cân nhắc giữa ZAP Baseline Scan và ZAP Active Scan**
+
+          | Tiêu chí | ZAP Baseline Scan (Passive) | ZAP Active Scan (Aggressive) |
+          | :--- | :--- | :--- |
+          | **Mục tiêu phát hiện** | Thiếu security headers, cookie thiếu `HttpOnly`/`Secure`, lộ stacktrace/version, mixed content | SQL Injection, XSS, Command Injection, Path Traversal, SSRF |
+          | **Tác động lên dữ liệu & hệ thống** | Gần như bằng 0 (chỉ đọc request/response bình thường từ spider) | **Cao**: gửi POST/PUT/DELETE với payload tấn công -> tạo dữ liệu rác, gửi email hàng loạt, có thể gây lỗi/treo service |
+          | **Thời gian & tần suất** | Nhanh (1–5 phút) -> chạy mỗi lần deploy staging hoặc sau PR lớn | Chậm (15 phút đến vài giờ) -> chạy ban đêm hoặc trước mốc phát hành |
+          | **Điều kiện an toàn bắt buộc** | Đảm bảo không làm sập tải spider | Môi trường cô lập (không trỏ prod!), DB test có snapshot reset, loại trừ `/logout`, `/delete-account`, thanh toán thật |
+
+          **3. Ví dụ minh họa ngắn**
+          Chạy Baseline Scan nhanh sau deploy staging và cấu hình Active Scan giới hạn tốc độ & loại trừ endpoint phá hủy:
+          ```bash
+          # Nhanh & an toàn: Passive check trong ~2 phút
+          docker run --rm -t ghcr.io/zaproxy/zaproxy:stable zap-baseline.py -t https://staging.example.internal
+          # Chủ động trên staging cô lập: loại trừ endpoint xóa dữ liệu & giới hạn luồng (config rules/context)
+          docker run --rm -v "$PWD:/zap/wrk:rw" ghcr.io/zaproxy/zaproxy:stable zap-full-scan.py -t https://staging-iso.example.internal -c rules.tsv
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn thường gặp:** Đem ZAP Active Scan chạy thẳng vào production hoặc staging dùng chung database/SMS gateway với khách hàng thật — hậu quả là scanner gửi hàng nghìn email/SMS chứa payload `<script>alert(1)</script>` tới người dùng thật hoặc xóa sạch dữ liệu qua form GET/POST không bảo vệ CSRF!
+          - **Bù đắp khoảng trống của Baseline:** Baseline mặc định chỉ crawl link HTML nên với REST/GraphQL API hiện đại phải dùng `zap-api-scan.py` nạp OpenAPI spec thay vì chỉ spider HTML.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Đối với ứng dụng có nhiều vai trò người dùng và phiên đăng nhập hết hạn nhanh, bạn sẽ cấu hình quét DAST đã xác thực và kiểm chứng phạm vi endpoint, quyền truy cập cùng trạng thái phiên như thế nào?"
         knowledge: "Cần biết cấu hình quét DAST đã xác thực đầy đủ: nạp đặc tả OpenAPI/GraphQL/Postman hoặc traffic ghi sẵn vào ZAP thay vì chỉ dựa vào crawler truyền thống (dễ sót SPA và API), thiết lập Context riêng cho từng vai trò người dùng, cấu hình cơ chế đăng nhập/session management cùng chỉ dấu logged-in và logged-out để công cụ tự động làm mới token khi phiên hết hạn. Để kiểm chứng kết quả quét không bị hụt, cần loại trừ URL logout khỏi spider, kiểm tra Site Tree và mã phản hồi HTTP trên log để bảo đảm endpoint trả về dữ liệu nghiệp vụ thay vì âm thầm rớt về 401 hoặc 302."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Với ứng dụng đa vai trò và phiên ngắn hạn, mình nạp thẳng **OpenAPI/GraphQL/Postman collection** vào ZAP (thay vì chỉ dựa vào crawler HTML), tạo **Context riêng cho từng Role** kèm **chỉ dấu `loggedIn`/`loggedOut`** để ZAP tự động gia hạn phiên khi hết hạn, đồng thời kiểm chứng lại Site Tree và phân bố mã HTTP để chắc chắn các request không bị rớt về `401`/`302`.
+
+          **2. Cơ chế cấu hình & kiểm chứng độ phủ khi quét có xác thực**
+          - **Nạp đầu vào API đầy đủ:** Import file `openapi.yaml` hoặc chạy bộ E2E test (Playwright/Postman) đi qua ZAP proxy để ghi lại luồng traffic thật của Single Page App (SPA) và các API ẩn.
+          - **Thiết lập Context đa vai trò & Auto Re-Authentication:**
+            - Mỗi vai trò (`role_guest`, `role_customer`, `role_admin`) có một bộ credential và **Session Management** riêng (Cookie hoặc script/Zest cập nhật `Authorization: Bearer ...` khi nhận JWT mới).
+            - Khai báo regex **`loggedInIndicator`** (ví dụ `"status":"authenticated"`) và **`loggedOutIndicator`** (ví dụ HTTP `401 Unauthorized` hoặc `Location: /login`) để ngay khi token hết hạn giữa lúc quét, ZAP tự kích hoạt luồng đăng nhập lại rồi gửi lại request vừa trượt.
+            - **Loại trừ URL nguy hiểm:** Đưa `/api/auth/logout`, `/change-password` vào *Exclude from Context/Spider* để ZAP không tự đá mình văng khỏi phiên!
+          - **Kiểm chứng kết quả quét không bị hụt:**
+            - Đối chiếu số endpoint trong **ZAP Site Tree** với tổng số endpoint trong file OpenAPI.
+            - Kiểm tra thống kê HTTP status codes trong log quét: nếu thấy hàng loạt `401 Unauthorized` hoặc `302 -> /login`, kết quả "0 lỗ hổng" là **ảo**, bắt buộc sửa lại cấu hình session rồi quét lại.
+
+          **3. Ví dụ minh họa ngắn**
+          Cấu hình `sessionManagement` và chỉ dấu tự động làm mới phiên trong ZAP Automation Framework:
+          ```yaml
+          contexts:
+            - name: "customer-role"
+              includePaths: ["https://staging.example.internal/api/.*"]
+              excludePaths: [".*/auth/logout.*"]
+              sessionManagement:
+                method: "script"
+              verification:
+                method: "response"
+                loggedOutRegex: "\\QHTTP/1.1 401\\E|/login"
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn kinh điển:** Chạy DAST ra báo cáo **"0 High, 0 Medium"**, báo cáo sếp an toàn nhưng thực ra suốt 30 phút quét, session hết hạn ở phút thứ 3 và 90% request còn lại chỉ nhận về `401 Unauthorized` hoặc trang lỗi đăng nhập!
+          - **Kiểm tra chéo phân quyền (Broken Access Control):** Khi đã có nhiều vai trò, nên bật plugin như **AuthAnalyzer / Access Control add-on** để tự động lấy request của `admin` phát lại bằng token của `customer` nhằm phát hiện IDOR/leo thang đặc quyền.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Một cảnh báo DAST nghi ngờ reflected XSS xuất hiện trên trang tìm kiếm nhưng SAST không báo lỗi; bạn sẽ thu thập bằng chứng, xác minh ngữ cảnh đầu ra và kiểm tra khả năng cảnh báo sai ra sao?"
         knowledge: "Cần hiểu vì sao DAST bắt được lỗi mà SAST bỏ qua (như xử lý DOM phía trình duyệt, cấu hình template engine hoặc chuyển đổi qua nhiều tầng gateway), đồng thời nắm quy trình xác minh bằng chứng reflected XSS trong báo cáo ZAP: kiểm tra cặp request/response gốc xem payload có bị HTML-encode hay lọc ký tự đặc biệt chưa, kiểm tra header Content-Type và X-Content-Type-Options (ví dụ JSON thuần với application/json khác với text/html), xác định chính xác ngữ cảnh nhúng vào HTML/thuộc tính/JavaScript/URL và tái hiện có kiểm soát trên trình duyệt với payload vô hại để khẳng định có thực thi script được hay chỉ là cảnh báo sai."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          DAST có thể bắt được reflected XSS mà SAST bỏ qua (do DOM manipulation ở frontend, cấu hình tắt auto-escape của template engine hoặc rewrite ở gateway); để xác minh lỗi thật hay cảnh báo sai, mình kiểm tra trực tiếp **cặp Request/Response gốc**, **header `Content-Type` / `X-Content-Type-Options`**, **ngữ cảnh phản chiếu trong DOM** và tái hiện có kiểm soát trên trình duyệt với payload vô hại.
+
+          **2. Quy trình 4 bước xác minh bằng chứng Reflected XSS**
+          - **1. Kiểm tra cặp HTTP Request/Response và Encoding:** Payload trong parameter tìm kiếm (`?q=...`) có được phản chiếu nguyên vẹn các ký tự nguy hiểm (`<`, `>`, `"`, `'`, `` ` ``) hay đã bị HTML-encode (`&lt;`, `&gt;`, `&quot;`)? Nếu đã encode đúng ngữ cảnh thì thường là cảnh báo sai.
+          - **2. Kiểm tra `Content-Type` và CSP:**
+            - Nếu response trả về JSON thuần với `Content-Type: application/json; charset=utf-8` và `X-Content-Type-Options: nosniff`, trình duyệt sẽ không diễn giải thành HTML/JS dù chuỗi `<script>` hiện nguyên trong JSON -> đây là **False Positive** kinh điển của DAST.
+            - Nếu `Content-Type: text/html` hoặc thiếu `nosniff` trong phản hồi lỗi, nguy cơ khai thác là có thật.
+          - **3. Xác định chính xác ngữ cảnh nhúng (Injection Context):**
+            - *HTML body:* cần `<tag>` hoặc event handler (`<img src=x onerror=...>`).
+            - *HTML attribute (`value="..."`):* chỉ cần thoát dấu nháy `" onfocus=...` (HTML encode `< >` nhưng quên `"` vẫn chết!).
+            - *JavaScript block (`var q = "...";`):* cần kiểm tra escape dấu `"`, `\`, `</script>`.
+          - **4. Tái hiện an toàn trên trình duyệt:** Dùng payload vô hại (`console.log('xss-poc')` hoặc kiểm tra DOM) trên staging để xác nhận script có thực sự thực thi vượt qua CSP hiện tại hay không.
+
+          **3. Ví dụ minh họa ngắn**
+          Cùng một chuỗi phản chiếu `?q=" onmouseover="console.log(1)` nhưng ngữ cảnh quyết định thật hay giả:
+          ```text
+          - Cảnh báo SAI:  HTTP 200 | Content-Type: application/json | X-Content-Type-Options: nosniff -> {"query": "\" onmouseover=..."}
+          - Lỗ hổng THẬT:  HTTP 200 | Content-Type: text/html        | <input name="q" value="" onmouseover="console.log(1)">
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Vì sao SAST hay sót lỗi này?** Template engine cấu hình qua biến môi trường (`autoescape=False`), hoặc dữ liệu trả về từ API JSON sạch nhưng **code JavaScript phía frontend lại nhúng bằng `innerHTML` / `v-html` / `dangerouslySetInnerHTML`** theo luồng DOM không đồng bộ mà quy tắc SAST backend không nối tới được.
+          - **Lưu ý phòng ngừa khi sửa:** Luôn encode đúng **ngữ cảnh đầu ra** (HTML body khác HTML attribute khác JS string) và gắn `Content-Security-Policy` làm lớp phòng thủ chiều sâu.
         readmeRelated:
           anchorList: []
       - index: 3
         question: "Khi SAST cảnh báo SQL injection tại đoạn mã đã sử dụng prepared statement, bạn sẽ đọc luồng dữ liệu và cơ chế truyền tham số như thế nào trước khi quyết định sửa mã, điều chỉnh quy tắc hay ghi nhận ngoại lệ?"
         knowledge: "Cần kiểm tra kỹ luồng dữ liệu trước khi kết luận cảnh báo sai: xác minh xem toàn bộ dữ liệu người dùng có đi qua placeholder và bind parameter thực sự của driver hay vẫn bị ghép chuỗi động vào phần cấu trúc câu SQL (như tên cột/bảng động ở ORDER BY hoặc dùng string interpolation ngay trong chuỗi đưa vào hàm prepare). Nếu thực sự ghép chuỗi phần không tham số hóa được thì phải sửa bằng allowlist; nếu đã tham số hóa hoàn toàn mà công cụ SAST hiểu nhầm hàm bọc nội bộ thì ưu tiên điều chỉnh quy tắc hoặc khai báo sanitizer cho wrapper thay vì lạm dụng ngoại lệ cục bộ."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Không phải đoạn mã nào gọi `PreparedStatement` cũng an toàn; mình phải truy ngược luồng dữ liệu xem **đầu vào người dùng đi vào bind parameter (`?`) hay bị ghép chuỗi trực tiếp vào chuỗi SQL truyền cho `prepareStatement(sql)`** (nhất là ở `ORDER BY`, `IN`, tên bảng/cột) trước khi quyết định sửa code, tinh chỉnh rule SAST hay chỉ mới dùng ngoại lệ.
+
+          **2. Cơ chế đọc & cây quyết định 3 nhánh**
+          1. **Đọc chuỗi `sql` truyền vào `prepareStatement(sql)`:**
+             - *Nhánh 1 — Lỗi THẬT (dù có dùng `PreparedStatement`):* Lập trình viên dùng bind `?` cho điều kiện `WHERE`, nhưng lại nối chuỗi `"+ sortBy"` ở `ORDER BY` hoặc nối `"+ userFilter"` ngay bên trong chuỗi `sql` trước khi gọi `prepareStatement(sql)` -> **Bắt buộc sửa code** (dùng `Map` ánh xạ / strict allowlist cho tên cột và hướng sắp xếp `ASC`/`DESC`).
+          2. **Kiểm tra hàm bọc (Wrapper / Repository Helper) và quy tắc SAST:**
+             - *Nhánh 2 — Cảnh báo SAI do công cụ chưa hiểu wrapper an toàn:* Toàn bộ tham số đều truyền qua bind parameter `?` (hoặc `:param`), chuỗi SQL hoàn toàn là hằng số hoặc ghép từ các mảnh hằng số cố định, nhưng vì hàm đi qua một `QueryHelper.run(sql, params)` nội bộ nên rule mặc định báo nhầm -> **Ưu tiên cập nhật custom rule / khai báo model cho helper** để sửa triệt để cho toàn repo.
+          3. **Khi nào mới ghi nhận ngoại lệ cục bộ?**
+             - *Nhánh 3:* Trường hợp hi hữu cú pháp phức tạp công cụ chưa suy luận được trên 1 vị trí duy nhất -> đánh dấu suppress có lý do kỹ thuật rõ ràng và review bảo mật, không suppress cả file hay tắt rule toàn repo.
+
+          **3. Ví dụ minh họa ngắn**
+          Hai đoạn đều dùng `PreparedStatement`, nhưng đoạn trên **vẫn dính SQL Injection** còn đoạn dưới an toàn:
+          ```java
+          // NGUY HIỂM: dùng PreparedStatement nhưng vẫn ghép biến sortCol từ HTTP vào chuỗi SQL!
+          String sql = "SELECT id, total FROM orders WHERE user_id = ? ORDER BY " + sortCol;
+          PreparedStatement ps = conn.prepareStatement(sql);
+          ps.setLong(1, userId);
+
+          // AN TOÀN: ánh xạ allowlist cố định trước khi tạo chuỗi SQL
+          String safeOrderCol = Map.of("date", "created_at", "total", "total_cents").getOrDefault(sortCol, "created_at");
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn kinh điển:** Ứng viên nói *"dùng PreparedStatement / JPA `@Query` là miễn nhiễm hoàn toàn với SQL injection"*. Sai! `PreparedStatement` chỉ bảo vệ các giá trị bind qua `?`, không bảo vệ bất kỳ dữ liệu nào bạn tự ghép `+` vào chuỗi SQL trước khi gọi `prepare`, cũng không thể dùng `?` thay thế tên cột/bảng/từ khóa SQL (`ASC`/`DESC`) hoặc viết `${...}` thay vì `#{...}` trong MyBatis.
+          - **Nguyên tắc điều chỉnh rule:** Nếu 1 wrapper nội bộ tạo ra 50 cảnh báo sai giống nhau, đừng bảo dev gắn 50 comment `# nosemgrep` — hãy tinh chỉnh rule SAST để giữ uy tín cho pipeline.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -59,24 +267,125 @@ interviewQuestion:
       - index: 0
         question: "Bạn sẽ phối hợp kiểm tra mã nguồn bằng SAST với kiểm thử hành vi ứng dụng bằng DAST như thế nào để phát hiện cả luồng mã nguy hiểm chưa được thực thi lẫn lỗi cấu hình chỉ bộc lộ khi chạy?"
         knowledge: "Cần vận dụng tính bổ trợ giữa hai kỹ thuật: SAST quét toàn bộ mã nguồn kể cả nhánh ít chạy, tác vụ nền và chỉ chính xác dòng code lỗi; DAST kiểm thử ứng dụng sau khi triển khai đủ lớp reverse proxy, TLS, header bảo mật, phân quyền phiên và giao tiếp runtime. Phối hợp hiệu quả bằng cách chuẩn hóa kết quả về định dạng chung (như SARIF) để đối chiếu chéo: ưu tiên xử lý khẩn các lỗ hổng vừa lộ trên DAST vừa có dấu vết SAST, dùng phát hiện runtime từ DAST để truy ngược về hàm xử lý trong mã nguồn và dùng SAST quét mở rộng các mẫu lỗi tương tự trên toàn dự án."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để khai thác triệt để thế mạnh bổ trợ của cả hai, mình gom kết quả SAST và DAST về cùng định dạng chuẩn **SARIF** (hoặc trung tâm quản lý lỗ hổng như DefectDojo) nhằm **đối chiếu chéo (correlation)**: dùng phát hiện runtime của DAST để truy ngược đúng tệp mã nguồn cần vá, rồi dùng SAST quét mở rộng toàn bộ codebase cho các biến thể lỗi chưa lộ ra lúc chạy.
+
+          **2. Cơ chế phối hợp SAST và DAST khép kín**
+          - **Phủ kín hai vùng mù (Blind Spots):**
+            - *Vùng SAST thấy nhưng DAST dễ sót:* Nhánh code ít kích hoạt (tính năng ẩn theo feature flag, admin cron job, error handler hiếm gặp), đường dẫn truyền dữ liệu phức tạp qua nhiều lớp.
+            - *Vùng DAST thấy nhưng SAST mù:* Lỗi sinh ra do cấu hình môi trường thực tế (Nginx thiếu header, CORS wildcard, lỗi xác thực SSO, cookie không cờ `Secure`, lộ file backup `.env`/`.git` trên web server).
+          - **Quy trình đối chiếu chéo 3 bước:**
+            1. *Chuẩn hóa đầu ra về SARIF:* Mọi công cụ (Semgrep, CodeQL, OWASP ZAP) đều xuất báo cáo SARIF có đường dẫn, rule ID và mức nghiêm trọng.
+            2. *Ưu tiên cao nhất cho phát hiện trùng khớp (Confirmed Exploitability):* Nếu DAST xác nhận `/api/search` dính XSS/SQLi **và** SAST chỉ ra đúng `SearchController.java:74` -> đây là lỗ hổng chắc chắn khai thác được từ bên ngoài, phải sửa ngay lập tức.
+            3. *Truy ngược & nhân rộng quy tắc (DAST -> SAST Feedback Loop):* Khi DAST tìm ra 1 lỗi trên staging, truy về đoạn code gây lỗi và viết một **custom Semgrep rule** chạy quét xem còn bao nhiêu controller khác viết cùng kiểu sai nhưng chưa bị crawl tới.
+
+          **3. Ví dụ minh họa ngắn**
+          Luồng phản hồi hai chiều qua SARIF khi phát hiện một lỗi lộ thông tin hoặc XSS trên staging:
+          ```text
+          DAST (ZAP) thấy XSS tại GET /invoices/preview?note=... (chứng minh chạy được từ ngoài)
+            -> Đối chiếu SAST/Code: phát hiện template bật `|safe` (raw HTML) ở `InvoiceView.html:29`
+            -> Viết custom Semgrep rule tìm `|safe` trên toàn repo -> phát hiện thêm 3 trang admin chưa deploy cũng mắc lỗi tương tự!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Coi SAST và DAST là hai silo độc lập gửi báo cáo vào hai kênh Slack khác nhau — kết quả là Dev sửa 1 lỗi theo DAST mà không biết còn 5 hàm y hệt trong codebase, hoặc Security hối vá 1 lỗi SAST nằm trong đoạn mã chết đã tắt từ lâu.
+          - **Mẹo thực tế:** Gắn metadata dịch vụ (`repo`, `endpoint_prefix`, `owner`) vào báo cáo SARIF để hệ thống gộp tự động tìm kiếm tương quan nhanh hơn.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Nếu cần tích hợp Semgrep, CodeQL và ZAP vào CI/CD của nhóm phát hành nhiều lần mỗi ngày, bạn sẽ bố trí bước kiểm tra theo pull request, bản build trên staging và lịch quét định kỳ ra sao để cân bằng thời gian phản hồi với độ bao phủ?"
         knowledge: "Cần thiết kế chiến lược quét phân tầng theo nhịp phát hành nhanh: tại Pull Request chỉ chạy SAST tốc độ cao theo phạm vi thay đổi (Semgrep diff-aware với bộ quy tắc độ tin cậy cao) để giữ thời gian phản hồi trong vài phút; sau khi merge lên nhánh chính hoặc deploy staging, chạy phân tích SAST sâu hơn toàn repo (như CodeQL chạy song song/bất đồng bộ) kết hợp ZAP Baseline Scan thụ động kiểm tra bề mặt HTTP mới; còn ZAP Active Scan đầy đủ nhiều vai trò chạy theo lịch định kỳ hàng đêm hoặc trước mốc phát hành lớn trên staging riêng để không làm nghẽn pipeline phát hành hàng ngày."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Với nhịp phát hành nhiều lần mỗi ngày, mình áp dụng chiến lược **kiểm tra phân tầng (Tiered Security Gates)**: giữ cho Pull Request cực nhanh bằng **Semgrep diff-aware** (1–3 phút), chạy **CodeQL toàn repo & ZAP Baseline Scan** sau khi merge/deploy lên staging, và đẩy **ZAP Active Scan** nặng sang lịch chạy ban đêm trên staging cô lập.
+
+          **2. Bảng bố trí công cụ theo từng tầng CI/CD**
+
+          | Giai đoạn Pipeline | Công cụ & Phạm vi | Thời gian mục tiêu | Chế độ xử lý (Blocking / Async) |
+          | :--- | :--- | :--- | :--- |
+          | **1. Pull Request (Mỗi commit)** | **Semgrep** (`--baseline-commit`) chỉ quét diff với bộ rule độ tin cậy cao (Critical/High) | **1–3 phút** | **Block PR** với lỗi mới có độ tin cậy cao |
+          | **2. Post-Merge / Deploy Staging** | **CodeQL** (phân tích liên hàm sâu toàn repo, chạy song song) + **ZAP Baseline/API Passive Scan** | **5–15 phút** (chạy bất đồng bộ không khóa flow dev) | Cảnh báo + mở ticket hoặc chặn cổng release nếu mức Critical |
+          | **3. Lịch định kỳ (Nightly / Pre-Release)** | **ZAP Active Scan** đầy đủ đa vai trò + quét lại toàn repo theo bộ rule bảo mật mới nhất | **30–90 phút** (ban đêm, staging riêng) | Tạo báo cáo tổng hợp & cảnh báo ngay cho đội sản phẩm sáng hôm sau |
+
+          **3. Ví dụ minh họa ngắn**
+          Cấu hình GitHub Actions phân tách rõ bước nhanh trên PR (Semgrep diff) với bước sâu định kỳ:
+          ```yaml
+          on:
+            pull_request:
+            schedule:
+              - cron: "0 19 * * *" # Chạy ZAP Active & CodeQL full ban đêm (UTC)
+          jobs:
+            pr-fast-sast:
+              if: github.event_name == 'pull_request'
+              run: semgrep scan --config p/owasp-top-ten --baseline-commit origin/main --error
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn kinh điển:** Nhét cả **CodeQL full build (20 phút) + ZAP Active Scan (45 phút)** làm bước bắt buộc chặn mọi Pull Request — dev phải chờ 1 tiếng cho mỗi lần sửa nhỏ, dẫn đến hiện tượng "gom PR khổng lồ" hoặc ép sếp cho phép bypass luôn bước security check!
+          - **Lưu ý bổ sung:** Khi quét PR bằng `--baseline-commit`, phải nhớ rằng **bản thân sửa 1 hàm ở file A có thể tạo luồng taint mới đi qua file B**; vì vậy mới cần tầng **CodeQL toàn repo** ở bước post-merge/nightly để bắt phân tích liên tệp bị diff-scan bỏ lỡ.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Khi pipeline phát hiện lỗ hổng nghiêm trọng ngay trước giờ phát hành nhưng mức độ khai thác còn chưa rõ, bạn sẽ xác minh, ưu tiên xử lý và thiết kế quy tắc chặn phát hành cùng ngoại lệ có thời hạn như thế nào?"
         knowledge: "Cần nắm quy trình đánh giá nhanh tại cổng phát hành: xác minh có phải cảnh báo sai hay không, kiểm tra khả năng tiếp cận thực tế (endpoint công khai hay nội bộ, qua xác thực hay có validation/WAF chặn trước) và ước lượng tác động nghiệp vụ. Thiết kế quy tắc chặn có phân tầng: chỉ chặn tự động đối với phát hiện độ tin cậy cao ở mức Critical/High đã xác minh hoặc chưa loại trừ được rủi ro nghiêm trọng; nếu buộc phải phát hành kèm biện pháp giảm thiểu tạm thời, áp dụng quy trình ngoại lệ có thời hạn (TTL ngắn), ghi rõ bằng chứng đánh giá, người chịu trách nhiệm phê duyệt và tự động mở chặn lại khi quá hạn."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Tại cổng phát hành trước giờ G, mình thực hiện **triage nhanh trong 15–30 phút** theo 3 câu hỏi (có phải false positive không, có tiếp cận được từ bên ngoài không, có lớp bảo vệ chặn trước không); dựa vào đó quyết định chặn cứng nếu rủi ro thật cao, hoặc chỉ cho qua bằng **ngoại lệ có thời hạn ngắn (TTL)** kèm biện pháp giảm nhẹ và chữ ký Risk Owner.
+
+          **2. Cơ chế xác minh nhanh & thiết kế quy tắc chặn có ngoại lệ**
+          - **1. Triage nhanh mức độ khai thác thực tế (Exploitability Triage):**
+            - *Xác nhận True vs False Positive:* Đọc trực tiếp source-to-sink (SAST) hoặc tái hiện request/response (DAST).
+            - *Kiểm tra tầm với (Reachability & Exposure):* API có mở ra Internet không, có đòi hỏi đăng nhập/quyền Admin hay chỉ chạy ở worker nội bộ, có WAF/schema validator chặn đầu vào trước hàm lỗi chưa?
+            - *Tác động nghiệp vụ:* Có chạm tới dữ liệu `Restricted` (thanh toán, PII) hay có nguy cơ RCE không?
+          - **2. Thiết kế quy tắc chặn (Release Gate) phân tầng:**
+            - Chỉ auto-block bản phát hành với **Critical/High có độ tin cậy cao (High Confidence)**; các phát hiện Medium hoặc độ tin cậy thấp tạo cảnh báo/ticket theo SLA sau deploy để không chặn nhầm.
+          - **3. Quy trình ngoại lệ khẩn cấp có thời hạn (Time-bound Exception):**
+            - Nếu lỗi chưa chứng minh được an toàn hoàn toàn nhưng nghiệp vụ buộc phải ra mắt và đã lắp **biện pháp bù đắp tạm** (ví dụ bật WAF virtual patch, khóa IP nội bộ, tắt feature flag endpoint mới), lập phiếu ngoại lệ ghi rõ: *bằng chứng đánh giá, compensating control, người chịu trách nhiệm phê duyệt (Engineering Lead + Security/Risk Owner)* và **TTL ngắn (ví dụ 7–14 ngày)** gắn với ticket vá gốc; hết TTL, pipeline tự động bật lại chế độ chặn.
+
+          **3. Ví dụ minh họa ngắn**
+          Cấu hình ngoại lệ gắn trực tiếp vào bước kiểm tra phát hành (hết hạn tự fail lại):
+          ```yaml
+          exceptions:
+            - rule_id: "java.sqli.hibernate-query"
+              ticket: "SEC-412"
+              mitigation: "Endpoint gated behind internal VPN & feature flag disabled in prod"
+              approved_by: "vp-eng & head-of-sec"
+              expires_at: "2026-12-07" # TTL 7 ngày; sau ngày này release gate tự động block lại
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn thường gặp:** Đề xuất cách xử lý nhanh bằng việc **"tạm tắt check bảo mật trên Jenkins/GitHub Actions để deploy cho kịp giờ"** rồi quên bật lại. Mọi nút bypass đều phải đi qua tệp ngoại lệ có `expires_at` được kiểm toán, không bao giờ tắt công cụ toàn cục.
+          - **Nguyên tắc phân quyền:** Kỹ sư phát triển không tự bấm "Approve Exception" cho chính lỗi mình vừa viết — cần tách vai trò (*segregation of duties*) khi chấp nhận rủi ro trước phát hành.
         readmeRelated:
           anchorList: []
       - index: 3
         question: "Sau ba tháng vận hành SAST và DAST, bạn sẽ đo lường độ bao phủ mã và endpoint, tỷ lệ cảnh báo sai, thời gian khắc phục và các lỗ hổng lọt qua kiểm tra ra sao để cải thiện quy tắc quét và quy trình phản hồi?"
         knowledge: "Cần theo dõi bộ chỉ số vận hành toàn diện thay vì chỉ đếm tổng số lỗi: độ bao phủ (tỉ lệ repo/ngôn ngữ quét SAST, tỉ lệ API endpoint/vai trò quét được trên DAST so với OpenAPI/thực tế), chất lượng tín hiệu (tỉ lệ false positive và tỉ lệ ngoại lệ theo từng rule để lọc rule gây nhiễu), tốc độ xử lý (MTTR theo mức nghiêm trọng và số lỗi tồn đọng quá SLA) cùng chỉ số lỗ hổng lọt qua kiểm tra (từ pentest/production). Từ số liệu thực tế, định kỳ rà soát tắt hoặc tinh chỉnh rule nhiễu, bổ sung custom rule/spec còn thiếu và cải thiện phản hồi trực tiếp trên PR."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Đánh giá hiệu quả DevSecOps sau 3 tháng không thể chỉ đếm *"tổng số lỗi quét được"*, mà phải đo 4 nhóm chỉ số gắn với chất lượng tín hiệu và tốc độ khắc phục: **Độ bao phủ (Coverage)**, **Tỷ lệ cảnh báo sai theo từng Rule (Signal Quality)**, **Thời gian khắc phục (MTTR / SLA compliance)** và **Tỷ lệ lỗ hổng lọt lưới (Escape Rate)**.
+
+          **2. Bảng 4 nhóm chỉ số đo lường & hành động cải tiến tương ứng**
+
+          | Nhóm chỉ số | Cách đo cụ thể | Hành động cải tiến quy tắc & quy trình |
+          | :--- | :--- | :--- |
+          | **1. Độ bao phủ (Coverage)** | `% repo hoạt động` có bật SAST; `% endpoint OpenAPI` & số Role được DAST quét có HTTP `2xx/4xx` hợp lệ (không bị rớt `401`) | Nạp lại file OpenAPI/Postman cho các service DAST bị sót, bổ sung ngôn ngữ/module còn thiếu trong CodeQL/Semgrep |
+          | **2. Tỷ lệ cảnh báo sai (False Positive Rate)** | `% phát hiện` bị đánh dấu *False Positive / Won't Fix* tách riêng cho **từng `rule_id`** | Với rule có FP > 20–30%: chuyển từ *Block* sang *Audit*, thêm `pattern-not`/sanitizer nội bộ hoặc gỡ bỏ rule nhiễu để giữ uy tín với Dev |
+          | **3. Tốc độ khắc phục (MTTR & SLA)** | Trung bình số ngày từ khi phát hiện đến khi đóng (`MTTR`) theo Critical/High/Medium; `% lỗi quá hạn SLA` | Nếu MTTR chậm vì dev không hiểu lỗi -> bổ sung gợi ý sửa (`fix:` / ví dụ code chuẩn) ngay trong comment PR |
+          | **4. Lỗ hổng lọt kiểm tra (Escape Rate)** | Số lỗi High/Critical do **Pentest hoặc Bug Bounty/Production** tìm thấy mà SAST/DAST trước đó không bắt được | Phân tích nguyên nhân gốc (*vì sao lọt?* thiếu auth cho DAST hay thiếu custom rule cho SAST?) -> viết thêm custom Semgrep rule / ZAP script chặn lặp lại |
+
+          **3. Ví dụ minh họa ngắn**
+          Bảng tổng hợp tín hiệu theo `rule_id` sau 90 ngày giúp quyết định tinh chỉnh chính xác rule gây nhiễu:
+          ```text
+          Rule ID                      | Findings | True Pos | False Pos % | Hành động
+          -----------------------------+----------+----------+-------------+---------------------------------------
+          java.sqli.raw-concat         |       18 |       17 |        5.5% | Giữ Hard-Block trên PR
+          python.generic.entropy-key   |       94 |        6 |       93.6% | Tắt trên PR block; chỉnh rule kiểm tra prefix/test path
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn kinh điển:** Lấy **số lượng cảnh báo (Total Vulnerabilities Found)** hoặc **tỷ lệ 100% pipeline có chạy bước scan** làm KPI duy nhất. Một công cụ bật 500 rule nhiễu có thể cho ra hàng nghìn cảnh báo giả, khiến Dev phớt lờ toàn bộ cảnh báo và đẩy MTTR lên vô hạn.
+          - **Cải tiến vòng phản hồi cho Developer:** Hiển thị phát hiện mới ngay trên **inline comment của Pull Request** kèm gợi ý sửa thay vì xuất file PDF 200 trang gửi cuối tháng — điều này thường giúp giảm MTTR mạnh nhất.
         readmeRelated:
           anchorList: []

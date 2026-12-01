@@ -5,25 +5,109 @@ interviewQuestion:
       - index: 0
         question: "Khi một nhóm SaaS triển khai nhiều lần mỗi ngày còn nhóm ứng dụng di động phát hành theo chu kỳ dài và phải hỗ trợ phiên bản cũ, bạn sẽ so sánh trunk-based development, GitHub Flow và GitFlow theo tuổi thọ nhánh, tần suất tích hợp và chi phí điều phối để chọn chiến lược phù hợp như thế nào?"
         knowledge: "Cần nắm sự khác biệt cốt lõi giữa ba mô hình phân nhánh theo nhịp phát hành và mô hình phân phối: Trunk-based development (nhánh sống cực ngắn dưới 1–2 ngày, tích hợp liên tục vào trunk để tối ưu CD cho SaaS), GitHub Flow (nhánh tính năng gắn với PR và triển khai trực tiếp từ main) và GitFlow (nhánh `develop`, `release`, `hotfix` tách biệt — chi phí đồng bộ cao nhưng phù hợp chu kỳ kiểm duyệt đóng gói dài như mobile hoặc hỗ trợ đa phiên bản)."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Không có một chiến lược nhánh nào tốt nhất cho mọi bối cảnh: với **nhóm SaaS triển khai liên tục nhiều lần/ngày**, **Trunk-Based Development (TBD)** hoặc **GitHub Flow** là tối ưu vì giảm tối đa tuổi thọ nhánh và độ trễ tích hợp; ngược lại, với **ứng dụng di động có chu kỳ duyệt App Store/Play Store dài và phải vá song song phiên bản cũ**, **GitFlow** (hoặc TBD kết hợp nhánh `release/*` ngắn hạn khi cắt bản) phù hợp hơn nhờ cô lập rõ luồng phát hành.
+
+          **2. Bảng so sánh 3 chiến lược theo nhịp phát triển và chi phí điều phối**
+          | Tiêu chí | Trunk-Based Development (TBD) | GitHub Flow | GitFlow |
+          |---|---|---|---|
+          | **Tuổi thọ nhánh** | Cực ngắn (< 1–2 ngày, thậm chí commit thẳng trunk với nhóm nhỏ/CI mạnh) | Ngắn đến trung bình (vài ngày đến hết vòng review PR) | Dài (`develop`, `main` vĩnh viễn; `release/*`, `feature/*` kéo dài nhiều tuần) |
+          | **Tần suất tích hợp** | Liên tục nhiều lần/ngày vào `main` | Sau khi hoàn thành từng tính năng qua PR | Chậm hơn; tính năng dồn vào `develop` rồi gom sang `release/*` |
+          | **Chi phí điều phối & merge** | Thấp nhất (ít conflict, không phải merge qua lại nhiều nhánh dài) | Thấp–Trung bình (chỉ xoay quanh 1 nhánh chính `main`) | Cao (phải đồng bộ nhiều chiều `release`/`hotfix` về cả `main` và `develop`) |
+          | **Phù hợp tốt nhất** | SaaS, microservice triển khai liên tục (CD) | Web app/API có đội ngũ vừa, deploy đều từ `main` | Mobile app chờ duyệt store, phần mềm đóng gói hỗ trợ nhiều version |
+
+          **3. Ví dụ minh họa**
+          - **Nhóm SaaS thanh toán:** Đẩy PR nhỏ mỗi 4–8 giờ vào `main` (TBD), chạy CI tự động và deploy liên tục ra production trong ngày nhờ feature flag.
+          - **Nhóm Mobile Banking:** Cắt nhánh `release/v3.2` để QA và chờ Apple/Google duyệt trong 7 ngày, trong khi team vẫn tiếp tục phát triển tính năng v3.3 trên `develop` (hoặc `main`) mà không làm hỏng bản đang nộp store.
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - **Bẫy áp dụng máy móc GitFlow cho SaaS/Microservice:** Giữ `develop`, `release`, `main` cho dịch vụ triển khai mỗi ngày chỉ tạo thêm bottleneck merge chéo và làm phản hồi CI chậm đi mà không mang lại giá trị kiểm soát.
+          - **Hiểu nhầm "Mobile app bắt buộc phải dùng GitFlow nặng nề":** Thực tế nhiều team mobile hiện đại dùng **Scaled Trunk-Based Development** — vẫn merge hàng ngày vào `main` và chỉ rẽ nhánh `release/x.y` *một chiều* khi cắt bản đóng gói (cherry-pick bugfix từ `main` sang nếu cần).
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Trong trunk-based development, bạn sẽ chia nhỏ một tính năng chưa hoàn thiện thành các thay đổi có thể tích hợp sớm, kết hợp feature flag và kiểm thử tự động ra sao để nhánh chính luôn có khả năng phát hành?"
         knowledge: "Cần hiểu các kỹ thuật tách rời thời điểm triển khai mã (deployment) khỏi thời điểm kích hoạt cho người dùng (release) trong trunk-based development: kỹ thuật Branch by Abstraction để thay thế dần thành phần, sử dụng Feature Flags (toggle) để ẩn luồng chưa hoàn thiện trên nhánh chính, chia nhỏ PR thành các thay đổi giữ tương thích ngược và dựa vào bộ kiểm thử tự động nhanh làm lưới an toàn giữ trunk luôn ở trạng thái deployable."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để giữ nhánh chính (`main`/trunk) luôn ở trạng thái sẵn sàng phát hành ngay cả khi tính năng lớn chưa xong, **Trunk-Based Development** tách rời **deployment (đẩy code lên production)** khỏi **release (bật tính năng cho người dùng)** thông qua 3 kỹ thuật cốt lõi: **chia nhỏ thay đổi giữ tương thích ngược**, **Feature Flags**, và **Branch by Abstraction** kết hợp lưới **kiểm thử tự động nhanh**.
+
+          **2. Cơ chế tích hợp sớm mà vẫn an toàn trên Trunk**
+          - **Chia nhỏ dọc/ngang theo bước tương thích ngược:** Thay vì ôm một nhánh 3 tuần, tách thành chuỗi PR nhỏ: (1) thêm bảng/cột schema tương thích ngược, (2) thêm lớp API/service mới chưa gắn route công khai, (3) gắn vào luồng chính sau cờ bảo vệ, (4) dọn code cũ sau khi ổn định.
+          - **Feature Flags (Toggle):** Bọc các đường chạy mới chưa hoàn tất sau cờ cấu hình runtime (mặc định `false` trên production). Code được merge và chạy CI hằng ngày trên `main`, tránh "merge hell" mà người dùng cuối vẫn chưa thấy tính năng dở dang.
+          - **Branch by Abstraction:** Khi cần thay thế một thành phần lõi (ví dụ đổi cổng thanh toán hoặc thư viện lưu trữ), tạo một lớp trừu tượng (interface), giữ bản triển khai cũ làm mặc định, viết dần bản mới ở các commit nhỏ phía sau interface đó rồi mới chuyển con trỏ/flag sang bản mới và xóa bản cũ.
+          - **Kiểm thử tự động hai trạng thái:** CI chạy unit/integration test nhanh cho cả hai trạng thái flag (`ON` và `OFF`) ở các nhánh logic quan trọng để đảm bảo code mới không làm hỏng hành vi cũ đang chạy trên production.
+
+          **3. Ví dụ minh họa**
+          Cấu trúc tách biệt triển khai và phát hành bằng Feature Flag kết hợp Branch by Abstraction:
+          ```text
+          Commit 1: Tạo interface PaymentGateway + giữ LegacyGateway mặc định -> Merge main (an toàn)
+          Commit 2: Triển khai NewStripeGateway (chưa kích hoạt)             -> Merge main (an toàn)
+          Commit 3: Điều hướng qua flag `use_new_stripe_gateway` (default=OFF) -> Deploy production
+          Bước cuối: Bật flag cho 5% -> 100% user -> Xóa flag và LegacyGateway
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - **Bẫy tích tụ "nợ Feature Flag" (stale flags):** Để hàng trăm flag cũ trong code không bao giờ dọn dẹp làm tăng độ phức tạp rẽ nhánh (`2^N` tổ hợp) và dễ gây lỗi ngoài ý muốn; mỗi flag phải có ngày hết hạn và ticket xóa bỏ sau khi phát hành xong.
+          - **Chỉ test khi flag bật (ON) mà quên test khi flag tắt (OFF):** Rất nhiều lỗi production xảy ra vì nhánh fallback mặc định (flag=OFF) vô tình bị thay đổi trong PR mới nhưng không có test bảo vệ.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Nếu nhóm dùng GitHub Flow nhưng phải triển khai lần lượt lên staging và production, bạn sẽ thiết kế quan hệ giữa nhánh ngắn hạn, pull request, commit đã merge, tag phiên bản và artifact phát hành như thế nào để không nhầm nhánh môi trường với phiên bản thực tế?"
         knowledge: "Cần nắm nguyên tắc tách biệt mã nguồn trong Git với khái niệm môi trường chạy (không tạo các nhánh dài hạn kiểu `staging`/`production` gây trôi lệch và merge chéo trong GitHub Flow): nhánh ngắn hạn chỉ dùng để phát triển và review qua PR trước khi gộp vào `main`; từ commit trên `main` xây dựng artifact bất biến một lần, gắn Git tag phiên bản và thúc đẩy chính artifact đó qua staging rồi production."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Trong **GitHub Flow**, tuyệt đối **không tạo các nhánh dài hạn theo tên môi trường** (như nhánh `staging`, nhánh `production`) vì sẽ làm lệch lịch sử commit và buộc phải merge xuôi/ngược rối rắm. Thay vào đó, mọi thay đổi hợp nhất vào một nguồn chân lý duy nhất là **`main`**, **build một artifact bất biến duy nhất** từ commit/tag trên `main`, rồi **thúc đẩy (promote) chính artifact đó** tuần tự từ `staging` lên `production`.
+
+          **2. Mối quan hệ chuẩn giữa Nhánh, PR, Commit, Tag và Artifact**
+          - **Nhánh ngắn hạn & Pull Request:** Developer tách nhánh ngắn hạn (ví dụ `feat/add-invoice-pdf`) từ `main`, chạy CI kiểm thử trên PR và review code. Khi đạt điều kiện, PR được merge vào `main` và **xóa ngay nhánh ngắn hạn**.
+          - **Commit trên `main` & Artifact bất biến (Build Once, Deploy Many):** Ngay khi commit vào `main`, pipeline CI xây dựng **duy nhất một artifact** (container image gắn digest/commit SHA hoặc package JAR) và đẩy lên Artifact Registry kèm Git tag phiên bản (ví dụ `v1.4.0` hoặc tag tự động theo SHA/SemVer).
+          - **Thúc đẩy qua Staging và Production:** Môi trường `staging` triển khai đúng artifact/tag vừa build (kèm cấu hình riêng của staging qua biến môi trường/Secrets Manager, không build lại mã nguồn). Sau khi kiểm thử nghiệm thu/smoke test trên `staging` đạt, CD pipeline thực hiện promote **chính xác artifact digest/tag đó** lên `production`.
+          - **Truy vết môi trường:** Biết `production` đang chạy phiên bản nào dựa vào **trạng thái triển khai trên CD / Kubernetes / GitOps manifest** (trỏ tới `v1.4.0` / `@sha256:...`), chứ không nhìn vào một nhánh Git tên `production`.
+
+          **3. Ví dụ minh họa**
+          Luồng đi từ nhánh ngắn hạn đến thúc đẩy artifact qua môi trường trong GitHub Flow:
+          ```text
+          feat/cart-fix ─(PR + CI Pass)─▶ Merge vào main (commit a1b2c3d)
+                                            │
+                                            ├─▶ Gắn Git Tag: v2.3.1
+                                            └─▶ Build 1 lần: app:v2.3.1 (@sha256:9f8e...)
+                                                    │
+                                                    ├─▶ Deploy Staging (dùng config staging)
+                                                    └─▶ [QA Pass / Approval] ─▶ Promote cùng digest lên Production
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - **Bẫy build lại từ đầu khi chuyển từ `staging` sang `production`:** Nếu pipeline chạy `docker build` lần 1 cho staging rồi chạy `docker build` lần 2 cho production, bạn có thể kéo nhầm phiên bản dependency mới khác biệt và phá vỡ cam kết "bản đã test trên staging chính là bản chạy ở production".
+          - **Lạm dụng nhánh `staging`/`prod` để cherry-pick vội:** Khi có sự cố, người vận hành dễ cherry-pick thẳng vào nhánh `prod` mà quên đưa về `main`, khiến đợt phát hành sau ghi đè mất bản vá trước đó.
         readmeRelated:
           anchorList: []
       - index: 3
         question: "Khi áp dụng GitFlow cho sản phẩm có các nhánh develop, release và hotfix, bạn sẽ kiểm soát chiều luân chuyển thay đổi và các bước hợp nhất trở lại như thế nào để tránh bỏ sót bản sửa lỗi hoặc tạo ra các nhánh lâu ngày không đồng bộ?"
         knowledge: "Cần nắm quy tắc luồng hợp nhất một chiều và vòng đời đóng nhánh trong GitFlow: `feature` tách từ và gộp lại `develop`; `release` đóng băng tính năng từ `develop`, nhận sửa lỗi ổn định rồi phải gộp vào cả `main` (kèm tag) lẫn ngược về `develop`; `hotfix` tách từ `main` sau đó bắt buộc gộp lại cả `main` và `develop` (hoặc `release` đang mở) trước khi xóa nhánh để tránh mất bản vá ở đợt phát hành kế tiếp."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Rủi ro phổ biến nhất của **GitFlow** là **thất lạc bản vá (regression)** khi lỗi sửa trên `release` hoặc `hotfix` chỉ được merge lên `main` mà quên đưa ngược về `develop` (hoặc nhánh `release` đang mở). Để ngăn chặn, phải tuân thủ kỷ luật **chiều tạo nhánh – hợp nhất hai đầu**, **giới hạn thời gian đóng băng của `release`**, và **tự động hóa kiểm tra đồng bộ/xóa nhánh sau merge**.
+
+          **2. Quy tắc luân chuyển thay đổi giữa các nhánh trong GitFlow**
+          - **Nhánh `feature/*`:** Luôn tách từ `develop` và chỉ merge lại vào `develop` (không merge thẳng vào `main` hay `release`). Giữ phạm vi nhỏ và xóa ngay sau khi merge để tránh trôi lệch lâu ngày.
+          - **Nhánh `release/*`:** Tách từ `develop` tại điểm đóng băng tính năng (feature freeze). Trên `release/*` chỉ nhận **bugfix ổn định, cập nhật version/changelog** (cấm nhét thêm feature mới). Khi sẵn sàng phát hành, **bắt buộc merge `release/*` vào cả `main` (kèm gắn tag `vX.Y.Z`) VÀ merge ngược lại về `develop`** trước khi xóa nhánh `release/*`.
+          - **Nhánh `hotfix/*`:** Tách trực tiếp từ `main` (để không kéo code chưa kiểm thử từ `develop`). Sau khi sửa lỗi và qua CI, **merge `hotfix/*` vào `main` (gắn tag patch `vX.Y.Z+1`) VÀ merge ngược lại `develop`** — lưu ý nếu tại thời điểm đó đang có nhánh `release/*` mở, cần merge `hotfix/*` vào **`release/*`** (thay vì đợi tới sau release) để bản phát hành sắp tới cũng có bản vá đó.
+          - **Kiểm soát tự động hóa:** Dùng bot/CI workflow tự động tạo back-merge PR từ `main` → `develop` (hoặc cảnh báo ngay trên CI nếu `main` có commit chưa có mặt trong `develop`) để không phụ thuộc trí nhớ con người.
+
+          **3. Ví dụ minh họa**
+          Đường đi bắt buộc của một bản vá khẩn cấp khi đang có cả `develop` lẫn `release/2.1` song song:
+          ```text
+          main ────●──────────────────────● (tag v2.0.1)
+                    \                    /
+                     └─ hotfix/2.0.1 ───┼───▶ Merge vào release/2.1 (nếu đang mở)
+                                         └───▶ Hoặc Merge về develop (nếu không có release)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - **Bẫy quên merge `release/*` hoặc `hotfix/*` ngược về `develop`:** Mọi thứ trên production đều ổn cho tới đợt phát hành kế tiếp từ `develop`, khi đó lỗi cũ đột ngột tái xuất hiện (zombie bug).
+          - **Dùng `squash merge` khi back-merge từ `main`/`release` về `develop`:** Squash làm mất liên kết lịch sử commit gốc khiến các lần merge giữa `main` và `develop` ở chu kỳ sau phát sinh hàng loạt merge conflict lặp đi lặp lại; với merge đồng bộ giữa nhánh dài hạn trong GitFlow nên giữ **true merge commit (`--no-ff`)**.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -32,25 +116,124 @@ interviewQuestion:
       - index: 0
         question: "Bạn sẽ xác định kích thước và thời gian tồn tại hợp lý của feature branch cùng pull request như thế nào, và xử lý tình trạng review kéo dài khiến rủi ro xung đột cũng như thời gian phản hồi CI tăng lên ra sao?"
         knowledge: "Cần hiểu mối quan hệ giữa kích thước thay đổi (batch size), tuổi thọ nhánh và chi phí tích hợp: nhánh tồn tại càng lâu và PR càng lớn thì tốc độ review càng giảm theo cấp số nhân và xác suất merge conflict càng tăng. Trọng tâm là giữ PR nhỏ gọn, đơn mục đích, áp dụng chính sách SLA review, tách nhỏ phạm vi hoặc dùng stacked PR/feature toggle để giữ chu kỳ tích hợp ngắn và phản hồi CI nhanh."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Cần giới hạn **batch size nhỏ** (lý tưởng dưới ~200–400 dòng thay đổi thực tế, đơn mục đích) và **tuổi thọ nhánh ngắn** (1–2 ngày với TBD, tối đa vài ngày với GitHub Flow) vì rủi ro xung đột tăng phi tuyến theo thời gian sống của nhánh, còn chất lượng review giảm mạnh khi PR quá lớn. Khi review bị kéo dài, giải pháp là áp dụng **SLA phản hồi review**, **tách nhỏ thành Stacked PRs hoặc bọc Feature Toggle**, và **tối ưu tốc độ vòng lặp CI**.
+
+          **2. Kiểm soát kích thước PR, tuổi thọ nhánh và chống tắc nghẽn review**
+          - **Tiêu chuẩn PR nhỏ & đơn mục đích:** Một PR chỉ làm một việc rõ ràng (ví dụ tách riêng PR refactor định dạng với PR thay đổi logic nghiệp vụ). PR nhỏ giúp reviewer đọc hết trong 10–15 phút, dễ phát hiện bug tinh vi và CI chạy nhanh.
+          - **Xử lý tắc nghẽn review (Review Bottleneck):**
+            - Đặt **SLA review** nội bộ (ví dụ ưu tiên review PR đồng đội trong ngày trước khi mở task mới; cảnh báo tự động lên Slack cho PR chờ quá 24 giờ).
+            - Dùng **Stacked PRs** (xếp tầng PR1 → PR2 → PR3 nhỏ nối tiếp nhau): developer không phải ngồi chờ PR1 merge xong mới code tiếp phần phụ thuộc, nhưng reviewer vẫn chỉ phải đọc từng mảnh nhỏ 150 dòng.
+            - Kết hợp **Feature Toggle** để merge sớm phần code nền đã xong mà chưa cần hoàn tất cả UI/luồng cuối.
+          - **Giữ phản hồi CI nhanh:** Tách bài test nhanh (lint, unit test, incremental scan) chạy dưới 5 phút ngay trên mỗi commit PR, đẩy test nặng (full E2E) sang bước tiền phát hành hoặc merge queue để developer sửa lỗi ngay khi ngữ cảnh còn nóng.
+
+          **3. Ví dụ minh họa**
+          So sánh cách tổ chức một tính năng 1.200 dòng thay đổi:
+          ```text
+          Cách dễ kẹt (Monolithic PR):
+            1 nhánh sống 12 ngày -> 1 PR 1.200 dòng -> 4 ngày mới có review -> 18 file conflict.
+
+          Cách kiểm soát (Stacked / Incremental PRs):
+            PR1 (200 dòng): Schema + Repository layer  -> Merge trong ngày 1
+            PR2 (250 dòng): Service logic + Unit test -> Merge ngày 2
+            PR3 (200 dòng): API + Feature Flag (OFF)  -> Merge ngày 3
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - **Bẫy đặt giới hạn dòng code cứng nhắc dẫn tới chia cắt vô nghĩa hoặc lách luật:** Một file sinh tự động (OpenAPI spec, lockfile) có thể dài hàng nghìn dòng nhưng không khó review; chỉ số thực chất là **số file logic phải đọc hiểu và mức độ tập trung vào một mục tiêu duy nhất**.
+          - **Yêu cầu nhiều lượt review thủ công nhưng không ai chịu trách nhiệm ưu tiên:** Bật bắt buộc 2 approval trên `CODEOWNERS` mà nhóm owner bận sprint sẽ khiến mọi PR dồn ứ và kích thích developer gộp nhiều việc vào một PR khổng lồ cho "đỡ mất công chờ review".
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Đối với nhánh chính được bảo vệ, bạn sẽ cấu hình quy tắc phê duyệt, kiểm thử bắt buộc, giới hạn force-push và quyền merge như thế nào, đồng thời ngăn kết quả CI cũ được sử dụng sau khi nhánh đích đã thay đổi?"
         knowledge: "Cần nắm các quy tắc bảo vệ nhánh (branch protection rules) giúp bảo toàn tính toàn vẹn và chất lượng của nhánh chính: chặn push trực tiếp, cấm `force-push` và xóa nhánh, yêu cầu số lượt phê duyệt kèm CODEOWNERS và tự động hủy phê duyệt khi có commit mới. Để ngăn trạng thái xanh giả từ kết quả CI cũ, cần bật yêu cầu nhánh nguồn phải cập nhật sát với nhánh đích mới nhất (require branches to be up to date) trước khi cho phép merge."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để bảo vệ nhánh chính (`main`), cần bật **Branch Protection / Rulesets** ở mức áp đặt cho mọi vai trò (kể cả admin khi thao tác thường ngày): **chặn push trực tiếp và `force-push`**, bắt buộc đi qua Pull Request có **phê duyệt từ `CODEOWNERS` (tự động hủy duyệt khi có commit mới)**, bắt buộc **status checks xanh trên trạng thái mới nhất** của nhánh đích (`require branches to be up to date`) để tránh dùng lại kết quả CI lỗi thời.
+
+          **2. Bộ quy tắc bảo vệ nhánh chính chuẩn production**
+          - **Quyền ghi & Bảo toàn lịch sử:** Chặn `direct push` lên `main`, cấm `force-push` (tránh viết lại lịch sử) và cấm xóa nhánh. Kiểm soát danh sách người/bot được phép merge và giới hạn bypass chỉ dành cho tài khoản khẩn cấp có audit log.
+          - **Quy tắc phê duyệt (Code Review & `CODEOWNERS`):** Yêu cầu tối thiểu 1–2 approval, bắt buộc approval từ **`CODEOWNERS`** đối với các thư mục nhạy cảm (như thư mục `infra/`, `auth/`, `migrations/`). Bật **`Dismiss stale pull request approvals when new commits are pushed`** để ngăn trường hợp reviewer vừa duyệt xong thì tác giả đẩy thêm code chưa kiểm soát rồi merge ngay.
+          - **Kiểm thử bắt buộc & Chống "xanh giả" từ CI cũ:**
+            - Khai báo danh sách **required status checks** (build, unit test, SAST, secret scan) bắt buộc phải pass.
+            - Bật **`Require branches to be up to date before merging`** (hoặc dùng **Merge Queue**) để ép nhánh PR phải rebase/merge commit mới nhất từ `main` và chạy lại CI trên tổ hợp code mới nhất trước khi nút Merge được mở.
+
+          **3. Ví dụ minh họa**
+          Vì sao cần bật `Require branches to be up to date`:
+          ```text
+          t0: main ở commit C0. PR-A và PR-B cùng tách từ C0.
+          t1: PR-A sửa tên hàm foo() -> bar(), CI của PR-A xanh -> Merge vào main (C1).
+          t2: PR-B vẫn gọi hàm foo() ở file mới -> CI cũ của PR-B chạy trên C0 vẫn báo XANH!
+          => Nếu KHÔNG ép cập nhật sát C1 (hoặc Merge Queue), PR-B merge vào sẽ làm gãy main ngay lập tức.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - **Bẫy tick nhầm "Allow administrators to bypass" cho cả nhóm kỹ sư cấp cao:** Nhiều nhóm đặt rule rất chặt nhưng để toàn bộ Tech Lead ở quyền Admin được bypass, dẫn tới thói quen tự merge khi CI đỏ hoặc push thẳng lúc vội.
+          - **Chỉ bật `Require branches to be up to date` cho repo có tần suất merge cao mà không dùng Merge Queue:** Mỗi khi 1 PR vừa merge vào `main`, toàn bộ 15 PR đang mở khác bị tụt lại và phải cập nhật + chạy lại CI hàng loạt, gây "nạn đói merge" (merge starvation). Khi lưu lượng PR lớn, phải chuyển sang **Merge Queue**.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Khi nhiều pull request đều qua kiểm thử riêng lẻ nhưng thất bại sau khi ghép với các commit vừa được merge, bạn sẽ tổ chức cập nhật nhánh, kiểm tra trạng thái hợp nhất dự kiến và thứ tự merge như thế nào để giữ nhánh chính ổn định?"
         knowledge: "Cần nhận diện bài toán xung đột ngữ nghĩa (semantic/logical conflict) khi nhiều PR cùng chạy CI song song trên trạng thái `main` cũ. Trọng tâm là cơ chế kiểm thử trên trạng thái dự kiến sau hợp nhất — thông qua cập nhật nhánh tuần tự hoặc sử dụng Merge Queue (hàng đợi hợp nhất tự động kiểm tra tổ hợp nhiều PR theo thứ tự vào hàng đợi) — để bảo đảm mọi commit đi vào nhánh chính đều đã qua kiểm thử chung với các thay đổi liền trước."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Đây là bài toán **xung đột ngữ nghĩa (semantic conflict)**: hai PR sửa các file khác nhau nên Git merge không báo lỗi, từng PR riêng lẻ đều xanh CI trên commit nền cũ, nhưng ghép chung vào `main` lại hỏng build hoặc lỗi logic. Để khắc phục triệt để mà không làm tắc nghẽn lập trình viên, cần kiểm thử trên **trạng thái dự kiến sau hợp nhất** bằng **Merge Queue** (hoặc cơ chế merge train tuần tự/gộp nhóm).
+
+          **2. Cơ chế cập nhật nhánh, kiểm thử dự kiến và điều phối thứ tự merge**
+          - **Kiểm thử trên nhánh hợp nhất dự kiến (Projected Merge Ref):** Thay vì chỉ chạy CI trên commit HEAD của PR branch, cấu hình CI chạy trên nhánh giả lập kết quả hợp nhất giữa PR và `main` hiện tại (như `refs/pull/<id>/merge`), giúp phát hiện lỗi biên dịch/test ngay khi `main` đã tiến lên.
+          - **Vận hành Merge Queue (Hàng đợi hợp nhất tự động):**
+            - Khi developer bấm "Merge when ready" (hoặc "Add to queue"), PR được xếp vào hàng đợi FIFO (hoặc theo mức độ ưu tiên cho hotfix).
+            - Hệ thống tự động tạo nhánh tạm ghép `main + PR1`, rồi `main + PR1 + PR2` (speculative / batch merging) và chạy bộ CI bắt buộc trên từng trạng thái cộng dồn.
+            - Nếu `PR1` xanh thì được đẩy vào `main`; nếu `PR2` làm gãy tổ hợp `main + PR1 + PR2`, riêng `PR2` bị loại khỏi hàng đợi để tác giả sửa mà **nhánh `main` không bao giờ bị đỏ**, đồng thời `PR3` phía sau được tự động kiểm thử lại trên `main + PR1`.
+          - **Tối ưu thông lượng (Batching & Fast-track):** Với repo rất bận, cấu hình **batch size** (ví dụ gom 2–3 PR thành một lượt chạy CI; chỉ tách nhỏ để cô lập nếu batch đó fail) và cho phép nhảy hàng (priority lane) đối với hotfix production.
+
+          **3. Ví dụ minh họa**
+          Luồng thực thi của Merge Queue (nhiều PR song song nhưng `main` luôn xanh):
+          ```text
+          main (M0)
+            ├─ Hàng đợi: [PR-1, PR-2, PR-3]
+            ├─ CI chạy song song trên nhánh tạm:
+            │    ├─ Build-1: M0 + PR-1         -> PASS => Merge PR-1 vào main (M1)
+            │    ├─ Build-2: M0 + PR-1 + PR-2  -> FAIL => Đẩy PR-2 ra khỏi queue!
+            │    └─ Build-3: M0 + PR-1 + PR-3  -> Tự chạy lại trên M1 + PR-3 -> PASS => Merge!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - **Bẫy bắt developer bấm nút "Update branch" thủ công hàng loạt:** Nếu 20 người cùng cập nhật nhánh, chỉ 1 người merge xong là 19 người còn lại lại lạc hậu và phải lặp lại vòng chờ CI; Merge Queue tự động hóa hoàn toàn khâu này.
+          - **Đặt bộ test chạy trong Merge Queue quá chậm (60 phút) mà không bật speculative batching:** Nếu kiểm thử tuần tự từng PR một mất 60 phút, một ngày tối đa chỉ merge được vài chục PR dù dùng Merge Queue; cần rút gọn bài kiểm thử gate hoặc chia nhóm chạy song song (batching).
         readmeRelated:
           anchorList: []
       - index: 3
         question: "Nếu một feature branch đã được nhiều người cùng đẩy commit và xung đột lớn với nhánh chính, bạn sẽ so sánh merge, rebase và cách giải quyết xung đột dựa trên tính toàn vẹn lịch sử, khả năng truy vết và rủi ro viết lại commit đã chia sẻ như thế nào?"
         knowledge: "Cần phân biệt cơ chế của `git merge` (tạo merge commit bảo toàn lịch sử phân nhánh nguyên vẹn, an toàn trên nhánh chia sẻ nhiều người) với `git rebase` (viết lại lịch sử thành tuyến tính sạch sẽ nhưng thay đổi commit hash, yêu cầu `force-with-lease` và gây rối loạn nếu áp dụng trên nhánh đang có nhiều người cùng đẩy commit). Trọng tâm là quy tắc bất biến đối với lịch sử công khai và kiểm thử lại sau khi giải quyết xung đột."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Khi một feature branch đã được **nhiều người cùng đẩy commit lên remote chung** và xung đột lớn với `main`, ưu tiên an toàn là dùng **`git merge main`** thay vì `git rebase main`, vì `rebase` sẽ **viết lại toàn bộ commit hash đã chia sẻ**, buộc mọi thành viên khác phải xử lý lịch sử phân nhánh phức tạp và dễ mất commit khi `force-push`; sau khi giải quyết xong xung đột bắt buộc phải **chạy lại đầy đủ build và test**.
+
+          **2. So sánh `git merge` và `git rebase` trong bối cảnh nhánh chia sẻ**
+          | Tiêu chí | `git merge origin/main` | `git rebase origin/main` |
+          |---|---|---|
+          | **Tính toàn vẹn lịch sử** | Bảo toàn nguyên vẹn commit hash cũ và cấu trúc rẽ nhánh thực tế | Viết lại toàn bộ commit thành chuỗi tuyến tính với SHA mới hoàn toàn |
+          | **Rủi ro trên nhánh nhiều người dùng** | An toàn: chỉ thêm 1 merge commit mới rồi `git push` bình thường | Nguy hiểm: phá đồng bộ local của đồng đội, buộc dùng `--force-with-lease` và dễ ghi đè nhầm commit của người khác |
+          | **Xử lý xung đột lớn** | Giải quyết xung đột **một lần duy nhất** tại thời điểm merge commit | Phải giải quyết xung đột lặp đi lặp lại qua từng commit trong lịch sử nhánh |
+          | **Khả năng truy vết** | Giữ nguyên ngữ cảnh thời điểm code được viết và tích hợp | Lịch sử đọc rất sạch theo đường thẳng nhưng có thể ẩn thời điểm xung đột thực tế |
+
+          **3. Ví dụ minh họa**
+          Quy trình an toàn khi xử lý xung đột lớn trên nhánh chia sẻ và kiểm chứng trước khi push:
+          ```bash
+          git fetch origin
+          git checkout feat/shared-billing
+          git merge origin/main
+          # 1. Giải quyết từng vùng xung đột, rà lại bằng: git diff --check
+          # 2. BẮT BUỘC chạy lại test tại local/CI sau khi gộp (không chỉ tin Git báo merge xong)
+          git commit   # Lưu merge commit, không dùng force-push làm xáo trộn nhánh của đồng đội
+          git push origin feat/shared-billing
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - **Bẫy lạm dụng `git push --force` (thay vì `--force-with-lease`) sau khi rebase:** Nếu đồng đội vừa đẩy thêm commit mới lên nhánh mà bạn không biết, `git push --force` sẽ xóa sạch công sức của họ không một lời cảnh báo.
+          - **Áp dụng quy tắc "Golden Rule of Rebasing" nửa vời:** Chỉ nên rebase trên nhánh cá nhân chưa ai khác checkout hoặc trước khi hợp nhất cuối cùng khi đã thống nhất đóng băng đẩy code; một khi nhánh có nhiều người cùng commit, hãy ưu tiên `git merge` (và nếu muốn lịch sử `main` gọn thì dùng **Squash & Merge** tại thời điểm đóng PR vào `main`).
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -59,24 +242,123 @@ interviewQuestion:
       - index: 0
         question: "Khi production cần hotfix khẩn cấp trong lúc nhánh phát triển chứa các tính năng chưa được phép phát hành, bạn sẽ lựa chọn điểm tạo nhánh sửa lỗi, kiểm thử, gắn tag và đưa bản vá trở lại các dòng phát triển như thế nào để không kéo theo thay đổi ngoài ý muốn?"
         knowledge: "Cần nắm nguyên tắc cô lập phạm vi bản vá khẩn cấp (hotfix isolation): luôn tách nhánh `hotfix` từ đúng tag hoặc commit đang chạy trên production (không bao giờ tách từ `develop` hay `main` đã chứa tính năng chưa phát hành), chạy kiểm thử tối thiểu và phát hành kèm tag phiên bản vá mới, sau đó mới hợp nhất hoặc cherry-pick ngược bản vá về dòng phát triển chính."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để sửa lỗi khẩn cấp trên production mà tuyệt đối không cuốn theo tính năng chưa sẵn sàng từ nhánh phát triển, nguyên tắc cốt lõi là **cô lập phạm vi hotfix (hotfix isolation)**: luôn **tách nhánh `hotfix/*` từ đúng Git tag hoặc commit đang chạy trên production**, kiểm thử tối thiểu đủ tin cậy, phát hành từ bản vá đó kèm **tag patch mới**, rồi mới **merge hoặc `cherry-pick` ngược bản vá** về dòng phát triển chính (`main`/`develop`).
+
+          **2. Quy trình cô lập, phát hành và đồng bộ hotfix**
+          - **Chọn đúng điểm xuất phát:** Xác định chính xác phiên bản đang chạy ở production (ví dụ tag `v2.4.0`), tạo nhánh `hotfix/v2.4.1` trực tiếp từ `v2.4.0` (hoặc từ nhánh `release/2.4` / `prod` chỉ chứa code đến `v2.4.0`), tuyệt đối không tách từ nhánh `develop` hoặc `main` đang chứa tính năng dở dang cho bản `v2.5.0`.
+          - **Kiểm thử & Rà soát nhanh:** Viết thêm unit/regression test tái hiện đúng lỗi vừa xảy ra, chạy toàn bộ test/CI bắt buộc trên nhánh hotfix (ưu tiên luồng fast-track trong CI để không bỏ qua bảo mật/biên dịch nhưng vẫn ra bản vá nhanh).
+          - **Phát hành & Gắn tag mới:** Đóng gói artifact từ nhánh hotfix (gắn tag `v2.4.1`), kiểm chứng trên staging (hoặc canary nhanh) rồi triển khai ra production.
+          - **Đưa bản vá trở lại dòng phát triển chính:** Hợp nhất hoặc `git cherry-pick -x <hotfix-commit>` vào `main`/`develop` (và bất kỳ `release/*` nào đang chuẩn bị phát hành) qua PR ngay sau khi production ổn định; nếu xung đột do code ở `develop` đã tái cấu trúc, viết lại bản vá tương ứng cho kiến trúc mới và kiểm thử lại.
+
+          **3. Ví dụ minh họa**
+          Chuỗi thao tác tách hotfix từ tag production `v2.4.0`, phát hành `v2.4.1` rồi đưa ngược về `main`:
+          ```bash
+          git fetch --tags
+          git checkout -b hotfix/fix-null-token v2.4.0
+          # Sửa lỗi + thêm regression test -> commit -> chạy CI -> phát hành tag v2.4.1
+          git checkout main
+          git cherry-pick -x <commit-hash-tu-hotfix>   # Mở PR hợp nhất bản vá vào dòng phát triển chính
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - **Bẫy tách hotfix từ `HEAD` của nhánh `main`/`develop` vì "tiện tay":** Kết quả là khi deploy bản sửa lỗi 5 dòng, bạn vô tình đẩy luôn 3 tính năng chưa test hoặc DB migration chưa chạy ra production.
+          - **Phát hành hotfix xong rồi bỏ quên trên nhánh tạm:** Nếu không bắt buộc có quy trình/bot kiểm tra đưa hotfix về `main`/`develop`, đợt release kế tiếp từ `main` sẽ ghi đè làm tái phát đúng lỗi vừa sửa.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Một thư viện đang duy trì hai phiên bản được hỗ trợ với các API khác nhau nhận được bản vá bảo mật chung; bạn sẽ quản lý release branch, cherry-pick hoặc điều chỉnh bản vá, kiểm thử và truy vết commit giữa các phiên bản ra sao?"
         knowledge: "Cần hiểu chiến lược bảo trì đa phiên bản (multi-version maintenance) với các `release/*` branch dài hạn theo chuẩn Semantic Versioning: áp dụng bản vá bảo mật ở nhánh chính/mới nhất trước rồi backport bằng `git cherry-pick -x` (hoặc tạo bản điều chỉnh riêng khi API khác biệt) sang từng release branch còn hỗ trợ, bảo đảm kiểm thử độc lập trên từng nhánh và lưu vết tham chiếu commit gốc để kiểm toán."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Khi phải hỗ trợ song song nhiều phiên bản (ví dụ thư viện `v1.x` và `v2.x` có API khác nhau), mô hình chuẩn là duy trì các **`release/1.x` và `release/2.x` branch bảo trì dài hạn** theo Semantic Versioning: thực hiện **vá trên nhánh chính (`main`/phiên bản mới nhất) trước** (*fix-forward*), sau đó **backport sang từng release branch còn hỗ trợ bằng `git cherry-pick -x`** (hoặc viết bản chuyển thể khi API khác nhau), **chạy bộ kiểm thử độc lập trên mỗi nhánh** và dùng metadata commit để **truy vết đầy đủ cho kiểm toán bảo mật**.
+
+          **2. Quy trình bảo trì đa phiên bản và truy vết bản vá**
+          - **Tổ chức nhánh theo Semantic Versioning:** Nhánh `main` là dòng phát triển tương lai; mỗi phiên bản major/minor còn nằm trong cam kết hỗ trợ (LTS) có một nhánh riêng (`release/v1.x`, `release/v2.x`) gắn chính sách branch protection chặt chẽ và chỉ nhận bugfix/security patch qua PR.
+          - **Chiến lược Fix-Forward rồi Backport:** Luôn sửa lỗ hổng trên `main` trước để tránh trường hợp bản vá chỉ có ở bản cũ mà bản mới sắp ra lại bị dính lỗ hổng. Sau đó tạo PR backport từ `main` sang `release/v2.x` và `release/v1.x`.
+          - **Cherry-pick vs Điều chỉnh riêng khi API khác biệt:**
+            - Nếu vùng code giống nhau: dùng `git cherry-pick -x <commit>` để Git tự động thêm dòng `(cherry picked from commit ...)` vào commit message, tạo liên kết truy vết rõ ràng.
+            - Nếu API giữa `v1.x` và `v2.x` đã khác biệt khiến cherry-pick xung đột hoặc không biên dịch được: giữ nguyên ý đồ vá bảo mật và viết commit điều chỉnh riêng theo đúng chữ ký API của `v1.x`, vẫn ghi rõ tham chiếu commit gốc/CVE/PR gốc trong commit message (`Backport-of: #<PR>`, `Fixes: CVE-...`).
+          - **Kiểm thử độc lập & Phát hành theo từng nhánh:** Mỗi `release/*` branch có ma trận CI riêng (ví dụ runtime JDK/Node/Python phiên bản cũ tương ứng) và phát hành tag patch riêng (`v1.8.4`, `v2.3.2`) kèm Security Advisory nêu rõ các phiên bản đã được vá.
+
+          **3. Ví dụ minh họa**
+          Ví dụ truy vết backport bảo mật trên hai nhánh phát hành có API khác nhau:
+          ```text
+          main (v3.x dev):      commit abc1234 "fix(auth): validate JWT alg header (CVE-2026-0001)"
+            ├─▶ release/v2.x:   git cherry-pick -x abc1234 -> tạo PR -> CI pass -> tag v2.4.5
+            └─▶ release/v1.x:   API auth khác -> viết PR backport riêng ghi "Backport-of: abc1234"
+                                -> CI trên Node 16 pass -> tag v1.9.12
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - **Bẫy vá thẳng lên nhánh cũ `release/v1.x` trước rồi quên đưa lên `main`:** Phiên bản mới nhất của thư viện vẫn mang lỗ hổng, làm người dùng nâng cấp lên bản mới bị phơi nhiễm lại đúng CVE đó.
+          - **Dùng `git merge release/v1.x` sang `release/v2.x`:** Tuyệt đối không merge chéo giữa các release branch dài hạn vì sẽ kéo theo thay đổi đặc thù hoặc breaking change của v1 sang v2; backport giữa các release branch phải dùng **`cherry-pick` hoặc PR chọn lọc**.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Nếu muốn rollback một bản phát hành chứa cả thay đổi ứng dụng và migration cơ sở dữ liệu, bạn sẽ phân biệt revert commit, triển khai lại artifact cũ và khả năng tương thích schema như thế nào để lựa chọn phương án giảm thiểu rủi ro?"
         knowledge: "Cần phân biệt thao tác rollback ở tầng Git (`git revert` tạo commit đảo ngược an toàn lịch sử để kích hoạt pipeline build mới) với rollback ở tầng vận hành (triển khai lại artifact đã build trước đó cho tốc độ nhanh nhưng không tự cập nhật mã nguồn nếu không đồng bộ). Quan trọng nhất là hiểu giới hạn của việc rollback mã khi đã chạy database migration, đòi hỏi thiết kế migration tương thích ngược (expand-contract) hoặc roll-forward thay vì hạ cấp schema phá hủy dữ liệu."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Khi cần xử lý sự cố sau phát hành, phải phân tách rõ **hai cơ chế rollback mã** — **triển khai lại artifact cũ** (nhanh nhất ở runtime nhưng dễ lệch với Git nếu không đồng bộ) và **`git revert`** (tạo commit đảo ngược an toàn lịch sử Git rồi build lại qua CI/CD) — và đặc biệt lưu ý **cả hai đều sẽ thất bại nếu database migration vừa chạy không tương thích ngược** với bản code cũ.
+
+          **2. Phân biệt hai cách rollback mã và ràng buộc của Database Migration**
+          | Phương án | Cơ chế & Tốc độ | Tác động Git & Lịch sử | Khi nào chọn |
+          |---|---|---|---|
+          | **Triển khai lại artifact cũ** (Redeploy tag/image cũ hoặc `rollout undo`) | Chỉ đổi con trỏ runtime về artifact bất biến trước đó; **cực nhanh (vài giây–vài phút)** | Chưa tự cập nhật nhánh `main`; nếu dùng GitOps phải revert manifest để tránh CD tự sync lại bản lỗi | Cần dập sự cố production khẩn cấp trước, rồi tạo commit/PR đồng bộ Git sau |
+          | **`git revert <commit>`** | Tạo **commit mới** đảo ngược thay đổi (không dùng `git reset --hard` viết lại lịch sử `main`) rồi chạy lại pipeline | Giữ lịch sử `main` toàn vẹn và đồng bộ tự động giữa mã nguồn với bản đang chạy | Có thời gian chờ CI build/test (~vài phút) hoặc muốn nguồn Git chuẩn xác ngay lập tức |
+
+          - **Giới hạn khi có Database Migration:**
+            - Nếu migration tuân thủ **Expand-Contract** (chỉ thêm cột nullable/bảng mới, chưa xóa cột cũ): rollback code (redeploy artifact cũ hoặc `git revert`) hoạt động an toàn trên schema mới.
+            - Nếu migration mang tính **phá hủy (destructive)** như `DROP COLUMN`, `RENAME`, đổi kiểu dữ liệu khiến dữ liệu mới đã phát sinh mất tương thích: tuyệt đối **không chạy `down()` migration xóa dữ liệu** trên production một cách mù quáng; thay vào đó ưu tiên **roll-forward** (đẩy nhanh bản vá hotfix sửa lỗi trên schema mới) hoặc chỉ restore snapshot DB nếu chấp nhận mất dữ liệu trong khoảng thời gian sự cố.
+
+          **3. Ví dụ minh họa**
+          Quy trình xử lý sự cố thực tế kết hợp tốc độ runtime và kỷ luật Git:
+          ```text
+          Sự cố bùng phát sau release v2.5.0:
+            1. Kiểm tra DB migration của v2.5.0: chỉ ADD COLUMN nullable (tương thích ngược với v2.4.9).
+            2. Phản ứng nhanh (1 phút): CD redeploy lại artifact bất biến v2.4.9 (hoặc revert manifest GitOps).
+            3. Đồng bộ Git (5 phút): chạy `git revert <merge-commit-v2.5.0>` trên main để dev không đẩy bản lỗi lại.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - **Bẫy dùng `git reset --hard` và `force-push` lên `main` để rollback:** Phá hủy lịch sử đã chia sẻ và xung đột với mọi nhánh làm việc của cả team; trên nhánh chính bắt buộc dùng `git revert`.
+          - **Redeploy artifact cũ bằng tay nhưng quên tạm dừng hoặc cập nhật hệ thống GitOps (ArgoCD/Flux):** Hệ thống GitOps thấy trạng thái cluster lệch khỏi nhánh Git chính sẽ tự động "sửa" lại bằng cách deploy đè bản lỗi v2.5.0 lên lại ngay sau vài phút.
         readmeRelated:
           anchorList: []
       - index: 3
         question: "Khi chuyển một đội từ GitFlow sang trunk-based development, bạn sẽ đánh giá độ dài nhánh, thời gian chờ review, tỷ lệ xung đột, chất lượng CI và tần suất phát hành như thế nào để lập kế hoạch chuyển đổi và kiểm chứng hiệu quả sau thay đổi?"
         knowledge: "Cần hiểu rằng chuyển đổi chiến lược nhánh không chỉ là đổi quy ước Git mà là thay đổi năng lực kỹ thuật và quy trình (CI tốc độ cao, tự động hóa kiểm thử, feature flags và văn hóa PR nhỏ). Trọng tâm là thiết lập đường cơ sở (baseline) bằng các chỉ số cụ thể như tuổi thọ nhánh, tỷ lệ merge conflict, thời gian chờ review và chu kỳ DORA (deployment frequency, lead time, change failure rate) để triển khai từng bước và kiểm chứng tác động thực tế."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Chuyển từ **GitFlow sang Trunk-Based Development (TBD)** là một cuộc chuyển đổi **năng lực kỹ thuật và văn hóa**, không phải chỉ là lệnh đổi tên hay xóa nhánh `develop`; muốn thành công phải **đo chỉ số đường cơ sở (baseline)** trước khi đổi, **nâng cấp CI/kiểm thử/feature flag theo từng bước**, rồi **đối chiếu hiệu quả thực tế** qua tuổi thọ nhánh, thời gian chờ review, tỷ lệ xung đột và các chỉ số **DORA**.
+
+          **2. Bộ chỉ số đánh giá, lộ trình chuyển đổi và kiểm chứng hiệu quả**
+          - **Đo đạc đường cơ sở (Baseline) trước khi chuyển đổi:**
+            - *Chỉ số luồng Git:* Tuổi thọ trung bình/P90 của feature branch, kích thước PR trung bình, thời gian chờ review lần đầu (pickup time), tỷ lệ PR gặp merge conflict.
+            - *Chỉ số CI & Chất lượng:* Thời gian chạy pipeline PR, tỷ lệ test không ổn định (flaky test rate), tỷ lệ `main`/`develop` bị đỏ.
+            - *Chỉ số DORA:* Tần suất triển khai (Deployment Frequency), thời gian từ commit tới production (Lead Time for Changes), tỷ lệ thay đổi gây lỗi (Change Failure Rate) và MTTR.
+          - **Kế hoạch chuyển đổi từng bước (tránh sốc văn hóa và vỡ production):**
+            1. *Gia cố lưới an toàn trước:* Rút ngắn thời gian CI trên PR (< 10 phút), dọn flaky tests, cấu hình branch protection + Merge Queue cho nhánh đích.
+            2. *Đưa vào Feature Flags & tập văn hóa PR nhỏ:* Tập chia nhỏ PR dưới 1–2 ngày công trước khi bỏ `develop`; khi nhóm đã quen PR nhỏ thì gộp `develop` vào `main` và chỉ giữ nhánh `release/*` mỏng nếu cần cắt bản.
+            3. *Thiết lập SLA review & pair/mob review:* Đảm bảo PR nhỏ được duyệt trong vài giờ để nhánh không bị kéo dài tuổi thọ trở lại.
+          - **Kiểm chứng hiệu quả sau chuyển đổi (sau 4–8 tuần):** Kỳ vọng tuổi thọ nhánh giảm từ nhiều tuần xuống < 1–2 ngày, tỷ lệ merge conflict và thời gian chờ review giảm mạnh, **Deployment Frequency tăng** và **Lead Time giảm**, trong khi **Change Failure Rate không tăng** (hoặc giảm nhờ batch size nhỏ).
+
+          **3. Ví dụ minh họa**
+          Bảng đối chiếu tiêu chí đánh giá trước và sau chuyển đổi sang TBD cho một team sản phẩm:
+          ```text
+          Chỉ số đo                   | Trước (GitFlow)      | Mục tiêu kiểm chứng (TBD)
+          ----------------------------|----------------------|---------------------------
+          Tuổi thọ feature branch P90 | 9 ngày               | < 2 ngày
+          Thời gian chờ review PR     | 36 giờ               | < 4 giờ
+          Tỷ lệ PR dính conflict      | 32%                  | < 8%
+          CI feedback trên PR         | 28 phút              | < 8 phút
+          Lead time (commit -> prod)  | 14 ngày              | < 1 ngày (với Change Failure Rate giữ <= 5%)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - **Bẫy xóa nhánh `develop` ngày thứ nhất trong khi bộ kiểm thử tự động vẫn yếu và QA vẫn phải test tay 3 ngày:** Khi đó đội ngũ chỉ dồn hết bug lên `main`, làm `main` đỏ liên tục và mất khả năng deploy; phải xây dựng tốc độ CI và kiểm thử tự động *trước* hoặc *song hành* với việc rút ngắn nhánh.
+          - **Đánh giá hiệu quả chỉ dựa vào "số lượng commit/deploy nhiều hơn" mà bỏ qua `Change Failure Rate`:** Nếu tần suất deploy tăng gấp 5 lần nhưng tỷ lệ lỗi production cũng tăng vọt vì thiếu feature flag và kiểm thử hồi quy, quá trình chuyển đổi đang thất bại về chất lượng.
         readmeRelated:
           anchorList: []

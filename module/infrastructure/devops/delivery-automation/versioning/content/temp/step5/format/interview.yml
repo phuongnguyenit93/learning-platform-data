@@ -5,31 +5,138 @@ interviewQuestion:
       - index: 0
         question: "Bạn sẽ giải thích ý nghĩa của MAJOR, MINOR và PATCH trong Semantic Versioning như thế nào, và cần xác định hợp đồng tương thích nào trước khi áp dụng quy tắc tăng phiên bản?"
         knowledge: "Cần nắm quy tắc cốt lõi của SemVer 2.0.0 (`MAJOR.MINOR.PATCH`): tăng MAJOR khi có thay đổi phá vỡ tương thích ngược, tăng MINOR khi thêm tính năng vẫn tương thích ngược (và reset PATCH về 0), tăng PATCH khi sửa lỗi giữ nguyên tương thích. Trước khi áp dụng, phải định nghĩa rõ phạm vi Public API (giao diện hàm, lược đồ dữ liệu, định dạng thông điệp, hành vi được cam kết) vì SemVer chỉ có ý nghĩa khi hợp đồng tương thích đó minh bạch."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Theo SemVer 2.0.0 (`MAJOR.MINOR.PATCH`), **MAJOR** tăng khi phá vỡ tương thích ngược, **MINOR** tăng khi thêm tính năng vẫn giữ tương thích ngược (đồng thời reset PATCH về `0`), và **PATCH** tăng khi sửa lỗi giữ nguyên tương thích. Tuy nhiên, quy tắc này chỉ có giá trị khi đội phát triển đã định nghĩa minh bạch **Public API / hợp đồng tương thích** trước đó.
+
+          **2. Ý nghĩa từng thành phần và hợp đồng tương thích cần xác định**
+
+          | Thành phần | Khi nào tăng? | Quy tắc reset số bên phải | Hợp đồng tương thích cần khóa rõ trước khi áp dụng |
+          |---|---|---|---|
+          | **MAJOR** (`X.0.0`) | Thay đổi phá vỡ tương thích ngược (breaking change) | Reset `MINOR` và `PATCH` về `0` | Chữ ký hàm/lớp public, endpoint HTTP, HTTP status/error code được tài liệu hóa |
+          | **MINOR** (`1.Y.0`) | Thêm tính năng hoặc đánh dấu `Deprecated` nhưng client cũ vẫn chạy bình thường | Reset `PATCH` về `0` | Schema JSON/Protobuf/event schema, CLI flags & exit codes |
+          | **PATCH** (`1.2.Z`) | Sửa bug nội bộ đưa hành vi về đúng cam kết | Giữ nguyên `MAJOR` và `MINOR` | Giao diện cấu hình, hành vi cạnh biên đã cam kết trong docs |
+
+          **3. Ví dụ tiến trình tăng số từ `1.4.2`**
+          ```text
+          1.4.2 -> Sửa lỗi tính thuế bị lệch làm tròn           => 1.4.3 (PATCH)
+          1.4.3 -> Thêm endpoint GET /v1/orders/{id}/summary    => 1.5.0 (MINOR, reset PATCH = 0)
+          1.5.0 -> Xóa trường legacy `amountText` trong JSON    => 2.0.0 (MAJOR, reset MINOR & PATCH = 0)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Hyrum's Law":** Ngay cả khi bạn nghĩ một thay đổi chỉ sửa bug nội bộ (ví dụ đổi thứ tự các phần tử trong một `Map` không cam kết thứ tự hoặc đổi text thông báo lỗi chi tiết), vẫn có consumer dựa ngầm vào hành vi đó và bị hỏng. Vì vậy cần viết rõ phần nào là **Public API**, phần nào là `internal` không cam kết tương thích.
+          - **Bẫy số dẫn đầu bằng `0`:** Theo chuẩn SemVer, mỗi số nguyên không âm `MAJOR`, `MINOR`, `PATCH` **không được có số 0 đứng đầu** (ví dụ `1.02.0` hay `01.0.0` là không hợp lệ).
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Khi một API thay đổi kiểu dữ liệu của trường phản hồi, một tính năng mới được bổ sung và một lỗi cũ được sửa, bạn sẽ đánh giá tác động tương thích để chọn mức tăng phiên bản cho từng thay đổi ra sao?"
         knowledge: "Cần hiểu cách phân tích tác động lên phía người tiêu thụ (consumer) theo từng loại tương thích (source, binary, wire/JSON schema, behavioral compatibility): đổi kiểu dữ liệu trường phản hồi làm hỏng bộ giải mã phía client nên là breaking change (tăng MAJOR); bổ sung trường tùy chọn hoặc endpoint mới không làm hỏng client hiện hữu thuộc nhóm tính năng tương thích ngược (tăng MINOR); sửa sai lệch hành vi về đúng cam kết là PATCH — và khi gộp chung nhiều thay đổi vào một bản phát hành thì mức tăng cao nhất chi phối."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phân tích theo tác động lên phía người tiêu thụ (consumer): **đổi kiểu dữ liệu trường phản hồi** là breaking change (**MAJOR**), **bổ sung tính năng mới không phá client cũ** là **MINOR**, và **sửa lỗi về đúng hành vi cam kết** là **PATCH**; nếu cả 3 thay đổi đi chung vào một bản phát hành thì mức cao nhất chi phối — tức phiên bản mới phải tăng **MAJOR**.
+
+          **2. Đánh giá theo từng loại tương thích (Compatibility Dimensions)**
+          - **Đổi kiểu dữ liệu trường phản hồi (ví dụ `price: "150000"` string → `150000` number, hoặc `int` → `string`):** Phá vỡ **Wire / Schema compatibility** (và Source/Binary nếu dùng SDK sinh từ schema). Client dùng Jackson/Protobuf/Go struct strict deserialization sẽ ném exception giải mã ngay → **Bắt buộc tăng MAJOR** (hoặc nếu muốn giữ MINOR, phải thêm trường mới `priceMinorUnits` song song và giữ nguyên trường cũ đến kỳ MAJOR sau).
+          - **Bổ sung tính năng mới:** Nếu thêm endpoint mới, hoặc thêm trường tùy chọn (optional) trong JSON phản hồi (giả định client tuân thủ tolerant reader, bỏ qua trường lạ) và giữ nguyên mặc định cho tham số đầu vào mới → **Tương thích ngược, tăng MINOR**.
+          - **Sửa một lỗi cũ:** Đưa hành vi thực tế về đúng đặc tả đã cam kết → **Tương thích ngược, tăng PATCH** (ngoại trừ trường hợp consumer lại phụ thuộc vào chính cái bug cũ đó, khi ấy cần cân nhắc cảnh báo nâng cấp hoặc tăng MAJOR).
+          - **Quy tắc gộp bản phát hành:** SemVer đánh giá trên toàn bộ gói phát hành; chỉ cần chứa tối thiểu một breaking change, cả release đó là **MAJOR**.
+
+          **3. Ví dụ chọn phiên bản từ nền `2.3.1`**
+          ```text
+          Độc lập từng thay đổi từ 2.3.1:
+            - Sửa lỗi off-by-one khi lọc ngày hết hạn  -> 2.3.2 (PATCH)
+            - Thêm bộ lọc tùy chọn ?currency=VND        -> 2.4.0 (MINOR)
+            - Đổi trường `totalAmount` từ String -> Long -> 3.0.0 (MAJOR)
+          Gộp cả 3 vào cùng 1 release                   -> 3.0.0 (MAJOR chi phối cao nhất)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Source compatible nhưng không Binary compatible" trong Java:** Đổi kiểu trả về của method public từ `List<String>` sang `Collection<String>` đôi khi code client biên dịch lại vẫn pass (source compatible), nhưng tệp `.class` đã biên dịch trước của client gọi đúng descriptor cũ sẽ văng `NoSuchMethodError` lúc chạy (binary incompatible) → vẫn là **breaking change (MAJOR)** đối với thư viện Java phân phối qua JAR.
+          - **Bẫy "bắt buộc thêm field mới trong Request Body":** Thêm field vào **Response** thường tương thích ngược (MINOR), nhưng thêm **field bắt buộc (required)** vào **Request** sẽ làm mọi client cũ bị từ chối `400 Bad Request` → đó lại là **MAJOR**.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Với một thư viện đang ở phiên bản 0.x.y và chưa cam kết API ổn định, bạn sẽ truyền đạt kỳ vọng tương thích cho người dùng và quyết định thời điểm phát hành 1.0.0 như thế nào?"
         knowledge: "Cần nắm quy ước của SemVer cho giai đoạn phát triển ban đầu `0.y.z`: API công khai chưa ổn định và mọi bản tăng MINOR `0.x` đều có thể chứa breaking change, đòi hỏi truyền đạt rõ qua tài liệu/changelog và khuyến cáo khóa chặt phiên bản khi dùng. Việc nâng lên `1.0.0` đánh dấu cam kết API đã được dùng thực tế trong production, ổn định giao diện công khai và sẵn sàng tuân thủ nghiêm ngặt quy tắc tương thích ngược."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Theo SemVer, chuỗi phiên bản **`0.y.z` biểu thị giai đoạn phát triển ban đầu — mọi thứ đều có thể thay đổi bất cứ lúc nào và Public API chưa được coi là ổn định**. Để tránh làm hỏng ứng dụng người dùng, cần công bố rõ quy ước tương thích ngay trong README/changelog, khóa chặt khoảng nâng cấp, và chỉ lên **`1.0.0`** khi API đã chứng minh độ ổn định trong thực tế và đội phát triển sẵn sàng giữ hợp đồng tương thích ngược nghiêm ngặt.
+
+          **2. Truyền đạt kỳ vọng ở `0.x.y` và Tiêu chí lên `1.0.0`**
+          - **Cách truyền đạt & giữ an toàn ở giai đoạn `0.x.y`:**
+            - Ghi rõ trong `README` rằng breaking change có thể xuất hiện ở mỗi bản tăng `MINOR` (`0.4.x` → `0.5.0`), còn `PATCH` (`0.4.1` → `0.4.2`) vẫn cố gắng giữ cho sửa lỗi.
+            - Đánh dấu nổi bật các mục breaking change và hướng dẫn di chuyển trong CHANGELOG của từng bản `0.x.0`.
+            - Khuyến cáo consumer cấu hình **khóa phiên bản theo khoảng hẹp `~0.4.0`** hoặc ghim chính xác version trong lockfile/BOM, tuyệt đối không dùng `^0.x` một cách bất cẩn (lưu ý npm/Cargo xử lý `^0.4.2` thành `>=0.4.2 <0.5.0`, nhưng Maven/Gradle range lỏng vẫn dễ kéo nhầm `0.5.0`).
+          - **4 tiêu chí quyết định phát hành `1.0.0`:**
+            1. Thư viện/dịch vụ đã được sử dụng ổn định trên **production thực tế** qua phản hồi của người dùng sớm.
+            2. Phạm vi **Public API** đã định hình rõ (ẩn hết các class nội bộ hoặc tách gói `.internal`) và không còn nhu cầu đập đi xây lại kiến trúc cốt lõi.
+            3. Đã có bộ **test tương thích ngược / contract test** tự động bảo vệ các cam kết công khai.
+            4. Đội ngũ sẵn sàng duy trì quy trình **deprecation trước khi xóa** và tăng MAJOR đúng kỷ luật về sau.
+
+          **3. Ví dụ khuyến cáo khai báo phụ thuộc trong tài liệu thư viện `0.4.x`**
+          ```text
+          - 0.4.1 -> 0.4.2: Chỉ sửa lỗi, an toàn nâng tự động trong nhánh 0.4.x
+          - 0.4.2 -> 0.5.0: Có thể đổi chữ ký hàm/cấu hình — đọc CHANGELOG trước khi nâng
+          Khuyến nghị consumer ghim khoảng an toàn: [0.4.0, 0.5.0)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "mắc kẹt ở `0.x` mãi mãi để né trách nhiệm (`0.98.0`)":** Nhiều dự án chạy production hàng triệu request nhưng vẫn cố giữ `0.24.0` chỉ để tự cho phép mình phá API bất kỳ lúc nào. Điều này làm mất niềm tin của hệ sinh thái và khiến người dùng ngần ngại áp dụng nghiêm túc.
+          - **Bẫy hiểu nhầm `PATCH` trong `0.x.y`:** Tuy SemVer cho phép `0.y.z` linh hoạt, việc đưa breaking change vào bản `0.4.2` (PATCH) vẫn được coi là phản thực hành gây ức chế lớn; nên gom mọi breaking change ở `0.x` ít nhất vào nhịp tăng `0.(x+1).0`.
         readmeRelated:
           anchorList: []
       - index: 3
         question: "Bạn sẽ so sánh thứ tự các bản 2.3.0-alpha.2, 2.3.0-alpha.10, 2.3.0-rc.1 và 2.3.0 theo SemVer ra sao, và áp dụng quy tắc đó khi chọn bản để kiểm thử hoặc phát hành thế nào?"
         knowledge: "Cần nắm quy tắc ưu tiên (precedence) của SemVer 2.0.0 cho hậu tố prerelease (`-label`): mọi bản prerelease luôn có độ ưu tiên thấp hơn bản chính thức cùng `MAJOR.MINOR.PATCH`; các định danh tách bởi dấu chấm được so sánh từng phần từ trái sang phải theo nguyên tắc định danh chỉ gồm số so sánh theo giá trị số (nên `2 < 10`), định danh chữ so sánh theo thứ tự ASCII (`alpha < rc`), dẫn tới thứ tự tăng dần là `2.3.0-alpha.2 < 2.3.0-alpha.10 < 2.3.0-rc.1 < 2.3.0` và công cụ quản lý gói mặc định không tự nâng cấp vào prerelease nếu không chỉ định rõ."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Theo quy tắc ưu tiên (precedence) của SemVer 2.0.0, thứ tự tăng dần chính xác là: **`2.3.0-alpha.2` < `2.3.0-alpha.10` < `2.3.0-rc.1` < `2.3.0`**. Hiểu đúng quy tắc này giúp phân biệt rạch ròi các kênh phát hành nội bộ/thử nghiệm và ngăn công cụ quản lý gói kéo nhầm bản chưa hoàn thiện lên production.
+
+          **2. Cơ chế so sánh từng phần và cách áp dụng thực tế**
+          - **4 quy tắc so sánh prerelease của SemVer 2.0.0:**
+            1. **Prerelease luôn nhỏ hơn bản chính thức** cùng bộ `MAJOR.MINOR.PATCH` (`2.3.0-rc.1 < 2.3.0`).
+            2. Tách chuỗi sau dấu `-` bằng dấu chấm `.` và so sánh từ trái sang phải từng cặp định danh.
+            3. **Chỉ gồm chữ số** → so sánh theo **giá trị số học**, không phải chuỗi (`2 < 10`, nên `alpha.2 < alpha.10` chứ không phải so chữ `'1' < '2'`).
+            4. **Có chữ cái/gạch nối** → so sánh theo **thứ tự từ điển ASCII** (`'a' < 'r'`, nên `alpha < beta < rc`). Ngoài ra, định danh số luôn nhỏ hơn định danh chữ, và nếu mọi phần đầu bằng nhau thì chuỗi nhiều trường hơn sẽ lớn hơn (`2.3.0-alpha < 2.3.0-alpha.1`).
+          - **Áp dụng vào kiểm thử & phát hành:**
+            - Khóa các nhánh/kênh triển khai theo hậu tố: `alpha` cho dev/integration tự động, `beta` cho QA/nhóm beta bên ngoài, `rc` cho Release Candidate đã đóng tính năng (feature freeze) trước khi gắn tag chính thức `2.3.0`.
+            - Theo SemVer, bộ giải phụ thuộc (npm, Poetry, Cargo...) khi gặp range `^2.2.0` **không tự động chọn `2.3.0-alpha.10`** trừ khi người dùng khai báo rõ bản prerelease trên đúng bộ `2.3.0-*` đó — giúp người dùng production được an toàn.
+
+          **3. Ví dụ đối chiếu cặp từng bước**
+          ```text
+          2.3.0-alpha.2  vs  2.3.0-alpha.10  -> "alpha" == "alpha", so số 2 < 10        => alpha.2 < alpha.10
+          2.3.0-alpha.10 vs  2.3.0-rc.1      -> ASCII "alpha" < "rc" (a < r)            => alpha.10 < rc.1
+          2.3.0-rc.1     vs  2.3.0           -> có prerelease < không có prerelease     => rc.1 < 2.3.0
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy dùng `sort` chữ cái thông thường trong shell/SQL:** Lệnh `sort` văn bản bình thường sẽ xếp `2.3.0-alpha.10` đứng **trước** `2.3.0-alpha.2` (vì `'1' < '2'`) và xếp `2.3.0` đứng **trước** `2.3.0-rc.1`; phải dùng thư viện hiểu chuẩn SemVer (hoặc `sort -V` có kiểm tra kỹ quy tắc `-`).
+          - **Bẫy đánh số `2.3.0-alpha2` viết liền không dấu chấm:** Viết `alpha2` là một định danh chữ (ASCII), nên `alpha10` sẽ bị xếp **nhỏ hơn** `alpha2`! Luôn tách số bằng dấu chấm (`alpha.2`, `alpha.10`).
         readmeRelated:
           anchorList: []
       - index: 4
         question: "Bạn sẽ sử dụng build metadata như mã commit hoặc định danh job CI trong phiên bản theo SemVer như thế nào, và cần lưu ý điều gì khi so sánh độ ưu tiên giữa các phiên bản có metadata khác nhau?"
         knowledge: "Cần hiểu cú pháp và vai trò của build metadata (nối sau dấu `+`, ví dụ `1.4.2+sha.8f3a1c.build.42`): nó mang thông tin truy vết bản dựng nhưng hoàn toàn bị bỏ qua khi tính thứ tự ưu tiên phiên bản theo SemVer (`1.0.0+build.1` và `1.0.0+build.2` có độ ưu tiên ngang nhau). Do đó không dùng build metadata để phân biệt bản mới hơn hay phát hành lại một phiên bản đã tồn tại, đồng thời lưu ý giới hạn ký tự trên Docker tag (vốn không chấp nhận dấu `+`)."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Build metadata đứng sau dấu `+` (ví dụ `1.4.2+sha.8f3a1c.ci.42`) dùng để **nhúng dấu vết bản dựng (commit SHA, CI build ID)** vào chuỗi phiên bản, nhưng theo SemVer 2.0.0 nó **hoàn toàn bị bỏ qua khi so sánh độ ưu tiên phiên bản** — tức là `1.4.2+build.1` và `1.4.2+build.2` được coi là bằng nhau.
+
+          **2. Cách sử dụng đúng và các giới hạn hệ sinh thái**
+          - **Mục đích hợp lệ:** Ghi nhận ngữ cảnh biên dịch hoặc truy vết nguồn gốc (`+sha.8f3a1c`, `+build.42`, `+jdk21`) trong log ứng dụng, `/actuator/info` hoặc báo cáo CI nội bộ mà không làm thay đổi ngữ nghĩa tương thích của bản phát hành.
+          - **Quy tắc bất biến với so sánh độ ưu tiên:** Vì build metadata không tham gia so sánh precedence, **tuyệt đối không dùng `+build.2` để cố "vá" hay "phát hành lại" một bản `1.4.2` đã hỏng**. Bộ phân giải gói (dependency resolver) sẽ coi chúng trùng nhau, cache không tải lại, hoặc báo xung đột checksum. Nếu phải sửa lỗi build/mã nguồn sau khi đã publish `1.4.2`, bạn bắt buộc phải tăng lên `1.4.3` (hoặc `1.4.2-rc.1`, `1.4.2-rc.2` khi đang ở giai đoạn prerelease).
+          - **Giới hạn ký tự trên các công cụ thực tế:**
+            - **Docker / OCI Container Tag:** Chỉ cho phép `[a-zA-Z0-9_.-]`, **từ chối dấu `+`**! Do đó, tag container image thường chỉ giữ `1.4.2` (hoặc thay `+` bằng dấu `-`/lưu cặp `1.4.2` và `sha-8f3a1c` làm tag phụ), còn metadata chi tiết đặt trong **OCI Labels** (`org.opencontainers.image.version`, `revision`).
+            - **Maven Central / PyPI / npm:** Phần lớn registry sẽ chuẩn hóa hoặc cắt bỏ phần `+...` khi lưu index, khiến 2 lần publish cùng `1.4.2+...` bị từ chối vì trùng phiên bản.
+
+          **3. Ví dụ ánh xạ giữa SemVer chuẩn và OCI Container Tag**
+          ```text
+          SemVer nội bộ / Binary info : 1.4.2+sha.8f3a1c.run.412
+          Docker Image Tag (không +)  : myapp:1.4.2  &  myapp:sha-8f3a1c  (+ Label org.opencontainers.image.revision=8f3a1c)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "lỡ tay ghi `+build.N` làm số tăng dần cho môi trường staging":** Nếu nhiều nhánh CI cùng xuất ra `1.4.2+build.10` và `1.4.2+build.11`, công cụ đọc SemVer không biết bản nào mới hơn và thậm chí bản chính thức `1.4.2` sẽ có độ ưu tiên **ngang bằng** với chúng; dùng **prerelease** (`1.4.2-dev.10`, `1.4.2-rc.1`) nếu cần so sánh thứ tự tiến triển bản dựng.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -38,19 +145,96 @@ interviewQuestion:
       - index: 0
         question: "Git tag, phiên bản khai báo trong mã nguồn và phiên bản artifact có vai trò khác nhau như thế nào, và bạn sẽ bảo đảm chúng cùng trỏ về đúng một bản phát hành bất biến bằng cách nào?"
         knowledge: "Cần phân biệt ba lớp định danh: Git tag (nhãn bất biến trên commit tạo mốc mã nguồn), phiên bản trong manifest mã nguồn (như `pom.xml`, `build.gradle`, `package.json`), và tên/tag của artifact xuất ra registry. Để giữ tính nhất quán, cần một nguồn chân lý duy nhất (Single Source of Truth, thường suy ra phiên bản từ annotated Git tag hoặc quy trình release automation), cấm ghi đè tag/artifact đã phát hành và dùng tính năng bất biến của repository."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Ba thành phần này định danh ở **ba lớp khác nhau** (lịch sử mã nguồn, file mô tả dự án và gói nhị phân đầu ra), rất dễ bị lệch nhau nếu chỉnh tay; giải pháp là thiết lập **Single Source of Truth (một nguồn chân lý duy nhất)** do CI/CD điều phối và bật chế độ **bất biến (immutable)** cho cả Git tag lẫn Artifact Registry.
+
+          **2. Phân biệt vai trò và cơ chế đồng bộ bất biến**
+
+          | Lớp định danh | Vai trò chính | Rủi ro khi quản lý thủ công |
+          |---|---|---|
+          | **Git Tag** (`v1.8.0`) | Mốc tham chiếu tới đúng 1 commit trong lịch sử Git | Gắn tag `v1.8.0` khi `pom.xml` vẫn ghi `1.7.0-SNAPSHOT`, hoặc ai đó xóa và gắn lại tag sang commit khác |
+          | **Manifest mã nguồn** (`pom.xml`, `build.gradle`, `package.json`) | Khai báo phiên bản để công cụ build đóng gói & phân giải nội bộ | Developer sửa tay quên commit, hoặc 2 nhánh tạo conflict số phiên bản |
+          | **Phiên bản Artifact** (JAR, Docker tag) | Định danh gói nhị phân/image lưu trên Maven/Container Registry | Ghi đè artifact `1.8.0` bằng bản build khác khiến môi trường Staging và Prod chạy 2 binary khác ruột cùng tên |
+
+          - **Hai mô hình giữ Single Source of Truth:**
+            1. *Tag-driven versioning:* Trong nhánh `main`, manifest chỉ giữ `0.0.0-SNAPSHOT` hoặc dùng plugin đọc trực tiếp từ **Annotated Git Tag** (`v1.8.0` → truyền `-Pversion=1.8.0` lúc CI build); chỉ có tag mới quyết định số phiên bản.
+            2. *Release-automation commit:* Công cụ release (semantic-release, Maven Release Plugin) tự tạo commit cập nhật manifest lên `1.8.0` → gắn tag `v1.8.0` → build & publish đúng commit đó.
+          - **Bảo vệ tính bất biến:** Khóa nhánh/tag trên Git (chặn `force-push`/xóa tag `v*.*.*` của người dùng thường) và bật **Immutable Tags / Non-overwritable Releases** trên Harbor, ECR, Artifact Registry hoặc Nexus.
+
+          **3. Ví dụ xác thực khớp nguồn trên CI trước khi publish**
+          ```bash
+          TAG_VER="${CI_COMMIT_TAG#v}"                     # v1.8.0 -> 1.8.0
+          MANIFEST_VER=$(mvn help:evaluate -Dexpression=project.version -q -DforceStdout)
+          [ "$TAG_VER" = "$MANIFEST_VER" ] || { echo "Version mismatch!"; exit 1; }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "gắn lightweight tag rồi xóa đẩy lại (`git tag -f`) khi CI báo lỗi":** Nếu đã lỡ chạy pipeline nửa chừng hoặc publish lên một nơi rồi `git tag -f` sang commit khác, chuỗi truy vết giữa Git và Registry bị đứt vĩnh viễn. Luôn dùng **annotated/signed tag** (`git tag -s`), cấm ghi đè tag phát hành và nếu sửa lỗi phải nâng phiên bản mới.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Đối với ứng dụng Java được đóng gói thành JAR và container image, bạn sẽ thiết lập cách đặt phiên bản và ghi nhận định danh artifact như thế nào để đối chiếu chính xác với commit đã build?"
         knowledge: "Cần hiểu cách nhúng thông tin truy vết ngay vào bên trong artifact thay vì chỉ dựa vào tên tệp bên ngoài: với JAR là tệp `META-INF/MANIFEST.MF` hoặc `git.properties`/Spring Boot `build-info.properties` (chứa version, git commit SHA, build time), còn với container image là các OCI annotations (`org.opencontainers.image.revision`, `version`) kết hợp lưu lại image digest (`sha256:...`) bất biến do Docker tag có thể bị trỏ lại."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Không thể chỉ dựa vào tên tệp JAR hay Docker tag bên ngoài vì cả hai đều có thể bị đổi tên hoặc trỏ lại; cần **nhúng trực tiếp Commit SHA, Version và Build ID vào bên trong JAR (`MANIFEST.MF` / `git.properties`) và OCI Image Annotations**, đồng thời lưu **Image Digest (`sha256:...`)** bất biến làm khóa định danh triển khai.
+
+          **2. Thiết lập truy vết cho cả JAR và Container Image**
+          - **Ở lớp Java JAR:**
+            - Tên file artifact theo chuẩn SemVer (ví dụ `order-service-2.4.1.jar`).
+            - Nhúng siêu dữ liệu vào bên trong JAR lúc biên dịch qua plugin (`git-commit-id-maven-plugin`, `spring-boot-maven-plugin` goal `build-info`, hoặc cấu hình `jar` manifest): tạo `META-INF/MANIFEST.MF`, `META-INF/build-info.properties` và `git.properties` chứa `git.commit.id.full`, `git.dirty`, `build.version`, `build.time`.
+            - Lộ nhẹ thông tin phiên bản + short commit SHA qua endpoint health/info nội bộ (không lộ nhạy cảm) hoặc in ngay dòng log khởi động đầu tiên của JVM.
+          - **Ở lớp Container Image:**
+            - Gắn cặp tag: tag SemVer (`2.4.1`) cho con người đọc và tag commit (`sha-9a4e21b`) cho CI/CD tra nhanh.
+            - Gắn chuẩn **OCI Image Labels** (`org.opencontainers.image.version`, `org.opencontainers.image.revision=<full-git-sha>`, `org.opencontainers.image.source=<repo-url>`).
+            - **Chốt bằng Image Digest (`@sha256:...`):** Khi deploy lên Kubernetes/ECS, manifest triển khai ghi hoặc khóa theo **digest** mà CI đẩy lên registry — vì nội dung layer thay đổi 1 byte là digest đổi ngay lập tức.
+
+          **3. Ví dụ cấu hình OCI Labels & Gradle/Maven metadata**
+          ```dockerfile
+          ARG VERSION
+          ARG GIT_SHA
+          LABEL org.opencontainers.image.version="${VERSION}" \
+                org.opencontainers.image.revision="${GIT_SHA}"
+          COPY target/order-service-${VERSION}.jar /app/app.jar
+          ```
+          ```text
+          Image xuất ra: registry.internal/orders:2.4.1@sha256:4f8c9b...e21a
+          Bên trong app.jar (git.properties): git.commit.id.full=9a4e21b..., git.dirty=false
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "build JAR từ working tree đang có file sửa dở (`git.dirty=true`)":** Artifact được build trên máy cá nhân hoặc CI còn file chưa commit sẽ mang commit SHA cũ nhưng code ruột lại khác. Pipeline phát hành chính thức phải luôn check `git status --porcelain` sạch trước khi đóng gói.
+          - **Bẫy triển khai bằng tag `:latest` hoặc `:2.4` (mutable tag):** Hai pod restart cách nhau 10 phút có thể kéo về 2 bản code khác nhau dù YAML ghi cùng một tag; luôn dùng **tag cố định + image digest** cho production.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Khi một thư viện phụ thuộc công bố bản MINOR mới nhưng làm hỏng ứng dụng, bạn sẽ điều tra hợp đồng tương thích, ràng buộc phiên bản dependency và chính sách nâng cấp như thế nào?"
         knowledge: "Cần hiểu khoảng cách giữa lý thuyết SemVer và thực tế hệ sinh thái (nhà phát hành có thể vô tình đưa breaking change hoặc phụ thuộc gián tiếp bị thay đổi hành vi): kiểm tra diff/release note giữa hai phiên bản qua lockfile, hiểu cơ chế giải khoảng phiên bản (version ranges như `^`, `~` so với ghim phiên bản chính xác qua lockfile/BOM), dùng kiểm thử tự động (regression test) trước khi nhận bản nâng cấp và báo cáo/ghim phiên bản an toàn."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          SemVer là **cam kết do con người viết**, nên bản MINOR vẫn có thể vô tình chứa breaking change hoặc kéo theo lỗi từ **transitive dependency**; quy trình xử lý là **khôi phục build xanh bằng ghim/rollback phiên bản qua lockfile**, **diff cây phụ thuộc & hành vi gây hỏng**, rồi siết lại **ràng buộc phiên bản + kiểm thử hồi quy tự động** trong chính sách nâng cấp.
+
+          **2. Quy trình điều tra và chính sách kiểm soát phụ thuộc**
+          - **Bước 1 — Điều tra nguyên nhân chính xác (Root Cause Analysis):**
+            - So sánh `lockfile` (`gradle.lockfile`, `package-lock.json`, `pom.xml`/dependency tree diff) giữa bản chạy tốt và bản lỗi để xem **chính thư viện đó hay một transitive dependency bên dưới** vừa nhảy phiên bản.
+            - Đọc release notes, git diff và issue tracker của thư viện ở bản MINOR mới: xác định xem họ thay đổi chữ ký hàm, thay đổi mặc định cấu hình, nâng phiên bản runtime tối thiểu, hay ta đang dùng nhầm phần API nội bộ (`internal`) không nằm trong hợp đồng tương thích.
+          - **Bước 2 — Đánh giá cơ chế ràng buộc phiên bản hiện tại:**
+            - Range rộng (`^1.4.0` = `<2.0.0`, hoặc Maven `[1.4.0, 2.0.0)`) tự động hút mọi bản MINOR mới → làm build hôm qua pass nhưng hôm nay bất ngờ fail dù code ta không đổi!
+            - Chuyển sang **ghim phiên bản xác định (reproducible builds)** bằng **lockfile**, **Maven BOM / Gradle Version Catalog** kèm hash verification, và tách rõ nâng cấp dependency thành các PR riêng (Dependabot/Renovate) thay vì để build tự kéo ngầm.
+          - **Bước 3 — Chính sách nâng cấp & Khắc phục an toàn:**
+            - Ngắn hạn: Rollback/ghim lại bản ổn định cũ (`strictly` hoặc `<version>` cố định) hoặc loại bỏ (`exclude`) nhánh transitive bị lỗi; mở bug report kèm reproduction test case cho maintainer thư viện (họ thường phát hành bản PATCH vá hoặc thu hồi bản lỗi).
+            - Dài hạn: Mọi PR nâng cấp dependency bắt buộc phải chạy qua đầy đủ **unit, integration & contract test** trên CI; nhóm các thư viện nhạy cảm vào chính sách xem xét thủ công trước khi merge.
+
+          **3. Ví dụ điều tra sự khác biệt cây phụ thuộc Maven/Gradle**
+          ```bash
+          # So sánh cây phụ thuộc trước & sau khi nâng cấp để tìm thủ phạm trực tiếp hoặc gián tiếp
+          mvn dependency:tree -DoutputFile=deps-after.txt
+          diff -u deps-before.txt deps-after.txt
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "khóa cứng mọi thứ mãi mãi, không bao giờ nâng cấp":** Không dùng range lỏng không đồng nghĩa với việc đóng băng dependency 3 năm liền — bạn sẽ bỏ lỡ các bản **security patch (CVE)** và tích tụ nợ nâng cấp khổng lồ. Chuẩn mực đúng là **ghim phiên bản để build lặp lại được (deterministic)** kết hợp **tự động mở PR nâng cấp định kỳ có CI test kiểm chứng**.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -59,13 +243,67 @@ interviewQuestion:
       - index: 0
         question: "Bạn sẽ xây dựng và rà soát changelog từ commit hoặc pull request như thế nào để người dùng nhận biết thay đổi quan trọng, tính tương thích ngược và các bước di chuyển bắt buộc?"
         knowledge: "Cần nắm mối liên hệ giữa chuẩn thông điệp commit có cấu trúc (như Conventional Commits với `feat:`, `fix:`, `BREAKING CHANGE:`) với cấu trúc changelog hướng tới người dùng cuối (như Keep a Changelog: Added, Changed, Deprecated, Removed, Fixed, Security). Nhật ký tự động sinh ra từ commit cần được biên tập lại để loại bỏ nhiễu nội bộ, làm nổi bật breaking change và kèm hướng dẫn nâng cấp/migration rõ ràng."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Một changelog tốt không phải là kết quả `git log` đổ thô; ta dùng **Conventional Commits (hoặc PR labels)** để máy tính gom nhóm thay đổi và gợi ý mức tăng SemVer tự động, sau đó **biên tập lại theo cấu trúc Keep a Changelog** để bỏ nhiễu nội bộ, đặt **Breaking Changes + Hướng dẫn Migration** lên đầu giúp người dùng nâng cấp an toàn.
+
+          **2. Quy trình từ Commit/PR đến Changelog chuẩn người dùng**
+          - **Bước 1 — Chuẩn hóa đầu vào bằng Conventional Commits & PR checklist:**
+            - Mọi PR gộp vào nhánh chính mang nhãn hoặc tiêu đề chuẩn: `feat:` (MINOR), `fix:` (PATCH), `feat!:` hoặc footer `BREAKING CHANGE:` (MAJOR); các commit nội bộ dùng `chore:`, `ci:`, `refactor:`, `test:`.
+            - Bắt buộc PR tác giả ghi rõ mục "Backward Compatibility / Migration Notes" nếu chạm schema DB, biến môi trường hay API contract.
+          - **Bước 2 — Sinh nháp tự động và biên tập theo Keep a Changelog:**
+            - Công cụ release (release-please, semantic-release, git-cliff) tự gom mục từ tag trước tới hiện tại.
+            - Kỹ sư phụ trách phát hành **rà soát và viết lại theo ngôn ngữ tác động lên người dùng** (không giữ những dòng vô nghĩa như `fix typo`, `wip`, `linting`) theo các nhóm chuẩn: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**, **Security**.
+          - **Bước 3 — Làm nổi bật tương thích ngược & Upgrade Guide:**
+            - Đặt cảnh báo **`BREAKING CHANGES`** ngay đầu bản phát hành kèm cặp **Before → After** và thứ tự chạy script migration (ví dụ: chạy Flyway migration trước khi roll app, hoặc tính năng nào vừa đánh dấu `Deprecated` để người dùng chuẩn bị trước 1–2 kỳ).
+
+          **3. Ví dụ đoạn Changelog đạt chuẩn**
+          ```markdown
+          ## [2.0.0] - 2026-11-30
+          ### Breaking Changes & Migration Guide
+          - Đổi kiểu `amount` trong `POST /v1/payments` từ chuỗi sang số nguyên đơn vị nhỏ nhất (minor units).
+            *Hành động:* Cập nhật SDK client >= 2.0.0 và chạy `db/migrate_v2_amount.sql` trước khi bật traffic.
+          ### Added
+          - Hỗ trợ khóa `Idempotency-Key` qua header HTTP cho giao dịch ví (#412).
+          ### Fixed
+          - Sửa lỗi timeout khi tải tệp CSV xuất báo cáo lớn hơn 50 MB (#418).
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "để CI xuất nguyên xi tiêu đề commit dev làm Release Notes":** Commit kiểu `fix: sửa nhanh bug hôm qua anh Nam báo` vừa không chuyên nghiệp vừa không giúp người tiêu thụ biết ứng dụng của họ có bị hỏng khi nâng cấp hay không.
+          - **Bẫy sửa Breaking Change nhưng quên cảnh báo nâng cấp cấu hình mặc định:** Đổi giá trị mặc định (ví dụ đổi `timeout` từ 30s xuống 5s hoặc bật cờ bảo mật mới mặc định `true`) là một thay đổi hành vi có thể làm sập production của người dùng dù chữ ký API không đổi — bắt buộc phải ghi rõ trong Changelog.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Bạn sẽ thiết kế quy trình phát hành tự động từ Git tag trong CI/CD ra sao để kiểm thử, tạo phiên bản, công bố artifact và xử lý an toàn trường hợp job bị chạy lại hoặc hai lần phát hành diễn ra đồng thời?"
         knowledge: "Cần nắm kiến trúc pipeline phát hành tin cậy theo tag: xác thực định dạng tag SemVer và nguồn gốc nhánh hợp lệ, chạy đầy đủ kiểm thử trên đúng commit của tag trước khi publish, dùng cơ chế khóa đồng thời (concurrency control/lock) ngăn hai pipeline phát hành đè nhau, và thiết kế bước xuất bản lũy đẳng (idempotent: kiểm tra artifact/version đã tồn tại trên registry hay chưa để job retry không ghi đè hoặc báo lỗi mập mờ)."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Pipeline phát hành từ Git tag phải bảo đảm 4 chốt chặn: **xác thực tag hợp lệ và nằm trên nhánh phát hành được phép**, **kiểm thử đầy đủ trên đúng commit của tag**, **khóa đồng thời (concurrency lock)** để hai bản release không chen ngang nhau, và **bước publish lũy đẳng (idempotent)** để job retry không ghi đè hoặc sinh ra phiên bản nửa vời.
+
+          **2. Kiến trúc các bước của một Release Pipeline an toàn**
+          1. **Validate Tag & Origin Guard:** Kiểm tra regex tag đúng chuẩn SemVer (`^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-...)?$`), xác minh đây là **annotated/signed tag** và commit được gắn tag thực sự thuộc nhánh `main` hoặc nhánh `release/*` (`git branch -r --contains $TAG`) — chặn trường hợp dev đẩy tag từ một feature branch chưa qua review.
+          2. **Full Test & Build trên môi trường sạch:** Checkout đúng `GIT_SHA` của tag, kiểm tra `git status` sạch, build artifact (nhúng version + SHA), chạy unit/integration/security scan trước khi động tới bước publish.
+          3. **Concurrency Control (Chống 2 release đè nhau):** Cấu hình `concurrency: { group: release-pipeline, cancel-in-progress: false }` (hoặc `resource_group` trên GitLab CI). Lưu ý đặt **`cancel-in-progress: false`** để không hủy ngang một bản release đang publish dở dang giữa Maven Central và Docker Registry!
+          4. **Idempotent Publish & Rollout Gates:**
+             - Trước khi upload lên Maven/npm hoặc push container tag, kiểm tra registry xem phiên bản/artifact đó đã tồn tại chưa: nếu đã tồn tại **với cùng checksum/digest** thì bỏ qua bước upload (idempotent thành công để các bước tiếp theo như cập nhật GitHub Release/Slack thông báo chạy nốt khi retry), còn nếu khác checksum thì **fail ngay lập tức** để báo hiệu xung đột.
+             - Phân tách build prerelease (`-alpha`/`-rc`) chỉ deploy tự động tới Staging; bản chính thức mới mở khóa đẩy Prod/Registry công khai.
+
+          **3. Ví dụ cấu hình khóa đồng thời & kiểm tra nguồn nhánh tag**
+          ```yaml
+          # Khóa tuần tự pipeline release (không hủy ngang job đang chạy)
+          concurrency:
+            group: release-prod
+            cancel-in-progress: false
+          ```
+          ```bash
+          # Chặn tag đẩy nhầm từ nhánh cá nhân chưa merge vào origin/main
+          git merge-base --is-ancestor "${GITHUB_SHA}" "origin/main" || exit 1
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy đặt `cancel-in-progress: true` cho job release:** Hai người bấm tạo tag cách nhau 30 giây khiến pipeline đầu bị giết giữa lúc vừa đẩy JAR lên Maven xong nhưng chưa kịp đẩy Docker image hoặc tạo Release Notes, để lại một bản phát hành "khuyết tật".
+          - **Bẫy tin tưởng CI cache của branch thường:** Release job cần clean build hoàn toàn hoặc kiểm chứng artifact SHA-256 thay vì copy lại build cache từ PR job trước đó vốn có thể chưa bao gồm đúng commit mới nhất.
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -74,12 +312,61 @@ interviewQuestion:
       - index: 0
         question: "Khi cần xác định chính xác phiên bản đang chạy trên production, bạn sẽ liên kết thông tin từ deployment, artifact hoặc image digest, Git tag, commit và lịch sử pipeline như thế nào để kiểm chứng nguồn gốc?"
         knowledge: "Cần hiểu chuỗi liên kết bằng chứng (chain of provenance) từ runtime ngược về mã nguồn: truy xuất từ trạng thái workload đang chạy (image digest hoặc checksum JAR đang nạp + endpoint metadata ứng dụng) → đối chiếu bản ghi triển khai và pipeline CI/CD đã xuất bản digest/checksum đó → kiểm tra chữ ký/SBOM hoặc provenance attestation → xác minh đúng Git commit SHA và Git tag tương ứng trên kho mã nguồn."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Không bao giờ chỉ hỏi "tag nào đang khai báo trong file deploy" hay tin vào tên image `:2.4.1`; để chứng minh chính xác mã nguồn nào đang chạy trên production, ta phải đi ngược theo **chuỗi bằng chứng bất biến (Chain of Provenance)**: từ **Runtime (`imageID` digest / JAR checksum)** → **Deployment & Pipeline run log** → **Attestation/Signature** → **Git Commit SHA & Signed Tag**.
+
+          **2. Chuỗi liên kết 4 bước kiểm chứng nguồn gốc (Provenance Chain)**
+
+          | Bước truy vết | Lấy dữ liệu từ đâu? | Điểm neo bất biến kiểm chứng |
+          |---|---|---|
+          | **1. Runtime trên Prod** | `kubectl get pod -o jsonpath='{.status.containerStatuses[*].imageID}'`, hoặc checksum SHA-256 tệp JAR đang chạy / log khởi động JVM | **Container Image Digest (`sha256:...`)** hoặc **JAR SHA-256** (không tin Docker tag vì tag có thể trỏ lại) |
+          | **2. Lịch sử Deploy & CI/CD** | Audit log của Argo CD / Helm / CD tool và job log của CI pipeline đã đẩy đúng digest `sha256:...` đó | Số **CI Run ID**, thời điểm build và biến **`GIT_COMMIT` / `GITHUB_SHA`** được CI xuất ra kèm digest |
+          | **3. Chữ ký & Provenance** | Kiểm tra OCI labels (`org.opencontainers.image.revision`), **SLSA Provenance attestation** / chữ ký **Cosign** & SBOM đính kèm digest | Xác nhận image digest thật sự được ký bởi **CI runner hợp lệ**, không bị đẩy tay từ laptop cá nhân |
+          | **4. Kho mã nguồn Git** | `git show <commit-sha>` và kiểm tra **Annotated/Signed Git Tag** trỏ vào commit đó | Kiểm tra bên trong JAR (`git.properties`) có trùng khớp 100% commit SHA và `git.dirty=false` |
+
+          **3. Ví dụ truy vết nhanh từ Pod trên Production về Git Commit**
+          ```bash
+          # 1. Lấy Image Digest thực sự containerd đang chạy (không dựa vào tag)
+          kubectl get pod -n prod -l app=orders -o jsonpath='{.items[0].status.containerStatuses[0].imageID}'
+          # -> docker-pullable://reg.internal/orders@sha256:9f82c1...
+
+          # 2. Kiểm tra chữ ký / OCI annotation revision trỏ về Git commit
+          crane config reg.internal/orders@sha256:9f82c1... | jq '.config.Labels["org.opencontainers.image.revision"]'
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "kiểm tra `spec.template.spec.containers[0].image` thấy `:v2.4.1` nên kết luận prod đang chạy bản v2.4.1":** Nếu pod khởi động từ tuần trước với `:v2.4.1` lúc đó, rồi ai đó ghi đè tag `:v2.4.1` hôm nay (hoặc pod chưa restart), tag không còn phản ánh đúng thứ đang chạy trong RAM. Luôn đọc **`status.containerStatuses[].imageID` (chứa digest `sha256`)**.
+          - **Bẫy ứng dụng bị chỉnh tay trực tiếp trên VM (configuration drift):** Với VM truyền thống không chạy container, phải băm SHA-256 tệp JAR đang được process Java mở (`sha256sum`) đối chiếu với artifact trên Nexus/CI, tránh tin vào file `version.txt` nằm cạnh.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Nếu phải rollback một bản production bị lỗi rồi phát hành hotfix, bạn sẽ tổ chức phiên bản, tag, changelog và artifact như thế nào để tránh nhầm lẫn giữa bản đã triển khai, bản đã thu hồi và bản sửa mới?"
         knowledge: "Cần nắm nguyên tắc bất biến của số phiên bản: khi rollback, môi trường chạy quay lại dùng artifact/image của bản ổn định trước đó, tuyệt đối không tái sử dụng hay ghi đè số hiệu của bản bị lỗi. Bản sửa lỗi phải tạo thành một phiên bản PATCH mới (hoặc nhánh bảo trì từ tag ổn định nếu cần bỏ qua tính năng lỗi), đánh dấu rõ bản bị lỗi trong changelog/release note là đã thu hồi/khuyến cáo tránh dùng (yanked/deprecated) và cập nhật đường dẫn nâng cấp."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Nguyên tắc tối thượng là **số phiên bản đã phát hành mang tính bất biến tuyệt đối**: khi rollback, bạn trỏ môi trường chạy quay lại **artifact/digest của bản ổn định trước đó** (không bao giờ xóa hay ghi đè số phiên bản vừa hỏng); sau đó phát hành hotfix dưới dạng **một số phiên bản PATCH mới hoàn toàn** và đánh dấu bản lỗi là **Thu hồi / Tránh sử dụng (Yanked/Deprecated)** trong changelog lẫn release notes.
+
+          **2. Quy trình tổ chức Phiên bản, Tag, Artifact và Changelog khi Rollback → Hotfix**
+          - **Bước 1 — Rollback ngay lập tức bằng artifact bất biến cũ:** Giả sử vừa nâng từ `2.4.0` lên `2.5.0` thì phát sinh lỗi nghiêm trọng. Hành động rollback là triển khai lại đúng `2.4.0@sha256:...` đã kiểm chứng trước đó — **không** đổi tên nó thành `2.5.0` hay build một bản `2.5.0` khác đè lên registry.
+          - **Bước 2 — Chọn đường nhánh tạo Hotfix và đánh số SemVer:**
+            - *Trường hợp A (vá lỗi ngay trên đầu `main`):* Sửa bug trên nền `2.5.0` → phát hành tag **`v2.5.1`** (`PATCH`), xuất artifact `2.5.1` mới.
+            - *Trường hợp B (cần gạt bỏ toàn bộ tính năng lớn của `2.5.0` vì mất nhiều ngày mới sửa xong, chỉ cần vá gấp trên `2.4.0`):* Tách nhánh bảo trì từ tag `v2.4.0` (ví dụ `release/2.4.x`), vá lỗi và phát hành **`v2.4.1`** (chú ý cherry-pick bản vá về `main` sau đó để tránh **lỗi hồi quy biến mất ở `2.6.0`**!).
+          - **Bước 3 — Cập nhật Changelog & Khuyến cáo thu hồi (Yanked/Withdrawn):**
+            - Giữ nguyên mục `## [2.5.0]` trong CHANGELOG (không xóa lịch sử!) nhưng gắn cảnh báo nổi bật: **`[YANKED / DO NOT USE]`**, nêu lý do thu hồi và chỉ rõ đường đi thay thế (`Rollback về 2.4.0 hoặc nâng cấp thẳng lên 2.5.1`).
+            - Nếu là thư viện phân phối qua package registry hỗ trợ yanking (Cargo/PyPI/Maven/npm deprecate), thực hiện thao tác deprecate/yank gói `2.5.0` để người dùng mới không kéo nhầm.
+
+          **3. Ví dụ dòng thời gian phiên bản & trạng thái artifact minh bạch**
+          ```text
+          10:00  Prod chạy ổn định : 2.4.0 (digest sha256:aaa...)
+          10:15  Deploy lỗi        : 2.5.0 (digest sha256:bbb...)  ──► Phát hiện lỗi nghiêm trọng!
+          10:20  Rollback tức thì  : Trỏ deploy về lại 2.4.0 (sha256:aaa...)
+          10:45  Phát hành Hotfix  : Vá code -> Tag v2.5.1 -> Artifact 2.5.1 (sha256:ccc...)
+          CHANGELOG: Giữ 2.5.0 gắn nhãn [YANKED - lỗi thanh toán]; thêm mục 2.5.1 sửa lỗi của 2.5.0.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "gắn lại tag `v2.5.0` sau khi sửa gấp để giữ cho đẹp số":** Đây là sai lầm gây thảm họa truy vết — server A vẫn cache artifact `2.5.0` cũ (hỏng), server B kéo về `2.5.0` mới (đã sửa), cùng một số hiệu phiên bản nhưng hành vi khác nhau và audit log trở nên vô nghĩa.
+          - **Bẫy quên hợp nhất (forward-port) hotfix từ nhánh `release/2.4.x` về `main`:** Khi ra bản `2.6.0` vào tuần sau, đúng cái bug từng làm sập production ở `2.4.0`/`2.5.0` lại tái xuất hiện nguyên vẹn. Luôn áp dụng kỷ luật **hotfix vào `main` trước rồi cherry-pick, hoặc bắt buộc PR merge ngược lại `main` ngay sau khi release hotfix**.
         readmeRelated:
           anchorList: []

@@ -5,19 +5,117 @@ interviewQuestion:
       - index: 0
         question: "Bạn hiểu artifact trong quy trình CI/CD là gì, và JAR, package cùng container image khác nhau ra sao về cách đóng gói, lưu trữ và sử dụng?"
         knowledge: "Khái niệm build artifact trong nguyên lý build một lần, triển khai nhiều nơi (build once, deploy anywhere); phân biệt cấu trúc đóng gói và đơn vị lưu trữ của JAR/WAR (bytecode JVM và dependency kèm metadata MANIFEST/POM), language package (npm/PyPI/Maven gắn manifest phiên bản và cây phụ thuộc) với OCI container image (tập hợp layer bất biến, manifest và runtime config); cùng khác biệt về registry lưu trữ và ngữ cảnh tiêu thụ lúc runtime."
-        answer: ""
+        answer: |-
+          ### 1. Trả lời trực diện
+
+          Trong CI/CD, **artifact** là đầu ra bất biến, có phiên bản được tạo ra sau quá trình biên dịch, đóng gói và kiểm thử mã nguồn theo nguyên lý *build once, deploy anywhere* (build một lần, triển khai xuyên suốt dev → staging → prod). **JAR/WAR**, **language package** và **container image** khác nhau ở đơn vị đóng gói (bytecode JVM, gói thư viện kèm cây phụ thuộc, hay toàn bộ filesystem tầng ứng dụng + runtime), cách lưu trữ và đối tượng tiêu thụ khi chạy.
+
+          ### 2. Cơ chế và bảng so sánh
+
+          | Tiêu chí | JAR / WAR (Java Archive) | Language Package (Maven/npm/PyPI) | OCI Container Image |
+          | :--- | :--- | :--- | :--- |
+          | **Thành phần đóng gói** | `.class` bytecode, tài nguyên, `META-INF/MANIFEST.MF` (Fat JAR nhúng thêm JAR phụ thuộc) | Mã nguồn hoặc gói đã biên dịch kèm metadata phiên bản & cây phụ thuộc (`pom.xml`, `package.json`, `METADATA`) | Các layer filesystem bất biến (OS userland, runtime JDK, app JAR) + OCI Manifest + Config |
+          | **Kho lưu trữ** | Artifact repository (Nexus, Artifactory, GitHub Packages) | Package registry chuyên biệt theo hệ sinh thái (Maven, npm, PyPI) | OCI Container Registry (Harbor, ECR, GHCR, ACR) |
+          | **Ngữ cảnh tiêu thụ** | Chạy trực tiếp trên JVM (`java -jar`) hoặc deploy vào Servlet Container (Tomcat) | Được công cụ quản lý gói tải về làm **thư viện phụ thuộc** lúc build ứng dụng khác | Được container runtime (`containerd`/Docker) kéo và chạy thành process cô lập trên Linux |
+
+          ### 3. Ví dụ minh họa
+
+          Một dịch vụ Spring Boot đi qua chuỗi chuyển hóa artifact như sau:
+
+          ```text
+          pom.xml + src/ ──(mvn package)──▶ order-service-1.4.2.jar   [Artifact ứng dụng JVM]
+                                                    │
+                                        (docker/buildah build)
+                                                    ▼
+          ghcr.io/example/order-service:1.4.2@sha256:9f8a...          [OCI Image chứa JRE + JAR]
+          ```
+
+          Trong đó, các module dùng chung (như `order-common-1.4.2.jar`) được xuất bản dưới dạng **Maven package** lên registry để nhiều service khác khai báo phụ thuộc, còn `order-service` đóng gói thành **Fat JAR** rồi đặt vào **OCI container image** để triển khai lên Kubernetes.
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+
+          * **Đừng nhầm JAR là "môi trường chạy hoàn chỉnh":** JAR vẫn phụ thuộc hoàn toàn vào phiên bản JDK và thư viện hệ điều hành trên máy chủ đích; OCI image khắc phục sự lệch môi trường này bằng cách đóng gói cả userland và runtime cố định.
+          * **Bẫy tái build qua từng môi trường:** Không dùng `mvn package` lại ở bước deploy production để tạo JAR mới, vì mọi thay đổi nhỏ ở dependency hoặc timestamp có thể tạo ra artifact khác với bản đã test trên staging.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Bạn sẽ xây dựng quy ước định danh và đánh phiên bản cho artifact như thế nào để mỗi lần build truy xuất đúng một đầu ra cụ thể?"
         knowledge: "Nguyên lý định danh duy nhất và đánh phiên bản xác định (deterministic versioning): cấu trúc tọa độ artifact (namespace/groupId, artifactId, version hoặc repository + tag + digest); chuẩn Semantic Versioning (MAJOR.MINOR.PATCH) kết hợp metadata build/commit SHA (hoặc pre-release suffix như SNAPSHOT/rc) để phân biệt bản thử nghiệm với bản phát hành; và vai trò của content-addressable digest (SHA-256) trong việc trỏ chính xác tuyệt đối tới một đầu ra duy nhất."
-        answer: ""
+        answer: |-
+          ### 1. Trả lời trực diện
+
+          Để mỗi lần build truy xuất được đúng duy nhất một đầu ra, cần kết hợp **tọa độ định danh đầy đủ** (namespace + tên + phiên bản) theo **Semantic Versioning** phân biệt rõ bản thử nghiệm với bản phát hành, gắn với **content-addressable digest (`SHA-256`)** làm khóa định danh tuyệt đối.
+
+          ### 2. Cơ chế định danh & đánh phiên bản
+
+          * **Tọa độ artifact chuẩn hóa:**
+            * Package (Maven): `groupId : artifactId : version` (ví dụ `com.example.billing:invoice-api:2.1.0`).
+            * Container Image (OCI): `<registry>/<namespace>/<repo>:<tag>@sha256:<digest>`.
+          * **Phân tách vòng đời bằng SemVer (`MAJOR.MINOR.PATCH`):**
+            * **Bản phát hành chính thức:** `2.1.0` (chỉ sinh từ nhánh release/tag đã duyệt, bất biến).
+            * **Bản tiền phát hành / thử nghiệm (Pre-release / Snapshot):** `2.1.0-rc.1+sha.4f9c2a1` hoặc `2.1.0-SNAPSHOT` để không bao giờ trộn lẫn với bản release.
+          * **Truy xuất tuyệt đối bằng Digest (`SHA-256`):** Tên tag hoặc phiên bản thân thiện với con người, còn hàm băm mật mã của nội dung artifact mới là định danh **1-1 không thể giả mạo**.
+
+          ### 3. Ví dụ minh họa
+
+          Quy ước sinh tọa độ tự động trong CI từ Git Tag / Commit:
+
+          ```yaml
+          # Build từ Pull Request hoặc nhánh phát triển -> pre-release gắn commit SHA + run number
+          version_pr: "2.1.0-dev.142+g4f9c2a1"
+          image_pr: "registry.example.com/team-pay/checkout:pr-142-4f9c2a1"
+
+          # Build phát hành từ annotated tag v2.1.0 -> ghi lại đồng thời tag và immutable digest
+          version_release: "2.1.0"
+          image_release: "registry.example.com/team-pay/checkout:2.1.0@sha256:3b1d7c90e4a2..."
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+
+          * **Cẩn thận với `+` build metadata trong SemVer:** Chuẩn OCI tag không chấp nhận dấu `+` (`1.0.0+sha`), nên cần chuyển thành dấu `-` hoặc dấu chấm (`1.0.0-g4f9c2a1`) cho container tag, còn độ chính xác tuyệt đối vẫn dựa vào `@sha256:...`.
+          * **Bẫy "chỉ dùng build number tăng dần":** Một số đội chỉ dùng số `build-105` làm mất ngữ nghĩa tương thích API (`MAJOR/MINOR/PATCH`) và rất khó truy ngược nhanh bản vá thuộc nhánh hay commit nào nếu không gắn kèm commit SHA.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Điều gì có thể xảy ra khi ghi đè một phiên bản đã công bố hoặc triển khai bằng tag `latest`, và bạn sẽ bảo đảm tính bất biến của artifact bằng cách nào?"
         knowledge: "Rủi ro của mutable tags và ghi đè phiên bản (non-reproducible builds, sai lệch giữa các replica/node khi kéo cùng tag tại thời điểm khác nhau, cache nhiễm độc, mất khả năng rollback chính xác); nguyên lý artifact immutability gồm cấu hình immutable tag policy trên registry, tách riêng kho snapshot/mutable với release/immutable, và tham chiếu bản triển khai bằng digest bất biến thay cho floating tag."
-        answer: ""
+        answer: |-
+          ### 1. Trả lời trực diện
+
+          Ghi đè phiên bản đã công bố hoặc triển khai bằng mutable tag như `latest` sẽ phá vỡ khả năng tái lập bản dựng, làm các node trong cluster chạy **hai mã nguồn khác nhau dưới cùng một tên tag** và khiến việc rollback thất bại. Cách khắc phục triệt để là bật **chính sách bất biến (immutability)** trên registry, tách kho thử nghiệm khỏi kho release và triển khai bằng **digest SHA-256**.
+
+          ### 2. Rủi ro kỹ thuật & cơ chế bảo vệ
+
+          * **Bốn hệ quả nghiêm trọng khi tag/version bị thay đổi (mutable):**
+            * **Lệch phiên bản giữa các replica (Skew):** Pod khởi động trước kéo `latest` bản cũ, pod tự động mở rộng (autoscaling) sau kéo `latest` bản mới vừa push -> hai phiên bản chạy song song gây lỗi không nhất quán.
+            * **Nhiễm độc cache:** Node hoặc proxy cache đã lưu version `1.2.0` cũ nên bỏ qua bản `1.2.0` bị ghi đè, không nhận bản sửa lỗi mới.
+            * **Mất khả năng rollback:** Lịch sử triển khai chỉ ghi "đang chạy `latest`", nên khi sự cố xảy ra không biết quay về bản nào trước đó.
+            * **Build không tái lập:** Một thư viện `1.2.0` bị tác giả ghi đè sẽ làm bản build hôm nay khác hôm qua dù `pom.xml` không đổi.
+
+          | Lớp kiểm soát | Biện pháp bảo đảm tính bất biến |
+          | :--- | :--- |
+          | **Tầng Registry** | Bật `Immutable Tag Policy` (hoặc *Disable redeploy*) cho kho release; từ chối ghi đè khi tag/version đã tồn tại |
+          | **Phân tách Repository** | Tách kho `snapshots/dev` (cho phép ghi đè/xóa theo TTL) khỏi kho `releases` (bắt buộc bất biến hoàn toàn) |
+          | **Tầng Triển khai (CD)** | Manifest Kubernetes/GitOps khóa chặt tham chiếu bằng `@sha256:...` thay vì `:latest` hoặc `:v1.2` |
+
+          ### 3. Ví dụ minh họa
+
+          Khóa immutable digest trong Kubernetes Deployment (kết hợp tag để con người dễ đọc):
+
+          ```yaml
+          spec:
+            containers:
+              - name: payment-api
+                image: registry.example.com/finance/payment-api:v2.4.1@sha256:8f2e41b9c0d3...
+                imagePullPolicy: IfNotPresent
+          ```
+
+          Với tham chiếu này, mọi node kéo image tại bất kỳ thời điểm nào đều nhận đúng chính xác một tập layer duy nhất khớp với hàm băm `8f2e41b9c0d3...`.
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+
+          * **Bẫy dùng `imagePullPolicy: Always` với `latest`:** Dù ép Kubernetes luôn kiểm tra lại registry, `Always` chỉ làm tăng tải network và rủi ro phụ thuộc uptime của registry lúc scale-out, **không** giải quyết được việc rollback mất dấu hay pod cũ/mới lệch code.
+          * **Quy tắc vàng khi sửa lỗi khẩn cấp:** Không bao giờ ghi đè tag `v2.4.1`; luôn phát hành phiên bản mới tăng tiến như `v2.4.2` để giữ nguyên dấu vết kiểm toán.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -26,13 +124,87 @@ interviewQuestion:
       - index: 0
         question: "Bạn sẽ tổ chức kho artifact và container registry ra sao để tách bản thử nghiệm với bản phát hành, phân quyền truy cập và hỗ trợ nhiều định dạng package?"
         knowledge: "Kiến trúc kho lưu trữ đa định dạng (Hosted, Proxy/Cache và Virtual/Group repository): tách biệt repository theo vòng đời (dev/staging/release hoặc snapshot/promoted) để kiểm soát chất lượng trước khi tiêu thụ; mô hình phân quyền RBAC phân tách quyền ghi từ CI identity (OIDC/service token) với quyền chỉ đọc từ môi trường runtime; và quản trị cấu trúc namespace theo nhiều hệ sinh thái (Maven, npm, OCI)."
-        answer: ""
+        answer: |-
+          ### 1. Trả lời trực diện
+
+          Một hệ thống artifact hiện đại cần được tổ chức theo **ba mô hình kho** (Hosted, Proxy, Virtual/Group), **phân tầng vòng đời rõ ràng** (`dev/snapshot` → `staging` → `release/prod`) và áp dụng **RBAC tách biệt quyền ghi của CI với quyền chỉ đọc của môi trường chạy**.
+
+          ### 2. Kiến trúc kho đa định dạng & phân quyền
+
+          * **Tổ chức theo loại kho lưu trữ (trên nền tảng đa định dạng như Artifactory, Nexus, Harbor):**
+
+          | Loại kho | Mục đích sử dụng | Quy ước quản lý |
+          | :--- | :--- | :--- |
+          | **Hosted (Local)** | Lưu artifact nội bộ do đội tự build, tách riêng theo vòng đời: `*-snapshots`, `*-staging`, `*-releases` | Kho `releases` bật chính sách bất biến, không cho phép xóa/ghi đè |
+          | **Proxy (Remote Cache)** | Đứng giữa làm bộ đệm và kiểm duyệt thư viện công cộng (Maven Central, npmjs, Docker Hub) | Giảm phụ thuộc Internet, chặn gói có lỗ hổng/giấy phép vi phạm ngay tại cổng proxy |
+          | **Virtual (Group)** | Điểm truy cập hợp nhất gom Hosted + Proxy dưới một URL duy nhất cho client | Dev/CI chỉ cấu hình 1 endpoint mà vẫn tìm được cả gói nội bộ lẫn gói bên ngoài |
+
+          * **Phân quyền RBAC theo nguyên tắc tối thiểu (Least Privilege):**
+            * **Developer:** Chỉ có quyền đọc ở kho release/proxy; nếu cần thử nghiệm, chỉ được đẩy vào namespace/kho `dev-sandbox`.
+            * **CI Pipeline (qua OIDC hoặc Service Account ngắn hạn):** Được quyền ghi vào `snapshots`/`staging` (và quyền promote sang `releases` sau khi qua gate).
+            * **Cluster / Runtime Environment:** Chỉ cấp quyền **Read-only (`pull`)** và **chỉ nhìn thấy** kho `releases`/`prod`, tuyệt đối chặn không cho production kéo nhầm bản `snapshots`.
+
+          ### 3. Ví dụ minh họa
+
+          Cấu trúc namespace tách vòng đời và hệ sinh thái trong một registry hợp nhất:
+
+          ```text
+          registry.example.com/
+          ├── maven-virtual/       (gom maven-releases + maven-snapshots + maven-central-proxy)
+          ├── npm-virtual/         (gom npm-releases + npmjs-proxy)
+          └── oci/
+              ├── app-dev/         (bản build từ PR/branch, auto-cleanup sau 14 ngày)
+              ├── app-staging/     (ứng viên phát hành đang chạy E2E & scan bảo mật)
+              └── app-prod/        (chỉ nhận image đã promote, immutable, cluster chỉ đọc từ đây)
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+
+          * **Cẩn thận lỗ hổng Dependency Confusion ở Virtual Repository:** Khi gom kho nội bộ và proxy public vào một Virtual URL, phải cấu hình ưu tiên giải quyết gói từ kho **Hosted nội bộ trước** (hoặc giới hạn prefix namespace như `@company/*`) để kẻ tấn công không thể đăng gói trùng tên với phiên bản cao hơn lên public registry nhằm đánh lừa CI tải nhầm.
+          * **Tránh dùng chung một tài khoản admin tĩnh cho mọi job:** Nên dùng OIDC federation theo từng repository/branch để giới hạn job của service A không thể đẩy đè artifact vào namespace của service B.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Sau khi CI tạo ra artifact, bạn sẽ đặt những điều kiện kiểm tra và quy trình công bố nào để tránh phát hành đầu ra chưa đạt chất lượng hoặc upload dở dang?"
         knowledge: "Cổng kiểm soát chất lượng (quality gates) và tính nguyên tử khi công bố (atomic publish): yêu cầu vượt qua kiểm thử tự động, quét lỗ hổng bảo mật/giấy phép và kiểm tra chữ ký trước bước publish; cơ chế tránh trạng thái nửa vời (staging repository đóng gói hoàn tất mới release hoặc upload blob trước khi commit OCI manifest); và kiểm soát chỉ CI tin cậy mới được quyền đẩy artifact lên registry."
-        answer: ""
+        answer: |-
+          ### 1. Trả lời trực diện
+
+          Để không bao giờ công bố artifact lỗi hoặc tải lên nửa vời, quy trình publish phải đi qua **cổng kiểm soát chất lượng (quality gates)** trước bước phát hành và áp dụng **cơ chế công bố nguyên tử (atomic publish)** — tức toàn bộ thành phần được tải lên vùng đệm đầy đủ rồi mới xác nhận hiển thị như một đơn vị hoàn chỉnh.
+
+          ### 2. Cơ chế Quality Gates & Atomic Publish
+
+          * **Ba cổng kiểm tra bắt buộc trước khi cấp quyền Publish vào kho Release:**
+            1. **Chất lượng chức năng:** Biên dịch sạch, vượt qua unit test, contract/integration test từ nhánh đã bảo vệ (không chạy publish từ máy cá nhân).
+            2. **An toàn & tuân thủ:** Quét lỗ hổng (CVE severity Critical/High), kiểm tra mật khẩu lọt lưới (secret scan) và kiểm tra giấy phép mã nguồn mở (license compliance).
+            3. **Xác thực nguồn gốc:** Chỉ job CI chạy trên runner tin cậy (xác thực qua OIDC) mới được phép ký artifact và gắn provenance trước khi công bố.
+          * **Cơ chế chống upload dở dang (Atomic Publish):**
+            * **Với OCI Container Image:** Client luôn đẩy toàn bộ các layer blob (`POST/PUT /v2/.../blobs/uploads/`) và xác nhận checksum xong hết rồi mới đẩy **OCI Manifest** ở bước cuối cùng (`PUT /v2/.../manifests/<tag>`). Nếu mạng đứt giữa chừng, người tiêu dùng không bao giờ nhìn thấy image hỏng một nửa.
+            * **Với Maven / Multi-file Package:** Sử dụng **Staging Repository** (như Nexus Staging / Sonatype Central): upload hết `.jar`, `-sources.jar`, `.pom`, `.asc` vào kho tạm tách biệt; chỉ khi đóng staging (`close`) kiểm tra đủ checksum/chữ ký thành công mới bấm `release` chuyển sang kho public.
+
+          ### 3. Ví dụ minh họa
+
+          Thứ tự an toàn trong pipeline CI trước khi publish vào kho release:
+
+          ```yaml
+          jobs:
+            build-and-verify:
+              steps:
+                - run: mvn verify                      # Gate 1: unit + integration tests
+                - run: docker build -t "$TMP_IMG" .
+                - run: trivy image --exit-code 1 --severity CRITICAL "$TMP_IMG"  # Gate 2: CVE gate
+            publish:
+              needs: build-and-verify
+              if: github.ref_type == 'tag'             # Gate 3: chỉ tag release từ CI mới publish
+              steps:
+                - run: docker push "$RELEASE_IMG"      # Atomic: push blobs trước, commit manifest sau
+                - run: cosign sign --yes "$RELEASE_IMG_BY_DIGEST"
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+
+          * **Lỗi kinh điển "publish sớm rồi mới test":** Một số pipeline đẩy JAR/image vào kho `releases` trước rồi mới chạy integration test hoặc security scan ở job sau; nếu job sau fail, artifact lỗi đã nằm sẵn trong kho `releases` và có thể bị môi trường khác kéo về ngay lập tức.
+          * **Upload từng file rời trên HTTP không có transaction:** Nếu tự viết script upload JAR và `.pom` trực tiếp lên kho release mà không qua staging bundle, trường hợp mất kết nối sau khi lên `.jar` nhưng thiếu `.pom` sẽ làm hỏng quá trình phân giải phụ thuộc của mọi service tiêu thụ.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -41,13 +213,80 @@ interviewQuestion:
       - index: 0
         question: "Khi một deployment tải artifact về, bạn sẽ xác minh tính toàn vẹn, tính xác thực và đúng nội dung cần chạy như thế nào?"
         knowledge: "Ba lớp kiểm chứng artifact trước khi thực thi: kiểm tra tính toàn vẹn (integrity) bằng đối chiếu checksum/SHA-256 digest để phát hiện hỏng hoặc sửa đổi nội dung; kiểm tra tính xác thực (authenticity) bằng chữ ký số (PGP, Sigstore/Cosign keyless hoặc KMS signing) gắn với identity của hệ thống build; và cơ chế thực thi chính sách tại điểm triển khai (admission controller hoặc verification hook) để chặn artifact chưa ký hoặc sai digest."
-        answer: ""
+        answer: |-
+          ### 1. Trả lời trực diện
+
+          Khi triển khai tải artifact về, cần kiểm chứng theo **ba lớp phòng vệ nối tiếp**: đối chiếu **digest SHA-256** để bảo đảm *toàn vẹn* (không hỏng hay bị sửa byte), xác minh **chữ ký số** để chứng minh *tính xác thực* (do đúng hệ thống CI tin cậy tạo ra) và ép buộc kiểm tra bằng **policy enforcement** ngay tại cổng triển khai.
+
+          ### 2. Cơ chế kiểm chứng 3 lớp
+
+          | Lớp kiểm chứng | Câu hỏi trả lời | Công cụ / Cơ chế tiêu biểu |
+          | :--- | :--- | :--- |
+          | **1. Toàn vẹn (Integrity)** | Tệp tải về có bị hỏng đường truyền hay bị tráo đổi byte không? | Đối chiếu `SHA-256` digest trong manifest/checksum (`.sha256`, OCI `@sha256:...`) |
+          | **2. Xác thực (Authenticity)** | Ai là người tạo và ký artifact này? | Chữ ký **PGP/GPG** (Maven Central), hoặc **Sigstore Cosign** (keyless OIDC hoặc khóa KMS lưu trong HSM/Vault) |
+          | **3. Thực thi chính sách (Enforcement)** | Hệ thống runtime có tự động chặn nếu thiếu/sai chữ ký không? | Kubernetes **Admission Controller** (Kyverno, Sigstore Policy Controller) hoặc script pre-deploy gate |
+
+          * **Vì sao checksum đơn thuần không đủ?** Nếu kẻ tấn công xâm nhập được vào server lưu trữ hoặc đánh tráo cả tệp artifact lẫn tệp `.sha256` đi kèm, phép kiểm tra checksum vẫn khớp — chỉ có **chữ ký số bất đối xứng** (private key nằm ngoài registry) mới ngăn được giả mạo nguồn gốc.
+
+          ### 3. Ví dụ minh họa
+
+          Kiểm chứng chữ ký keyless Sigstore Cosign gắn theo OIDC của GitHub Actions và khóa digest trước khi chạy:
+
+          ```bash
+          # Xác minh chữ ký OCI image dựa trên danh tính workflow CI (OIDC issuer + subject)
+          cosign verify \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            --certificate-identity-regexp "^https://github.com/example-org/order-service/.github/workflows/release.yml@refs/tags/v" \
+            "registry.example.com/prod/order-service@sha256:9f8a12bc4d..."
+          ```
+
+          Trên Kubernetes, Policy Controller (như Kyverno `verifyImages`) sẽ thực hiện bước kiểm tra tương tự tự động trước khi cho phép Pod khởi tạo.
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+
+          * **Bẫy "kiểm tra chữ ký theo tag thay vì digest":** Nếu verification chạy trên `:v1.4.2` rồi lệnh `docker pull` sau đó lại phân giải `:v1.4.2` một lần nữa (TOCTOU — Time-of-Check to Time-of-Use), tag có thể đã trỏ sang image khác. Luôn verify và pull/deploy cùng một **digest** duy nhất.
+          * **Xác minh đúng *identity* của người ký:** Với keyless signing (Cosign + Fulcio/Rekor), chỉ kiểm tra "chữ ký hợp lệ" là chưa đủ (ai có tài khoản GitHub cũng ký được!); bắt buộc phải ghim chặt `certificate-oidc-issuer` và `certificate-identity` thuộc đúng repo và workflow phát hành của tổ chức.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Bạn sẽ ghi nhận và kiểm chứng thông tin nguồn gốc của artifact như thế nào để truy ra commit, job CI, môi trường build và bản phát hành liên quan?"
         knowledge: "Nguyên lý Provenance và chuẩn SLSA (Supply-chain Levels for Software Artifacts): tạo bản chứng thực nguồn gốc (build provenance attestation) ghi nhận source repository, commit SHA, workflow/job ID, tham số build và builder identity ở định dạng chuẩn (in-toto); ký và gắn attestation cùng artifact trong registry (OCI referrers/attestation manifest) để kiểm chứng chuỗi cung ứng từ bản phát hành ngược về mã nguồn."
-        answer: ""
+        answer: |-
+          ### 1. Trả lời trực diện
+
+          Để truy vết ngược chính xác từ artifact đang chạy về mã nguồn và môi trường dựng, cần phát sinh **Build Provenance Attestation** (theo chuẩn **SLSA / in-toto**) ngay trong tiến trình CI, **ký số** và gắn trực tiếp vào artifact theo **digest** trong registry (qua OCI Referrers).
+
+          ### 2. Cấu trúc thông tin nguồn gốc & chuẩn SLSA
+
+          * **Một bản Provenance chuẩn (in-toto SLSA Predicate) ghi nhận hai nhóm bằng chứng cốt lõi:**
+            * **`buildDefinition` (Đầu vào & lệnh dựng):** Địa chỉ repository, nhánh/tag và **Git Commit SHA**, đường dẫn tệp workflow (`.github/workflows/release.yml`), tham số build và các dependency đầu vào (`resolvedDependencies`).
+            * **`runDetails` (Ai chạy & chạy ở đâu):** Định danh builder (ví dụ GitHub-hosted runner, Tekton Chains), Run/Job ID, thời điểm bắt đầu/kết thúc và digest vật liệu tham chiếu.
+          * **Tại sao gắn bằng OCI Referrers thay vì lưu trong log CI?**
+            * Log CI thường bị xóa theo chính sách lưu giữ (ví dụ 90 ngày) và tách rời khỏi file thực thi; gắn provenance dạng **signed attestation manifest** tham chiếu tới `subject.digest` giúp kiểm chứng tức thì ngay tại registry bất cứ lúc nào.
+
+          ### 3. Ví dụ minh họa
+
+          Gắn và kiểm chứng SLSA provenance bằng `cosign attest` / `cosign verify-attestation` trên OCI artifact:
+
+          ```bash
+          # 1. Trong bước CI tin cậy: ký và gắn tệp provenance (in-toto SLSA JSON) vào đúng digest image
+          cosign attest --yes \
+            --predicate slsa-provenance.json \
+            --type slsaprovenance \
+            "registry.example.com/prod/billing@sha256:4a7c91e0..."
+
+          # 2. Khi kiểm toán/triển khai: giải mã payload và trích xuất source repo + commit SHA
+          cosign verify-attestation --type slsaprovenance \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            --certificate-identity-regexp "^https://github.com/example-org/billing/" \
+            "registry.example.com/prod/billing@sha256:4a7c91e0..." \
+            | jq -r '.payload | @base64d | fromjson | .predicate.buildDefinition.externalParameters'
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+
+          * **Tự khai báo trong Dockerfile `LABEL` không phải là provenance:** Nhãn `LABEL git-commit=...` rất dễ bị sửa thủ công bằng một lệnh build cục bộ trên máy cá nhân; để đạt **SLSA Level 2/3**, provenance phải do **control plane của hệ thống CI tin cậy** tự sinh và ký tách biệt với mã nguồn người dùng kiểm soát.
+          * **Chuỗi 4 mắt xích không thể thiếu khi điều tra sự cố:** Artifact Digest (`sha256`) ↔ Signed Provenance Attestation ↔ CI Run ID ↔ Git Commit SHA / Release Tag.
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -56,13 +295,79 @@ interviewQuestion:
       - index: 0
         question: "Bạn sẽ tạo, gắn và lưu SBOM của một artifact ở đâu trong quy trình, và làm thế nào để bảo đảm SBOM luôn khớp với artifact tương ứng?"
         knowledge: "Chuẩn hóa và vòng đời Software Bill of Materials (SBOM) theo định dạng SPDX hoặc CycloneDX: sinh SBOM tự động ngay tại bước đóng gói/sau build từ lockfile và lớp filesystem thực tế của artifact; gắn kết SBOM với artifact thông qua digest (lưu kèm dưới dạng OCI artifact/referrer hoặc signed attestation gắn với SHA-256 của image/package) thay vì lưu rời rạc theo tên/tag dễ trôi lệch."
-        answer: ""
+        answer: |-
+          ### 1. Trả lời trực diện
+
+          **SBOM** (định dạng chuẩn **CycloneDX** hoặc **SPDX**) phải được sinh tự động **ngay sau bước build/đóng gói hoàn chỉnh** dựa trên lockfile kết hợp quét thực tế artifact đầu ra, rồi **ký số và gắn liền với artifact qua SHA-256 digest** dưới dạng OCI referrer/attestation trên registry.
+
+          ### 2. Vòng đời tạo, gắn kết và đồng bộ SBOM
+
+          * **Đặt ở đâu trong quy trình CI/CD?**
+            * Không tạo SBOM quá sớm trước khi biên dịch vì có thể thiếu các thư viện hệ điều hành/runtime được kéo vào lúc đóng gói container image.
+            * Sinh từ **nguồn kép** để đạt độ chính xác cao nhất: phân tích lockfile (`pom.xml`/`package-lock.json`) tại bước build để giữ ngữ cảnh direct vs. transitive dependency, và quét trực tiếp filesystem/layer của artifact cuối cùng (JAR hoặc OCI image) để nắm cả các gói OS (`apt`/`apk`) và phiên bản JRE nhúng bên trong.
+          * **Làm sao bảo đảm SBOM luôn khớp 100% với artifact?**
+            * **Không lưu SBOM rời rạc trong thư mục wiki hay S3 theo tên tag (`app-v1.2.sbom.json`)** — rất dễ trôi lệch khi build lại hoặc promote.
+            * **Gắn theo Content Digest:** Đính kèm SBOM làm **OCI Attestation / Referrer** (`oras attach` hoặc `cosign attest`) trỏ vào đúng `digest` của image/package; khi promote artifact sang production, sao chép nguyên cụm `artifact + signature + SBOM` sang cùng registry đích.
+
+          ### 3. Ví dụ minh họa
+
+          Sinh CycloneDX SBOM từ container image đã build và đính kèm theo digest trong CI:
+
+          ```bash
+          IMG_REF="registry.example.com/staging/order-service@sha256:9f8a12bc4d..."
+
+          # 1. Sinh SBOM chuẩn CycloneDX JSON trực tiếp từ các layer và JAR bên trong image
+          syft "$IMG_REF" -o cyclonedx-json=sbom.cdx.json
+
+          # 2. Ký và gắn SBOM vào đúng digest của image trên registry (không thể lệch phiên bản)
+          cosign attest --yes \
+            --predicate sbom.cdx.json \
+            --type cyclonedx \
+            "$IMG_REF"
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+
+          * **SPDX vs. CycloneDX chọn chuẩn nào?** Cả hai đều được chấp nhận rộng rãi; **SPDX** (chuẩn ISO) mạnh về tuân thủ bản quyền giấy phép mã nguồn mở, còn **CycloneDX** nhẹ hơn và tối ưu cho phân tích bảo mật lỗ hổng/VEX trong chuỗi cung ứng DevSecOps.
+          * **Bẫy quên gói nền của Base Image:** Nếu chỉ chạy Maven plugin sinh SBOM cho Java mà quên quét thêm layer OS của container image, bạn sẽ bỏ sót các lỗ hổng nghiêm trọng nằm trong `openssl`, `glibc` hoặc thư viện C đi kèm base image.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Giả sử một thành phần phụ thuộc có lỗ hổng mới được công bố, bạn sẽ dùng SBOM và dữ liệu artifact để tìm các bản phát hành bị ảnh hưởng và xử lý ra sao?"
         knowledge: "Quy trình ứng phó sự cố chuỗi cung ứng bằng SBOM: truy vấn chỉ mục SBOM (dựa trên định danh chuẩn như PURL/CPE) đối chiếu với bản đồ môi trường đang chạy (deployment inventory theo digest) để khoanh vùng tức thì các dịch vụ/phiên bản bị ảnh hưởng mà không cần rebuild; đánh giá khả năng khai thác thực tế (VEX/reachability), ưu tiên vá lỗ hổng, tái build artifact mới có provenance sạch và xác minh triển khai thay thế."
-        answer: ""
+        answer: |-
+          ### 1. Trả lời trực diện
+
+          Khi có CVE mới (zero-day) công bố trên một thư viện, quy trình chuẩn là **truy vấn chỉ mục SBOM** bằng mã định danh chuẩn (**PURL/CPE**) đối chiếu với **danh mục digest đang chạy thực tế trên production**, đánh giá mức độ bị khai thác (**VEX/reachability**) rồi tái build artifact mới có provenance sạch để triển khai thay thế.
+
+          ### 2. Quy trình 4 bước ứng phó sự cố dựa trên SBOM
+
+          1. **Khoanh vùng tức thì (Impact Discovery — không cần rebuild hàng trăm repo):**
+             * Tìm trong hệ thống quản lý SBOM (như Dependency-Track, Harbor, hoặc kho lưu trữ attestation) tất cả artifact chứa `Package URL (PURL)` bị ảnh hưởng (ví dụ `pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1`).
+             * Đối chiếu danh sách digest bị ảnh hưởng với **Runtime Deployment Inventory** (danh sách container digest đang chạy thật trên cluster) để lập bảng dịch vụ ưu tiên theo mức độ tiếp xúc Internet/dữ liệu nhạy cảm.
+          2. **Đánh giá khả năng khai thác (Triage & VEX):**
+             * Kiểm tra xem hàm dễ bị tổn thương có thực sự được gọi (*reachability*) hay dịch vụ có bị ảnh hưởng bởi điều kiện kích hoạt không; nếu không thể bị khai thác (ví dụ lỗi chỉ ảnh hưởng Windows nhưng dịch vụ chạy Linux), ghi nhận trạng thái **VEX (`not_affected`)** để tránh báo động giả.
+          3. **Vá lỗi & Tái dựng sạch (Remediate & Rebuild):**
+             * Nâng cấp phiên bản thư viện trong lockfile/dependency tree, đẩy PR qua CI để build lại **artifact mới hoàn toàn** (cập nhật phiên bản/tag tăng tiến, không vá nóng trực tiếp vào container đang chạy), sinh lại SBOM + Provenance + chữ ký mới.
+          4. **Kiểm chứng đóng sự cố (Verify Rollout):**
+             * Giám sát rollout sang digest mới và truy vấn lại Runtime Inventory + SBOM để chứng minh tỷ lệ `0%` pod/service còn chạy digest chứa thành phần dính CVE.
+
+          ### 3. Ví dụ minh họa
+
+          Truy vấn nhanh các SBOM gắn với artifact hoặc quét lại toàn bộ ảnh đang chạy không cần build lại mã nguồn:
+
+          ```bash
+          # Tải SBOM đã gắn trên image đang chạy ở production và kiểm tra chính xác gói dính CVE
+          oras discover -o json "registry.example.com/prod/payment@sha256:8f2e..."
+
+          # Quét lỗ hổng tức thời từ chính tệp SBOM đã lưu (không cần tải lại toàn bộ GB layer image)
+          grype sbom:./sbom.cdx.json --only-fixed
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+
+          * **Vì sao không chạy `apt upgrade` hoặc chép JAR vá trực tiếp vào container đang chạy?** Làm vậy tạo ra **configuration drift**, khiến container chạy thực tế khác với digest/SBOM/provenance đã ký trên registry và thay đổi sẽ mất sạch ngay khi pod tự khởi động lại.
+          * **Bẫy "SBOM lưu dạng file rời không đánh chỉ mục":** Nếu có 200 microservice mà mỗi repo cất file `sbom.json` riêng lẻ ở build artifact cũ, khi có zero-day bạn không thể truy vấn một lần ra toàn bộ dịch vụ bị ảnh hưởng; cần đồng bộ SBOM vào một hệ thống đánh chỉ mục tập trung gắn theo `digest`.
         readmeRelated:
           anchorList: []
   - groupID: 5
@@ -71,18 +376,123 @@ interviewQuestion:
       - index: 0
         question: "Khi registry dùng cache hoặc mirror để phân phối container image tới nhiều môi trường, bạn sẽ kiểm soát điều gì để tránh tải sai phiên bản hoặc dùng dữ liệu cũ?"
         knowledge: "Cơ chế vận hành pull-through cache và registry mirror cho OCI image: hiểu rõ tương tác giữa tag lookup, manifest resolution và content-addressable layer caching; các rủi ro dùng dữ liệu cũ khi tag mutable bị ghi đè hoặc TTL cache chưa hết hạn; biện pháp kiểm soát gồm kéo image theo immutable digest ở môi trường triển khai, đồng bộ có xác thực (replication verification) và thiết kế chính sách cache/imagePullPolicy phù hợp."
-        answer: ""
+        answer: |-
+          ### 1. Trả lời trực diện
+
+          Khi phân phối container image qua **pull-through cache** hoặc **registry mirror**, rủi ro lớn nhất nằm ở bước **phân giải tag sang manifest** khi dùng mutable tag trong lúc cache chưa hết hạn (stale TTL). Để kiểm soát triệt để, phải kéo image trên môi trường triển khai bằng **immutable digest (`@sha256:...`)**, kết hợp cơ chế đồng bộ mirror có kiểm tra checksum và cấu hình `imagePullPolicy` phù hợp.
+
+          ### 2. Cơ chế Cache / Mirror & Điểm nghẽn đồng nhất
+
+          * **Cách OCI Pull-through Cache hoạt động theo 2 pha:**
+            1. **Tag / Manifest Resolution (`GET /v2/<repo>/manifests/<tag>`):** Chứa bảng ánh xạ từ tên tag sang danh sách layer digest; bước này phụ thuộc trực tiếp vào **TTL cache** nếu bạn dùng tag thay đổi được (`:latest`, `:staging`).
+            2. **Layer Blob Fetching (`GET /v2/<repo>/blobs/sha256:...`):** Mỗi layer định danh theo hàm băm nội dung (`content-addressable`), nên lưu cache **an toàn tuyệt đối mãi mãi** vì một `sha256` không bao giờ đổi nội dung.
+          * **Ba biện pháp kiểm soát đồng bộ giữa nhiều vùng/môi trường:**
+            * **Kéo theo Digest trên CD:** Khi đã chỉ định `@sha256:9f8a...`, cache/mirror hoặc trả về đúng manifest có mã băm đó hoặc báo lỗi `404` — không bao giờ trả nhầm bản cũ.
+            * **Push-based Replication có kiểm tra chữ ký:** Với môi trường production đa region, chủ động replicate từ registry trung tâm sang các registry vùng thay vì chỉ dùng pull-through bị động, kèm đối chiếu manifest digest và chữ ký sau đồng bộ.
+            * **Điều chỉnh `imagePullPolicy` hợp lý:** Dùng `IfNotPresent` khi tham chiếu theo **digest** (tận dụng cache cục bộ của node mà vẫn bảo đảm đúng 100% nội dung); chỉ dùng `Always` cho các môi trường dev/test còn dùng floating tag.
+
+          ### 3. Ví dụ minh họa
+
+          Cấu hình `containerd` trỏ qua registry mirror cục bộ nhưng manifest triển khai luôn ghim chặt digest:
+
+          ```yaml
+          # Deployment trên cluster edge/multi-region: mirror vẫn phục vụ layer từ cache nội vùng
+          # nhưng containerd luôn kiểm tra khớp đúng sha256 của manifest
+          image: registry.example.com/prod/checkout-svc:v3.2.0@sha256:7c41d8b2e5a9...
+          imagePullPolicy: IfNotPresent
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+
+          * **Hiểu nhầm về `imagePullPolicy: IfNotPresent`:** Nhiều người tránh `IfNotPresent` vì sợ node dùng image cũ, nhưng thực chất vấn đề nằm ở **tag mutable** (`:v1`), không phải ở `IfNotPresent`. Khi đã dùng `@sha256:...`, `IfNotPresent` vừa nhanh vừa bất biến và giúp cluster vẫn tự khởi động lại Pod khi registry trung tâm tạm mất kết nối.
+          * **Cẩn thận giới hạn Rate Limit & Failover ở Mirror:** Pull-through cache vẫn cần cơ chế *fallback* hoặc lưu sẵn các image nền thiết yếu trên registry nội bộ để tránh gián đoạn deploy khi upstream registry (như Docker Hub) giới hạn băng thông hoặc bảo trì.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Bạn sẽ xây dựng chính sách lưu giữ và dọn dẹp artifact thế nào để tiết kiệm dung lượng nhưng vẫn đáp ứng rollback, kiểm toán và khả năng tái triển khai?"
         knowledge: "Nguyên tắc thiết kế Artifact Retention & Cleanup Policy: phân tầng thời gian lưu giữ theo vòng đời (xóa nhanh bản build PR/snapshot cũ, giữ có giới hạn bản staging, bảo vệ dài hạn bản đã promote lên production); cơ chế bảo vệ bắt buộc không xóa các artifact đang chạy trên cluster hoặc nằm trong cửa sổ rollback/compliance audit; và lưu ý dọn dẹp tham chiếu manifest trước khi chạy garbage collection thu hồi layer dùng chung."
-        answer: ""
+        answer: |-
+          ### 1. Trả lời trực diện
+
+          Chính sách lưu giữ (**Retention & Cleanup**) phải **phân tầng theo vòng đời artifact**, kết hợp **quy tắc bảo vệ (allowlist/pinning)** để không bao giờ xóa nhầm bản đang chạy trên cluster hoặc nằm trong cửa sổ rollback/kiểm toán, và thực hiện theo trình tự hai bước: **xóa tham chiếu (untag/soft-delete)** rồi mới chạy **Garbage Collection (GC)**.
+
+          ### 2. Kiến trúc phân tầng lưu giữ & cơ chế dọn dẹp an toàn
+
+          | Tầng / Kho artifact | Mức lưu giữ đề xuất | Điều kiện miễn trừ (Không bao giờ xóa) |
+          | :--- | :--- | :--- |
+          | **PR / Dev / Snapshot** | Giữ tối đa 7–14 ngày hoặc 5–10 bản build gần nhất mỗi nhánh | Không áp dụng giữ lâu (dọn tự động theo lịch) |
+          | **Staging / Release Candidate** | Giữ 30–90 ngày hoặc N phiên bản gần nhất | Các bản đang chờ QA/UAT ký duyệt |
+          | **Production / Promoted** | Lưu giữ dài hạn (1–7 năm tùy chuẩn tuân thủ/kiểm toán) | **Bắt buộc bảo vệ:** digest đang chạy trên Kubernetes/VM, N bản rollback gần nhất, và tag release chính thức |
+
+          * **Cơ chế Garbage Collection 2 pha (tránh xóa hỏng layer dùng chung):**
+            * Trong OCI registry, nhiều image chia sẻ chung layer base OS/JRE. Chính sách retention chỉ xóa **Manifest / Tag** của bản cũ (thường có giai đoạn *soft-delete*).
+            * Sau đó chạy **Garbage Collection** (có chế độ *read-only* tạm thời hoặc lock-free online GC) để chỉ thu hồi các blob layer thực sự có số tham chiếu bằng `0` (*unreferenced blobs*).
+
+          ### 3. Ví dụ minh họa
+
+          Quy tắc retention mẫu kiểu Harbor/ECR (ưu tiên bảo vệ tag release và bản gần nhất):
+
+          ```yaml
+          retention_rules:
+            - repo: "dev/*"
+              action: retain_last_n_days
+              days: 14
+            - repo: "prod/*"
+              action: retain_last_n_versions
+              count: 30
+              tag_exclude_pattern: "v*.*.*"   # Khóa bảo vệ mọi release tag theo SemVer
+          safety_checks:
+            protect_currently_deployed_digests: true
+            gc_schedule: "0 2 * * 0"          # Chạy GC định kỳ cuối tuần sau khi đã untag
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+
+          * **Thảm họa "xóa mất artifact đang chạy lúc cluster autoscaling":** Nếu chính sách chỉ đếm `giữ 10 bản mới nhất` mà không kiểm tra **Active Deployment Inventory**, một dịch vụ ổn định ít thay đổi suốt 6 tháng có thể bị xóa mất image; khi node mới scale-out sẽ gặp lỗi `ImagePullBackOff` hàng loạt.
+          * **Quên dọn tệp kèm theo (Referrers/Signatures/SBOM):** Khi xóa manifest image cũ, cần cấu hình GC dọn luôn các referrer artifact mồ côi (`cosign` signature, SBOM) đi kèm, đồng thời luôn chạy chế độ `--dry-run` kiểm tra trước khi áp dụng rule dọn dẹp mới lên production.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Bạn sẽ thiết kế promotion từ staging sang production như thế nào để dùng chính artifact đã vượt qua kiểm thử, và sẽ điều tra ra sao nếu production chạy nội dung khác staging?"
         knowledge: "Mẫu Artifact Promotion không build lại (promote-not-rebuild): thăng hạng chính artifact bất biến đã qua kiểm thử (chuyển quyền/tag/repository hoặc sao chép giữ nguyên digest từ staging sang production) kèm kiểm tra chữ ký và cổng phê duyệt; và phương pháp điều tra sai lệch giữa staging với production bằng cách so sánh image/package digest thực tế đang chạy, lịch sử promotion, cấu hình runtime/env tách biệt và cache tầng phân phối."
-        answer: ""
+        answer: |-
+          ### 1. Trả lời trực diện
+
+          Promotion chuẩn từ staging sang production phải tuân thủ tuyệt đối nguyên tắc **Promote, Do Not Rebuild**: giữ nguyên bản build bất biến đã vượt qua kiểm thử bằng cách **sao chép theo đúng digest (kèm signature & SBOM)** sang kho production sau khi qua cổng phê duyệt. Nếu phát hiện production chạy khác staging, điều tra ngay bằng cách **đối chiếu digest thực tế đang chạy**, rà soát **nhật ký promotion**, **cấu hình runtime bên ngoài artifact** và **cache phân phối**.
+
+          ### 2. Thiết kế Promotion & Quy trình điều tra sai lệch
+
+          * **Thiết kế quy trình Artifact Promotion (Staging → Production):**
+            1. **Không chạy lại `mvn build` hay `docker build` ở bước deploy production** — tránh mọi rủi ro kéo dependency mới hoặc lệch timestamp.
+            2. **Kiểm tra điều kiện trước khi promote (Promotion Gate):** Xác minh artifact trên `staging` đã đủ dấu tích: test E2E đạt, scan CVE không vượt ngưỡng, còn chữ ký CI hợp lệ và được người có thẩm quyền (*release approver*) duyệt.
+            3. **Thao tác Promote giữ nguyên Digest:** Dùng công cụ sao chép OCI nguyên trạng (ví dụ `crane copy` / `skopeo copy` / Artifactory Promote API) chuyển image cùng chữ ký và SBOM từ `staging/<app>@sha256:...` sang `prod/<app>@sha256:...`; sau đó cập nhật GitOps manifest production trỏ vào đúng `sha256` đó.
+          * **4 bước điều tra khi nghi ngờ Production chạy khác Staging:**
+
+          | Bước kiểm tra | Lệnh / Đối tượng đối chiếu | Nguyên nhân thường gặp phát hiện được |
+          | :--- | :--- | :--- |
+          | **1. So sánh Digest thực thi** | Đối chiếu `imageID` (`sha256`) trên Pod staging vs. production | Có job khác vừa rebuild đè tag hoặc deploy tay nhầm phiên bản |
+          | **2. Kiểm tra Audit Log Promotion** | Lịch sử sao chép/promote trên registry và PR GitOps production | Promote nhầm tag thay vì digest đã test |
+          | **3. Tách biệt Cấu hình Runtime** | So sánh `ConfigMap`, `Secret`, feature flags, biến môi trường | **Cùng 1 artifact** nhưng hành vi khác do env/flag lệch |
+          | **4. Kiểm tra Cache Node / Mirror** | `crictl images --digests` trên node và TTL của mirror | Node cũ giữ cache tag mutable khi thiếu `@sha256:` |
+
+          ### 3. Ví dụ minh họa
+
+          Lệnh promote OCI image kèm toàn bộ referrer (chữ ký/SBOM) giữ nguyên 100% digest và lệnh đối chiếu hai môi trường:
+
+          ```bash
+          # 1. Promote nguyên trạng từ staging sang prod (giữ nguyên digest sha256)
+          oras cp -r \
+            "registry.example.com/staging/order-service@sha256:9f8a12bc4d..." \
+            "registry.example.com/prod/order-service:v1.4.2"
+
+          # 2. Điều tra nhanh sự khác biệt digest đang chạy thực tế trên hai cluster
+          kubectl --context staging get pods -l app=order -o jsonpath='{.items[*].status.containerStatuses[*].imageID}'
+          kubectl --context prod    get pods -l app=order -o jsonpath='{.items[*].status.containerStatuses[*].imageID}'
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+
+          * **Nhầm lẫn giữa "lệch code" và "lệch cấu hình":** Theo *Twelve-Factor App*, cấu hình theo môi trường (URL DB, feature flag, secret) phải nằm ngoài artifact. Khi `imageID` (`sha256`) giống hệt nhau mà production chạy khác staging, 90% nguyên nhân nằm ở biến môi trường/feature flag hoặc dữ liệu schema DB chưa đồng bộ, không phải do build sai.
+          * **Bẫy dùng `docker pull` + `docker push` để promote:** Giải nén rồi nén lại bằng Docker daemon cũ có thể thay đổi nén layer hoặc làm mất OCI manifest list/attestation đi kèm, dẫn tới thay đổi **manifest digest** dù nội dung code không đổi; luôn dùng công cụ thao tác trực tiếp trên registry API như `crane cp`, `skopeo copy` hoặc `oras cp`.
         readmeRelated:
           anchorList: []

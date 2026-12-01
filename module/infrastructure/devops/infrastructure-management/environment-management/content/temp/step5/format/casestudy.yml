@@ -6,14 +6,141 @@ caseStudy:
         situation: "Một nhóm vận hành ứng dụng thương mại điện tử xác nhận bản phát hành mới vượt qua toàn bộ kiểm thử trên staging, nhưng khi lên production, tác vụ xử lý đơn hàng thường xuyên hết thời gian chờ dù image có cùng digest. Staging chỉ có một instance cơ sở dữ liệu và lưu lượng giả lập nhỏ, trong khi production sử dụng nhiều vùng, autoscaling và connection pool với giới hạn khác; cấu hình của từng môi trường được lưu rải rác trong Helm values và biến CI. Nhóm cần đánh giá mức độ tương đồng cần thiết giữa các môi trường và bằng chứng để phân biệt lỗi ứng dụng với sai khác hạ tầng hoặc cấu hình."
         resolve: "Chuẩn hóa cấu hình môi trường theo một nguồn chân lý tập trung (như Helm values phân tầng base và overlay theo GitOps) để loại bỏ biến CI rời rạc, đồng thời thiết lập tương đồng về tôpô kết nối trên staging (bật multi-AZ mô phỏng độ trễ liên vùng, giới hạn connection pool và tỷ lệ tài nguyên tương ứng với production) thay vì chỉ nhân bản quy mô phần cứng. Để phân tách lỗi ứng dụng với sai khác hạ tầng, đối chiếu song song cấu hình hiệu lực lúc chạy (effective config, timeout và kích thước pool), độ trễ mạng liên vùng, số lượng kết nối mở và chỉ số tài nguyên (CPU throttling, tranh chấp khóa cơ sở dữ liệu) dưới kịch bản tải tương đương trước khi sửa mã nguồn. Giải pháp này phù hợp khi ngân sách không cho phép sao chép toàn bộ quy mô production lên staging nhưng vẫn cần tái hiện đúng điểm nghẽn kiến trúc."
         knowledge: "Nguyên lý tương đồng môi trường (environment parity) trong DevOps không đòi hỏi kích thước phần cứng bằng nhau tuyệt đối, mà nhấn mạnh sự đồng nhất về tôpô, cấu hình hiệu lực, phiên bản phụ thuộc và tỷ lệ giới hạn tài nguyên (như kích thước connection pool so với số replica và worker). Độ trễ mạng liên vùng (cross-AZ latency), tranh chấp khóa cơ sở dữ liệu và cạn kiệt connection pool là các lỗi phi tuyến tính chỉ bộc lộ khi hội tụ đủ phân tán, tải đồng thời và cơ chế autoscaling thực tế. Quản lý cấu hình tập trung, bất biến theo phiên bản giúp loại bỏ hiện tượng trôi cấu hình (configuration drift) giữa các môi trường."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc (Sai lệch Tôpô & Tỷ lệ cấu hình dù cùng Image Digest):**
+            1. **Khác biệt Tôpô & Độ trễ liên vùng:** Production chạy đa vùng (Multi-AZ App <-> Primary DB khác AZ + Read Replica có replication lag), cộng với **autoscaling** nhân bản số Pod lên 20 làm tổng kết nối `20 × poolSize` vượt trần connection pool/chịu tải của DB, gây tranh chấp row lock và timeout — hiện tượng không bao giờ lộ trên Staging 1 instance đơn AZ!
+            2. **Configuration Drift từ biến CI rời rạc:** Timeout HTTP/DB, `hikari.maximum-pool-size` hay `spring.profiles` bị ghi đè rải rác trong biến môi trường CI/CD thay vì nằm cùng một nguồn GitOps.
+          - **Phản ví dụ xử lý:** Ép tăng gấp đôi ngân sách để copy y nguyên 100% số node của production lên staging (tốn kém nhưng vẫn vô dụng nếu biến CI vẫn lệch), hoặc vội sửa code ứng dụng trước khi đối chiếu effective config và chỉ số khóa DB/throttling.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (GitOps Helm Base/Overlay Parity + Checklist Đối chiếu Bằng chứng)
+          **Bước A — Chuẩn hóa nguồn chân lý duy nhất bằng Helm Base + Overlays (`values-base.yaml` -> `staging` / `production`):**
+          ```yaml
+          # charts/order-service/values-base.yaml (Nguồn cấu hình chung bất biến, CẤM ghi đè ngầm từ biến CI!)
+          image:
+            repository: registry.example.test/ecommerce/order-service
+            digest: "sha256:<IMMUTABLE_DIGEST>"
+          appConfig:
+            orderTimeoutMs: "4000"
+            dbPoolMaxSize: "10"     # Giữ cố định tỷ lệ pool/replica (10 conn / pod) ở cả Staging & Prod
+            dbPoolConnTimeoutMs: "2000"
+          ```
+          ```yaml
+          # charts/order-service/overlays/staging/values.yaml (Tương đồng tôpô thu gọn: vẫn Multi-AZ + Autoscaling tỷ lệ!)
+          replicaCount: 2
+          autoscaling:
+            enabled: true
+            minReplicas: 2
+            maxReplicas: 6 # Tỷ lệ thu nhỏ ~1/4 nhưng vẫn test được cơ chế scale-out & tổng pool 6*10=60!
+          database:
+            multiAz: true  # Bắt buộc bật Multi-AZ trên staging để mô phỏng đúng RTT & failover
+            maxConnections: 80
+          ```
+
+          **Bước B — Lệnh đối chiếu Effective Config & Phân tách Lỗi Hạ tầng vs Lỗi Code:**
+          ```bash
+          # 1. Diff cấu hình hiệu lực thực tế giữa Staging và Production từ GitOps trước khi deploy:
+          diff -u <(helm template order charts/order-service -f charts/order-service/values-base.yaml -f charts/order-service/overlays/staging/values.yaml) \
+                  <(helm template order charts/order-service -f charts/order-service/values-base.yaml -f charts/order-service/overlays/production/values.yaml)
+
+          # 2. Trên Production lúc timeout: đối chiếu đồng thời CPU throttling Pod, Lock DB & kết nối đang chờ:
+          kubectl exec -n prod deploy/order-service -- cat /sys/fs/cgroup/cpu.stat
+          # Trên PostgreSQL: SELECT state, wait_event_type, wait_event, count(*) FROM pg_stat_activity GROUP BY 1,2,3;
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng:**
+            ```bash
+            helm lint charts/order-service -f charts/order-service/values-base.yaml -f charts/order-service/overlays/staging/values.yaml
+            # Chạy bài load test k6 trên Staging có Multi-AZ & giới hạn pool=10 để tái hiện đúng nút cổ chai lock/pool trước khi đưa lên Prod:
+            k6 run --vus 50 --duration 3m order_checkout_load.js
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử tiêm độ trễ mạng giả lập (`tc netem delay 5ms` hoặc Istio fault injection) giữa 2 AZ trên Staging để phát hiện các hàm gọi N+1 query tới DB vốn bình thường ở local (`0.2 ms`) nhưng sẽ nổ timeout ở Multi-AZ (`2-5 ms` × 500 queries!).
+            2. Đặt cổng CI kiểm tra **zero unversioned env vars**: từ chối pipeline nếu phát hiện biến cấu hình ứng dụng nằm trong UI CI thay vì file GitOps.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Doanh nghiệp đặt development, testing và production trong cùng một tài khoản cloud để tiết kiệm chi phí, phân tách bằng tên tài nguyên và namespace Kubernetes; một job kiểm thử dùng nhầm endpoint của production và tạo dữ liệu giả trong hệ thống khách hàng. Tài khoản CI của nhóm phát triển có quyền thay đổi cả security group và database ở mọi môi trường, còn các chính sách mạng cho phép kết nối chéo không giới hạn. Nhóm hạ tầng cần đánh giá các ranh giới cô lập về danh tính, mạng, tài nguyên và quyền thao tác để hạn chế tác động khi cấu hình hoặc thông tin truy cập bị dùng sai."
         resolve: "Thiết lập ranh giới cô lập cứng ở tầng tài khoản hoặc project cloud riêng biệt (tối thiểu là VPC riêng kèm ranh giới IAM theo từng môi trường) để loại bỏ nguy cơ đặt nhầm tên tài nguyên hay namespace dẫn tới chạm dữ liệu production. Áp dụng nguyên tắc đặc quyền tối thiểu cho tài khoản CI theo môi trường (pipeline nhánh phát triển chỉ có quyền trên development/testing, tách riêng vai trò triển khai production có phê duyệt và thu hồi quyền sửa trực tiếp security group hoặc database từ job ứng dụng), kết hợp chính sách mạng mặc định từ chối (default-deny NetworkPolicy, tách subnet không định tuyến chéo giữa non-production và production) cùng bước kiểm tra ràng buộc endpoint trước khi chạy kiểm thử. Cách tiếp cận nhiều lớp này cần thiết nhằm thu hẹp bán kính ảnh hưởng (blast radius) ngay cả khi tệp cấu hình hoặc thông tin xác thực bị cấu hình sai."
         knowledge: "Cô lập môi trường dựa trên quy ước đặt tên hoặc phân tách logic nhẹ (như dùng chung cụm Kubernetes, chung VPC và tài khoản cloud) không tạo ra ranh giới bảo mật thực sự vì vẫn chia sẻ mặt phẳng điều khiển, định tuyến mạng và phạm vi quyền IAM. Chiến lược phòng vệ theo chiều sâu (defense in depth) yêu cầu tách biệt đồng thời bốn lớp: ranh giới tài khoản/tài nguyên (blast radius isolation), danh tính và phân quyền theo môi trường (IAM/RBAC least privilege), phân đoạn mạng (network segmentation) và kiểm soát điểm cuối dịch vụ. Nhờ đó, một sai sót cấu hình đơn lẻ ở ứng dụng hoặc CI không thể lan sang hệ thống khách hàng thật."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Bốn lớp ranh giới bị thiếu khi gom tất cả vào 1 tài khoản + 1 VPC + 1 cụm K8s:**
+            1. **Không có ranh giới tài khoản/VPC:** Cùng một account không hề tốn ít chi phí hơn so với tách tài khoản AWS/GCP Project (tài khoản trống $0!) nhưng lại khiến sai 1 chữ trong tên secret/endpoint (`prod` vs `dev`) chạm thẳng dữ liệu thật!
+            2. **Shared CI Admin Role:** Token CI nhánh feature có quyền sửa `SecurityGroup` và `RDS` trên cả Production.
+            3. **Mạng phẳng thông chéo:** Pod ở namespace `testing` kết nối thẳng tới DB/API của namespace `production` (không có tường lửa mạng hay `NetworkPolicy` chặn).
+            4. **Thiếu Endpoint Pre-flight Guard:** Job test chạy thẳng mà không xác minh target URL có thuộc whitelist non-prod không.
+          - **Before (Phản ví dụ cấu hình):** Một AWS Account + 1 IAM Policy `"Action": ["ec2:*", "rds:*"], "Resource": "*"` cho CI runner.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (4-Layer Isolation: Account/IAM Boundary + NetworkPolicy + Pre-Test Endpoint Guard)
+          **Bước A — Cô lập Tài khoản & Quyền CI theo môi trường (`Terraform IAM & OIDC Condition`):**
+          ```hcl
+          # Role cho CI nhánh phát triển/test: CHỈ deploy được vào Non-Prod Account/Resources, CẤM tuyệt đối sửa SG/RDS Prod!
+          resource "aws_iam_role" "ci_nonprod_deployer" {
+            name = "ci-nonprod-deployer"
+            assume_role_policy = jsonencode({
+              Version = "2012-10-17"
+              Statement = [{
+                Effect    = "Allow"
+                Principal = { Federated = var.oidc_provider_arn }
+                Action    = "sts:AssumeRoleWithWebIdentity"
+                Condition = {
+                  StringLike = { "token.actions.githubusercontent.com:sub" = "repo:org/app:ref:refs/heads/*" }
+                }
+              }]
+            })
+          }
+          # Role Production riêng biệt: chỉ cho phép từ environment:production đã có manual approval + KHÔNG gán ec2:AuthorizeSecurityGroup* cho app CI!
+          ```
+
+          **Bước B — Chặn kết nối chéo ở tầng mạng (`Kubernetes NetworkPolicy` nếu còn dùng chung cụm chuyển tiếp):**
+          ```yaml
+          apiVersion: networking.k8s.io/v1
+          kind: NetworkPolicy
+          metadata:
+            name: isolate-testing-egress
+            namespace: testing
+          spec:
+            podSelector: {}
+            policyTypes: ["Egress"]
+            egress:
+              - to:
+                  - namespaceSelector:
+                      matchLabels:
+                        env: testing # Chỉ gọi trong namespace testing + kube-dns, CHẶN gọi sang namespace production hay CIDR prod!
+              - to:
+                  - namespaceSelector:
+                      matchLabels:
+                        kubernetes.io/metadata.name: kube-system
+                ports:
+                  - { protocol: UDP, port: 53 }
+                  - { protocol: TCP, port: 53 }
+          ```
+
+          **Bước C — Script Pre-Flight Guard chặn ngay job kiểm thử nếu trỏ nhầm Endpoint Production (`assert_nonprod_target.sh`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          TARGET_URL="${1:?missing TARGET_URL}"
+          if [[ "${TARGET_URL}" =~ (prod\.|api\.example\.test) ]] || [[ "${ENVIRONMENT:-}" == "production" ]]; then
+            echo "FATAL: Refusing to run test job against production endpoint: ${TARGET_URL}" >&2
+            exit 1
+          fi
+          echo "Target endpoint verified as non-production: ${TARGET_URL}"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng:**
+            ```bash
+            terraform validate
+            kubectl apply --dry-run=client -f isolate-testing-egress.yaml
+            bash -n assert_nonprod_target.sh && bash assert_nonprod_target.sh "https://staging-api.example.test"
+            # Thử truyền URL prod -> script phải thoát exit 1 ngay trước khi gửi 1 byte test nào!
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử dùng một Pod trong namespace `testing` gọi sang `order-api.production.svc.cluster.local`: xác nhận `NetworkPolicy` chặn ngay ở tầng kernel CNI.
+            2. Chuyển hẳn sang **Multi-Account / Multi-Project Cloud Organization** (ví dụ `org-dev`, `org-staging`, `org-prod`) kết hợp **SCP** chặn tuyệt đối VPC Peering giữa Non-Prod và Prod — chi phí quản lý tài khoản riêng bằng `$0` nhưng loại bỏ triệt để rủi ro chạm chéo!
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -23,14 +150,149 @@ caseStudy:
         situation: "Một dịch vụ thanh toán lấy thông tin kết nối và API key từ secret manager, nhưng staging vẫn dùng khóa chung với production do trước đây sao chép bộ biến môi trường khi khởi tạo hệ thống. Trong lần luân chuyển khóa production, staging tiếp tục hoạt động bằng khóa cũ và một bản triển khai từ pipeline ghi đè giá trị được cập nhật thủ công, gây lỗi kết nối không đồng nhất giữa các pod. Nhật ký chỉ hiển thị tên secret mà không thể hiện phiên bản được nạp tại thời điểm chạy; nhóm cần phân tích cách quản lý phạm vi, vòng đời và khả năng truy vết cấu hình bí mật qua các môi trường."
         resolve: "Tách biệt hoàn toàn phạm vi lưu trữ và định danh secret theo từng môi trường (dùng đường dẫn riêng hoặc instance secret manager độc lập cho staging và production) kèm chính sách truy cập IAM ràng buộc theo môi trường để chấm dứt việc dùng chung khóa thanh toán. Loại bỏ thao tác cập nhật thủ công bằng cách đưa tham chiếu secret vào quy trình triển khai tự động (sử dụng External Secrets/CSI driver đồng bộ theo phiên bản hoặc gắn hash phiên bản secret vào metadata triển khai để khởi động lại pod đồng loạt khi luân chuyển khóa), đồng thời ghi nhật ký siêu dữ liệu an toàn gồm môi trường, phiên bản secret (version ID/hash) và thời điểm nạp thay vì giá trị thô. Chiến lược này áp dụng bắt buộc cho các dịch vụ nhạy cảm cần vừa xoay vòng khóa không gián đoạn, vừa truy vết chính xác trạng thái từng pod."
         knowledge: "Quản lý secrets đa môi trường đòi hỏi cô lập không gian lưu trữ và quyền truy cập nhằm ngăn tác động chéo khi xoay vòng khóa (key rotation) hoặc khi môi trường thử nghiệm bị xâm phạm. Kết hợp cơ chế đánh phiên bản (secret versioning) và cập nhật bất biến (immutable rollout) giúp đồng bộ dữ liệu giữa kho lưu trữ bí mật và bộ nhớ pod, tránh hiện tượng pipeline ghi đè ngược thay đổi thủ công hoặc lệch khóa giữa các bản sao. Khả năng truy vết an toàn (auditable secret resolution) dựa trên việc ghi nhận version ID, nguồn nạp và dấu thời gian mà tuyệt đối không làm lộ nội dung bí mật ra nhật ký."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Ba lỗi quản trị Secret khiến luân chuyển khóa gây hỗn loạn:**
+            1. **Shared Secret Across Environments:** Staging và Production đọc chung 1 đường dẫn secret (`payment/api-key`) -> staging bị lộ hoặc test hỏng làm lộ khóa thật của production; khi xoay vòng khóa production, staging gãy hoặc tiếp tục giữ bản sao cũ.
+            2. **Out-of-band Manual Update vs Pipeline Overwrite:** Admin sửa secret bằng tay vào K8s `Secret`, sau đó pipeline deploy lại K8s manifest ghi đè giá trị cũ từ Git/CI vars -> gây tình trạng Pod cũ dùng khóa mới, Pod mới lại chạy khóa cũ!
+            3. **Thiếu Secret Version Observability:** Log chỉ ghi `"Loaded payment-secret"` mà không có `versionId` / `sha256` rút gọn -> không thể biết Pod nào đang cầm khóa cũ hay mới.
+          - **Before (Phản ví dụ cấu hình):** K8s `Secret` static trong Helm chart + không tách prefix theo môi trường.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Per-Env Secret Path + ExternalSecret Versioning + Safe Version Audit Log)
+          **Bước A — Tách hoàn toàn phạm vi Secret & đồng bộ tự động có kiểm soát phiên bản bằng `ExternalSecret`:**
+          ```yaml
+          # Production: CHỈ IAM Role của Prod đọc được prefix `prod/payment/*`
+          apiVersion: external-secrets.io/v1beta1
+          kind: ExternalSecret
+          metadata:
+            name: payment-secrets
+            namespace: prod-payment
+          spec:
+            refreshInterval: 5m # Tự động đồng bộ khi secret manager xoay vòng khóa (không cập nhật K8s Secret bằng tay!)
+            secretStoreRef:
+              name: aws-secretsmanager-prod
+              kind: ClusterSecretStore
+            target:
+              name: payment-runtime-secret
+              creationPolicy: Owner
+            data:
+              - secretKey: API_KEY
+                remoteRef:
+                  key: prod/payment/gateway # Đường dẫn tách biệt hoàn toàn với staging/payment/gateway
+                  property: apiKey
+              - secretKey: SECRET_VERSION_ID
+                remoteRef:
+                  key: prod/payment/gateway
+                  metadataPolicy: Fetch
+                  property: versionId # Nạp kèm versionId để đối chiếu an toàn
+          ```
+          *(Kết hợp controller như **Reloader** gắn annotation `reloader.stakater.com/auto: "true"` trên Deployment để tự động rolling-restart toàn bộ Pod đồng loạt khi `payment-runtime-secret` đổi version!)*
+
+          **Bước B — Java Metadata Audit Logger (chỉ ghi `env`, `secretPath`, `versionId` và `fingerprint` 8 ký tự, TUYỆT ĐỐI KHÔNG in giá trị secret thô):**
+          ```java
+          import java.nio.charset.StandardCharsets;
+          import java.security.MessageDigest;
+          import java.time.Instant;
+          import java.util.HexFormat;
+
+          public class SecretAuditLogger {
+              public static String buildAuditEvent(String env, String secretPath, String versionId, String secretValue) throws Exception {
+                  byte[] hash = MessageDigest.getInstance("SHA-256").digest(secretValue.getBytes(StandardCharsets.UTF_8));
+                  String shortFingerprint = HexFormat.of().formatHex(hash).substring(0, 8); // Chỉ 8 hex chars không thể đảo ngược
+                  return String.format("{\"ts\":\"%s\",\"env\":\"%s\",\"secret\":\"%s\",\"versionId\":\"%s\",\"fp\":\"%s\"}",
+                          Instant.now(), env, secretPath, versionId, shortFingerprint);
+              }
+
+              public static void main(String[] args) throws Exception {
+                  String exampleSecret = "sk_example_" + "placeholder_only";
+                  String logLine = buildAuditEvent("production", "prod/payment/gateway", "v42", exampleSecret);
+                  if (logLine.contains(exampleSecret)) {
+                      throw new AssertionError("Raw secret leaked into audit log!");
+                  }
+                  System.out.println("Safe Secret Audit: " + logLine);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng:**
+            ```bash
+            kubectl apply --dry-run=client -f external-secret-prod.yaml
+            javac SecretAuditLogger.java && java SecretAuditLogger
+            # Xác nhận IAM Policy của Staging bị từ chối khi đọc đường dẫn `prod/payment/*`:
+            aws iam simulate-principal-policy --policy-source-arn <STAGING_ROLE_ARN> \
+              --action-names secretsmanager:GetSecretValue --resource-arns "arn:aws:secretsmanager:ap-southeast-1:123456789012:secret:prod/payment/*"
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử xoay vòng khóa theo chế độ **Dual-Active Keys** (cổng đối tác cho phép cả key `v41` và `v42` cùng hợp lệ trong cửa sổ 24 giờ): cập nhật `v42` lên Secret Manager -> Reloader rollout sạch toàn bộ Pod lên `versionId=v42` (xác nhận qua log `fp`) rồi mới thu hồi `v41` không mất 1 giây downtime!
+            2. Đảm bảo file manifest `ExternalSecret` chỉ khai báo tham chiếu (`remoteRef`) chứ không chứa giá trị bí mật tĩnh nên Pipeline deploy không bao giờ ghi đè ngược giá trị đã xoay vòng.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Đội QA cần dữ liệu đủ thực tế để kiểm thử tính toán chiết khấu và hoàn tiền nên đề xuất sao chép snapshot cơ sở dữ liệu production sang testing; snapshot chứa thông tin định danh cá nhân, giao dịch nhạy cảm và liên kết tới dịch vụ gửi email thật. Một đợt thử nghiệm trước đã vô tình gửi thông báo tới khách hàng, trong khi nhóm sản phẩm lo rằng dữ liệu tổng hợp sẽ không phản ánh các trường hợp biên quan trọng. Người phụ trách môi trường cần đánh giá độ đại diện, quyền truy cập, cơ chế ẩn danh và cách cô lập các tác động bên ngoài của dữ liệu kiểm thử."
         resolve: "Xây dựng đường ống chuẩn bị dữ liệu thử nghiệm tự động từ snapshot production trong vùng xử lý cách ly trước khi đưa vào môi trường testing: áp dụng ẩn danh hóa và giả lập bảo toàn định dạng (masking/pseudonymization) cho thông tin định danh cá nhân (PII) và dữ liệu nhạy cảm nhưng giữ nguyên phân phối thống kê, tính toàn vẹn khóa ngoại và các trường hợp biên của chiết khấu, hoàn tiền (kết hợp bổ sung dữ liệu tổng hợp cho kịch bản hiếm). Song song đó, cô lập hoàn toàn tác động bên ngoài bằng cách thay thế cấu hình đích sang sandbox/mock server (như hộp thư chặn SMTP sink, tắt webhook và khóa cổng thanh toán thật ở cả cấu hình mặc định lẫn tường lửa egress của môi trường testing) và chỉ cấp quyền truy cập snapshot gốc cho pipeline xử lý dữ liệu tự động. Cách xử lý này cân bằng giữa độ tin cậy kiểm thử nghiệp vụ phức tạp với tuân thủ bảo mật và an toàn khách hàng."
         knowledge: "Dữ liệu kiểm thử chất lượng cao cần cân bằng giữa độ trung thực nghiệp vụ (data fidelity — bảo toàn quy luật phân phối, quan hệ thực thể và các tình huống biên) với yêu cầu bảo vệ dữ liệu cá nhân (PII minimization) và cô lập tác dụng phụ (side-effect isolation). Sao chép trực tiếp bản chụp production làm tăng bề mặt rò rỉ dữ liệu ở các môi trường vốn có kiểm soát truy cập lỏng lẻo hơn. Kỹ thuật ẩn danh bảo toàn ngữ nghĩa đi kèm chặn giao tiếp ngoại vi (egress filtering và service virtualization/mocking) đảm bảo các ca kiểm thử phản ánh đúng hành vi nghiệp vụ mà không gây phát sinh thông báo hay giao dịch thật."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Hai rủi ro nghiêm trọng khi copy thẳng Snapshot Production sang Testing:**
+            1. **Lộ lọt PII & Vi phạm tuân thủ:** Môi trường Testing cho phép nhiều developer/QA truy cập và thường có bảo mật lỏng lẻo hơn; sao chép nguyên văn họ tên, SĐT, email, địa chỉ, thông tin thẻ là vi phạm bảo vệ dữ liệu cá nhân.
+            2. **Side-Effect ra thế giới thật:** Nếu dữ liệu vẫn giữ email thật của khách hàng và endpoint SMTP/Webhook của production (hoặc cấu hình trong DB trỏ ra dịch vụ ngoài), job test hoàn tiền sẽ **bắn email/SMS/giao dịch thật tới khách hàng**!
+          - **Phản ví dụ xử lý:** Xóa trắng toàn bộ DB chỉ sinh 10 dòng `test1@example.com` ngẫu nhiên (làm lọt các ca biên lịch sử như đơn hàng nhiều mã giảm giá chồng nhau, hoàn tiền từng phần) HOẶC chỉ sửa biến `APP_ENV=test` trong khi bảng `notification_webhooks` trong DB vẫn giữ URL đối tác thật!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Isolated Anonymization Pipeline + SMTP Sink + Egress Guard)
+          **Bước A — Pipeline SQL ẩn danh hóa trong Staging-Sanitizer cách ly (giữ nguyên phân phối giá, chiết khấu, khóa ngoại, xóa sạch PII & webhook thật):**
+          ```sql
+          -- Chạy trên DB tạm trong vùng xử lý cách ly (QA KHÔNG được quyền truy cập bản gốc trước bước này!)
+          BEGIN;
+
+          -- 1. Giả danh tất định (Pseudonymization): giữ tính duy nhất & khóa ngoại qua hash kèm salt ngẫu nhiên mỗi đợt chạy
+          UPDATE customers
+          SET full_name = 'Customer_' || substr(md5(id::text || :'RUN_SALT'), 1, 8),
+              email     = 'user_' || id || '@sink.testing.local',
+              phone     = '0900' || lpad((id % 1000000)::text, 6, '0');
+
+          -- 2. Vô hiệu hóa mọi webhook/cổng thanh toán đối tác lưu trong cấu hình DB
+          UPDATE integration_endpoints
+          SET webhook_url = 'http://mock-gateway.testing.svc.cluster.local/sink',
+              is_live_mode = false;
+
+          -- 3. GIỮ NGUYÊN 100% số liệu nghiệp vụ phục vụ test chiết khấu/hoàn tiền (subtotal, discount_rules, tax, refund_amount)!
+          COMMIT;
+          ```
+
+          **Bước B — Cô lập tác dụng phụ 2 lớp (App Config trỏ SMTP Sink Mailpit + NetworkPolicy chặn mọi cổng SMTP/Webhook ra Internet):**
+          ```yaml
+          # 1. Mailpit SMTP Sink hứng 100% email QA để kiểm tra giao diện/nội dung mà KHÔNG bao giờ gửi ra ngoài
+          # APP_SMTP_HOST=mailpit.testing.svc.cluster.local  APP_SMTP_PORT=1025
+          apiVersion: networking.k8s.io/v1
+          kind: NetworkPolicy
+          metadata:
+            name: block-external-smtp-and-webhooks
+            namespace: testing
+          spec:
+            podSelector: {}
+            policyTypes: ["Egress"]
+            egress:
+              - to:
+                  - namespaceSelector:
+                      matchLabels: { kubernetes.io/metadata.name: testing } # Chỉ cho phép gọi mock/mailpit nội bộ
+              - to:
+                  - namespaceSelector:
+                      matchLabels: { kubernetes.io/metadata.name: kube-system }
+                ports: [{ protocol: UDP, port: 53 }, { protocol: TCP, port: 53 }]
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng:**
+            ```bash
+            kubectl apply --dry-run=client -f block-external-smtp-and-webhooks.yaml
+            # 1. Xác nhận 0 email/domain thật còn tồn tại trong DB testing trước khi cấp quyền cho QA:
+            # SELECT count(*) FROM customers WHERE email NOT LIKE '%@sink.testing.local';  --> PHẢI = 0!
+            # 2. Chạy bài test hoàn tiền trên testing -> kiểm tra hộp thư Mailpit nội bộ nhận đủ email thông báo nhưng Internet egress = 0!
+            ```
+          - **Case biên cần tự thử:**
+            1. Kiểm tra cả các **trường văn bản tự do** (`order_note`, `refund_reason`, JSON payload audit log) — người dùng thường nhập số điện thoại/STK vào ô ghi chú, cần chạy thêm bước quét/redact chuỗi dạng số thẻ/SĐT trước khi xuất snapshot cho QA.
+            2. Đảm bảo `RUN_SALT` dùng để hash pseudonymization **không được lưu lại lâu dài** nếu không cần tái liên kết, tránh nguy cơ giải mã ngược danh tính khách hàng từ bảng tra cứu.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -40,14 +302,127 @@ caseStudy:
         situation: "Một monorepo tạo preview environment riêng cho mỗi merge request bằng Terraform và Kubernetes, cho phép người kiểm thử truy cập URL tạm; sau khi nhiều nhánh bị đóng, các database, load balancer và DNS record tương ứng vẫn tồn tại khiến chi phí tăng đột biến. Có môi trường bị xóa giữa lúc job kiểm thử tích hợp đang chạy, môi trường khác dùng chung tên tài nguyên nên ghi đè lẫn nhau và một số secret vẫn còn trong namespace cũ. Nhóm platform cần đánh giá vòng đời môi trường tạm thời, định danh tài nguyên, đồng bộ thao tác cấp phát và thu hồi cùng khả năng kiểm toán chi phí."
         resolve: "Chuẩn hóa định danh tất định gắn mã duy nhất của merge request (như tiền tố `mr-<id>` hoặc hash rút gọn) cho toàn bộ tài nguyên từ namespace, secret, database đến load balancer và DNS record, đồng thời tách state Terraform riêng biệt theo từng preview environment để triệt tiêu xung đột ghi đè. Đồng bộ vòng đời cấp phát và thu hồi bằng webhook sự kiện đóng/merge nhánh kết hợp bộ dọn dẹp định kỳ theo TTL (sweeper) cho tài nguyên mồ côi; trước khi phá hủy, sử dụng cơ chế khóa phiên (lease/lock) hoặc kiểm tra trạng thái pipeline tích hợp đang chạy để không cắt ngang bài test. Ngoài ra, đóng gói secret vào phạm vi quản lý của cùng đồ thị Terraform/Kubernetes để thu hồi trọn vẹn khi xóa môi trường và bắt buộc gắn thẻ chi phí (`mr_id`, `owner`, `ttl`) nhằm kiểm toán ngân sách từng nhánh."
         knowledge: "Môi trường tạm thời (ephemeral/preview environments) chỉ vận hành an toàn và tiết kiệm khi có định danh cô lập tất định (deterministic isolation), tệp trạng thái tách biệt và cơ chế thu hồi tự động đa tầng (event-driven teardown kết hợp TTL garbage collection). Các tài nguyên nằm ngoài cụm Kubernetes như cơ sở dữ liệu quản lý, load balancer và bản ghi DNS thường không tự biến mất khi xóa namespace, dễ trở thành tài nguyên mồ côi làm tăng chi phí và giữ lại secrets nhạy cảm. Gắn nhãn phân bổ chi phí (cost allocation tags) ngay lúc khởi tạo là điều kiện tiên quyết để giám sát và xử lý rò rỉ tài nguyên."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Bốn nguyên nhân gây rò rỉ chi phí & xung đột trên Preview Environment:**
+            1. **Dùng chung tên tài nguyên & chung Terraform state:** Hai MR chạy song song ghi đè lên cùng tên namespace/DB/DNS hoặc tranh chấp state.
+            2. **Thu hồi không đồng bộ (chỉ xóa K8s namespace hoặc quên DB/LB/DNS ngoài cụm):** Các tài nguyên ngoài cụm như RDS, ALB, Route53 vẫn sống mãi sau khi merge/close PR.
+            3. **Race condition lúc xóa:** Webhook close/push mới bắn `destroy` trong khi job kiểm thử tích hợp đang chạy dở giữa chừng.
+            4. **Secret tạo ngoài đồ thị IaC & thiếu thẻ chi phí:** Không biết nhánh nào đang đốt tiền và để sót secret cũ.
+          - **Phản ví dụ cấu hình:** Dùng một biến tĩnh `namespace = "preview"` hoặc chỉ chạy `kubectl delete ns preview-${BRANCH}` (để sót RDS/ALB/DNS!).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Deterministic `mr-<ID>` Isolation + Concurrency Lock + TTL Sweeper)
+          **Bước A — Terraform đặt tên tất định, tách state key per-MR & gắn Tag kiểm toán FinOps (`preview/main.tf`):**
+          ```hcl
+          variable "mr_id" { type = string }
+          variable "ttl_hours" { default = 48 }
+
+          locals {
+            env_slug = "mr-${var.mr_id}" # Định danh tất định duy nhất cho mọi tài nguyên (NS, DB, DNS, LB)
+            common_tags = {
+              Environment = "preview"
+              MrId        = var.mr_id
+              ExpiresAt   = timeadd(timestamp(), "${var.ttl_hours}h")
+            }
+          }
+
+          resource "kubernetes_namespace" "preview_ns" {
+            metadata {
+              name   = local.env_slug
+              labels = { "preview-mr" = var.mr_id }
+            }
+          }
+
+          # DB & DNS gắn trực tiếp vào cùng state Terraform `preview-mr-<ID>.tfstate` -> `terraform destroy` xóa trọn gói!
+          resource "aws_db_instance" "preview_db" {
+            identifier          = "${local.env_slug}-db"
+            instance_class      = "db.t4g.micro"
+            allocated_storage   = 20
+            skip_final_snapshot = true
+            tags                = local.common_tags
+          }
+          ```
+
+          **Bước B — CI Workflow đồng bộ Lock chống cắt ngang test + Teardown khi đóng PR + TTL Sweeper định kỳ:**
+          ```yaml
+          # .github/workflows/preview-env.yml
+          on:
+            pull_request:
+              types: [opened, synchronize, closed]
+
+          concurrency:
+            # Khóa hàng đợi theo đúng PR: job destroy BẮT BUỘC đợi job test/deploy đang chạy trên PR đó xong mới xóa!
+            group: preview-env-${{ github.event.pull_request.number }}
+            cancel-in-progress: false # Không cắt ngang lúc Terraform apply hoặc integration test đang chạy!
+
+          jobs:
+            teardown:
+              if: github.event.action == 'closed'
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - run: |
+                    terraform init -backend-config="key=previews/mr-${{ github.event.pull_request.number }}.tfstate"
+                    terraform destroy -auto-approve -var="mr_id=${{ github.event.pull_request.number }}"
+                    kubectl delete ns "mr-${{ github.event.pull_request.number }}" --ignore-not-found
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng:**
+            ```bash
+            terraform validate
+            # 1. Xác nhận sau khi đóng PR mẫu: cả namespace, secret, DB lẫn DNS record đều biến mất hoàn toàn:
+            kubectl get ns mr-104 && aws rds describe-db-instances --db-instance-identifier mr-104-db || echo "Cleanly destroyed"
+            # 2. Chạy kiểm toán chi phí & tìm tài nguyên mồ côi quá hạn TTL mỗi đêm bằng tags `Environment=preview`:
+            aws resourcegroupstaggingapi get-resources --tag-filters Key=Environment,Values=preview
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử trường hợp **CI teardown webhook bị lỗi mạng giữa chừng**: bổ sung **TTL Sweeper CronJob** chạy lúc `02:00` hằng đêm quét toàn bộ tài nguyên/state `Environment=preview` có `ExpiresAt < now()` (hoặc kiểm tra PR đã ở trạng thái `CLOSED/MERGED` qua GitHub/GitLab API) để dọn sạch tài nguyên mồ côi.
+            2. Đánh giá chi phí: thay vì mỗi MR dựng một `aws_db_instance` riêng mất 10 phút và tốn tiền theo giờ, chuyển sang **logical database/schema riêng cho từng `mr-<id>` trên một cụm Postgres dùng chung cho preview** -> tạo mới trong 2 giây và chi phí giảm 90%!
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Hạ tầng staging và production được khai báo bằng cùng một bộ module Terraform, nhưng trong sự cố trước quản trị viên đã sửa trực tiếp cấu hình firewall ở production để khôi phục dịch vụ; lần apply kế tiếp dự kiến hoàn nguyên thay đổi này mà nhóm ứng dụng chưa biết. Đồng thời staging đã nâng phiên bản module mới hơn và chứa một thay đổi tham số không tương thích, khiến kết quả kiểm thử staging khó đối chiếu với production. Đội DevOps cần đánh giá sai lệch giữa mã hạ tầng và trạng thái thực tế, chiến lược thay đổi cấu hình theo môi trường và cách kiểm soát tác động trước khi đồng bộ trở lại."
         resolve: "Tạm dừng áp dụng thay đổi tự động trên production và chạy phát hiện sai lệch (`terraform plan` ở chế độ chỉ đọc) để kiểm kê chính xác chỉnh sửa firewall khẩn cấp ngoài quy trình, sau đó họp xác nhận với nhóm ứng dụng để hợp nhất quy tắc firewall hợp lệ vào mã nguồn IaC của production (kèm import hoặc cập nhật state an toàn) trước khi mở lại pipeline triển khai. Đối với việc lệch phiên bản module, áp dụng chiến lược khóa chặt phiên bản module (version pinning) cho từng môi trường và quy trình nâng cấp tuần tự có kiểm thử tương thích tham số trên môi trường thử nghiệm/staging trước khi đưa lên production, không để staging chạy quá xa cấu hình nền của production. Cách tiếp cận này giúp ngăn việc hoàn nguyên ngầm các bản vá sự cố đồng thời khôi phục giá trị đối chứng của staging."
         knowledge: "Sai lệch hạ tầng (infrastructure drift) xuất hiện khi trạng thái thực tế trên cloud bị sửa thủ công ngoài hệ thống Infrastructure as Code (IaC), khiến lần triển khai kế tiếp có nguy cơ vô tình ghi đè và tái diễn sự cố. Kiểm soát sai lệch hiệu quả cần kết hợp phát hiện sai lệch định kỳ (continuous drift detection), rà soát kế hoạch thay đổi (plan review) trước khi apply và nguyên tắc đóng vòng phản hồi (đưa mọi sửa đổi khẩn cấp trở lại mã nguồn). Song song đó, khóa phiên bản module và thăng hạng cấu hình theo tuần tự (module version pinning and promotion) giúp duy trì tính đồng nhất và khả năng dự báo kết quả kiểm thử giữa staging và production."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Hai vấn đề chồng chéo trong quản trị IaC:**
+            1. **Infrastructure Drift nguy hiểm trên Production:** Admin sửa firewall trực tiếp trên Cloud Console lúc cứu sự cố nhưng không backport về Git -> lần `terraform apply` tiếp theo sẽ thấy diff khác state và **âm thầm xóa mất rule firewall cứu hộ**, làm sập lại production!
+            2. **Module Version Drift giữa Staging và Production:** Staging trỏ vào nhánh `main` (hoặc nâng lên `v2.0.0` có breaking variable) trong khi Production vẫn ở `v1.4.0` -> staging không còn giá trị kiểm thử đối chứng cho thay đổi sắp lên production.
+          - **Phản ví dụ xử lý:** Nhắm mắt chạy `terraform apply -auto-approve` lên Production để "cho đồng bộ lại với Git" (sẽ xóa sạch bản vá firewall!) hoặc chạy `terraform state rm` bừa bãi làm mất quản lý tài nguyên thật.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Drift Detection Gate + Backport/Import Firewall Patch + Module Version Pinning)
+          **Bước A — Đóng băng apply, chạy Drift Detection chỉ đọc & Hợp nhất bản vá Firewall vào Git/State:**
+          ```bash
+          # 1. Chạy plan chỉ đọc phát hiện chính xác những gì bị sửa tay ngoài Git (`exit code 2` = có drift!)
+          terraform -chdir=envs/prod plan -detailed-exitcode -out=drift.tfplan
+          terraform -chdir=envs/prod show -no-color drift.tfplan | grep -A 15 "aws_security_group_rule"
+
+          # 2. Nếu quy tắc firewall sửa tay tạo resource mới ngoài state: nhập vào state thay vì để Terraform xóa/tạo lại:
+          # terraform -chdir=envs/prod import aws_security_group_rule.emergency_partner_https sgr-0123456789abcdef0
+          # Và ghi đúng block `resource "aws_security_group_rule" "emergency_partner_https"` vào code HCL rồi mở PR duyệt!
+          ```
+
+          **Bước B — Khóa chặt phiên bản Module (Version Pinning) & Thăng hạng tuần tự qua Staging -> Prod:**
+          ```hcl
+          # envs/staging/main.tf -> Nâng cấp thử nghiệm v2.0.0 với adapter tương thích trước khi mở nhánh nâng cấp cho Prod
+          module "network_firewall" {
+            source  = "git::https://git.example.test/platform/tf-modules.git//network?ref=v2.0.0" # Pin tag bất biến, KHÔNG dùng ?ref=main!
+            # Tham số mới đã được map & kiểm thử tương thích trước khi thăng hạng tag v2.0.0 sang envs/prod/main.tf
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng:**
+            ```bash
+            terraform -chdir=envs/prod validate
+            # Sau khi hợp nhất PR firewall khẩn cấp vào Git: chạy lại plan PHẢI báo "No changes. Your infrastructure matches the configuration." (exit code 0)!
+            terraform -chdir=envs/prod plan -detailed-exitcode
+            ```
+          - **Case biên cần tự thử:**
+            1. Thiết lập **Scheduled Drift Detection Workflow** chạy mỗi sáng (`cron`) phát hiện sai lệch với `-detailed-exitcode` và gửi thông báo kèm link diff lên kênh Slack vận hành trước khi có bất kỳ deploy nào.
+            2. Khi cần nâng cấp module có *breaking parameter* (`v1.4 -> v2.0`): tạo PR nâng cấp lên Staging -> kiểm thử đầy đủ -> thăng hạng PR tương tự lên Prod ngay trong cùng chu kỳ phát hành, không để Staging lệch phiên bản kéo dài nhiều tháng.
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -57,14 +432,144 @@ caseStudy:
         situation: "Pipeline phát hành build riêng image cho staging và production từ cùng một Git tag, nhưng lần build production kéo về base image vừa cập nhật nên checksum khác artifact đã được QA phê duyệt. Trong khi đó một feature flag trên production được bật trước lịch dự kiến và migration database chỉ chạy ở một vùng, khiến việc khôi phục về phiên bản ứng dụng cũ không đảm bảo đọc được dữ liệu mới. Nhóm phát hành cần phân tích mối liên hệ giữa artifact, cấu hình runtime, thay đổi dữ liệu và các mốc phê duyệt khi thăng hạng bản phát hành qua môi trường."
         resolve: "Chuyển sang quy trình xây dựng một lần và thăng hạng cùng một artifact bất biến (build once, promote by immutable image digest `sha256`) từ kho lưu trữ sau khi QA phê duyệt trên staging thay vì biên dịch lại khi lên production, đồng thời khóa cố định digest của base image trong Dockerfile. Tách thời điểm triển khai mã khỏi thời điểm bật tính năng bằng hệ thống feature flag có kiểm soát quyền và cổng phê duyệt riêng, còn với cơ sở dữ liệu đa vùng thì áp dụng mẫu di trú tương thích hai chiều (expand-and-contract) bảo đảm chạy đồng bộ ở mọi vùng trước khi nhận lưu lượng mới để phiên bản ứng dụng cũ vẫn hoạt động an toàn nếu phải rollback. Cách tổ chức này giải quyết triệt để rủi ro lệch bản dựng, lộ tính năng sớm và kẹt khôi phục do lược đồ dữ liệu."
         knowledge: "Tính toàn vẹn của quy trình thăng hạng bản phát hành (release promotion) dựa trên ba trụ cột: artifact bất biến (immutable artifact được xác thực qua digest chứ không phải tag dễ bị ghi đè), tách biệt triển khai với kích hoạt nghiệp vụ (decoupling deployment from release thông qua feature flags có kiểm soát thay đổi) và tiến hóa lược đồ dữ liệu tương thích ngược (backward-compatible schema migration). Chỉ khi mã thực thi, cấu hình runtime và trạng thái dữ liệu ở các vùng được kiểm soát đồng bộ theo từng cổng phê duyệt (promotion gates), hệ thống mới bảo đảm tính lặp lại của kiểm thử và khả năng quay lui an toàn."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Ba đứt gãy liên hoàn trong chuỗi thăng hạng phát hành (Release Promotion):**
+            1. **Rebuild per environment (vi phạm *Build Once*):** Build lại image từ Git tag khi lên Prod làm kéo base image mới (khác bản đã qua QA trên Staging về thư viện/checksum -> có thể sinh bug môi trường mà QA chưa từng thấy!).
+            2. **Feature Flag bật sớm không có cổng kiểm soát:** Code mới đã có sẵn trên Prod hoặc tính năng chưa qua duyệt đã kích hoạt trước khi hạ tầng/DB sẵn sàng.
+            3. **Breaking Schema Migration chạy lệch pha đa vùng:** Chạy migration ở Region A trước trong khi Region B chưa chạy, hoặc migration xóa/đổi cột làm phiên bản app cũ **không thể rollback**!
+          - **Before (Pipeline build lại từ tag trôi):**
+            ```yaml
+            # PHẢN VÍ DỤ: chạy docker build lại ở stage deploy-prod!
+            deploy-prod:
+              script: docker build -t app:${CI_COMMIT_TAG} . && kubectl set image ...
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Build Once Promote by Digest + Feature Flag Gate + Expand-Contract Migration)
+          **Bước A — Dockerfile khóa Base Image Digest & Pipeline CI/CD thăng hạng đúng 1 Immutable `sha256` Digest:**
+          ```dockerfile
+          # Khóa bất biến cả digest của base image trong Dockerfile (tránh build lại ra checksum khác)
+          FROM gcr.io/distroless/java21-debian12@sha256:<PINNED_BASE_DIGEST>
+          COPY app.jar /app/app.jar
+          ```
+          ```yaml
+          # .github/workflows/promote-release.yml
+          jobs:
+            build-once:
+              outputs:
+                image_digest: ${{ steps.push.outputs.digest }}
+              steps:
+                - uses: actions/checkout@v4
+                - id: push
+                  run: |
+                    docker build -t registry.example.test/app:${{ github.sha }} .
+                    DIGEST=$(docker push registry.example.test/app:${{ github.sha }} | awk '/digest:/ {print $3}')
+                    echo "digest=registry.example.test/app@${DIGEST}" >> "$GITHUB_OUTPUT"
+
+            deploy-staging:
+              needs: build-once
+              environment: staging
+              steps:
+                - run: helm upgrade --install app charts/app --set image.ref=${{ needs.build-once.outputs.image_digest }}
+
+            # Thăng hạng CHÍNH XÁC artifact digest vừa pass QA trên staging (KHÔNG rebuild!)
+            promote-production:
+              needs: [build-once, deploy-staging]
+              environment: production # Cổng phê duyệt thủ công + kiểm tra DB migration đã pass mọi region!
+              steps:
+                - run: |
+                    # Chạy DB migration tương thích 2 chiều (Expand) đồng bộ cho TẤT CẢ regions trước khi rollout code
+                    ./scripts/run_migrations_all_regions.sh --phase expand
+                    helm upgrade --install app charts/app --set image.ref=${{ needs.build-once.outputs.image_digest }}
+          ```
+          *(Đồng thời quản lý Feature Flag trong Git/Flag Service tách riêng quyền: chỉ Product/Release Owner được bật flag **sau** khi `promote-production` hoàn tất ở cả mọi region, còn rollout code giữ flag ở trạng thái `OFF` mặc định.)*
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng:**
+            ```bash
+            # 1. Xác nhận 100% checksum imageID trên Staging và Production TRÙNG KHỚP TỪNG BYTE:
+            diff <(kubectl --context=staging get pod -l app=app -o jsonpath='{.items[0].status.containerStatuses[0].imageID}') \
+                 <(kubectl --context=prod    get pod -l app=app -o jsonpath='{.items[0].status.containerStatuses[0].imageID}')
+            # 2. Xác minh trạng thái schema migration đồng bộ ở mọi vùng trước khi bật feature flag (ví dụ Flyway/Liquibase `info`).
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử diễn tập **Rollback khẩn cấp** khi vừa deploy `v2` (ở pha Expand): kiểm chứng tắt Feature Flag tức thì trong 1 giây và lùi Deployment về digest `v1` mà DB chứa dữ liệu `v2` vẫn hoạt động bình thường không lỗi query.
+            2. Đặt chính sách trên Production chỉ cho phép kéo image đã có attestation chứng nhận *"QA-Staging-Passed"* (Cosign/Kyverno).
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một doanh nghiệp yêu cầu mọi thay đổi production được phê duyệt và triển khai trong cửa sổ cố định, nhưng lúc xử lý sự cố nhóm trực ca đã dùng quyền khẩn cấp để thay đổi cấu hình autoscaling qua console mà không ghi nhận trong lịch sử pipeline. Ngày hôm sau một bản phát hành thông thường áp dụng cấu hình cũ, làm hệ thống giảm năng lực phục vụ đúng giờ cao điểm; nhóm kiểm toán chỉ tìm được bản ghi người đăng nhập và thời điểm sửa. Đội vận hành cần đánh giá khả năng truy vết, ranh giới quyền khẩn cấp và cách đưa các thay đổi ngoài quy trình trở lại trạng thái quản lý nhất quán."
         resolve: "Siết chặt quy trình cấp quyền khẩn cấp (break-glass access) theo cơ chế cấp tạm thời có giới hạn thời gian (just-in-time), bắt buộc gắn mã sự cố và bật nhật ký kiểm toán chi tiết ở mức thay đổi thuộc tính API (ghi lại giá trị cũ và mới của autoscaling chứ không chỉ thời điểm đăng nhập). Thiết lập cảnh báo tự động ngay khi phát hiện thay đổi trực tiếp trên production để kích hoạt bước đối soát hậu sự cố bắt buộc: chuyển ngay cấu hình autoscaling đã sửa thành pull request trên kho Git/IaC kèm phê duyệt nhanh, hoặc chặn pipeline triển khai thông thường ghi đè khi phát hiện sai lệch chưa được hợp nhất. Biện pháp này giữ được tốc độ ứng cứu trong tình huống khẩn cấp mà vẫn đáp ứng yêu cầu kiểm toán và tránh mất cấu hình ở lần phát hành kế tiếp."
         knowledge: "Quyền khẩn cấp (break-glass) là cơ chế ngoại lệ nhằm ưu tiên khôi phục dịch vụ khi xảy ra sự cố nghiêm trọng, nhưng vẫn phải nằm trong ranh giới kiểm soát thay đổi (change management) và truy vết đầy đủ (auditability). Nếu thiếu quy trình hoàn nhập thay đổi về nguồn chân lý (backporting/reconciliation vào Git và pipeline) cùng nhật ký mức thuộc tính tài nguyên, mọi thao tác nóng qua console đều tạo ra trạng thái bóng (shadow state) dễ bị các lần triển khai chuẩn hóa ghi đè ngược. Chu trình quản lý thay đổi khép kín đòi hỏi tự động phát hiện thay đổi ngoài luồng và bắt buộc đồng bộ trước khi quay lại vận hành bình thường."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Ba lỗ hổng trong cơ chế Break-Glass & Quản trị thay đổi:**
+            1. **Quyền khẩn cấp thường trực & Audit nông:** Chỉ ghi nhận *"Ai đã login lúc mấy giờ"* mà không ghi nhận API payload (`UpdateAutoScalingGroup`: `MinSize 4 -> 12`), không bắt buộc mã sự cố (`INC-xxxx`), và không tự thu hồi quyền sau khi hết sự cố.
+            2. **Shadow State (Trạng thái bóng ngoài Git):** Thay đổi nóng qua Console không được hợp nhất (backport) về Git/Terraform/Helm.
+            3. **Pipeline không kiểm tra Drift trước khi Apply:** Lần deploy hôm sau áp giá trị cũ từ Git đè mất ngưỡng autoscaling vừa tăng hôm qua -> tái diễn sự cố đúng giờ cao điểm!
+          - **Phản ví dụ xử lý:** Cấm tuyệt đối quyền khẩn cấp khiến trực ca không thể cứu hệ thống lúc 2 giờ sáng, HOẶC cho phép sửa tay tự do mà không có cơ chế cảnh báo và chốt đồng bộ về Git.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (JIT Break-Glass Policy + EventBridge Out-of-Band Alert + CI Drift Guard)
+          **Bước A — Quyền Break-Glass tạm thời (JIT, tối đa 60 phút qua `sts:AssumeRole` kèm tag mã sự cố bắt buộc):**
+          ```json
+          {
+            "Version": "2012-10-17",
+            "Statement": [
+              {
+                "Sid": "RequireIncidentTagOnBreakGlassAssume",
+                "Effect": "Allow",
+                "Principal": { "AWS": "arn:aws:iam::123456789012:group/oncall-sre" },
+                "Action": ["sts:AssumeRole", "sts:TagSession"],
+                "Condition": {
+                  "StringLike": { "aws:RequestTag/incident_id": "INC-*" },
+                  "Bool": { "aws:MultiFactorAuthPresent": "true" }
+                }
+              }
+            ]
+          }
+          ```
+
+          **Bước B — Phát hiện tức thì thao tác ngoài Pipeline qua EventBridge + Chốt chặn CI không cho ghi đè cấu hình khẩn cấp:**
+          ```hcl
+          # Bắt mọi thao tác chỉnh sửa trực tiếp AutoScaling/Infra trên Production không đến từ CI Role -> báo Slack + mở ticket Backport
+          resource "aws_cloudwatch_event_rule" "out_of_band_prod_change" {
+            name = "detect-manual-prod-asg-change"
+            event_pattern = jsonencode({
+              source      = ["aws.autoscaling"]
+              detail-type = ["AWS API Call via CloudTrail"]
+              detail = {
+                eventName = ["UpdateAutoScalingGroup", "PutScalingPolicy"]
+                userIdentity = {
+                  arn = [{ "anything-but": { prefix: "arn:aws:sts::123456789012:assumed-role/ci-prod-deployer" } }]
+                }
+              }
+            })
+          }
+          ```
+          ```bash
+          # Cổng chặn bắt buộc trong Pipeline triển khai thông thường trước bước apply:
+          # Nếu phát hiện Drift chưa hợp nhất về Git (`terraform plan -detailed-exitcode` trả về 2), DỪNG deploy để tránh ghi đè!
+          set +e
+          terraform -chdir=envs/prod plan -detailed-exitcode -out=release.tfplan
+          RC=$?
+          set -e
+          if [ "$RC" -eq 2 ] && [ "${ALLOW_DRIFT_OVERRIDE:-false}" != "true" ]; then
+            echo "BLOCKED: Unreconciled production drift detected (possible break-glass fix)! Backport to Git PR first."
+            exit 1
+          fi
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng:**
+            ```bash
+            terraform validate
+            # 1. Thử AssumeRole Break-Glass thiếu tag `incident_id=INC-...` hoặc thiếu MFA -> bị IAM từ chối ngay!
+            # 2. Kiểm tra CloudTrail `lookup-events --lookup-attributes AttributeKey=EventName,AttributeValue=UpdateAutoScalingGroup`:
+            #    Xác nhận log ghi đủ `requestParameters` (MinSize/MaxSize mới) và `sessionContext.attributes.tags.incident_id`.
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử diễn tập **Break-Glass -> Backport Flow**: sửa nóng `MaxSize` qua Break-Glass role -> xác nhận EventBridge gửi alert ngay -> Pipeline thông thường tự động từ chối chạy đè -> kỹ sư mở PR cập nhật `MaxSize` mới vào Git rồi mới mở khóa pipeline bình thường.
+            2. Đặt `MaxSessionDuration = 3600` (1 giờ) cho Break-Glass Role để phiên khẩn cấp tự động hết hạn, không bị bỏ quên quyền cao sau sự cố.
         readmeRelated:
           anchorList: []
   - groupID: 5
@@ -74,13 +579,151 @@ caseStudy:
         situation: "Tổ chức diễn tập khôi phục môi trường production sang vùng dự phòng sau khi vùng chính mất kết nối; bản sao dữ liệu mới nhất đáp ứng thời điểm sao lưu dự kiến, nhưng dịch vụ vẫn không khởi động vì quyền giải mã KMS, bản ghi DNS nội bộ và secret của một dịch vụ phụ thuộc chưa có ở vùng dự phòng. Môi trường diễn tập chỉ kiểm tra trạng thái máy chủ và database mà không chạy các giao dịch nghiệp vụ quan trọng, trong khi yêu cầu RTO và RPO của khách hàng đã được cam kết. Nhóm cần phân tích tính đầy đủ của môi trường khôi phục, cách đo thời gian mất dịch vụ và mức độ mất dữ liệu thực tế."
         resolve: "Rà soát và đưa toàn bộ chuỗi phụ thuộc vận hành của môi trường vào phạm vi dự phòng đa vùng thay vì chỉ sao lưu cơ sở dữ liệu: thiết lập sao chép hoặc tái tạo khóa KMS kèm chính sách quyền giải mã, đồng bộ tự động secrets, khai báo hạ tầng mạng và DNS nội bộ bằng IaC sẵn sàng cho vùng dự phòng. Nâng cấp quy trình diễn tập khôi phục (DR game day) để chạy các giao dịch nghiệp vụ cốt lõi đầu-cuối (synthetic end-to-end transactions) nhằm đo RTO thực tế cho tới khi khách hàng thực hiện được nghiệp vụ và kiểm chứng RPO thực tế dựa trên trạng thái dữ liệu nhất quán mới nhất có thể đọc/ghi thành công. Chuẩn hóa danh mục kiểm tra phụ thuộc mỗi khi phát hành dịch vụ mới giúp bảo đảm môi trường dự phòng luôn đồng bộ với production."
         knowledge: "Khôi phục môi trường (Disaster Recovery) không chỉ là bài toán sao lưu dữ liệu mà là khả năng dựng lại đồng bộ toàn bộ đồ thị phụ thuộc gồm danh tính, khóa mã hóa (KMS), cấu hình bí mật, phân giải DNS và hạ tầng mạng. Theo nguyên lý cam kết mức dịch vụ, RTO (Recovery Time Objective) chỉ kết thúc khi giao dịch nghiệp vụ cốt lõi hoạt động trở lại bình thường, còn RPO (Recovery Point Objective) phản ánh độ trễ mất dữ liệu thực tế tính tới thời điểm hệ thống khởi động lại nhất quán chứ không chỉ là dấu thời gian hoàn tất backup. Diễn tập định kỳ ở mức ứng dụng và nghiệp vụ là bằng chứng duy nhất chứng minh năng lực đáp ứng SLA đã cam kết."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Hai sai lầm phổ biến khiến diễn tập DR thất bại thực tế:**
+            1. **Chỉ sao lưu dữ liệu (DB-only DR) mà bỏ sót đồ thị phụ thuộc vận hành:** Không có khóa **Multi-Region KMS** (hoặc quyền `kms:Decrypt` ở DR region) -> không giải mã được DB/Secrets; thiếu bản ghi **Private DNS** & **Secrets** dịch vụ phụ thuộc -> Pod/VM đứng treo không khởi động được!
+            2. **Đo RTO/RPO sai bản chất:** Chỉ ping port 5432 hoặc thấy VM `Running` đã tính là "phục hồi xong", trong khi giao dịch đặt hàng/thanh toán thật không chạy được (RTO thực tế vẫn chưa kết thúc!); tương tự RPO thực tế phải đo bằng bản ghi giao dịch hợp lệ cuối cùng đọc được sau khôi phục.
+          - **Phản ví dụ cấu hình:** Chỉ bật Automated RDS Cross-Region Snapshot nhưng không đồng bộ KMS Multi-Region Key, Secrets Manager Replication và Route 53 Private Hosted Zone bằng Terraform DR stack.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Terraform Full-Dependency DR Parity + Synthetic Transaction GameDay Check)
+          **Bước A — Đồng bộ đủ chuỗi phụ thuộc KMS + Secrets + Private DNS sang DR Region (`Terraform`):**
+          ```hcl
+          # 1. Multi-Region KMS Primary Key + Replica ở DR Region (cho phép giải mã DB/EBS/Secrets ở vùng dự phòng)
+          resource "aws_kms_key" "prod_primary" {
+            provider     = aws.primary
+            multi_region = true
+            description  = "Multi-region KMS key for DB & Secrets DR"
+          }
+
+          resource "aws_kms_replica_key" "prod_dr_replica" {
+            provider        = aws.dr
+            primary_key_arn = aws_kms_key.prod_primary.arn
+            policy          = var.dr_kms_decrypt_policy_json # Cấp quyền kms:Decrypt cho DR IAM Roles!
+          }
+
+          # 2. Đồng bộ tự động Secret sang DR Region dùng Replica KMS Key
+          resource "aws_secretsmanager_secret" "payment_deps" {
+            provider   = aws.primary
+            name       = "prod/payment/dependencies"
+            kms_key_id = aws_kms_key.prod_primary.arn
+            replica {
+              region     = var.dr_region
+              kms_key_id = aws_kms_replica_key.prod_dr_replica.arn
+            }
+          }
+
+          # 3. Private Hosted Zone gắn với cả DR VPC để tên miền nội bộ phân giải tức thì khi failover
+          resource "aws_route53_zone_association" "dr_internal_dns" {
+            zone_id = var.private_hosted_zone_id
+            vpc_id  = var.dr_vpc_id
+          }
+          ```
+
+          **Bước B — Kịch bản kiểm chứng DR End-to-End đo RTO & RPO thực tế (`dr_gameday_verify.sh`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          INCIDENT_START_EPOCH=$(date +%s)
+          LAST_WRITE_MARKER="DR-RPO-CHECK-$(date -u +%Y%m%dT%H%M%SZ)"
+
+          # 1. Thực hiện giao dịch nghiệp vụ ĐẦU-CUỐI thật trên DR endpoint (tạo đơn -> kiểm tra DB -> thanh toán mock)
+          curl -fsS -X POST "https://dr-api.example.test/v1/orders/synthetic-smoke" \
+            -H "Content-Type: application/json" -d "{\"marker\":\"${LAST_WRITE_MARKER}\"}"
+
+          RTO_ACTUAL_SEC=$(( $(date +%s) - INCIDENT_START_EPOCH ))
+          echo "Real Business RTO = ${RTO_ACTUAL_SEC}s (Measured at E2E transaction success, NOT VM boot!)"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng:**
+            ```bash
+            terraform validate
+            bash -n dr_gameday_verify.sh
+            # Kiểm tra trước ngày diễn tập xem Secret & KMS ở DR Region đã có trạng thái Replication = InSync:
+            aws secretsmanager describe-secret --region <PRIMARY_REGION> --secret-id prod/payment/dependencies \
+              --query "ReplicationStatus"
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử **kiểm tra RPO thực tế**: trước lúc cắt kết nối vùng chính giả lập, ghi các bản ghi có timestamp mỗi giây; sau khi failover xong sang DR, truy vấn `SELECT max(created_at)` để đo chính xác độ trễ dữ liệu bị mất (`RPO_actual`) thay vì chỉ tin thông số "snapshot 5 phút" trên giấy.
+            2. Bổ sung vào **Production Readiness Review (PRR)** checklist: mọi PR thêm secret mới, dịch vụ phụ thuộc mới hay bản ghi DNS mới bắt buộc phải khai báo đồng thời vào module DR.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một công ty có nhiều nhóm dùng chung Kubernetes cluster để chạy development, testing và môi trường demo; chi phí hạ tầng tăng nhanh dù production không tăng tải, một số namespace thiếu requests/limits và các node GPU thường nhàn rỗi nhưng vẫn được giữ qua đêm. Trưởng nhóm đề xuất tự động tắt toàn bộ môi trường ngoài giờ làm, song đội QA chạy bài kiểm thử dài vào ban đêm và có nhóm cần giữ dữ liệu thử nghiệm để tái hiện lỗi. Nhóm platform cần đánh giá cách phân bổ chi phí, giới hạn tài nguyên, lịch sử dụng và mức đánh đổi giữa tiết kiệm, khả năng sẵn sàng cùng độ tin cậy của môi trường."
         resolve: "Áp dụng mô hình tối ưu chi phí theo phân loại tải thay vì tắt cứng toàn bộ cụm: bắt buộc khai báo `LimitRange` và `ResourceQuota` cho từng namespace kèm nhãn sở hữu để kiểm soát tài nguyên cấp phát và phân bổ chi phí minh bạch (showback/chargeback) tới từng nhóm. Triển khai co giãn theo lịch trình linh hoạt (scale-to-zero cho các deployment không dùng ngoài giờ và cấu hình cluster autoscaler thu hồi node GPU khi không có pod yêu cầu) đi kèm cơ chế ngoại lệ gắn nhãn (`keep-alive` có thời hạn cho namespace chạy kiểm thử đêm của QA), đồng thời tách vòng đời compute khỏi lưu trữ dữ liệu bằng cách giữ PVC hoặc snapshot chi phí thấp khi tắt pod để bảo toàn trạng thái tái hiện lỗi. Phương án này cân bằng hiệu quả giữa cắt giảm lãng phí hạ tầng với tính liên tục của kiểm thử tự động và công tác điều tra lỗi."
         knowledge: "Quản trị chi phí trên cụm môi trường dùng chung (FinOps for non-production) dựa trên ba nguyên tắc: minh bạch phân bổ tiêu thụ theo namespace/nhóm, áp trần tài nguyên (`requests`/`limits` và quota) để ngăn chiếm dụng dư thừa, và tự động co giãn theo nhu cầu thực tế. Việc tắt toàn bộ môi trường một cách cứng nhắc thường đánh đổi độ tin cậy của luồng kiểm thử dài hạn và làm mất bối cảnh lỗi; do đó kiến trúc tối ưu cần tách lớp tính toán đắt tiền có thể thu hồi nhanh (đặc biệt là node GPU) khỏi lớp lưu trữ bền vững và áp dụng chính sách lịch trình theo từng phân loại công việc."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Hai thái cực sai lầm trong bài toán FinOps Non-Production Cluster:**
+            1. **Thả nổi như hiện tại:** Namespace không có `LimitRange`/`ResourceQuota` và không gắn nhãn `team`/`cost-center` -> không quy được chi phí cho từng nhóm, Pod không có `requests/limits` giữ node GPU đắt đỏ chạy nhàn rỗi suốt đêm.
+            2. **Giải pháp tắt cứng 100% cụm ngoài giờ:** Làm sập toàn bộ pipeline **nightly regression tests** của QA và xóa nhầm dữ liệu trạng thái đang dùng để tái hiện bug khẩn cấp!
+          - **Phản ví dụ cấu hình:** Dùng một CronJob chạy `kubectl delete ns` hoặc tắt cứng cả ASG node group lúc 19:00 không kiểm tra annotation miễn trừ và không bảo lưu PVC dữ liệu.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (LimitRange/ResourceQuota FinOps + Exception-Aware Scale-to-Zero + GPU Scale-Down)
+          **Bước A — Bắt buộc `LimitRange` + `ResourceQuota` + Nhãn phân bổ chi phí theo từng Team Namespace:**
+          ```yaml
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: dev-checkout
+            labels:
+              team: checkout
+              cost-center: CC-204
+              auto-sleep: "true" # Mặc định bật ngủ ngoài giờ; QA nightly gắn keep-alive-until="2026-04-01"
+          ---
+          apiVersion: v1
+          kind: LimitRange
+          metadata:
+            name: default-container-limits
+            namespace: dev-checkout
+          spec:
+            limits:
+              - type: Container
+                defaultRequest: { cpu: "100m", memory: "256Mi" }
+                default: { cpu: "500m", memory: "512Mi" }
+          ---
+          apiVersion: v1
+          kind: ResourceQuota
+          metadata:
+            name: team-checkout-quota
+            namespace: dev-checkout
+          spec:
+            hard:
+              requests.cpu: "16"
+              requests.memory: "32Gi"
+              requests.nvidia.com/gpu: "2" # Chặn chiếm dụng GPU quá trần
+          ```
+
+          **Bước B — Script CronJob Scale-to-Zero thông minh lúc 20:00 (tôn trọng ngoại lệ `keep-alive-until` của QA & giữ nguyên PVC dữ liệu!):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          TODAY=$(date +%F)
+
+          # Duyệt các namespace bật auto-sleep=true (chỉ scale Deployment/StatefulSet về 0 -> GIỮ NGUYÊN PVC & dữ liệu bug!)
+          for ns in $(kubectl get ns -l auto-sleep=true -o jsonpath='{.items[*].metadata.name}'); do
+            KEEP_UNTIL=$(kubectl get ns "$ns" -o jsonpath='{.metadata.annotations.keep-alive-until}' || true)
+            if [[ -n "$KEEP_UNTIL" && "$KEEP_UNTIL" > "$TODAY" ]]; then
+              echo "Skipping $ns (active QA/debug exemption until $KEEP_UNTIL)"
+              continue
+            fi
+            echo "Scaling compute to 0 in $ns (PVCs preserved)..."
+            kubectl scale deploy,statefulset --all --replicas=0 -n "$ns"
+          done
+          # Khi các GPU Pod scale về 0, Cluster Autoscaler / Karpenter tự động terminate node GPU nhàn rỗi (scale-to-zero)!
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng:**
+            ```bash
+            kubectl apply --dry-run=client -f dev-checkout-finops.yaml
+            bash -n scale_to_zero_nonprod.sh
+            # 1. Thử gắn annotation `kubectl annotate ns qa-nightly keep-alive-until=2099-01-01` -> xác nhận script bỏ qua không tắt test đêm!
+            # 2. Kiểm tra node GPU tự thu hồi sau `scale-down-unneeded-time` (ví dụ 10 phút) khi 0 GPU Pod còn chạy, và dữ liệu PVC vẫn nguyên vẹn khi scale lại về 1 sáng hôm sau!
+            ```
+          - **Case biên cần tự thử:**
+            1. Thiết lập **Kubecost / OpenCost** đọc nhãn `team`, `cost-center` để xuất báo cáo chi phí từng namespace hằng tuần gửi cho các nhóm tự tối ưu tải của mình (*FinOps Showback*).
+            2. Đặt **ngưỡng tối đa cho annotation `keep-alive-until`** (ví dụ tối đa 7 ngày bằng Kyverno policy) để tránh các nhóm đặt ngày miễn trừ vô thời hạn làm mất hiệu lực tiết kiệm chi phí.
         readmeRelated:
           anchorList: []

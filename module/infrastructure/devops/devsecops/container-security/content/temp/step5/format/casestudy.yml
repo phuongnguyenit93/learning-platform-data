@@ -6,21 +6,154 @@ caseStudy:
         situation: "Một nhóm đóng gói dịch vụ Spring Boot bằng Dockerfile một giai đoạn, sử dụng image JDK đầy đủ và sao chép toàn bộ thư mục dự án từ build context vào image; image cuối chứa cả công cụ biên dịch, tệp thử nghiệm và một thư mục cấu hình nội bộ ngoài JAR cần chạy. Khi image được đưa lên registry cho nhiều nhóm sử dụng, đội bảo mật lo ngại bề mặt tấn công quá lớn. Người học cần phân tích những rủi ro từ cấu trúc image, nội dung được đóng gói và quy trình xây dựng."
         resolve: "Chuyển sang Dockerfile đa giai đoạn (multi-stage build): dùng full JDK ở giai đoạn `builder` để biên dịch và chạy kiểm thử, sau đó chỉ sao chép duy nhất tệp JAR ứng dụng sang runtime image tối giản ở giai đoạn cuối (như JRE tinh gọn, Alpine hoặc Distroless không chứa shell hay trình quản lý gói). Thiết lập tệp `.dockerignore` để loại bỏ thư mục cấu hình nội bộ, `.git`, tệp thử nghiệm và secret khỏi build context trước khi đóng gói, đồng thời cấu hình chạy dưới người dùng non-root."
         knowledge: "Image một giai đoạn dùng JDK đầy đủ giữ lại trình biên dịch, công cụ mạng và các thư viện dư thừa làm tăng kích thước và mở rộng bề mặt tấn công (living-off-the-land binaries) nếu container bị xâm nhập. Multi-stage build kết hợp `.dockerignore` và base image Distroless/minimal giúp chỉ mang thành phần thiết yếu vào runtime."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Dockerfile một giai đoạn sao chép toàn bộ thư mục dự án (`COPY . .`) lên base image JDK đầy đủ và build trực tiếp trong đó. Image đẩy lên registry bị phình to (`~700+ MB`), mang theo `mvn`/`javac`, `curl`/`bash`/package manager (tạo sẵn công cụ *Living-off-the-Land* cho kẻ tấn công nếu RCE xảy ra), mã nguồn, `.git` và **cấu hình nội bộ nhạy cảm**; đồng thời chạy mặc định dưới user `root` (UID 0).
+          - **Before (Dockerfile dễ tổn thương):**
+            ```dockerfile
+            FROM eclipse-temurin:21-jdk
+            WORKDIR /app
+            COPY . .
+            RUN ./mvnw package -DskipTests
+            CMD ["java", "-jar", "target/app.jar"]
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`.dockerignore` + Multi-Stage Distroless Non-Root `Dockerfile`)
+          **Bước A — Chặn rò rỉ file nội bộ ngay từ Build Context (`.dockerignore`):**
+          ```gitignore
+          .git
+          .env*
+          config-internal/
+          src/test/
+          target/
+          *.log
+          *.key
+          ```
+
+          **Bước B — After (`Dockerfile` đa giai đoạn: Builder JDK -> Runtime Distroless Non-Root, không shell/JDK/maven):**
+          ```dockerfile
+          # Stage 1: Build artifact (chỉ tồn tại lúc đóng gói, không đưa vào image cuối)
+          FROM maven:3.9.9-eclipse-temurin-21 AS builder
+          WORKDIR /build
+          COPY pom.xml .
+          RUN mvn -B dependency:go-offline
+          COPY src ./src
+          RUN mvn -B package
+
+          # Stage 2: Runtime tối giản Distroless (không bash/sh/curl/apt/mvn, chạy sẵn UID nonroot 65532)
+          FROM gcr.io/distroless/java21-debian12:nonroot
+          WORKDIR /app
+          COPY --from=builder --chown=65532:65532 /build/target/app.jar /app/app.jar
+          USER 65532:65532
+          EXPOSE 8080
+          ENTRYPOINT ["java", "-jar", "/app/app.jar"]
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng cấu trúc & payload thử nghiệm bề mặt tấn công:**
+            ```bash
+            docker build -t registry.example.test/order-svc:secure .
+            # 1. Xác nhận image chạy non-root và KHÔNG có shell/curl để kẻ tấn công lợi dụng:
+            docker inspect --format='{{.Config.User}}' registry.example.test/order-svc:secure
+            docker run --rm --entrypoint /bin/sh registry.example.test/order-svc:secure -c "id" # Kỳ vọng thất bại vì không có /bin/sh
+            # 2. Kiểm tra lịch sử layer & file bên trong không chứa config-internal/ hay .git:
+            docker history --no-trunc registry.example.test/order-svc:secure
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử thêm `FROM ... AS test` để chạy unit/integration tests ngay trong CI stage trước khi tạo ảnh Distroless cuối cùng.
+            2. Đánh giá dùng **`unpack` / Spring Boot CDS** (Class Data Sharing) ở layer tách biệt thư viện khỏi `BOOT-INF/classes` để tối ưu tốc độ cache layer và khởi động nhanh trên Distroless.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Pipeline phát hành container image của dịch vụ thanh toán bị chặn vì công cụ quét phát hiện lỗ hổng mức critical trong thư viện hệ điều hành thuộc base image; phiên bản ứng dụng không thay đổi, còn một đội khác cho rằng thành phần dễ tổn thương không được ứng dụng gọi trực tiếp nên có thể bỏ qua cảnh báo. Bản vá hệ điều hành đã có nhưng lịch phát hành chỉ còn một ngày. Nhóm cần đánh giá bằng chứng, phạm vi ảnh hưởng và tiêu chí quyết định khi xử lý kết quả quét."
         resolve: "Không tự ý bỏ qua cảnh báo critical chỉ vì mã ứng dụng không gọi trực tiếp hàm đó; thay vào đó cập nhật ngay base image lên bản đã vá (vì bản vá hệ điều hành đã sẵn sàng và kịp kiểm thử hồi quy trước lịch phát hành). Nếu trong trường hợp bất khả kháng chưa thể vá ngay, phải thu thập bằng chứng phân tích khả năng khai thác (VEX/reachability) xác nhận thành phần không được nạp hoặc bị vô hiệu hóa ở runtime kèm phê duyệt miễn trừ có thời hạn (time-bound exception) từ bộ phận bảo mật chứ không tắt cổng quét toàn cục."
         knowledge: "Quét lỗ hổng container (image scanning) kiểm tra cả các gói hệ điều hành trong base image lẫn thư viện ứng dụng; một thư viện hệ thống vẫn có thể bị khai thác gián tiếp qua phụ thuộc động, công cụ phụ trợ hoặc chuỗi tấn công sau xâm nhập (post-exploitation). Quyết định miễn trừ lỗ hổng cần dựa trên bằng chứng VEX/khả năng tiếp cận và thời hạn khắc phục rõ ràng thay vì cảm tính."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc & Sai lầm nhận định:** Lập luận *"mã Java không gọi trực tiếp thư viện C đó nên CVE vô hại"* thường sai vì: (1) thư viện hệ thống như `openssl`/`glibc`/`zlib`/`libexpat` có thể bị gọi gián tiếp qua JVM/JNI/HTTP client/shell script trong ảnh; (2) kẻ tấn công lợi dụng nó làm công cụ **leo thang hoặc post-exploitation**; và (3) bản vá đã phát hành sẵn mà lại chọn tắt bảo vệ!
+          - **Before (Phản ví dụ CI pipeline — tắt chặn toàn cục hoặc bỏ qua không điều kiện):**
+            ```yaml
+            # PHẢN VÍ DỤ NGUY HIỂM: tắt exit-code hoặc ignore toàn bộ OS CVE
+            - run: trivy image --severity CRITICAL --exit-code 0 registry.example.test/payment:1.0
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Nâng cấp Base Image đã vá + VEX Time-Bound Exception có kiểm soát)
+          **Bước A — Giải pháp chính (Vì bản vá đã có và còn 1 ngày trước release): Rebuild với base image đã vá + Cổng chặn CI chặt chẽ:**
+          ```dockerfile
+          # Cập nhật base image tag cố định / digest mới nhất đã chứa bản vá OS critical
+          FROM gcr.io/distroless/java21-debian12@sha256:<PATCHED_DISTROLESS_DIGEST>
+          ```
+          ```yaml
+          # After: CI Gate chặn CRITICAL/HIGH có bản vá (ignore-unfixed chỉ bỏ qua CVE chưa có bản vá từ vendor)
+          - name: Scan payment image
+            run: |
+              trivy image --severity CRITICAL,HIGH --ignore-unfixed --exit-code 1 \
+                --ignorefile .trivyignore.yaml registry.example.test/payment:${CI_COMMIT_SHA}
+          ```
+
+          **Bước B — Mẫu ngoại lệ VEX / `.trivyignore.yaml` CHỈ dùng khi bất khả kháng chưa thể vá (Bắt buộc có bằng chứng reachability & ngày hết hạn ngắn):**
+          ```yaml
+          # .trivyignore.yaml - Phê duyệt tạm thời có thời hạn bởi Security Team (KHÔNG dùng nếu bản vá đã có!)
+          vulnerabilities:
+            - id: CVE-2025-XXXX
+              expired_at: 2026-04-15 # Tự động chặn lại ngay sau ngày hết hạn!
+              statement: "VEX: not_affected - vulnerable binary/shared lib confirmed unused at runtime via dynamic linker trace (ldd/lsof); patch scheduled in sprint 14."
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng:**
+            ```bash
+            # 1. Xác minh bản base image mới đã hết CVE critical trước khi chạy regression tests
+            trivy image --severity CRITICAL --exit-code 1 registry.example.test/payment:patched
+            # 2. Nếu cần đánh giá thực tế gói OS có bị tiến trình Java nạp động ở runtime không:
+            kubectl exec deploy/payment-staging -- sh -c "cat /proc/1/maps | grep -i <VULN_LIB_NAME>" || true
+            ```
+          - **Case biên cần tự thử:**
+            1. Kiểm tra trường hợp **CVE `CRITICAL` chưa có bản vá (`Status: affected / will_not_fix`)**: lúc đó dùng `--ignore-unfixed` kết hợp **compensating controls** (bỏ shell, bật `readOnlyRootFilesystem`, WAF/NetworkPolicy, Falco alert) thay vì đóng băng release vô thời hạn.
+            2. Thiết lập **re-scan hằng đêm** trên registry để phát hiện các CVE mới công bố cho các ảnh đã qua cổng CI tuần trước.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Nhóm phát hành image Java kèm SBOM tạo từ danh sách Maven dependencies trước khi đóng gói container. Khi có cảnh báo lỗ hổng trong gói hệ thống của image đang chạy production, hệ thống tra cứu SBOM không thấy gói đó; một vài tag image còn trỏ sang digest khác so với ngày lập báo cáo. Nhóm cần phân tích sự khác biệt giữa thành phần ứng dụng và nội dung image cuối, cũng như cách đối chiếu SBOM với đúng bản đã triển khai."
         resolve: "Sinh SBOM trực tiếp từ container image hoàn chỉnh sau bước build (sử dụng công cụ như Syft/Trivy theo chuẩn SPDX hoặc CycloneDX) để ghi nhận đầy đủ cả gói hệ điều hành (APK/DPKG/RPM), JVM runtime lẫn thư viện Java trong JAR. Gắn chặt và lưu trữ/ký SBOM theo đúng SHA256 digest của image (OCI referrer/attestation qua Cosign) thay vì theo tag khả biến, bảo đảm mọi truy vấn sự cố trên production luôn đối chiếu đúng artifact đang chạy."
         knowledge: "SBOM chỉ trích xuất từ `pom.xml` hay Maven dependency tree chỉ phản ánh tầng ứng dụng Java mà bỏ sót hoàn toàn lớp hệ điều hành và runtime trong container image. Để truy vết lỗ hổng chính xác khi sự cố xảy ra, SBOM phải quét trên image cuối cùng và liên kết bất biến với `image@sha256` digest."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Hai lỗ hổng trong quy trình SBOM hiện tại:**
+            1. **Điểm mù tầng OS & JVM Runtime:** Sinh SBOM từ `mvn cyclonedx:makeAggregateBom` chỉ liệt kê các thư viện `.jar` trong `pom.xml`, **bỏ sót hoàn toàn** các gói Linux (`openssl`, `glibc`, `zlib`, `busybox`) và phiên bản JDK/JRE bên trong base image — nên khi có CVE hệ thống, hệ thống tra cứu SBOM báo *"không bị ảnh hưởng"* (False Negative)!
+            2. **Gắn SBOM với Tag khả biến (`:1.2.0` / `:latest`):** Khi tag bị đẩy đè sang digest khác, file SBOM cũ không còn khớp với container đang thực sự chạy trên production!
+          - **Before (Quy trình tạo SBOM thiếu lớp OS và gắn sai theo Tag):**
+            ```bash
+            mvn org.cyclonedx:cyclonedx-maven-plugin:makeAggregateBom # Chỉ thấy Maven JARs, thiếu OS packages!
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Sinh Full-Image SBOM sau khi build + Attestation gắn chặt `image@sha256` Digest)
+          ```bash
+          # 1. Build và push image, lấy chính xác immutable SHA256 digest (không dùng tag đơn thuần)
+          IMAGE="registry.example.test/java-app"
+          docker build -t "${IMAGE}:v1.4.2" .
+          DIGEST=$(docker push "${IMAGE}:v1.4.2" | awk '/digest:/ {print $3}')
+          IMAGE_REF="${IMAGE}@${DIGEST}"
+
+          # 2. Quét TOÀN BỘ container image (OS packages + JVM + Maven JARs bên trong app.jar) ra chuẩn CycloneDX/SPDX
+          syft "${IMAGE_REF}" -o spdx-json=sbom.spdx.json
+
+          # 3. Ký và đính kèm SBOM trực tiếp làm OCI attestation gắn vào đúng SHA256 digest trên Registry!
+          cosign attest --predicate sbom.spdx.json --type spdxjson "${IMAGE_REF}"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng đối chiếu đúng Pod đang chạy trên Production:**
+            ```bash
+            # 1. Lấy chính xác imageID (sha256 digest) đang thực tế chạy trong Kubernetes Pod:
+            RUNNING_DIGEST=$(kubectl get pod -l app=java-app -o jsonpath='{.items[0].status.containerStatuses[0].imageID}')
+            # 2. Tải & xác minh chữ ký SBOM gắn với đúng digest đang chạy đó rồi quét tìm CVE gói hệ thống:
+            cosign verify-attestation --type spdxjson "${RUNNING_DIGEST}" | jq -r '.payload' | base64 -d > verified-sbom.json
+            grype sbom:verified-sbom.json # Truy vấn CVE tức thì trên dữ liệu SBOM bất biến mà không cần kéo lại image!
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử kiểm tra cấu hình `syft` với Fat JAR / shaded JAR (`BOOT-INF/lib` của Spring Boot): xác nhận file `sbom.spdx.json` có liệt kê cả gói `deb`/`apk` (như `libc6`, `zlib1g`) lẫn từng thư viện `java-archive` (`spring-web`, `jackson-databind`) bên trong JAR.
+            2. Đảm bảo nếu build image đa kiến trúc (**`linux/amd64` và `linux/arm64`**), mỗi biến thể kiến trúc trong OCI manifest list phải có SBOM digest riêng vì gói hệ điều hành theo kiến trúc có thể khác nhau.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -30,14 +163,126 @@ caseStudy:
         situation: "Một registry nội bộ cho phép nhiều pipeline dùng chung tài khoản có cả quyền đẩy và xóa image; ứng dụng production kéo image theo tag `stable`, trong khi nhóm kiểm thử chỉ ghi tag mà không lưu digest. Sau một lần đẩy lại tag, staging và production chạy hai image có nội dung khác nhau dù đều báo cùng phiên bản. Đội DevSecOps cần xác định rủi ro về quyền truy cập, tính bất biến và khả năng chứng minh nguồn gốc image trong đường phân phối."
         resolve: "Bật chế độ tag bất biến (Immutable Tags) trên repository phát hành của registry và thu hồi quyền xóa/ghi đè tag từ các tài khoản CI thông thường, tách riêng tài khoản theo từng pipeline theo nguyên tắc đặc quyền tối thiểu. Chuyển quy trình kiểm thử và triển khai sang tham chiếu bắt buộc bằng SHA256 digest (`image@sha256:...`), đồng thời triển khai ký và xác minh chữ ký image (như Cosign/Notary + admission controller) để chứng minh nguồn gốc từ pipeline hợp lệ trước khi chạy ở production."
         knowledge: "Tag container chỉ là con trỏ có thể ghi đè (mutable pointer), nên dùng chung tài khoản có quyền ghi/xóa và triển khai theo tag `stable` sẽ phá vỡ tính nhất quán giữa bản đã kiểm thử và bản sản xuất. Tính bất biến của artifact đòi hỏi khóa ghi đè tag, phân tách quyền theo pipeline và ghim triển khai theo digest kết hợp chữ ký mật mã."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Ba lỗ hổng chuỗi cung ứng (Supply Chain Risks):**
+            1. **Mutable Tag Drift:** Tag `:stable` chỉ là nhãn con trỏ; khi một pipeline khác đẩy lại tag `:stable`, staging (kéo hôm qua) và production (kéo hôm nay) chạy **hai mã nhị phân hoàn toàn khác nhau** dù cùng báo bản `:stable`!
+            2. **Shared Admin Registry Credential:** Một tài khoản dùng chung có cả `Push` và `Delete/Overwrite` cho phép bất kỳ pipeline nào (hoặc kẻ chiếm 1 repo phụ) xóa hoặc ghi đè image của dịch vụ production khác.
+            3. **Thiếu xác minh nguồn gốc (Provenance):** Không có chữ ký mật mã nên cụm Kubernetes không phân biệt được image từ CI chính thức hay từ máy cá nhân.
+          - **Before (Deployment dễ bị tráo tag):**
+            ```yaml
+            containers:
+              - name: api
+                image: registry.example.test/core/api:stable # Nguy hiểm: tag có thể bị ghi đè!
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Immutable Registry + Least-Privilege Push Role + Pin Digest + Kyverno Verify Signature)
+          **Bước A — Bật Immutable Tags & tách quyền CI per-service (Terraform AWS ECR ví dụ):**
+          ```hcl
+          resource "aws_ecr_repository" "core_api" {
+            name                 = "core/api"
+            image_tag_mutability = "IMMUTABLE" # Chặn mọi hành vi đẩy đè tag đã tồn tại!
+            image_scanning_configuration { scan_on_push = true }
+          }
+
+          # IAM Policy riêng cho ĐÚNG pipeline của core/api: CHỈ được push, CẤM BatchDeleteImage / DeleteRepository!
+          resource "aws_iam_policy" "ci_core_api_push_only" {
+            name = "ci-core-api-push-only"
+            policy = jsonencode({
+              Version = "2012-10-17"
+              Statement = [{
+                Effect   = "Allow"
+                Action   = ["ecr:BatchCheckLayerAvailability", "ecr:InitiateLayerUpload", "ecr:UploadLayerPart", "ecr:CompleteLayerUpload", "ecr:PutImage"]
+                Resource = aws_ecr_repository.core_api.arn # Chỉ repo này, KHÔNG có ecr:BatchDeleteImage!
+              }]
+            })
+          }
+          ```
+
+          **Bước B — After (Ghim Digest bất biến + Kyverno Admission Policy ép chữ ký Cosign & cấm tag thuần trên Prod):**
+          ```yaml
+          # Deployment tham chiếu bất biến bằng SHA256 digest:
+          image: registry.example.test/core/api@sha256:4f2a8b1c9d... # Bảo đảm Staging == Production 100%
+          ---
+          apiVersion: kyverno.io/v1
+          kind: ClusterPolicy
+          metadata:
+            name: require-signed-digest-images
+          spec:
+            validationFailureAction: Enforce
+            rules:
+              - name: verify-cosign-signature
+                match:
+                  any: [{ resources: { kinds: ["Pod"], namespaces: ["production"] } }]
+                verifyImages:
+                  - imageReferences: ["registry.example.test/*"]
+                    attestors:
+                      - entries:
+                          - keys:
+                              publicKeys: |-
+                                -----BEGIN PUBLIC KEY-----
+                                <COSIGN_CI_PUBLIC_KEY_PEM>
+                                -----END PUBLIC KEY-----
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng:**
+            ```bash
+            terraform validate
+            kubectl apply --dry-run=client -f kyverno-verify-signature.yaml
+            # Thử đẩy đè một tag đã tồn tại lên repo IMMUTABLE -> Registry phải trả lỗi ImageTagAlreadyExistsException!
+            # Thử deploy một Pod dùng image chưa ký lên namespace production -> Kyverno từ chối ngay lúc admission!
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử **Keyless Signing (Cosign + OIDC GitHub Actions/GitLab)** thay vì lưu private key tĩnh trong CI secrets, kiểm chứng theo `issuer` + `subject` của chính repository CI.
+            2. Khi áp `IMMUTABLE` tags, đổi quy ước đặt tag của CI thành tag duy nhất theo commit/build (`v1.4.2-gitsha`), tuyệt đối không dùng các tag trôi như `:latest`, `:stable`, `:prod`.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Trong lúc điều tra sự cố, nhóm phát hiện image của dịch vụ báo cáo từng chứa tệp `.env` có thông tin truy cập kho dữ liệu ở một lớp build; kỹ sư đã xóa tệp ở lớp sau nên tin rằng secret không còn trong image. Image này đã được tải lên registry và nhiều runner CI đã pull về, nhưng chưa rõ có ai truy xuất lớp cũ hay không. Nhóm cần đánh giá phạm vi lộ lọt, bằng chứng cần thu thập và cách xử lý vòng đời secret gắn với build."
         resolve: "Xem toàn bộ bí mật trong tệp `.env` đã bị lộ hoàn toàn và thực hiện xoay vòng/thu hồi ngay các thông tin truy cập kho dữ liệu, vì lệnh xóa ở layer sau chỉ ẩn tệp trong union filesystem chứ không xóa khỏi lớp dữ liệu trước đó của image. Rà soát nhật ký truy cập registry (pull/manifest logs) và nhật ký truy vấn kho dữ liệu để xác định phạm vi truy xuất trái phép, gỡ bỏ image bị nhiễm khỏi registry và tái cấu trúc Dockerfile không đưa secret vào image (chỉ dùng BuildKit `--mount=type=secret` khi cần lúc build hoặc nạp secret ở runtime)."
         knowledge: "Hệ thống tệp phân lớp (OverlayFS/OCI layers) mang tính cộng dồn: một tệp được thêm ở layer N rồi xóa bằng `RUN rm` ở layer N+1 vẫn tồn tại nguyên vẹn trong tarball của layer N và bất kỳ ai kéo image đều có thể giải nén đọc lại. Không bao giờ sao chép secret vào layer hoặc truyền qua `ARG`/`ENV` khi build image."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Container image là tập các **layer chỉ đọc cộng dồn (OverlayFS)**. Lệnh `RUN rm -f .env` ở layer `N+1` **chỉ tạo ra một tệp đánh dấu ẩn (whiteout file `.wh..env`)** ở layer trên, còn tệp `.env` chứa thông tin truy cập kho dữ liệu **vẫn nằm nguyên vẹn 100% trong tarball của layer `N`**! Bất kỳ runner CI hay người dùng nào có quyền pull đều giải nén layer `N` (hoặc dùng `dive`) đọc sạch toàn bộ secret!
+          - **Before (Dockerfile rò rỉ secret vào layer & metadata):**
+            ```dockerfile
+            COPY .env /app/.env           # Layer N: GHI VĨNH VIỄN secret vào tarball layer N!
+            RUN ./configure.sh && rm /app/.env # Layer N+1: Chỉ gắn cờ ẩn, KHÔNG XÓA khỏi layer N!
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Quy trình Incident Secret Rotation + BuildKit Ephemeral Secret Mount)
+          **Bước A — Xử lý sự cố tức thì (Incident Playbook):**
+          1. **Coi secret đã bị lộ 100% — Xoay vòng/Thu hồi ngay (`<DB_USER>`, API keys)** trên kho dữ liệu (không chờ điều tra xong mới đổi!).
+          2. **Thu thập bằng chứng truy vết:**
+             - Rà soát **Registry Audit/Access Logs** (ai đã gọi `GET /v2/.../manifests` và `GET /v2/.../blobs/<LAYER_N_DIGEST>`).
+             - Rà soát **Data Warehouse Audit Logs** xem credential bị lộ có đăng nhập từ IP lạ hoặc truy vấn bất thường ngoài khung giờ/IP runner không.
+          3. **Gỡ bỏ ngay manifest/layer bị nhiễm** khỏi Registry và chạy dọn garbage-collection blobs trên registry lẫn xóa cache Docker trên các CI runners (`docker system prune -af`).
+
+          **Bước B — After (`Dockerfile` dùng BuildKit `--mount=type=secret` — secret KHÔNG BAO GIỜ chạm vào bất kỳ OCI layer nào, và secret ứng dụng chỉ nạp ở runtime):**
+          ```dockerfile
+          # syntax=docker/dockerfile:1
+          FROM eclipse-temurin:21-jre-jammy
+          WORKDIR /app
+          COPY app.jar /app/app.jar
+          # Nếu CẦN secret chỉ trong lúc build (ví dụ tải private Maven artifact): dùng --mount=type=secret (tmpfs RAM tạm, tự hủy ngay sau lệnh RUN!)
+          RUN --mount=type=secret,id=repo_token,target=/run/secrets/repo_token \
+              echo "Fetched private dep safely without persisting secret in image layer"
+          # Secret chạy ứng dụng (.env / DB password) TUYỆT ĐỐI không đóng gói khi build; nạp từ Vault/K8s Secret lúc chạy!
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng secret đã từng nằm trong layer cũ & kiểm chứng build mới sạch 100%:**
+            ```bash
+            # 1. Tái hiện cách kẻ tấn công trích xuất tệp đã xóa ở layer cũ (save tarball -> giải nén từng layer.tar)
+            docker save registry.example.test/report-svc:leaked -o leaked.tar && tar -tf leaked.tar
+            # 2. Build bằng BuildKit secret mount an toàn và quét kiểm tra toàn bộ image mới bằng Trivy Secret Scanner:
+            DOCKER_BUILDKIT=1 docker build --secret id=repo_token,env=BUILD_TOKEN_PLACEHOLDER -t registry.example.test/report-svc:clean .
+            trivy image --scanners secret registry.example.test/report-svc:clean
+            ```
+          - **Case biên cần tự thử:**
+            1. Tránh truyền secret qua **`ARG DB_PASS=...`** hoặc **`ENV`** trong Dockerfile: giá trị `ARG`/`ENV` được ghi dạng plain text ngay trong JSON metadata của image (`docker history` / `docker inspect`), lộ ra cho bất kỳ ai xem metadata!
+            2. Bật **Pre-commit / CI Secret Scanner** (`gitleaks`, `trivy fs --scanners secret`) để chặn commit tệp `.env` ngay từ repo Git trước khi chạm tới bước build image.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -47,21 +292,223 @@ caseStudy:
         situation: "Một workload Kubernetes xử lý hình ảnh chạy dưới UID 0, được bật chế độ privileged và mount thư mục thiết bị của node vì thư viện xử lý cần truy cập phần cứng; cùng node còn chạy dịch vụ lưu dữ liệu khách hàng. Công cụ kiểm tra phát hiện container có thể thực hiện những thao tác hệ thống vượt quá nhu cầu ứng dụng, nhưng đội vận hành lo việc giảm đặc quyền sẽ gây lỗi xử lý. Nhóm cần phân tích quyền Linux, khả năng cô lập và những giới hạn vận hành cần kiểm chứng."
         resolve: "Tắt ngay chế độ `privileged: true` và không chạy tiến trình dưới UID 0; thay vào đó xác định chính xác quyền tối thiểu mà thư viện xử lý cần (chỉ mount duy nhất tệp thiết bị cụ thể qua device plugin hoặc `securityContext.capabilities.add` đúng capability hẹp thay vì mở toàn quyền kernel) và kiểm thử tải thực tế ở môi trường staging. Đồng thời cô lập workload có yêu cầu thiết bị đặc thù lên nhóm node riêng (`nodeSelector`/`taints-tolerations`) tách khỏi các node chứa dịch vụ dữ liệu khách hàng để thu hẹp bán kính thoát ly container."
         knowledge: "Cờ `privileged: true` tắt hầu hết các cơ chế cô lập nhân Linux (capabilities, seccomp, AppArmor, cgroup device restrictions), cho phép tiến trình trong container gần như toàn quyền tương đương root trên host node. Kết hợp chạy non-root, drop ALL capabilities và tách node pool cho workload nhạy cảm phần cứng giúp ngăn tấn công thoát ly (container escape) lan sang workload dữ liệu."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Chạy container với `privileged: true`, `runAsUser: 0` và gắn toàn bộ `/dev` của host node sẽ **vô hiệu hóa hoàn toàn rào cản cô lập Linux** (mở hết tất cả Linux capabilities, tắt seccomp/AppArmor, cho phép truy cập trực tiếp đĩa thô `/dev/sda` hay `/dev/mem` của node!). Nếu thư viện xử lý ảnh (như ImageMagick/FFmpeg) bị lỗi RCE, kẻ tấn công thoát thẳng ra host node và đọc sạch dữ liệu khách hàng đang chạy chung node!
+          - **Before (Manifest dễ tổn thương nghiêm trọng):**
+            ```yaml
+            securityContext:
+              privileged: true
+              runAsUser: 0
+            volumeMounts:
+              - name: host-dev
+                mountPath: /dev
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After: Drop ALL + Device Plugin / Explicit Device + Dedicated Tainted Node Pool)
+          ```yaml
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: image-hw-worker
+            namespace: media-processing
+          spec:
+            template:
+              spec:
+                # 1. Cô lập vật lý sang node pool phần cứng riêng (node gắn taint workload=gpu-media:NoSchedule)
+                nodeSelector:
+                  workload: gpu-media
+                tolerations:
+                  - key: "workload"
+                    operator: "Equal"
+                    value: "gpu-media"
+                    effect: "NoSchedule"
+                securityContext:
+                  runAsNonRoot: true
+                  runAsUser: 10001
+                  supplementalGroups: [44] # Nhóm `video` / device group thay vì chạy UID 0!
+                  seccompProfile:
+                    type: RuntimeDefault
+                containers:
+                  - name: processor
+                    image: registry.example.test/media/processor@sha256:<VERIFIED_DIGEST>
+                    securityContext:
+                      privileged: false
+                      allowPrivilegeEscalation: false
+                      readOnlyRootFilesystem: true
+                      capabilities:
+                        drop: ["ALL"]
+                        # CHỈ thêm capability hẹp nếu staging test chứng minh bắt buộc cần (thường device plugin không cần!)
+                    resources:
+                      limits:
+                        nvidia.com/gpu: "1" # Cấp ĐÚNG thiết bị cụ thể qua Device Plugin thay vì mount toàn bộ /dev!
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng cấu hình & thử nghiệm không vỡ chức năng trên Staging:**
+            ```bash
+            kubectl apply --dry-run=client -f image-hw-worker-hardened.yaml
+            # 1. Xác nhận tiến trình trong Pod KHÔNG còn CapEff toàn phần và không thấy ổ đĩa host (/dev/nvme*):
+            kubectl exec -n media-processing deploy/image-hw-worker -- sh -c "id && grep CapEff /proc/1/status && ls /dev"
+            # 2. Chạy suite kiểm thử xử lý ảnh mẫu (100 ảnh lớn) trên staging để xác nhận GPU/thiết bị hoạt động bình thường với non-root.
+            ```
+          - **Case biên cần tự thử:**
+            1. Dùng công cụ **`strace -f -e trace=%process,capset`** hoặc **`inspektor-gadget` (`trace capabilities`)** trên staging khi chạy workload mẫu để xác định chính xác 100% liệu thư viện có thực sự cần bất kỳ Linux capability nào không trước khi cấp.
+            2. Đảm bảo các node chứa dịch vụ dữ liệu khách hàng có chính sách `taints` / `nodeAffinity` không bao giờ cho phép workload xử lý media không tin cậy lập lịch chung node.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Đơn vị vận hành chuẩn bị áp dụng chính sách Pod Security ở mức restricted cho namespace production. Một Deployment hiện yêu cầu chạy với quyền root để ghi vào thư mục của image, một sidecar dùng hostPath để đọc log của node, và các manifest chưa khai báo seccomp profile; khi thử ở namespace áp chính sách mới, Pod bị từ chối tạo. Nhóm cần đánh giá khác biệt giữa thiết kế workload với ràng buộc của Kubernetes và các tác động khi thực thi chính sách trên diện rộng."
         resolve: "Sửa đổi từng thành phần để tương thích chuẩn `restricted` trước khi bật chế độ `enforce`: cấu hình `runAsNonRoot: true`, `allowPrivilegeEscalation: false`, `capabilities.drop: [ALL]` và `seccompProfile.type: RuntimeDefault`; với thư mục cần ghi của ứng dụng, gắn `emptyDir` volume hoặc cấp quyền sở hữu thư mục đó cho UID non-root trong lúc build image kèm bật `readOnlyRootFilesystem: true`. Với sidecar đọc log node qua `hostPath`, chuyển sang kiến trúc DaemonSet thu thập log ở namespace hạ tầng riêng có quyền phù hợp hoặc cho ứng dụng ghi trực tiếp ra `stdout`/`stderr` để kubelet/agent nút thu thập thay vì cấp `hostPath` trong namespace ứng dụng."
         knowledge: "Tiêu chuẩn Pod Security `restricted` của Kubernetes bắt buộc container chạy non-root (`runAsNonRoot: true`), không leo thang đặc quyền, bỏ toàn bộ Linux capabilities, dùng `seccompProfile` (`RuntimeDefault` hoặc `Localhost`) và cấm các volume nhạy cảm như `hostPath`. Thiết kế workload tuân thủ nguyên lý hệ thống tệp gốc chỉ đọc kết hợp volume tạm `emptyDir` và ghi log chuẩn ra stdout đáp ứng cả bảo mật lẫn chuẩn cloud-native."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Ba vi phạm trực tiếp chuẩn Kubernetes Pod Security `restricted` khiến Pod bị từ chối:**
+            1. App chạy `UID 0` (`root`) để ghi file tạm vào thư mục trong container image -> vi phạm `runAsNonRoot: true` và `allowPrivilegeEscalation: false`.
+            2. Sidecar dùng `hostPath` đọc log của node -> bị **cấm tuyệt đối** ở mức `restricted` (cả `baseline` cũng cấm `hostPath`!).
+            3. Thiếu `seccompProfile` (`RuntimeDefault` hoặc `Localhost`) và thiếu `capabilities.drop: ["ALL"]`.
+          - **Before (Manifest bị Pod Security Admission chặn + Tác động nếu ép bật `enforce` ngay):**
+            Nếu bật `pod-security.kubernetes.io/enforce=restricted` trước khi sửa manifest, bản thân Deployment cũ vẫn còn chạy cho tới lần rollout/tái tạo Pod tiếp theo — khi ReplicaSet tạo Pod mới sẽ bị **API Server từ chối tạo (`Forbidden: violates PodSecurity "restricted:latest"`)**, làm quá trình scale-out hoặc tự phục hồi ngừng hoạt động!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After: Deployment chuẩn `restricted` + Lộ trình Audit/Warn an toàn)
+          **Bước A — Sửa Deployment bỏ `hostPath` sidecar (xuất log ra `stdout` cho DaemonSet tầng `logging` thu thập), dùng `emptyDir` cho thư mục ghi tạm:**
+          ```yaml
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: billing-service
+            namespace: production
+          spec:
+            template:
+              spec:
+                securityContext:
+                  runAsNonRoot: true
+                  runAsUser: 10001
+                  runAsGroup: 10001
+                  fsGroup: 10001
+                  seccompProfile:
+                    type: RuntimeDefault # Bắt buộc ở chuẩn restricted
+                containers:
+                  - name: app
+                    image: registry.example.test/billing:2.3.0 # Ghi log ra stdout/stderr thay vì cần sidecar hostPath
+                    securityContext:
+                      allowPrivilegeEscalation: false
+                      readOnlyRootFilesystem: true # Ngăn kẻ tấn công ghi đè file thực thi trong container
+                      capabilities:
+                        drop: ["ALL"]
+                    volumeMounts:
+                      - name: app-tmp
+                        mountPath: /var/tmp/app # Thay thế ghi trực tiếp vào thư mục gốc của image
+                volumes:
+                  - name: app-tmp
+                    emptyDir:
+                      sizeLimit: 256Mi
+          ```
+
+          **Bước B — Lộ trình triển khai diện rộng không gây sự cố bằng Pod Security Admission `audit`/`warn` trước khi `enforce`:**
+          ```bash
+          # Giai đoạn 1: Bật `warn` và `audit` trước (không chặn Pod mới, nhưng ghi toàn bộ vi phạm vào API Audit Log)
+          kubectl label ns production \
+            pod-security.kubernetes.io/warn=restricted \
+            pod-security.kubernetes.io/audit=restricted --overwrite
+
+          # Giai đoạn 2: Sau khi 100% workload đã sửa sạch và test dry-run không còn cảnh báo mới bật enforce:
+          kubectl label ns production pod-security.kubernetes.io/enforce=restricted --overwrite
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng:**
+            ```bash
+            kubectl apply --dry-run=server -f billing-restricted.yaml
+            # Kiểm tra trước toàn bộ workload hiện có trên production bằng dry-run label (rất an toàn, không thay đổi thật):
+            kubectl label --dry-run=server -f - <<< "$(kubectl get ns production -o yaml)" # hoặc:
+            kubectl label ns production pod-security.kubernetes.io/enforce=restricted --dry-run=server --overwrite
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử deploy một Pod thiếu `seccompProfile` hoặc có `hostPath` vào namespace test đã bật `enforce=restricted` để quan sát thông báo lỗi chi tiết từng trường vi phạm từ Kubernetes API Server.
+            2. Chú ý với **DaemonSet thu thập log (`fluent-bit`)**: vì bắt buộc cần đọc `/var/log/containers` qua `hostPath` (read-only), luôn đặt nó trong namespace hạ tầng riêng (`kube-logging`) áp chuẩn `privileged` có kiểm soát RBAC chặt thay vì hạ cấp tiêu chuẩn của namespace `production`!
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Trong cụm Kubernetes đa nhóm, ứng dụng xử lý đơn hàng nhận mật khẩu cơ sở dữ liệu qua biến môi trường và tự động mount token của ServiceAccount; tài khoản này đồng thời có quyền đọc Secret của nhiều namespace. Một lần ghi log chẩn đoán làm lộ giá trị cấu hình và pod của nhóm khác có thể truy cập log tập trung. Nhóm cần phân tích các đường tiếp cận secret ở thời điểm chạy, phạm vi quyền và hậu quả khi thông tin nhạy cảm lọt vào hệ thống quan sát."
         resolve: "Tắt tự động gắn token ServiceAccount khi ứng dụng không gọi Kubernetes API (`automountServiceAccountToken: false`), thu hẹp RBAC của ServiceAccount xuống tối đa Role cục bộ trong đúng namespace nếu thực sự cần đọc tài nguyên, và không truyền mật khẩu cơ sở dữ liệu qua biến môi trường tĩnh. Chuyển sang cơ chế nạp secret động dạng tệp tạm trên bộ nhớ (Secrets Store CSI Driver / Vault Agent) có xoay vòng tự động, tắt dump biến môi trường trong log chẩn đoán và phân tách quyền truy cập hệ thống log tập trung theo từng nhóm/namespace."
         knowledge: "Biến môi trường rất dễ bị rò rỉ vô tình qua thông báo lỗi, core dump, màn hình chẩn đoán (`/env`) hoặc tiến trình con, trong khi `automountServiceAccountToken: true` mặc định đặt JWT xác thực vào mỗi Pod và có thể bị lợi dụng leo thang ngang nếu RBAC quá rộng. Phân tách quyền RBAC theo namespace và cách ly luồng log là bắt buộc trong cụm đa người dùng (multi-tenant)."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Ba đường rò rỉ & leo thang đặc quyền trong cụm Multi-tenant:**
+            1. **Secret qua Biến môi trường (`ENV`):** Rất dễ bị lộ qua crash dump, `/proc/1/environ`, Spring Boot `/actuator/env`, hoặc script chẩn đoán in toàn bộ biến môi trường vào hệ thống log!
+            2. **ServiceAccount Token + ClusterRole quá rộng:** Mặc định Kubernetes gắn token JWT vào `/var/run/secrets/kubernetes.io/serviceaccount/token`; nếu ServiceAccount này có quyền đọc Secret ở nhiều namespace, bất kỳ ai đọc được token từ Pod này đều có thể gọi K8s API lấy sạch secret của các nhóm khác!
+            3. **Shared Log Index không phân quyền:** Một nhóm khác đọc được log của nhóm đặt hàng -> biến sự cố lộ log chẩn đoán thành mất toàn bộ mật khẩu DB sản xuất!
+          - **Before (Deployment & ClusterRole lỏng lẻo):**
+            ```yaml
+            # PHẢN VÍ DỤ: dùng ClusterRole đọc secret toàn cụm + ENV + automount token mặc định
+            env:
+              - name: DB_PASSWORD
+                valueFrom: { secretKeyRef: { name: db-creds, key: password } }
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After: Tắt Auto-Mount Token + Thu hẹp RBAC + Secrets Store CSI File Mount)
+          ```yaml
+          apiVersion: v1
+          kind: ServiceAccount
+          metadata:
+            name: order-app-sa
+            namespace: team-orders
+          automountServiceAccountToken: false # Mặc định KHÔNG gắn K8s API token nếu app không gọi K8s API!
+          ---
+          # Nếu cần đọc metadata nội bộ: CHỈ dùng Role trong đúng namespace `team-orders` (tuyệt đối bỏ ClusterRole đọc Secret!)
+          apiVersion: rbac.authorization.k8s.io/v1
+          kind: Role
+          metadata:
+            name: order-config-reader
+            namespace: team-orders
+          rules:
+            - apiGroups: [""]
+              resources: ["configmaps"]
+              resourceNames: ["order-public-config"]
+              verbs: ["get"]
+          ---
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: order-service
+            namespace: team-orders
+          spec:
+            template:
+              spec:
+                serviceAccountName: order-app-sa
+                automountServiceAccountToken: false
+                containers:
+                  - name: app
+                    image: registry.example.test/orders/app:3.1.0
+                    env:
+                      - name: DB_PASSWORD_FILE
+                        value: "/mnt/secrets-store/db-password" # App đọc từ file tmpfs RAM, KHÔNG lưu giá trị password trong ENV!
+                    volumeMounts:
+                      - name: secrets-csi
+                        mountPath: "/mnt/secrets-store"
+                        readOnly: true
+                volumes:
+                  - name: secrets-csi
+                    csi:
+                      driver: secrets-store.csi.k8s.io # Mount trực tiếp từ Vault/KMS vào tmpfs RAM, hỗ trợ rotation
+                      readOnly: true
+                      volumeAttributes:
+                        secretProviderClass: "order-db-vault-creds"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng:**
+            ```bash
+            kubectl apply --dry-run=client -f order-secrets-hardened.yaml
+            # 1. Xác nhận ServiceAccount không còn quyền đọc Secret ở namespace khác hoặc ngay trong namespace:
+            kubectl auth can-i get secrets --as=system:serviceaccount:team-orders:order-app-sa -A
+            # 2. Xác nhận không có file token ServiceAccount được mount và không có mật khẩu trong biến môi trường:
+            kubectl exec -n team-orders deploy/order-service -- sh -c "ls /var/run/secrets/kubernetes.io/serviceaccount || env | grep -i pass"
+            ```
+          - **Case biên cần tự thử:**
+            1. Thực hiện **xoay vòng ngay mật khẩu DB** đã bị lộ trong log cũ và xóa/purge các chỉ mục log chứa secret đó, đồng thời bật **RBAC theo tenant/namespace trên hệ thống log tập trung** (Loki multi-tenant `X-Scope-OrgID` hoặc OpenSearch Document-Level Security).
+            2. Chú ý một số thư viện Vault Agent / Secrets Store CSI **cần** ServiceAccount token (hoặc `TokenRequest` projected volume với `audience` riêng) để xác thực với Vault: dùng **Projected ServiceAccount Token ngắn hạn** gắn đúng `audience: vault` thay vì giữ quyền K8s API RBAC rộng!
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -71,13 +518,117 @@ caseStudy:
         situation: "Hệ thống giám sát runtime báo một Pod API mới triển khai bất ngờ khởi chạy shell và mở kết nối ra địa chỉ mạng chưa từng xuất hiện, mặc dù image trước đó đã qua quét lỗ hổng và health check vẫn xanh. Pod tự động được thay mới vài phút sau nên dấu vết tiến trình cũ biến mất; lưu lượng tăng chỉ xuất hiện trên một node. Nhóm ứng phó cần xác định cách đối chiếu sự kiện runtime với phiên bản image, workload và bằng chứng còn lại trước khi đánh giá mức độ xâm nhập."
         resolve: "Không xóa hoặc khởi động lại tay toàn bộ node ngay để tránh phá hủy phần bằng chứng còn lại; trước hết cô lập node bị nghi ngờ bằng `kubectl cordon` và thu thập nhật ký giám sát runtime (Falco/Tetragon/eBPF events), log mạng (CNI/VPC Flow Logs), log điều khiển của Kubernetes API server (`audit.log`) và nhật ký ứng dụng đã đẩy về hệ thống tập trung trước khi Pod bị thay mới. Đối chiếu chính xác `imageID` (`sha256` digest) của Pod phát sinh cảnh báo với bản chuẩn đã duyệt và kiểm tra xem có sự kiện `kubectl exec`, lỗ hổng ứng dụng mới hay lạm dụng cấu hình trên node đó không."
         knowledge: "Quét lỗ hổng tĩnh trước triển khai không phát hiện được tấn công zero-day, cấu hình sai hoặc thực thi lệnh trái phép ở runtime, còn Pod phù du khi tự thay mới sẽ làm mất trạng thái tiến trình trong bộ nhớ nếu không có giám sát runtime dựa trên eBPF và log tập trung. Lưu trữ bất biến nhật ký sự kiện kernel/mạng và đối chiếu theo digest giúp truy vết nguyên nhân sau khi Pod đã biến mất."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc & Bẫy điều tra:** Ảnh sạch CVE không có nghĩa là miễn nhiễm với **zero-day RCE**, **lỗ hổng logic ứng dụng**, hoặc **lạm dụng `kubectl exec` trái phép** ở runtime. Vì Pod tự thay mới sau vài phút nên dữ liệu tiến trình trong container cũ đã biến mất; nếu nhóm trực ca vội `kubectl delete node` hoặc reboot node sẽ **xóa sạch dấu vết pháp chứng còn lại** (containerd logs, host kernel logs, socket/filesystem artifacts trên node đó).
+          - **Phản ví dụ ứng phó:** Thấy Pod mới tạo lại chạy bình thường ("health check xanh") liền đóng ticket cảnh báo mà không kiểm tra `audit.log`, `imageID` digest hay eBPF runtime log để biết hacker vào bằng đường nào!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runbook Triage cô lập Node + Falco eBPF Rule phát hiện Shell/Egress lạ)
+          **Bước A — Runbook 5 lệnh giữ nguyên hiện trường & đối chiếu đa nguồn (chạy ngay khi nhận alert):**
+          ```bash
+          # 1. Cordon node nghi ngờ để ngăn scheduler đẩy thêm workload nhạy cảm (KHÔNG drain/delete vội làm mất dấu vết!)
+          kubectl cordon <SUSPECT_NODE>
+
+          # 2. Lấy metadata & imageID (sha256 digest) của workload phát sinh cảnh báo từ K8s events / kube-state
+          kubectl get pod -n <NS> -l app=api -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.spec.nodeName}{"\t"}{.status.containerStatuses[0].imageID}{"\n"}{end}'
+
+          # 3. Kiểm tra K8s API Server Audit Log xem có lệnh `kubectl exec` hoặc `port-forward` vào Pod đó không:
+          # jq 'select(.objectRef.subresource=="exec" and .objectRef.namespace=="<NS>") | {time:.requestReceivedTimestamp, user:.user.username, pod:.objectRef.name}' audit.log
+          ```
+
+          **Bước B — Rule Falco eBPF phát hiện tức thì việc spawn shell và kết nối egress lạ từ container API:**
+          ```yaml
+          # falco-rules-api.yaml: Bắt thực thi shell & kết nối ra ngoài trái phép ngay ở kernel syscall
+          - rule: Unauthorized Shell Spawned in API Container
+            desc: Detect interactive shell inside production API container
+            condition: >
+              spawned_process and container and
+              k8s.ns.name = "production" and
+              proc.name in (sh, bash, dash, ash, zsh) and
+              not proc.pname in (entrypoint.sh)
+            output: "ALERT Shell spawned in pod=%k8s.pod.name image=%container.image.repository digest=%container.image.digest user=%user.name cmd=%proc.cmdline"
+            priority: CRITICAL
+
+          - rule: Unexpected Outbound Connection from API Pod
+            desc: Alert on outbound TCP connection not targeting internal cluster CIDRs
+            condition: >
+              outbound and container and k8s.ns.name = "production" and
+              fd.type = ipv4 and not (fd.sip in (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16))
+            output: "ALERT Unexpected egress pod=%k8s.pod.name dst=%fd.rip:%fd.rport proc=%proc.name"
+            priority: WARNING
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng:**
+            ```bash
+            # Kiểm tra cú pháp rule Falco (hoặc dry-run trên staging)
+            falco --validate falco-rules-api.yaml
+            # Thử mô phỏng trên staging: chạy `kubectl exec` vào Pod API mở `/bin/sh` và `nc` ra IP mẫu 198.51.100.10 -> xác nhận Falco bắn đúng 2 alert kèm image digest!
+            ```
+          - **Case biên cần tự thử:**
+            1. Kết hợp **Tetragon (Cilium eBPF)** hoặc **Falco Response Engine** nếu muốn tự động *pause/kill* hoặc gắn `NetworkPolicy` cô lập Pod ngay tại kernel trong vài mili-giây khi thấy shell spawn thay vì chỉ gửi cảnh báo thụ động.
+            2. Chú ý kiểm tra xem **kẻ tấn công có kịp thoát container ra host node (`<SUSPECT_NODE>`)** không (xem `/var/log/auth.log`, systemd units mới, SSH keys, hoặc binary lạ trên node) trước khi quyết định *re-image/replace* toàn bộ node đó.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Sau khi phát hiện credential đẩy image lên registry bị lộ từ máy build, đội vận hành nhận thấy tag phát hành của dịch vụ xác thực đã được cập nhật vào thời điểm không có lịch release. Ba cụm Kubernetes đang chạy những digest khác nhau, còn một cụm liên tục tạo lại Pod nên có thể kéo phiên bản đáng ngờ. Nhóm DevSecOps cần phân tích cách khoanh vùng phiên bản và môi trường bị ảnh hưởng, xử lý nguy cơ phân phối tiếp, khôi phục dịch vụ và lưu giữ dấu vết sự cố."
         resolve: "Thu hồi ngay credential đẩy registry bị lộ và đặt trạng thái cách ly/ngăn kéo (quarantine/block pull hoặc xóa quyền ghi) đối với tag đáng ngờ trên registry, đồng thời tạm dừng các cụm Kubernetes tự động kéo lại image bằng cách cố định Deployment trên cả ba cụm về đúng `image@sha256:...` đã xác minh sạch trước sự cố (kết hợp chính sách `imagePullPolicy` phù hợp và Admission Policy chặn image chưa ký). Lưu giữ bản sao image đáng ngờ (manifest, layer, chữ ký), nhật ký registry, audit log của cả ba cụm K8s và máy build để điều tra pháp chứng số (forensics) trước khi khôi phục quy trình build sạch với ký image bắt buộc."
         knowledge: "Khi khóa đẩy registry bị xâm nhập, kẻ tấn công có thể ghi đè tag hợp lệ bằng image độc hại; các cụm có `imagePullPolicy: Always` hoặc tự động tạo lại Pod theo tag sẽ vô tình tự phát tán mã độc. Phản ứng sự cố chuỗi cung ứng container yêu cầu ngắt nguồn phân phối tức thì, ghim toàn cụm về digest an toàn đã kiểm chứng và bảo toàn hiện vật số phục vụ điều tra."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Lộ credential đẩy registry kết hợp tag khả biến (`mutable tag`) và `imagePullPolicy: Always` tạo thành **lỗ hổng phát tán mã độc tự động trong chuỗi cung ứng**: khi kẻ tấn công ghi đè tag dịch vụ xác thực (`auth-service:prod`), bất kỳ cụm Kubernetes nào đang crash-loop hoặc scale-out sẽ tự động pull bản giả mạo về chạy! Việc 3 cụm đang chạy 3 digest khác nhau cho thấy có cụm đã dính digest độc hại.
+          - **Phản ví dụ ứng phó:** Vội vàng chạy `aws ecr batch-delete-image` / xóa sạch image đáng ngờ khỏi registry và chạy `kubectl delete pod` trước khi lưu giữ bản sao manifest/digest hoặc kiểm kê xem cụm nào đã chạy digest nào — làm mất sạch bằng chứng forensics mã độc!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Supply-Chain Containment Playbook + Digest Inventory & Clean Pinning)
+          **Bước A — Ngắt nguồn lây lan & Khoanh vùng chính xác Digest trên cả 3 cụm (`T+0` đến `T+15m`):**
+          ```bash
+          # 1. Thu hồi ngay credential bị lộ & đổi khóa đẩy registry; bảo toàn bản sao image nghi ngờ vào kho forensics (KHÔNG xóa mất bằng chứng!)
+          crane copy registry.example.test/auth/service@sha256:<SUSPECT_DIGEST> \
+            forensics-vault.example.test/evidence/auth-suspect@sha256:<SUSPECT_DIGEST>
+
+          # 2. Kiểm kê chính xác imageID (sha256 digest) đang chạy trên cả 3 context Kubernetes!
+          for ctx in cluster-a cluster-b cluster-c; do
+            echo "=== $ctx ==="
+            kubectl --context="$ctx" get pods -A -o jsonpath='{range .items[*]}{.metadata.namespace}{"/"}{.metadata.name}{"\t"}{.status.containerStatuses[0].imageID}{"\n"}{end}' | grep auth
+          done
+          ```
+
+          **Bước B — Khôi phục ngay toàn bộ 3 cụm về đúng Clean Verified Digest & Chặn kéo lại bản chưa ký:**
+          ```yaml
+          # 1. Ghim cứng Deployment ở CẢ 3 CỤM về digest sạch đã ký trước thời điểm lộ credential:
+          containers:
+            - name: auth-service
+              image: registry.example.test/auth/service@sha256:<VERIFIED_CLEAN_DIGEST>
+              imagePullPolicy: IfNotPresent
+          ---
+          # 2. Kyverno Admission Policy chặn ngay mọi Pod kéo image chưa ký hợp lệ (tránh lặp lại khi lộ registry token)
+          apiVersion: kyverno.io/v1
+          kind: ClusterPolicy
+          metadata:
+            name: block-unsigned-or-mutable-auth-images
+          spec:
+            validationFailureAction: Enforce
+            rules:
+              - name: must-use-digest-and-valid-signature
+                match:
+                  any: [{ resources: { kinds: ["Pod"] } }]
+                validate:
+                  message: "Image must reference immutable sha256 digest"
+                  pattern:
+                    spec:
+                      containers:
+                        - image: "*@sha256:*"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng:**
+            ```bash
+            kubectl apply --dry-run=client -f block-unsigned-auth.yaml
+            # Xác nhận sau khi rollout ghim digest sạch, 100% Pod trên cả 3 cụm chạy đúng cùng 1 VERIFIED_CLEAN_DIGEST:
+            kubectl get pods -l app=auth-service -o jsonpath='{range .items[*]}{.status.containerStatuses[0].imageID}{"\n"}{end}' | sort -u
+            ```
+          - **Case biên cần tự thử:**
+            1. **Nếu cụm đã từng chạy bản `SUSPECT_DIGEST`:** Coi toàn bộ secrets mà Pod `auth-service` tiếp cận được (JWT signing private keys, DB password, API secrets) trên cụm đó **đã bị xâm phạm -> bắt buộc xoay vòng toàn bộ** và hủy mọi phiên token đã phát hành trong cửa sổ thời gian đó!
+            2. Xây dựng lại máy build sạch từ đầu (*ephemeral CI runners*), bật **OIDC workload identity** thay cho static registry credentials, bật **Immutable Tags** và **Cosign KMS/OIDC signature verification** trước khi mở lại pipeline.
         readmeRelated:
           anchorList: []

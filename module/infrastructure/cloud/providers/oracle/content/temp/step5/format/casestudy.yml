@@ -6,21 +6,324 @@ caseStudy:
         situation: "Một tập đoàn triển khai Oracle Cloud Infrastructure với các compartment riêng cho tài chính, bán hàng và hạ tầng dùng chung trong cùng tenancy; nhóm phát hành dùng một dynamic group để cho phép instance Compute truy cập Object Storage, còn quản trị viên cấp policy IAM rộng ở compartment cha. Sau khi tách dự án bán hàng sang compartment mới, ứng dụng không đọc được bucket cần thiết nhưng một tài khoản nhà thầu vẫn nhìn thấy tài nguyên nhạy cảm; đội bảo mật phải rà soát quan hệ compartment, phạm vi policy, thành viên nhóm và nhật ký OCI Audit trước khi bàn giao quyền vận hành."
         resolve: "Rà soát lại cây compartment và điều kiện khớp thành viên của Dynamic Group: khi tách dự án bán hàng sang compartment mới, cần cập nhật matching rule của Dynamic Group (nếu đang lọc theo instance.compartment.id cũ) và gán policy cho phép đọc Object Storage trực tiếp vào compartment mới chứa bucket và instance bán hàng. Đồng thời, gỡ bỏ các IAM policy cấp quyền quá rộng ở compartment cha hoặc root tenancy đang tự động kế thừa xuống các compartment nhạy cảm bên dưới, chuyển về cấp quyền cho nhóm nhà thầu chỉ trong phạm vi compartment được phép kèm điều kiện giới hạn tài nguyên cụ thể, và kiểm tra nhật ký OCI Audit để xác minh lịch sử truy cập của tài khoản nhà thầu trước khi thu hồi quyền thừa. Phù hợp với mô hình tổ chức đa đơn vị dùng chung một OCI tenancy."
         knowledge: "Trong OCI IAM, chính sách (Policy) tuân theo mô hình phân cấp compartment và mặc định kế thừa từ compartment cha xuống mọi compartment con bên dưới. Do đó, cấp quyền rộng ở cấp cha sẽ khiến nhóm người dùng như nhà thầu nhìn thấy tài nguyên nhạy cảm ở các nhánh con, trong khi tách compartment làm các Dynamic Group ràng buộc theo compartment.id cũ mất quyền truy cập nếu không cập nhật matching rule và phạm vi policy."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Trong OCI IAM, hai sai lầm cấu hình xảy ra đồng thời khi tái cấu trúc compartment:
+          1. **Dynamic Group mất quyền sau khi tách dự án:** Matching rule cũ viết `ALL {instance.compartment.id = 'ocid1.compartment.oc1..<OLD_COMPARTMENT>'}` và policy nằm ở compartment cũ (`in compartment OldApps`). Khi chuyển instance & bucket bán hàng sang compartment mới (`Sales-Prod`), instance không còn khớp rule của Dynamic Group và policy cũ không có hiệu lực ở nhánh mới.
+          2. **Kế thừa Policy quá rộng từ Compartment cha / Root Tenancy:** Quản trị viên viết `Allow group Contractors to inspect all-resources in tenancy` (hoặc `in compartment CorpRoot`). Vì OCI IAM kế thừa quyền **từ trên xuống dưới**, nhà thầu tự động nhìn thấy tài nguyên nhạy cảm trong compartment `Finance` và `SharedInfra` bên dưới (OCI IAM không có quy tắc `Deny` tường minh mà hoạt động theo nguyên tắc *default-deny + explicit allow*).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Terraform HCL chuẩn hóa cây Compartment, cập nhật Dynamic Group và thu hẹp Policy theo Least Privilege:**
+
+          ```hcl
+          # oci-iam-isolation.tf
+          resource "oci_identity_compartment" "sales_prod" {
+            compartment_id = var.tenancy_ocid
+            name           = "Sales-Prod"
+            description    = "Compartment doc lap cho du an ban hang"
+          }
+
+          resource "oci_identity_compartment" "finance_prod" {
+            compartment_id = var.tenancy_ocid
+            name           = "Finance-Prod"
+            description    = "Compartment du lieu tai chinh nhay cam"
+          }
+
+          # 1. Cập nhật Dynamic Group theo compartment.id MỚI (Sales-Prod)
+          resource "oci_identity_dynamic_group" "sales_app_instances" {
+            compartment_id = var.tenancy_ocid # Dynamic Group luôn tạo ở cấp Tenancy (root)
+            name           = "dg-sales-app-instances"
+            description    = "Compute instances thuoc Sales-Prod"
+            matching_rule  = "ALL {instance.compartment.id = '${oci_identity_compartment.sales_prod.id}'}"
+          }
+
+          # 2. Gán policy trực tiếp vào đúng Sales-Prod (KHÔNG gắn ở root tenancy)
+          resource "oci_identity_policy" "sales_object_read" {
+            compartment_id = oci_identity_compartment.sales_prod.id
+            name           = "pol-sales-dg-read-buckets"
+            description    = "Cho phep Compute trong Sales-Prod doc dung bucket duoc chi dinh"
+            statements = [
+              "Allow dynamic-group ${oci_identity_dynamic_group.sales_app_instances.name} to read buckets in compartment ${oci_identity_compartment.sales_prod.name}",
+              "Allow dynamic-group ${oci_identity_dynamic_group.sales_app_instances.name} to read objects in compartment ${oci_identity_compartment.sales_prod.name} where target.bucket.name = 'sales-catalog-assets'"
+            ]
+          }
+
+          # 3. Policy thu hẹp cho nhà thầu: CHỈ cấp trong compartment Sales-Prod (không bao giờ ở cha/tenancy)
+          resource "oci_identity_policy" "contractors_scoped" {
+            compartment_id = oci_identity_compartment.sales_prod.id
+            name           = "pol-contractors-sales-only"
+            description    = "Gioi han nha thau trong Sales-Prod, loai tru quyen doc bucket tai chinh"
+            statements = [
+              "Allow group Contractors to read instance-family in compartment ${oci_identity_compartment.sales_prod.name}",
+              "Allow group Contractors to use virtual-network-family in compartment ${oci_identity_compartment.sales_prod.name}"
+            ]
+          }
+          ```
+
+          **B. Truy vết lịch sử truy cập của tài khoản nhà thầu qua OCI Audit trước khi thu hồi policy thừa ở compartment cha:**
+
+          ```bash
+          # 1. Liệt kê tất cả policy đang đặt ở Root Tenancy hoặc Compartment cha có chứa nhóm Contractors
+          oci iam policy list --compartment-id "<EXAMPLE_TENANCY_OCID>" --all \
+            --query "data[?contains(join(',', statements), 'Contractors')].{Name:name,Statements:statements}"
+
+          # 2. Truy xuất OCI Audit Events trong 7 ngày gần nhất lọc theo tên hoặc OCID tài khoản nhà thầu
+          oci audit event list \
+            --compartment-id "<EXAMPLE_FINANCE_COMPARTMENT_OCID>" \
+            --start-time "2026-11-23T00:00:00Z" \
+            --end-time "2026-11-30T23:59:59Z" \
+            --query "data[?contains(data.identity.\"principalName\", 'contractor')].{Time:\"event-time\",Action:\"event-type\",Resource:data.\"resourceName\"}"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh Terraform & xác minh quyền thực tế sau khi gỡ policy ở compartment cha:**
+            ```bash
+            terraform fmt -check && terraform validate
+            # Trên Compute thuộc Sales-Prod (dùng Instance Principal): thử đọc bucket sales vs bucket finance
+            oci os object list --bucket-name sales-catalog-assets --auth instance_principal
+            oci os object list --bucket-name finance-ledger-private --auth instance_principal # Phải trả về 404/NotAuthorized
+            ```
+          - **Case biên thực hành 1:** Nếu một dự án thường xuyên tạo nhiều sub-compartment con (`Sales-Dev`, `Sales-Stage`, `Sales-Prod`), thay vì hardcode `instance.compartment.id`, có thể gắn **Defined Tag** (`App.Project = 'Sales'`) vào instance rồi dùng matching rule `ALL {tag.App.Project.value = 'Sales'}` kết hợp điều kiện policy để tránh mất quyền khi di chuyển instance giữa các sub-compartment.
+          - **Case biên thực hành 2:** Sau khi xóa policy cấp rộng ở compartment cha, OCI IAM có thể mất khoảng vài chục giây để đồng bộ cache phân quyền — phải kiểm tra lại bằng chính user/session của nhóm `Contractors` và xác nhận `oci audit event list` không còn sự kiện đọc trái phép nào mới bàn giao.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một sàn thương mại điện tử đặt máy chủ ứng dụng trong private subnet của OCI VCN, dùng public Load Balancer ở subnet khác và cần truy cập Object Storage cùng API thanh toán bên ngoài. Sau khi thay đổi route table và network security group, health check từ Load Balancer liên tục thất bại, một số máy không tải được đối tượng và hóa đơn truyền dữ liệu qua NAT Gateway tăng rõ rệt; nhóm mạng phải phân tích đường đi, quy tắc truy cập và vai trò của NAT Gateway, Service Gateway trong khi vẫn giữ ứng dụng không có IP công khai."
         resolve: "Kiểm tra ba luồng kết nối trên OCI VCN sau khi đổi Route Table và Network Security Group (NSG): đối chiếu NSG egress của Public Load Balancer và NSG ingress của máy chủ ứng dụng trong private subnet (cùng Security List nếu áp dụng song song) để mở đúng cổng health check và cổng ứng dụng giữa hai nhóm mà vẫn giữ máy chủ không có IP công khai. Gắn Service Gateway (với nhãn dịch vụ All Oracle Services In Oracle Services Network của region) vào VCN và cập nhật Route Table của private subnet để định tuyến lưu lượng Object Storage qua Service Gateway thay vì NAT Gateway, giúp khắc phục lỗi tải đối tượng và triệt tiêu chi phí NAT phát sinh cho lưu lượng nội bộ OCI. Giữ NAT Gateway chỉ phục vụ kết nối egress tới API thanh toán công khai bên ngoài kèm quy tắc NSG egress cổng 443."
         knowledge: "Trên OCI VCN, Network Security Group (NSG) cho phép áp dụng quy tắc trực tiếp trên VNIC và tham chiếu lẫn nhau giữa NSG của Load Balancer với NSG của backend trong private subnet. Service Gateway định tuyến lưu lượng tới các dịch vụ OCI (như Object Storage) hoàn toàn trong mạng trục nội bộ Oracle Services Network không tốn phí NAT, trong khi NAT Gateway chỉ nên dành cho lưu lượng từ private subnet đi ra Internet công cộng."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Ba lỗi đan xen khiến health check sập và hóa đơn NAT Gateway tăng vọt:
+          1. **Health check thất bại:** NSG gắn trên Public Load Balancer thiếu rule **Egress** tới `app_nsg` cổng ứng dụng (`8080`), hoặc NSG trên máy chủ trong private subnet thiếu rule **Ingress** nhận từ `lb_nsg` (hoặc Security List mặc định chặn chéo giữa 2 subnet). Lưu ý trên OCI, **NSG và Security List có hiệu lực theo phép hợp (Union)** — nếu NSG đã mở nhưng VNIC không gắn đúng NSG, hoặc thay nhầm Security List mà quên NSG thì gói tin vẫn bị drop!
+          2. **Hóa đơn NAT Gateway tăng & lỗi tải Object Storage:** Route Table của private subnet chỉ có một dòng `0.0.0.0/0 -> NAT Gateway`. Toàn bộ traffic tải ảnh/dữ liệu tới **OCI Object Storage** bị đẩy vòng qua NAT Gateway ra Internet công cộng rồi quay lại OCI — vừa tốn phí NAT data processing + egress, vừa có thể bị chặn nếu NSG chỉ mở các IP cố định hoặc thiếu route nội bộ.
+          3. **Giải pháp chuẩn:** Định tuyến riêng dải dịch vụ Oracle (`All <Region> Services In Oracle Services Network`) qua **Service Gateway** (0 đồng phí NAT, chạy hoàn toàn trên mạng trục nội bộ OCI), chỉ giữ `0.0.0.0/0 -> NAT Gateway` cho API thanh toán bên ngoài.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Terraform HCL hoàn chỉnh cho OCI VCN: Service Gateway + NAT Gateway + Private Route Table + NSG cặp Load Balancer ↔ Backend:**
+
+          ```hcl
+          # oci-vcn-routing-nsg.tf
+          data "oci_core_services" "all_oci_services" {
+            filter {
+              name   = "name"
+              values = ["All .* Services In Oracle Services Network"]
+              regex  = true
+            }
+          }
+
+          resource "oci_core_service_gateway" "vcn_sgw" {
+            compartment_id = var.compartment_ocid
+            vcn_id         = oci_core_vcn.ecom_vcn.id
+            display_name   = "sgw-oracle-services"
+            services {
+              service_id = data.oci_core_services.all_oci_services.services[0].id
+            }
+          }
+
+          resource "oci_core_nat_gateway" "vcn_nat" {
+            compartment_id = var.compartment_ocid
+            vcn_id         = oci_core_vcn.ecom_vcn.id
+            display_name   = "nat-external-egress"
+          }
+
+          # Route Table riêng cho Private Subnet: tách rõ OSN nội bộ (Service GW) vs Internet (NAT GW)
+          resource "oci_core_route_table" "private_app_rt" {
+            compartment_id = var.compartment_ocid
+            vcn_id         = oci_core_vcn.ecom_vcn.id
+            display_name   = "rt-private-app"
+
+            route_rules {
+              description       = "Object Storage va OCI Services di qua Service Gateway (khong ton phi NAT)"
+              destination       = data.oci_core_services.all_oci_services.services[0].cidr_block
+              destination_type  = "SERVICE_CIDR_BLOCK"
+              network_entity_id = oci_core_service_gateway.vcn_sgw.id
+            }
+
+            route_rules {
+              description       = "Chi traffic ra API thanh toan ben ngoai di qua NAT Gateway"
+              destination       = "0.0.0.0/0"
+              destination_type  = "CIDR_BLOCK"
+              network_entity_id = oci_core_nat_gateway.vcn_nat.id
+            }
+          }
+
+          # NSG cho Public Load Balancer & Backend Private Subnet (tham chiếu chéo bằng OCID của NSG!)
+          resource "oci_core_network_security_group" "lb_nsg" {
+            compartment_id = var.compartment_ocid
+            vcn_id         = oci_core_vcn.ecom_vcn.id
+            display_name   = "nsg-public-lb"
+          }
+
+          resource "oci_core_network_security_group" "app_nsg" {
+            compartment_id = var.compartment_ocid
+            vcn_id         = oci_core_vcn.ecom_vcn.id
+            display_name   = "nsg-private-app"
+          }
+
+          # LB cho phép Egress cổng 8080 (traffic + healthcheck) tới app_nsg
+          resource "oci_core_network_security_group_security_rule" "lb_to_app_egress" {
+            network_security_group_id = oci_core_network_security_group.lb_nsg.id
+            direction                 = "EGRESS"
+            protocol                  = "6" # TCP
+            destination               = oci_core_network_security_group.app_nsg.id
+            destination_type          = "NETWORK_SECURITY_GROUP"
+            tcp_options {
+              destination_port_range {
+                min = 8080
+                max = 8080
+              }
+            }
+          }
+
+          # Backend chỉ mở Ingress 8080 từ lb_nsg (không IP công khai, không mở 0.0.0.0/0)
+          resource "oci_core_network_security_group_security_rule" "app_from_lb_ingress" {
+            network_security_group_id = oci_core_network_security_group.app_nsg.id
+            direction                 = "INGRESS"
+            protocol                  = "6"
+            source                    = oci_core_network_security_group.lb_nsg.id
+            source_type               = "NETWORK_SECURITY_GROUP"
+            tcp_options {
+              destination_port_range {
+                min = 8080
+                max = 8080
+              }
+            }
+          }
+
+          # Backend cho phép Egress 443 tới Object Storage (OSN) và Payment API (NAT)
+          resource "oci_core_network_security_group_security_rule" "app_egress_443" {
+            network_security_group_id = oci_core_network_security_group.app_nsg.id
+            direction                 = "EGRESS"
+            protocol                  = "6"
+            destination               = "0.0.0.0/0"
+            destination_type          = "CIDR_BLOCK"
+            tcp_options {
+              destination_port_range {
+                min = 443
+                max = 443
+              }
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh Terraform & xác minh thực tế đường đi gói tin trên OCI:**
+            ```bash
+            terraform fmt -check && terraform validate
+            # Chạy OCI Network Path Analyzer giữa Load Balancer VNIC và Backend VNIC cổng 8080:
+            oci vn-monitoring path-analyzer-test list --compartment-id "<EXAMPLE_COMPARTMENT_OCID>"
+            # Từ máy chủ trong private subnet: xác nhận kết nối Object Storage & Payment API cổng 443 thông suốt
+            curl -I https://objectstorage.ap-singapore-1.oraclecloud.com
+            ```
+          - **Case biên thực hành 1:** Nếu muốn thắt chặt bảo mật hơn nữa cho egress `443` trên `app_nsg`, tách rule egress thành 2 rule: 1 rule tới `destination_type = "SERVICE_CIDR_BLOCK"` (cho Object Storage qua Service Gateway) và 1 rule tới dải IP/CIDR cố định của đối tác thanh toán (thay vì `0.0.0.0/0`).
+          - **Case biên thực hành 2:** Đừng quên kiểm tra **OS-level firewall (`firewalld`/`iptables`)** trên Oracle Linux Compute: mặc định ảnh Oracle Linux bật `firewalld` chỉ mở SSH (22) — nếu chưa mở cổng `8080` trên host firewall thì dù NSG/Security List đã mở, Health Check của Load Balancer vẫn thất bại!
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Một doanh nghiệp bảo hiểm nối trung tâm dữ liệu tại chỗ với OCI qua FastConnect và một đường IPSec VPN dự phòng trên Dynamic Routing Gateway, đồng thời quảng bá các mạng nội bộ qua BGP. Sau khi thêm VCN cho hệ thống bồi thường, truy vấn từ máy chủ tại chỗ đi tới OCI thành công nhưng gói phản hồi thường theo tuyến khác và một dải địa chỉ trùng với mạng chi nhánh; đội hạ tầng cần đánh giá phân phối tuyến của DRG, phạm vi CIDR và cách kiểm chứng kết nối khi chuyển đổi giữa hai đường truyền."
         resolve: "Điều chỉnh phân phối tuyến trên Dynamic Routing Gateway (DRG) và cấu hình BGP (AS Path Prepending, MED hoặc Local Preference) đồng nhất ở cả đầu tại chỗ lẫn OCI để ưu tiên tuyệt đối FastConnect cho cả chiều đi lẫn chiều về, chỉ chuyển sang IPSec VPN khi phiên BGP trên FastConnect ngắt, nhằm loại bỏ hiện tượng định tuyến bất đối xứng (asymmetric routing) gây rớt gói tại tường lửa trạng thái. Với dải IPv4 CIDR của VCN bồi thường bị trùng mạng chi nhánh, không thể định tuyến trực tiếp qua DRG mà phải quy hoạch lại và cấp dải CIDR không chồng lấn cho VCN mới (hoặc dùng lớp NAT chuyển dịch địa chỉ nếu không thể đổi dải mạng). Sau khi sửa, kiểm chứng chuyển mạch failover có kiểm soát bằng cách tắt tạm BGP FastConnect và kiểm tra đường đi hai chiều (traceroute/VCN Flow Logs)."
         knowledge: "OCI Dynamic Routing Gateway (DRG) đóng vai trò bộ định tuyến trung tâm liên kết nhiều VCN với FastConnect và IPSec VPN thông qua BGP. Nếu thuộc tính chọn tuyến BGP không đối xứng giữa hai đầu, lưu lượng chiều đi và về sẽ đi hai đường khác nhau gây lỗi kết nối; đồng thời các VCN và mạng nội bộ kết nối trực tiếp qua DRG bắt buộc phải sử dụng các khối CIDR tách biệt hoàn toàn không trùng lặp."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Hai vấn đề kinh điển trong kiến trúc mạng Hybrid OCI:
+          1. **Định tuyến bất đối xứng (Asymmetric Routing) giữa FastConnect và IPSec VPN:** Đầu On-prem ưu tiên gửi gói tới OCI qua FastConnect (dùng `Local Preference` cao hơn), nhưng phía OCI DRG lại nhận tuyến trả về từ cả FastConnect và IPSec VPN với độ dài AS Path ngang nhau (hoặc ngược lại), đẩy gói phản hồi đi vòng qua **IPSec VPN** -> Tường lửa stateful tại On-prem thấy gói `SYN-ACK` / reply đi qua đường VPN mà không có state `SYN` trước đó nên **drop toàn bộ gói trả về**!
+          2. **Trùng dải CIDR (`Overlapping CIDR`):** VCN bồi thường dùng `10.50.0.0/16` trùng với mạng chi nhánh quảng bá qua BGP -> DRG xung đột tuyến (hoặc tuyến chi tiết hơn chiếm quyền định tuyến), khiến lưu lượng đi nhầm chỗ hoặc bị chặn kết nối.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Terraform HCL quy hoạch VCN không chồng lấn CIDR + DRG Route Distribution ưu tiên FastConnect trước IPSec VPN:**
+
+          ```hcl
+          # oci-drg-hybrid-bgp.tf
+          # 1. Cấp lại CIDR sạch không trùng mạng chi nhánh/VCN khác (ví dụ 10.140.0.0/16)
+          resource "oci_core_vcn" "claims_vcn" {
+            compartment_id = var.compartment_ocid
+            cidr_blocks    = ["10.140.0.0/16"]
+            display_name   = "vcn-insurance-claims"
+            dns_label      = "claims"
+          }
+
+          resource "oci_core_drg" "hub_drg" {
+            compartment_id = var.compartment_ocid
+            display_name   = "drg-insurance-hub"
+          }
+
+          resource "oci_core_drg_attachment" "claims_drg_attach" {
+            drg_id       = oci_core_drg.hub_drg.id
+            vcn_id       = oci_core_vcn.claims_vcn.id
+            display_name = "attach-claims-vcn"
+          }
+
+          # 2. Import Route Distribution tách biệt để kiểm soát tuyến học từ FastConnect vs IPSec VPN
+          resource "oci_core_drg_route_distribution" "onprem_import_dist" {
+            distribution_type = "IMPORT"
+            drg_id            = oci_core_drg.hub_drg.id
+            display_name      = "dist-prefer-fastconnect"
+          }
+
+          # Chỉ chấp nhận học các dải on-prem hợp lệ từ FastConnect (priority 1) và IPSec (priority 2)
+          resource "oci_core_drg_route_distribution_statement" "fc_priority" {
+            drg_route_distribution_id = oci_core_drg_route_distribution.onprem_import_dist.id
+            action                    = "ACCEPT"
+            priority                  = 1
+            match_criteria {
+              match_type      = "DRG_ATTACHMENT_TYPE"
+              attachment_type = "VIRTUAL_CIRCUIT" # FastConnect
+            }
+          }
+
+          resource "oci_core_drg_route_distribution_statement" "ipsec_backup" {
+            drg_route_distribution_id = oci_core_drg_route_distribution.onprem_import_dist.id
+            action                    = "ACCEPT"
+            priority                  = 2
+            match_criteria {
+              match_type      = "DRG_ATTACHMENT_TYPE"
+              attachment_type = "IPSEC_TUNNEL" # IPSec VPN dự phòng
+            }
+          }
+          ```
+
+          **B. Cấu hình BGP đối xứng trên Router On-Premises (ưu tiên FastConnect cả 2 chiều bằng Local Preference + AS Path Prepend trên đường VPN dự phòng):**
+
+          ```text
+          ! Trên Router biên On-Premises (Cisco IOS-XE / FRR mẫu đối xứng với OCI DRG):
+          ! Chiều OCI -> On-prem: Làm đường IPSec VPN kém ưu tiên hơn bằng AS Path Prepend 3 lần
+          route-map RM-OUT-IPSEC-BACKUP permit 10
+            set as-path prepend 65100 65100 65100
+          !
+          ! Chiều On-prem -> OCI: Ép Local Preference cao hơn (200 vs 100) cho route học từ FastConnect
+          route-map RM-IN-FASTCONNECT permit 10
+            set local-preference 200
+          route-map RM-IN-IPSEC-BACKUP permit 10
+            set local-preference 100
+          ```
+
+          **C. Lệnh kiểm chứng bảng định tuyến DRG & diễn tập failover có kiểm soát:**
+
+          ```bash
+          # 1. Kiểm tra next-hop trong DRG Route Table xem mọi tuyến On-Prem đang trỏ về VIRTUAL_CIRCUIT (FastConnect) chưa
+          oci network drg-route-table-route-rule list --drg-route-table-id "<EXAMPLE_DRG_RT_OCID>" \
+            --query "data[].{CIDR:destination,NextHop:\"next-hop-drg-attachment-id\",Origin:\"route-provenance\"}"
+
+          # 2. Diễn tập Failover: shutdown tạm BGP neighbor FastConnect phía On-prem -> kiểm tra lại lệnh trên
+          # xác nhận tuyến tự chuyển sang IPSEC_TUNNEL trong < 30-90s (tùy BGP hold timer / BFD) và traceroute 2 chiều khớp nhau.
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh Terraform & đối chiếu bảng tuyến thực tế:**
+            ```bash
+            terraform fmt -check && terraform validate
+            ```
+          - **Case biên thực hành 1:** Nếu hệ thống cũ trong VCN bồi thường **tuyệt đối không thể đổi CIDR trùng** (`10.50.0.0/16`) trong ngắn hạn, giải pháp chuyển tiếp là đặt một **Private NAT Gateway / Transit Firewall VM** làm SNAT/DNAT dịch `10.50.0.0/16` sang dải `10.140.0.0/16` trước khi đi vào DRG, tuy nhiên về dài hạn luôn phải quy hoạch lại CIDR sạch để tránh phức tạp vận hành.
+          - **Case biên thực hành 2:** Để rút ngắn thời gian failover BGP từ `90–180 giây` xuống `< 1–3 giây`, bật **BFD (Bidirectional Forwarding Detection)** trên FastConnect Virtual Circuit kết hợp router On-prem.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -30,21 +333,345 @@ caseStudy:
         situation: "Một nền tảng đặt vé sử dụng OCI Compute flexible shapes trong instance pool phía sau OCI Load Balancer, cấu hình autoscaling theo CPU trung bình và phân bố instance giữa các availability domain được hỗ trợ trong region. Khi mở bán, CPU vẫn thấp nhưng mức dùng bộ nhớ và thời gian chờ cơ sở dữ liệu tăng mạnh, một số backend không vượt qua health check, còn instance mới mất nhiều phút để khởi chạy; đội vận hành phải đánh giá chỉ số tải, cấu hình shape, chính sách mở rộng và khả năng phục vụ nếu một miền sẵn sàng gặp sự cố."
         resolve: "Tận dụng đặc tính tùy biến của OCI Flexible Shapes để nâng dung lượng bộ nhớ trên mỗi instance cho khớp nhu cầu thực tế mà không cần tăng thừa OCPU, đồng thời chuyển chính sách Autoscaling từ CPU trung bình sang ngưỡng Memory Utilization (hoặc mở rộng theo lịch trước giờ mở bán kết hợp chỉ số tải ứng dụng). Giảm thời gian khởi chạy instance mới xuống mức tối thiểu bằng Custom Image đã cài đặt sẵn phần mềm (golden image) thay vì chạy script cài đặt lúc boot, và tinh chỉnh ngưỡng timeout/retries của Load Balancer Health Check để không loại nhầm backend đang chờ CSDL ngắn hạn. Duy trì số lượng instance tối thiểu (min size) phân bổ đều qua các Availability Domain (hoặc qua các Fault Domain nếu region chỉ có 1 AD) nhằm đảm bảo khả năng chịu lỗi hạ tầng khi một miền gặp sự cố."
         knowledge: "OCI Compute Flexible Shapes cho phép chọn độc lập số lượng OCPU và dung lượng RAM, giúp xử lý các workload ngốn bộ nhớ hoặc nghẽn I/O CSDL mà CPU vẫn thấp. Kết hợp Golden Custom Image với cấu hình phân bố Instance Pool đa Availability Domain/Fault Domain và chọn đúng metric kích hoạt Autoscaling (Memory/Scheduled) giúp khắc phục độ trễ khởi động chậm và duy trì tính sẵn sàng khi có lỗi miền hạ tầng."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi mở bán vé cao điểm, hệ thống gặp 4 nút thắt kiến trúc rõ rệt:
+          1. **Autoscaling theo CPU bị "mù":** Tải mở bán làm nghẽn bộ nhớ cache/session và kết nối DB (`CPU = 25%`, `Memory = 92%`). Chính sách `cpu_utilization > 70%` **không bao giờ kích hoạt scale out**!
+          2. **Shape cố định hoặc thừa OCPU thiếu RAM:** Không tận dụng lợi thế Flexible Shape (`VM.Standard.E4.Flex` / `E5.Flex`) cho phép tăng RAM lên `32–64 GB` trong khi giữ `2–4 OCPU` (tiết kiệm bản quyền/chi phí OCPU).
+          3. **Cold start chậm nhiều phút:** Instance mới chạy `cloud-init` tải package (`apt/dnf install`, tải JAR) giữa lúc cao điểm mất 4–6 phút trước khi nhận traffic.
+          4. **Health check quá nhạy cảm:** Load Balancer đặt `timeout = 2000ms, retries = 2` nên chỉ cần 1 nhịp chậm CSDL 3 giây là backend bị đánh dấu `CRITICAL` và rút khỏi pool, dồn tải làm chết nốt các máy còn lại.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Terraform HCL cấu hình Flexible Shape (tăng tỷ lệ RAM/OCPU) + Golden Custom Image + Multi-AD/FD Instance Pool + Memory & Scheduled Autoscaling + LB Health Check bền bỉ:**
+
+          ```hcl
+          # oci-ticketing-autoscale.tf
+          resource "oci_core_instance_configuration" "ticketing_cfg" {
+            compartment_id = var.compartment_ocid
+            display_name   = "ic-ticketing-flex-golden"
+
+            instance_details {
+              instance_type = "compute"
+              launch_details {
+                compartment_id = var.compartment_ocid
+                shape          = "VM.Standard.E4.Flex"
+                shape_config {
+                  ocpus         = 2
+                  memory_in_gbs = 32 # Tỷ lệ 16 GB RAM / 1 OCPU khớp workload ngốn RAM không thừa CPU!
+                }
+                source_details {
+                  source_type = "image"
+                  image_id    = var.golden_custom_image_ocid # Golden Image đã cài sẵn JDK, app binary, systemd
+                }
+                create_vnic_details {
+                  subnet_id        = var.private_app_subnet_ocid
+                  assign_public_ip = false
+                  nsg_ids          = [var.app_nsg_ocid]
+                }
+              }
+            }
+          }
+
+          # Phân bố Instance Pool qua nhiều AD (hoặc nhiều Fault Domain trong 1-AD region như Singapore)
+          resource "oci_core_instance_pool" "ticketing_pool" {
+            compartment_id            = var.compartment_ocid
+            instance_configuration_id = oci_core_instance_configuration.ticketing_cfg.id
+            size                      = 4
+            display_name              = "pool-ticketing-api"
+
+            placement_configurations {
+              availability_domain = var.ad_1
+              primary_subnet_id   = var.private_app_subnet_ocid
+              fault_domains       = ["FAULT-DOMAIN-1", "FAULT-DOMAIN-2", "FAULT-DOMAIN-3"]
+            }
+
+            load_balancers {
+              backend_set_name = oci_load_balancer_backend_set.ticketing_bs.name
+              load_balancer_id = var.public_lb_ocid
+              port             = 8080
+              vnic_selection   = "PrimaryVnic"
+            }
+          }
+
+          # Autoscaling 1: Kích hoạt theo MemoryUtilization (thay vì CPU)
+          resource "oci_autoscaling_auto_scaling_configuration" "memory_autoscale" {
+            compartment_id       = var.compartment_ocid
+            display_name         = "as-ticketing-memory"
+            cool_down_in_seconds = 300
+            is_enabled           = true
+
+            auto_scaling_resources {
+              id   = oci_core_instance_pool.ticketing_pool.id
+              type = "instancePool"
+            }
+
+            policies {
+              display_name = "scale-on-memory"
+              policy_type  = "threshold"
+              capacity {
+                initial = 4
+                min     = 3 # Đảm bảo trải đều 3 Fault Domains / ADs ngay cả lúc thấp điểm
+                max     = 16
+              }
+              rules {
+                display_name = "scale-out-mem-70"
+                action { type = "CHANGE_COUNT_BY", value = 2 }
+                metric {
+                  metric_type = "MEMORY_UTILIZATION"
+                  threshold { operator = "GT", value = 70 }
+                }
+              }
+              rules {
+                display_name = "scale-in-mem-35"
+                action { type = "CHANGE_COUNT_BY", value = -1 }
+                metric {
+                  metric_type = "MEMORY_UTILIZATION"
+                  threshold { operator = "LT", value = 35 }
+                }
+              }
+            }
+          }
+
+          # Health Check chịu được nhịp trễ DB ngắn hạn (5s timeout x 5 retries = 25-50s grace)
+          resource "oci_load_balancer_backend_set" "ticketing_bs" {
+            load_balancer_id = var.public_lb_ocid
+            name             = "bs-ticketing"
+            policy           = "LEAST_CONNECTIONS"
+            health_checker {
+              protocol            = "HTTP"
+              port                = 8080
+              url_path            = "/health/ready"
+              interval_ms         = 10000
+              timeout_in_millis   = 5000
+              retries             = 5
+              return_code         = 200
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh Terraform & xác nhận thời gian boot thực tế của Golden Image:**
+            ```bash
+            terraform fmt -check && terraform validate
+            # Kiểm tra phân bố instance qua các Fault Domains / ADs trong pool:
+            oci compute-management instance-pool list-instances \
+              --compartment-id "<EXAMPLE_COMPARTMENT_OCID>" \
+              --instance-pool-id "<EXAMPLE_POOL_OCID>" \
+              --query "data[].{Name:\"display-name\",AD:\"availability-domain\",FD:\"fault-domain\",State:state}"
+            ```
+          - **Case biên thực hành 1:** Với sự kiện mở bán vé có giờ cố định (`flash sale` lúc 09:00), ngay cả `MEMORY_UTILIZATION` reactive scaling vẫn trễ 2–3 phút vì cần chờ metric vượt ngưỡng + boot instance. Hãy bổ sung thêm một **`policy_type = "scheduled"`** trên `oci_autoscaling_auto_scaling_configuration` để nâng `min/initial` lên `10` instances lúc **08:45** (15 phút trước giờ mở bán)!
+          - **Case biên thực hành 2:** Nhớ tách `/health/live` (nhẹ, không gọi DB) và `/health/ready` (kiểm tra pool DB) — nếu DB chậm làm 100% backend fail `/health/ready` cùng lúc, Load Balancer sẽ đánh dấu toàn bộ pool DOWN và trả 502; khi tỷ lệ healthy thấp hãy có cơ chế fail-open hoặc tối ưu connection pool DB (`Oracle ADB` / `Base DB` connection limit) song song với scale Compute.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một công ty luật lưu hồ sơ khách hàng trên OCI Object Storage, trong đó hợp đồng phải được giữ nguyên trong bảy năm còn bản xuất dữ liệu tạm thời chỉ cần tồn tại một tháng. Nhằm tiết kiệm chi phí, đội vận hành áp dụng lifecycle policy chuyển dữ liệu lâu không truy cập sang Archive Storage và xóa đối tượng cũ, nhưng kiểm toán yêu cầu cung cấp một số hồ sơ trong vài giờ và thao tác xóa tài liệu có retention rule bị từ chối; nhóm phải đánh giá thời gian khôi phục, yêu cầu lưu giữ và cơ cấu chi phí theo từng loại dữ liệu."
         resolve: "Tách riêng bucket hoặc tiền tố (prefix) cho hai loại dữ liệu để áp dụng vòng đời và cơ chế bảo vệ phù hợp: giữ các bản xuất dữ liệu tạm thời ở bucket riêng không gắn Retention Rule với Lifecycle Policy tự động xóa sau 30 ngày. Đối với hồ sơ hợp đồng cần giữ 7 năm nhưng kiểm toán có thể yêu cầu trích xuất trong vài giờ, sử dụng tầng Infrequent Access (truy xuất tức thì, phù hợp lưu trữ ít đọc) hoặc chỉ đưa vào Archive Storage phần hồ sơ hoàn toàn không cần lấy gấp (vì Archive mất 1–4 giờ thao tác Restore mới đọc được và có thời gian lưu tối thiểu 90 ngày). Duy trì Retention Rule ở trạng thái Locked cho bucket hợp đồng để tuân thủ giữ nguyên vẹn 7 năm (các lệnh xóa trước hạn bị từ chối là hành vi bảo vệ đúng thiết kế) và tính đủ phí retrieval khi dự báo chi phí."
         knowledge: "OCI Object Storage phân tầng theo đánh đổi giữa giá lưu trữ, thời gian lưu tối thiểu và độ trễ đọc: Standard (đọc tức thì), Infrequent Access (rẻ hơn, lưu tối thiểu 31 ngày, đọc tức thì kèm phí truy xuất) và Archive (rẻ nhất, lưu tối thiểu 90 ngày, bắt buộc Restore chờ vài giờ trước khi tải). Ngoài ra, Retention Rules (WORM) ngăn mọi thao tác sửa/xóa đối tượng trong thời hạn quy định, đảm bảo tuân thủ pháp lý 7 năm kể cả đối với tài khoản quản trị."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Phản ví dụ 1 (Áp dụng Retention Rule và Archive lên chung 1 bucket chứa cả bản xuất tạm):** Retention Rule ở OCI khóa toàn bộ bucket (hoặc từng prefix nếu dùng Time-Bound/Indefinite Retention Rule cấp bucket) — khiến Lifecycle Rule **không thể xóa** bản xuất tạm 30 ngày (`InvalidOperation / Retention rule prevents deletion`), làm phình chi phí mãi mãi!
+          - **Phản ví dụ 2 (Đưa hợp đồng có khả năng kiểm toán gấp vào `Archive` sớm):** OCI Archive Storage có thời gian lưu tối thiểu **90 ngày** (xóa/chuyển sớm bị phạt phí phần ngày còn thiếu) và bắt buộc gọi `Restore` mất **1–4 giờ** (bản sao restore chỉ giữ tạm tối đa `24–240 giờ`), dễ trễ hạn kiểm toán nếu cần đọc hàng loạt ngay lập tức.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Terraform HCL tách 2 Bucket riêng (`legal-contracts-worm` giữ 7 năm + `legal-temp-exports` tự xóa 30 ngày):**
+
+          ```hcl
+          # oci-legal-object-storage.tf
+          # 1. Bucket hợp đồng pháp lý: Versioning + Retention Rule 7 năm (2555 ngày) + Lifecycle sang InfrequentAccess -> Archive
+          resource "oci_objectstorage_bucket" "legal_contracts" {
+            compartment_id = var.compartment_ocid
+            namespace      = var.os_namespace
+            name           = "legal-contracts-worm"
+            access_type    = "NoPublicAccess"
+            versioning     = "Enabled"
+            kms_key_id     = var.oci_vault_master_key_ocid
+          }
+
+          # Retention Rule WORM 7 năm (khi sẵn sàng production, đặt time_rule_locked để khóa cứng không sửa/hủy được)
+          resource "oci_objectstorage_retention_rule" "contracts_7y_worm" {
+            bucket       = oci_objectstorage_bucket.legal_contracts.name
+            namespace    = var.os_namespace
+            display_name = "retain-contracts-7-years"
+            duration {
+              time_amount = 7
+              time_unit   = "YEARS"
+            }
+            # time_rule_locked = "2026-12-15T00:00:00Z" # Bỏ comment để khóa vĩnh viễn sau khi test xong!
+          }
+
+          resource "oci_objectstorage_object_lifecycle_policy" "contracts_tiering" {
+            bucket    = oci_objectstorage_bucket.legal_contracts.name
+            namespace = var.os_namespace
+
+            # Hợp đồng 31 ngày -> 2 năm: InfrequentAccess (truy xuất tức thì khi kiểm toán hỏi gấp, tiết kiệm ~60% so với Standard)
+            rules {
+              name        = "contracts-to-ia-after-31d"
+              action      = "INFREQUENT_ACCESS"
+              is_enabled  = true
+              time_amount = 31
+              time_unit   = "DAYS"
+              target      = "objects"
+            }
+
+            # Hợp đồng sau 2 năm (ít khi bị kiểm toán): Archive (giá rẻ nhất, chấp nhận restore 1-4h khi cần)
+            rules {
+              name        = "contracts-to-archive-after-2y"
+              action      = "ARCHIVE"
+              is_enabled  = true
+              time_amount = 730
+              time_unit   = "DAYS"
+              target      = "objects"
+            }
+          }
+
+          # 2. Bucket xuất dữ liệu tạm thời: KHÔNG gắn Retention Rule -> tự động xóa sạch sau 30 ngày
+          resource "oci_objectstorage_bucket" "temp_exports" {
+            compartment_id = var.compartment_ocid
+            namespace      = var.os_namespace
+            name           = "legal-temp-exports"
+            access_type    = "NoPublicAccess"
+          }
+
+          resource "oci_objectstorage_object_lifecycle_policy" "temp_expire_30d" {
+            bucket    = oci_objectstorage_bucket.temp_exports.name
+            namespace = var.os_namespace
+            rules {
+              name        = "delete-temp-exports-30d"
+              action      = "DELETE"
+              is_enabled  = true
+              time_amount = 30
+              time_unit   = "DAYS"
+              target      = "objects"
+            }
+          }
+          ```
+
+          **B. Lệnh OCI CLI khôi phục (Restore) hồ sơ từ Archive Storage cho đoàn kiểm toán trong 1–4 giờ:**
+
+          ```bash
+          # Khôi phục đối tượng từ Archive và giữ bản có thể tải trong 48 giờ (hours=48)
+          oci os object restore \
+            --namespace-name "<EXAMPLE_NAMESPACE>" \
+            --bucket-name "legal-contracts-worm" \
+            --name "2023/client-881/contract-signed.pdf" \
+            --hours 48
+
+          # Kiểm tra trạng thái khôi phục (archival-state: Restored -> tải được ngay qua oci os object get)
+          oci os object head \
+            --namespace-name "<EXAMPLE_NAMESPACE>" \
+            --bucket-name "legal-contracts-worm" \
+            --name "2023/client-881/contract-signed.pdf" \
+            --query "{State:\"archival-state\",RestoredUntil:\"time-restored\"}"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh Terraform & xác nhận chính sách lifecycle + retention đang kích hoạt:**
+            ```bash
+            terraform fmt -check && terraform validate
+            oci os object-lifecycle-policy get --namespace-name "<EXAMPLE_NAMESPACE>" --bucket-name "legal-contracts-worm"
+            ```
+          - **Case biên thực hành 1:** Cực kỳ cẩn trọng trước khi thiết lập `time_rule_locked` trên OCI Retention Rule! Một khi `time_rule_locked` qua thời điểm khóa, **kể cả Oracle Support cũng không thể xóa hoặc rút ngắn thời hạn 7 năm** — luôn test trên bucket thử nghiệm với `duration = 1 DAY` trước khi khóa rule 7 năm.
+          - **Case biên thực hành 2:** Nếu công ty luật có nhu cầu tìm kiếm toàn văn trên hồ sơ cũ trước khi lấy bản PDF gốc, lưu file chỉ mục/metadata nhẹ ở `Standard` hoặc database riêng để biết chính xác tên object cần `restore` thay vì phải restore hàng nghìn file Archive gây tốn thời gian và chi phí.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Một hệ thống quản lý kho chạy trên OCI Compute, lưu hệ điều hành ở boot volume và dữ liệu giao dịch ở các Block Volume gắn riêng; công việc sao lưu tự động chỉ bảo vệ Block Volume mỗi ngày một lần. Trong buổi diễn tập mất availability domain, máy thay thế khởi động được nhưng cấu hình ứng dụng thiếu và dữ liệu phục hồi chậm hơn giao dịch thực tế nhiều giờ, trái với mục tiêu RPO 30 phút và RTO 90 phút; nhóm phải đánh giá phạm vi sao lưu, tính nhất quán giữa các volume và quy trình kiểm chứng phục hồi trước kỳ cao điểm."
         resolve: "Gộp cả Boot Volume (hệ điều hành, cấu hình ứng dụng) và các Block Volume dữ liệu vào chung một OCI Volume Group và áp dụng chính sách sao lưu/nhân bản ở cấp Volume Group để bảo đảm các bản sao giữa hệ điều hành và dữ liệu luôn nhất quán cùng thời điểm (crash-consistent). Vì lịch backup ngày một lần không thể đạt RPO 30 phút, bổ sung cơ chế sao chép dữ liệu tần suất ngắn hơn sang Availability Domain khác (Cross-AD Volume Group Replication hoặc sao chép liên tục ở tầng ứng dụng/CSDL dưới 30 phút) kết hợp kịch bản Terraform/OCI CLI tự động dựng lại Compute từ bản sao Boot Volume và gắn lại Block Volume nhằm đáp ứng RTO dưới 90 phút. Thực hiện diễn tập phục hồi toàn quy trình trước kỳ cao điểm để đo thời gian thực tế và kiểm chứng tính toàn vẹn cấu hình ứng dụng."
         knowledge: "OCI Volume Groups cho phép quản lý, sao lưu và nhân bản đồng thời nhiều Boot Volume và Block Volume tại cùng một điểm thời gian nhất quán, tránh tình trạng lệch cấu hình hệ thống với dữ liệu giao dịch khi khôi phục. Để đáp ứng mục tiêu RPO ngắn (30 phút) và RTO chặt (90 phút) khi mất Availability Domain, không thể chỉ dựa vào backup ngày một lần mà cần kết hợp nhân bản đa AD/liên vùng và tự động hóa quy trình dựng lại máy chủ."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Buổi diễn tập mất Availability Domain (AD1) thất bại vì 3 lỗ hổng thiết kế:
+          1. **Sao lưu tách rời giữa Boot Volume và Block Volume:** Chỉ backup Block Volume mà bỏ sót Boot Volume chứa OS config, `/etc/` và binary ứng dụng -> máy thay thế dựng lên từ base image trắng bị thiếu cấu hình.
+          2. **Không dùng Volume Group (thiếu tính nhất quán điểm thời gian):** Nếu chụp rời rạc từng volume ở các phút khác nhau, trạng thái file hệ thống/CSDL giữa các ổ bị lệch nhau khi gắn vào VM mới.
+          3. **Backup 1 lần/ngày không thể đạt `RPO 30 phút`:** Giữa 2 lần backup cách nhau 24 giờ, dữ liệu giao dịch mất tối đa lên tới 24 giờ (vi phạm RPO 30 phút) và quá trình khôi phục thủ công từ Object Storage backup có thể vượt `RTO 90 phút`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Terraform HCL gộp Boot + Block Volumes vào OCI Volume Group, bật Cross-AD Volume Group Replication sang AD2 + Backup Policy:**
+
+          ```hcl
+          # oci-wms-volume-group-dr.tf
+          resource "oci_core_volume_group" "wms_vg" {
+            compartment_id      = var.compartment_ocid
+            availability_domain = var.ad_1
+            display_name        = "vg-wms-consistent"
+
+            source_details {
+              type = "volumeIds"
+              volume_ids = [
+                var.wms_boot_volume_ocid,   # Hệ điều hành + cấu hình ứng dụng
+                var.wms_data_volume_1_ocid, # Dữ liệu giao dịch kho 1
+                var.wms_data_volume_2_ocid  # Dữ liệu giao dịch kho 2
+              ]
+            }
+
+            # Nhân bản bất đồng bộ cả Volume Group sang Availability Domain 2 (RPO thực tế thường ~15-30 phút)
+            volume_group_replicas {
+              availability_domain = var.ad_2
+              display_name        = "vg-wms-replica-ad2"
+            }
+          }
+
+          # Kết hợp Backup Policy cho Volume Group (bảo vệ trước lỗi logic/xóa nhầm, lưu trên Object Storage)
+          resource "oci_core_volume_backup_policy" "wms_vg_policy" {
+            compartment_id = var.compartment_ocid
+            display_name   = "policy-wms-vg-frequent"
+            schedules {
+              backup_type       = "INCREMENTAL"
+              period            = "ONE_HOUR"
+              retention_seconds = 604800 # Giữ 7 ngày
+            }
+          }
+
+          resource "oci_core_volume_backup_policy_assignment" "wms_vg_assign" {
+            asset_id  = oci_core_volume_group.wms_vg.id
+            policy_id = oci_core_volume_backup_policy.wms_vg_policy.id
+          }
+          ```
+
+          **B. Runbook CLI tự động khôi phục tại AD2 từ `volume_group_replica` trong vòng < 20 phút (đáp ứng `RTO <= 90 phút`):**
+
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          # Khi AD1 gặp sự cố mất hoàn toàn:
+          # 1. Kích hoạt Volume Group mới tại AD2 trực tiếp từ Volume Group Replica
+          oci bv volume-group create \
+            --compartment-id "<EXAMPLE_COMPARTMENT_OCID>" \
+            --availability-domain "<AD_2_NAME>" \
+            --display-name "vg-wms-recovered-ad2" \
+            --source-details '{"type":"volumeGroupReplicaId","volumeGroupReplicaId":"<EXAMPLE_VG_REPLICA_OCID>"}' \
+            --wait-for-state AVAILABLE
+
+          # 2. Lấy Boot Volume vừa phục hồi và Launch lại Compute Instance tại AD2
+          # (Kèm gắn các Block Volume còn lại từ Volume Group vừa tạo qua iscsi/paravirtualized attachment)
+          oci compute instance launch \
+            --compartment-id "<EXAMPLE_COMPARTMENT_OCID>" \
+            --availability-domain "<AD_2_NAME>" \
+            --shape "VM.Standard.E4.Flex" \
+            --shape-config '{"ocpus":4,"memoryInGBs":32}' \
+            --source-details '{"sourceType":"bootVolume","bootVolumeId":"<RECOVERED_BOOT_VOL_OCID>"}' \
+            --subnet-id "<EXAMPLE_SUBNET_OCID>" \
+            --wait-for-state RUNNING
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh Terraform & theo dõi trạng thái đồng bộ của Volume Group Replica (phải kiểm tra trước kỳ cao điểm để bảo đảm RPO <= 30p):**
+            ```bash
+            terraform fmt -check && terraform validate
+            oci bv volume-group-replica get --volume-group-replica-id "<EXAMPLE_VG_REPLICA_OCID>" \
+              --query "{State:\"lifecycle-state\",LastSynced:\"time-last-synced\"}"
+            ```
+          - **Case biên thực hành 1:** Với hệ thống chạy trên **Region chỉ có 1 Availability Domain** (như Singapore/Osaka), `Cross-AD Volume Group Replication` không dùng được vì chỉ có 1 AD — lúc đó phải bật **Cross-Region Volume Group Replication** (sang Region dự phòng, kèm tính toán thời gian nhân bản liên vùng cho RPO) hoặc dùng nhân bản đồng bộ/bất đồng bộ ở tầng ứng dụng/CSDL sang **Fault Domain** khác!
+          - **Case biên thực hành 2:** `Volume Group` tạo bản sao **crash-consistent** (tương đương rút điện đột ngột); nếu ứng dụng kho đang chạy CSDL trên VM, luôn cấu hình CSDL bật WAL/journal chuẩn hoặc chạy `fsfreeze` trước khi tạo backup quan trọng, và trong diễn tập phải kiểm tra `fsck` + database startup log.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -54,14 +681,173 @@ caseStudy:
         situation: "Một ứng dụng ngân hàng dùng OCI Autonomous Database có private endpoint trong VCN và dịch vụ xử lý giao dịch trên OCI Compute; sau khi đội mạng siết quy tắc network security group và đổi service gateway, truy cập từ một nhóm máy ứng dụng bị treo dù hệ thống giám sát cho thấy cơ sở dữ liệu vẫn sẵn sàng. Đồng thời, nhóm phát triển đề nghị dùng tài khoản quản trị cơ sở dữ liệu cho toàn bộ ứng dụng để xử lý nhanh; đội kỹ thuật phải phân tích kết nối riêng, xác thực, quyền truy cập và các dữ liệu chẩn đoán trước khi khôi phục luồng giao dịch."
         resolve: "Kiểm tra ngay Network Security Group (NSG) gắn trên Private Endpoint của Autonomous Database (ADB) và NSG của nhóm Compute bị treo để mở đúng lưu lượng TCP tới cổng kết nối riêng (1522 với mTLS hoặc 1521 với TLS), đồng thời kiểm tra lại Route Table và phân giải DNS riêng trong VCN (vì Private Endpoint của ADB nằm trực tiếp trong subnet VCN nên không đi qua Service Gateway, nhưng việc thay đổi gateway/route dùng chung có thể làm gián đoạn đường đi hoặc DNS). Thu thập dữ liệu chẩn đoán qua VCN Flow Logs, kiểm tra kết nối TCP từ Compute và ADB Performance Hub để xác định gói tin bị chặn tại tầng mạng. Kiên quyết từ chối dùng tài khoản ADMIN cho ứng dụng; thay bằng các tài khoản database chuyên biệt theo nguyên tắc đặc quyền tối thiểu kết hợp Wallet mTLS hoặc IAM Database Authentication."
         knowledge: "OCI Autonomous Database cấu hình Private Endpoint được gán Private IP trực tiếp trong VCN và kiểm soát truy cập bằng Network Security Group ở cổng 1521/1522, hoàn toàn độc lập với Service Gateway. Trong bảo mật CSDL Oracle, việc chia tách tài khoản ứng dụng (Least Privilege) thay cho dùng chung tài khoản ADMIN cùng xác thực mTLS/IAM là bắt buộc để hạn chế rủi ro lộ khóa và đảm bảo truy vết kiểm toán giao dịch ngân hàng."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Phản ví dụ 1 (Hiểu nhầm Private Endpoint của ADB đi qua Service Gateway):** Khi cấu hình **Private Endpoint**, OCI gán cho Autonomous Database một **Private IP ngay trong subnet của VCN** -> luồng kết nối đi nội bộ VCN qua NSG cổng **`1522` (mTLS)** hoặc **`1521` (TLS)**, **không đi qua Service Gateway**. Việc siết NSG làm drop gói `SYN` tới cổng `1522` khiến driver JDBC treo tới hết TCP connect timeout (trong khi ADB monitoring vẫn báo Available). Ngoài ra, nếu thay đổi route/DNS resolver làm mất phân giải tên miền riêng (`*.adb.<region>.oraclecloud.com` trỏ về Private IP trong VCN), kết nối cũng thất bại hoặc bị đẩy nhầm ra Public route.
+          - **Phản ví dụ 2 (Dùng tài khoản `ADMIN` cho toàn ứng dụng):** Vi phạm nguyên tắc đặc quyền tối thiểu trong ngân hàng — một lỗi SQL injection hoặc lộ credential sẽ cho phép kẻ tấn công `DROP TABLE`, tạo user mới, hoặc vô hiệu hóa kiểm toán `UNIFIED_AUDIT_TRAIL`, và không phân biệt được giao dịch của từng microservice trong audit log.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Terraform HCL sửa đúng NSG cổng `1522` (mTLS) cho Autonomous Database Private Endpoint:**
+
+          ```hcl
+          # oci-adb-private-endpoint.tf
+          resource "oci_core_network_security_group" "adb_nsg" {
+            compartment_id = var.compartment_ocid
+            vcn_id         = var.vcn_ocid
+            display_name   = "nsg-adb-private"
+          }
+
+          # Chỉ mở đúng cổng 1522 (mTLS) từ NSG của nhóm Compute giao dịch (app_tx_nsg)
+          resource "oci_core_network_security_group_security_rule" "adb_ingress_1522" {
+            network_security_group_id = oci_core_network_security_group.adb_nsg.id
+            direction                 = "INGRESS"
+            protocol                  = "6" # TCP
+            source                    = var.app_tx_nsg_ocid
+            source_type               = "NETWORK_SECURITY_GROUP"
+            tcp_options {
+              destination_port_range {
+                min = 1522
+                max = 1522
+              }
+            }
+          }
+
+          resource "oci_database_autonomous_database" "core_banking_adb" {
+            compartment_id              = var.compartment_ocid
+            db_name                     = "BANKCORE"
+            display_name                = "adb-core-banking"
+            db_workload                 = "OLTP"
+            is_mtls_connection_required = true
+            subnet_id                   = var.private_db_subnet_ocid
+            nsg_ids                     = [oci_core_network_security_group.adb_nsg.id]
+            private_endpoint_label      = "bankcore"
+            admin_password              = "<EXAMPLE_ADMIN_STRONG_PASSWORD>"
+          }
+          ```
+
+          **B. Script SQL tạo tài khoản chuyên biệt theo Least Privilege (thay thế `ADMIN`) & Bộ lệnh chẩn đoán tầng mạng:**
+
+          ```sql
+          -- Chạy bởi DBA với ADMIN: tạo user riêng cho từng dịch vụ, giới hạn đúng quyền trên schema nghiệp vụ
+          CREATE USER svc_tx_processor IDENTIFIED BY "<EXAMPLE_APP_DB_PASSWORD>";
+          GRANT CREATE SESSION TO svc_tx_processor;
+          GRANT SELECT, INSERT, UPDATE ON core_schema.transactions TO svc_tx_processor;
+          GRANT SELECT ON core_schema.accounts TO svc_tx_processor;
+
+          -- Hoặc kích hoạt OCI IAM Database Authentication (không lưu password tĩnh trên app):
+          -- BEGIN DBMS_CLOUD_ADMIN.ENABLE_EXTERNAL_AUTHENTICATION(type => 'OCI_IAM'); END;
+          -- CREATE USER svc_tx_iam IDENTIFIED GLOBALLY AS 'IAM_GROUP_NAME=grp-tx-apps';
+          -- GRANT CREATE SESSION TO svc_tx_iam;
+          ```
+
+          ```bash
+          # Chẩn đoán trên Compute bị treo: kiểm tra DNS Private IP và kết nối TCP cổng 1522
+          nslookup bankcore.adb.ap-singapore-1.oraclecloud.com
+          nc -vz -w 5 bankcore.adb.ap-singapore-1.oraclecloud.com 1522
+          # Kiểm tra VCN Flow Logs lọc hành động REJECT vào Private IP của ADB
+          oci logging-search search-logs \
+            --time-start "2026-11-30T05:00:00Z" --time-end "2026-11-30T06:00:00Z" \
+            --search-query "search \"<EXAMPLE_COMPARTMENT_OCID>/<EXAMPLE_FLOWLOG_GROUP_OCID>\" | data.destinationPort = 1522 and data.action = 'REJECT'"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh Terraform & xác minh kết nối mTLS bằng tài khoản `svc_tx_processor`:**
+            ```bash
+            terraform fmt -check && terraform validate
+            # Trên máy Compute đã nhận wallet mTLS:
+            sqlplus svc_tx_processor/"<EXAMPLE_APP_DB_PASSWORD>"@bankcore_high
+            ```
+          - **Case biên thực hành 1:** Nếu một nhóm Compute trước đó sử dụng **TLS không mTLS** (cổng `1521`) nhưng vẫn bật `is_mtls_connection_required = true` trên ADB, kết nối sẽ bị từ chối ở bước handshake ngay cả khi cổng `1521` mở! Phải kiểm tra khớp giữa `is_mtls_connection_required` trên ADB với cổng (`1522` vs `1521`) và Wallet trên ứng dụng.
+          - **Case biên thực hành 2:** Đảm bảo **Egress** trên `app_tx_nsg` cũng mở cổng `1522` tới `adb_nsg` (NSG OCI là stateful cho gói trả về của kết nối đã mở, nhưng vẫn cần cho phép Egress khởi tạo chiều đi từ `app_tx_nsg`).
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một doanh nghiệp sản xuất vận hành Oracle Database trên OCI Base Database Service tại region chính và duy trì cơ sở dữ liệu dự phòng bằng Oracle Data Guard ở region khác. Khi mô phỏng mất region chính, ứng dụng không tự chuyển tới đầu kết nối mới, một số giao dịch gần thời điểm sự cố chưa xuất hiện ở phía dự phòng và thời gian khôi phục vượt giới hạn 60 phút; ban điều hành yêu cầu RPO 10 phút nhưng muốn kiểm soát chi phí của môi trường dự phòng, nên đội kiến trúc phải đánh giá độ trễ sao chép, quy trình chuyển vai và phụ thuộc ứng dụng."
         resolve: "Tối ưu đồng thời cơ chế Data Guard và lớp kết nối ứng dụng để đáp ứng RPO 10 phút và RTO dưới 60 phút trong mức chi phí hợp lý: thiết lập giám sát liên tục chỉ số Transport Lag và Apply Lag của Data Guard trên OCI Monitoring kèm cảnh báo sớm trước ngưỡng 5–10 phút (đảm bảo băng thông liên vùng và tinh chỉnh redo log khi tải ghi cao). Tự động hóa quy trình failover Data Guard bằng OCI CLI/Resource Manager runbook, đồng thời cấu hình chuỗi kết nối TNS đa địa chỉ (hoặc OCI DNS Traffic Management với Health Check và TTL thấp) kết hợp Fast Application Notification (FAN)/Application Continuity để ứng dụng tự kết nối lại sang vùng dự phòng sau khi promote. Để kiểm soát chi phí, giữ hệ thống standby ở mức OCPU phù hợp theo chính sách cấp phép và thực hiện mở rộng OCPU tự động khi chuyển vai nếu nằm gọn trong giới hạn RTO 60 phút."
         knowledge: "Oracle Data Guard liên vùng trên OCI Base Database Service chạy ở chế độ bất đồng bộ (Maximum Performance) để tránh làm chậm giao dịch vùng chính, nên lượng dữ liệu có thể mất khi sự cố đột ngột phụ thuộc vào Transport Lag và Apply Lag thực tế. Bên cạnh đó, Data Guard không tự động failover khi mất cả region nếu thiếu lệnh kích hoạt chuyển vai và cơ chế chuyển hướng kết nối phía ứng dụng/DNS."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi mô phỏng mất hoàn toàn Region chính (`ap-singapore-1`), diễn tập thất bại ở 3 điểm:
+          1. **Ứng dụng giữ cứng chuỗi kết nối tới SCAN IP của Region chính:** Khi Region chính mất, Data Guard standby ở Region phụ (`ap-tokyo-1`) **không tự động promote** (tránh split-brain) và dù có promote xong, app vẫn gọi mãi vào địa chỉ cũ hoặc cache DNS TTL cao.
+          2. **Mất giao dịch vượt RPO 10 phút:** Data Guard liên vùng chạy `MAXIMUM_PERFORMANCE` (`ASYNC`), nhưng thiếu cảnh báo cho `TransportLag` / `ApplyLag` — khi tải batch đẩy redo log tăng vọt, lag âm thầm leo lên 25 phút trước khi diễn tập!
+          3. **Đội chi phí standby hoặc RTO > 60 phút:** Chạy standby full OCPU 24/7 rất tốn kém (đặc biệt chi phí license Oracle EE), nhưng nếu kích hoạt thủ công từng bước + tạo lại cấu hình thì vượt 60 phút RTO.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Terraform HCL cấu hình Cross-Region Data Guard Association + OCI Monitoring Alarm cảnh báo sớm `ApplyLag > 300s` (giữ chặt RPO <= 10 phút):**
+
+          ```hcl
+          # oci-basedb-cross-region-dg.tf
+          resource "oci_database_data_guard_association" "cross_region_dg" {
+            creation_type                    = "ExistingDbSystem"
+            database_id                      = var.primary_db_ocid
+            database_admin_password          = "<EXAMPLE_SYS_PASSWORD>"
+            protection_mode                  = "MAXIMUM_PERFORMANCE" # Bất đồng bộ không làm chậm primary
+            transport_type                   = "ASYNC"
+            peer_db_system_id                = var.standby_db_system_ocid
+            delete_standby_db_home_on_delete = false
+          }
+
+          # Cảnh báo sớm khi Apply Lag vượt 300 giây (5 phút - bằng 1/2 trần RPO 10 phút!)
+          resource "oci_monitoring_alarm" "dg_apply_lag_alarm" {
+            compartment_id        = var.compartment_ocid
+            display_name          = "alarm-dataguard-apply-lag-5m"
+            is_enabled            = true
+            metric_compartment_id = var.compartment_ocid
+            namespace             = "oci_database"
+            severity              = "CRITICAL"
+            query                 = "DataGuardApplyLag[1m].max() > 300"
+            pending_duration      = "PT2M"
+            destinations          = [var.dba_ons_topic_ocid]
+            body                  = "Data Guard Apply Lag vuot 5 phut - nguy co vi pham RPO 10 phut!"
+          }
+          ```
+
+          **B. Chuỗi TNS Client-Side Failover (Oracle JDBC/UCP đa vùng với `CONNECT_TIMEOUT` ngắn) & Script Runbook Failover tự động trong < 15 phút:**
+
+          ```text
+          # tnsnames.ora / JDBC URL — Tự động thử lần lượt Primary và Standby ngay khi Promote xong (không phụ thuộc DNS TTL!)
+          PROD_ERP =
+            (DESCRIPTION =
+              (CONNECT_TIMEOUT = 3)(RETRY_COUNT = 20)(RETRY_DELAY = 3)
+              (TRANSPORT_CONNECT_TIMEOUT = 3)
+              (ADDRESS_LIST =
+                (LOAD_BALANCE = OFF)(FAILOVER = ON)
+                (ADDRESS = (PROTOCOL = TCP)(HOST = db-primary-scan.sub.vcn1.oraclevcn.com)(PORT = 1521))
+                (ADDRESS = (PROTOCOL = TCP)(HOST = db-standby-scan.sub.vcn2.oraclevcn.com)(PORT = 1521))
+              )
+              (CONNECT_DATA = (SERVICE_NAME = proderp_rw.sub.vcn1.oraclevcn.com))
+            )
+          ```
+
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          # Runbook Failover tự động (RTO mục tiêu < 20 phút):
+          # Bước 1: Failover Data Guard sang Standby ở Region DR (khi Primary mất hoàn toàn)
+          oci db data-guard-association failover \
+            --database-id "<EXAMPLE_STANDBY_DB_OCID>" \
+            --data-guard-association-id "<EXAMPLE_DG_ASSOC_OCID>" \
+            --database-admin-password "<EXAMPLE_SYS_PASSWORD>" \
+            --wait-for-state AVAILABLE
+
+          # Bước 2: Scale OCPU của Standby vừa promote từ mức tiết kiệm (vd 2 OCPU) lên cấu hình sản xuất (vd 8 OCPU)
+          oci db system update --db-system-id "<EXAMPLE_STANDBY_DB_SYSTEM_OCID>" --cpu-core-count 8 --wait-for-state AVAILABLE
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh Terraform & theo dõi thực tế lag bằng SQL / OCI CLI trước khi diễn tập:**
+            ```bash
+            terraform fmt -check && terraform validate
+            # Trên standby DB: kiểm tra transport lag và apply lag từ view V$DATAGUARD_STATS
+            ```
+          - **Case biên thực hành 1:** Cực kỳ lưu ý với **CPU Standby tiết kiệm chi phí**: nếu Primary chạy `16 OCPU` với tải ghi nặng nhưng Standby chỉ bật `2 OCPU`, chính việc thiếu CPU để apply redo log trên Standby sẽ đẩy `ApplyLag` vượt quá 10 phút! Phải test tải đỉnh thực tế để chọn mức OCPU tối thiểu trên Standby đủ sức bắt kịp `ApplyLag < 2–3 phút`.
+          - **Case biên thực hành 2:** Chỉ thực hiện **`switchover`** (không mất dữ liệu) trong diễn tập định kỳ khi Primary vẫn sống; còn **`failover`** chỉ dùng khi Primary thực sự sập hoặc trong môi trường clone tách biệt (vì failover tách rời lịch sử redo, sau khi Region chính hồi phục phải reinstate/rebuild lại standby cũ).
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -71,13 +857,220 @@ caseStudy:
         situation: "Một công ty giao nhận triển khai nhiều microservice trên Oracle Container Engine for Kubernetes (OKE), dùng node pool trải qua các fault domain và xuất chỉ số sang OCI Monitoring. Trong lần nâng cấp phiên bản node, các pod xử lý đơn hàng chỉ có một replica, PodDisruptionBudget ngăn một số node được giải phóng, trong khi dịch vụ vẫn báo hoạt động nhưng độ trễ API tăng và cảnh báo gửi đến OCI Notifications quá muộn; nhóm nền tảng phải kiểm tra khả năng phân bố workload, giới hạn gián đoạn và tín hiệu quan sát trong suốt quá trình bảo trì."
         resolve: "Nâng cấp cấu hình sẵn sàng trước khi tiến hành bảo trì node pool trên OKE: tăng số replica tối thiểu của dịch vụ xử lý đơn hàng lên từ 2 trở lên kết hợp podAntiAffinity trải đều qua các Fault Domain (hoặc Availability Domain) để vừa duy trì phục vụ khi một node bị rút tải, vừa tránh tình trạng PodDisruptionBudget (minAvailable: 1 trên pod đơn) khóa cứng quá trình nâng cấp node. Thay readinessProbe sơ sài bằng kiểm tra sức khỏe thực chất (bao gồm độ trễ phụ thuộc) để Load Balancer kịp ngắt lưu lượng khỏi pod quá tải, đồng thời cấu hình lại OCI Monitoring Alarm theo chỉ số Golden Signals (độ trễ p95/p99 và tỷ lệ lỗi 5xx) với cửa sổ đánh giá ngắn kết nối trực tiếp tới OCI Notifications để cảnh báo kịp thời trong lúc bảo trì."
         knowledge: "Trên OKE/Kubernetes, một Deployment chỉ chạy 1 replica kèm PodDisruptionBudget yêu cầu tối thiểu 1 pod sẵn sàng sẽ chặn quá trình node drain khi nâng cấp node pool, gây kẹt bảo trì. Ngoài ra, trạng thái pod Running không phản ánh chất lượng phục vụ; hệ thống quan sát hiệu quả phải dựa vào readinessProbe thực chất và cảnh báo OCI Monitoring theo độ trễ/tỷ lệ lỗi thay vì chỉ kiểm tra tài nguyên hay tình trạng tiến trình sống."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Ba lỗ hổng cùng bộc lộ khi nâng cấp OKE Node Pool:
+          1. **Deadlock bảo trì (`replicas: 1` + `PDB minAvailable: 1`):** Khi OKE drain node để nâng cấp OS/Kubernetes version, Kubernetes eviction API kiểm tra PDB: hiện có 1 pod và PDB yêu cầu tối thiểu 1 pod sẵn sàng -> **từ chối evict (`Cannot evict pod as it would violate the pod's disruption budget`)**, khiến node bị kẹt `SchedulingDisabled` suốt quá trình bảo trì!
+          2. **`readinessProbe` giả tạo:** Pod kiểm tra `/health` chỉ trả `200 OK` cứng trong khi CPU throttled hoặc DB connection pool nghẽn -> pod vẫn giữ trong Endpoints nhận traffic làm latency tăng vọt.
+          3. **Alert cấu hình trễ:** OCI Monitoring Alarm đặt cửa sổ đánh giá quá dài (ví dụ `15m` + `pending_duration: PT15M`) hoặc chỉ cảnh báo CPU > 90% nên bỏ sót đợt tăng p99 latency.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Kubernetes Manifest chuẩn cho OKE (`replicas: 3`, `topologySpreadConstraints` theo Fault Domain/Host, `PDB minAvailable: 2`, `readinessProbe` thực chất):**
+
+          ```yaml
+          # oke-order-service.yaml
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: order-service
+            namespace: logistics-prod
+          spec:
+            replicas: 3
+            selector:
+              matchLabels:
+                app: order-service
+            template:
+              metadata:
+                labels:
+                  app: order-service
+              spec:
+                # Trải đều pod qua các Fault Domain & Node khác nhau trên OKE
+                topologySpreadConstraints:
+                  - maxSkew: 1
+                    topologyKey: topology.kubernetes.io/zone
+                    whenUnsatisfiable: ScheduleAnyway
+                    labelSelector:
+                      matchLabels: { app: order-service }
+                  - maxSkew: 1
+                    topologyKey: kubernetes.io/hostname
+                    whenUnsatisfiable: DoNotSchedule
+                    labelSelector:
+                      matchLabels: { app: order-service }
+                containers:
+                  - name: order-service
+                    image: iad.ocir.io/<EXAMPLE_TENANCY_NS>/order-service:2.3.1
+                    ports:
+                      - containerPort: 8080
+                    readinessProbe:
+                      httpGet:
+                        path: /actuator/health/readiness # Kiểm tra cả DB pool & downstream dependency!
+                        port: 8080
+                      periodSeconds: 5
+                      timeoutSeconds: 2
+                      failureThreshold: 3
+                    livenessProbe:
+                      httpGet:
+                        path: /actuator/health/liveness # Chỉ kiểm tra tiến trình sống, tránh restart oan khi DB chậm
+                        port: 8080
+                      periodSeconds: 10
+          ---
+          apiVersion: policy/v1
+          kind: PodDisruptionBudget
+          metadata:
+            name: order-service-pdb
+            namespace: logistics-prod
+          spec:
+            minAvailable: 2 # Với 3 replicas, luôn cho phép drain 1 node cùng lúc mà vẫn còn 2 pods phục vụ!
+            selector:
+              matchLabels:
+                app: order-service
+          ```
+
+          **B. Terraform HCL cho OCI Monitoring Alarm phản ứng nhanh (p95 Latency & 5xx Error Rate) kết nối OCI Notifications:**
+
+          ```hcl
+          # oci-oke-fast-alerts.tf
+          resource "oci_ons_notification_topic" "sre_oncall" {
+            compartment_id = var.compartment_ocid
+            name           = "topic-oke-sre-oncall"
+          }
+
+          resource "oci_ons_subscription" "sre_email" {
+            compartment_id = var.compartment_ocid
+            topic_id       = oci_ons_notification_topic.sre_oncall.id
+            protocol       = "EMAIL"
+            endpoint       = "sre-oncall@logistics.example"
+          }
+
+          # Cảnh báo sớm trong <= 2 phút nếu p95 latency của Load Balancer/Ingress vượt 800ms
+          resource "oci_monitoring_alarm" "api_p95_latency" {
+            compartment_id        = var.compartment_ocid
+            display_name          = "oke-order-api-p95-latency-high"
+            is_enabled            = true
+            metric_compartment_id = var.compartment_ocid
+            namespace             = "oci_lbaas"
+            severity              = "CRITICAL"
+            query                 = "BackendTimeToLastByte[1m].percentile(0.95) > 800"
+            pending_duration      = "PT2M" # Kích hoạt nhanh sau 2 phút liên tục thay vì 15-30 phút
+            destinations          = [oci_ons_notification_topic.sre_oncall.id]
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh Kubernetes YAML & Terraform, và mô phỏng kiểm tra PDB trước khi nâng cấp node pool OKE:**
+            ```bash
+            kubectl apply --dry-run=client -f oke-order-service.yaml
+            terraform fmt -check && terraform validate
+            # Kiểm tra ALLOWED DISRUPTIONS của PDB (phải >= 1 trước khi nâng cấp node!):
+            kubectl get pdb -n logistics-prod
+            ```
+          - **Case biên thực hành 1:** Nếu một Stateful workload đặc thù chỉ có `1 replica` không thể scale 2, khi bảo trì có kế hoạch phải chuyển PDB sang `maxUnavailable: 0` chỉ dùng cho bảo vệ ngẫu nhiên và chấp nhận cửa sổ bảo trì tạm gỡ PDB hoặc chuyển sang mô hình Blue-Green Node Pool (cordon node cũ -> scale node pool mới -> switch).
+          - **Case biên thực hành 2:** Trên OKE sử dụng **VCN-Native Pod Networking**, nhớ kiểm tra kích thước IP của **Pod Subnet** đủ chỗ cho `surge` pods trong quá trình `RollingUpdate` / node pool upgrade (`maxUnavailable: 0, maxSurge: 1` cần thêm ít nhất 1 node/IP rảnh tạm thời!).
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một doanh nghiệp quản lý hạ tầng OCI bằng Resource Manager với các Terraform stack riêng cho mạng, Compute và cơ sở dữ liệu, đồng thời phân bổ chi phí bằng defined tag theo phòng ban. Sau một thay đổi thủ công trong console, kế hoạch triển khai phát hiện cấu hình khác với state và một số tài nguyên mới thiếu tag bắt buộc; cùng thời điểm, báo cáo Cost Analysis cho thấy chi tiêu Compute tăng vượt dự báo nhưng cảnh báo Budget chưa được chuyển đến người chịu trách nhiệm. Nhóm FinOps và vận hành phải đánh giá lệch cấu hình, quyền thay đổi, chất lượng phân bổ chi phí và việc theo dõi ngân sách."
         resolve: "Khôi phục kỷ luật tự động hóa và kiểm soát chi phí trên OCI theo bốn bước: dùng tính năng Drift Detection của OCI Resource Manager để đối chiếu, nhập lại thay đổi hợp lệ vào Terraform hoặc áp dụng lại state chuẩn để loại bỏ sai lệch cấu hình; thu hẹp quyền ghi trực tiếp trên OCI Console ở môi trường sản xuất và chỉ cho phép thay đổi thông qua Resource Manager stack; cấu hình Tag Defaults ở cấp compartment để tự động gắn defined tag phòng ban bắt buộc khi khởi tạo tài nguyên (kèm rà soát bổ sung tag cho tài nguyên thiếu để đảm bảo độ chính xác của Cost Analysis); và cấu hình lại OCI Budgets theo đúng compartment/defined tag với cả ngưỡng chi tiêu thực tế lẫn dự báo (Forecasted Spend) gắn vào OCI Notifications Topic có địa chỉ của trưởng nhóm kỹ thuật và FinOps chịu trách nhiệm."
         knowledge: "Chỉnh sửa tài nguyên thủ công trên Console gây ra Configuration Drift giữa hạ tầng thực tế và Terraform state trong OCI Resource Manager, tiềm ẩn rủi ro ghi đè sự cố ở lần triển khai kế tiếp. Trong FinOps trên OCI, sự kết hợp giữa Defined Tags (chuẩn hóa schema), Tag Defaults ở cấp compartment (chống sót tag khi cấp phát) và OCI Budgets (cảnh báo cả Actual và Forecasted Spend qua OCI Notifications) là nền tảng để phân bổ chi phí chính xác và phản ứng kịp thời."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Chuỗi 4 sai lệch trong quản trị hạ tầng & FinOps trên OCI:
+          1. **Configuration Drift:** Kỹ sư sửa tay rule NSG / kích thước OCPU trên Console khiến Terraform state trong OCI Resource Manager lệch so với thực tế — lần `Apply` tiếp theo có thể âm thầm xóa mất rule đang chạy hoặc fail state!
+          2. **Console ClickOps ở Production:** Nhóm vận hành vẫn có quyền `manage` trực tiếp tài nguyên trên Console thay vì chỉ cho phép `ResourceManagerDeployer` thực thi.
+          3. **Thiếu Defined Tag -> "Chi phí mồ côi":** Tài nguyên mới tạo tay thiếu tag `FinOps.Department`, khiến báo cáo Cost Analysis không gán được chi phí về phòng ban.
+          4. **Budget cấu hình sai đối tượng hoặc chỉ cảnh báo Actual 100%:** Đặt alert quá muộn (khi đã tiêu lố tiền) và gửi vào hộp thư cũ không tới FinOps / Tech Lead.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Terraform HCL thiết lập Defined Tag Schema + Tag Defaults tự động ở Compartment + OCI Budget (cảnh báo cả `ACTUAL 80%` và `FORECAST 100%`):**
+
+          ```hcl
+          # oci-finops-governance.tf
+          resource "oci_identity_tag_namespace" "finops_ns" {
+            compartment_id = var.tenancy_ocid
+            name           = "FinOps"
+            description    = "Tag phan bo chi phi theo phong ban va moi truong"
+          }
+
+          resource "oci_identity_tag" "department" {
+            tag_namespace_id = oci_identity_tag_namespace.finops_ns.id
+            name             = "Department"
+            description      = "Phong ban chiu chi phi"
+            is_cost_tracking = true # Bắt buộc bật để xuất hiện trong OCI Cost Analysis & Budgets!
+            validator {
+              validator_type = "ENUM"
+              values         = ["Engineering", "Sales", "DataAI", "Platform"]
+            }
+          }
+
+          # Tự động gắn defined tag mặc định cho MỌI tài nguyên mới tạo trong compartment Engineering
+          resource "oci_identity_tag_default" "eng_dept_default" {
+            compartment_id    = var.eng_compartment_ocid
+            tag_definition_id = oci_identity_tag.department.id
+            value             = "Engineering"
+            is_required       = true # Bắt buộc không cho xóa hoặc bỏ trống lúc cấp phát
+          }
+
+          # OCI Budget: Theo dõi cả mức tiêu thực tế (ACTUAL) lẫn dự báo cuối tháng (FORECAST)
+          resource "oci_budget_budget" "eng_monthly_budget" {
+            compartment_id = var.tenancy_ocid # Budget tạo ở root tenancy
+            amount         = 15000            # 15.000 USD/tháng
+            reset_period   = "MONTHLY"
+            target_type    = "COMPARTMENT"
+            targets        = [var.eng_compartment_ocid]
+            display_name   = "budget-engineering-prod"
+          }
+
+          resource "oci_budget_alert_rule" "eng_forecast_100" {
+            budget_id      = oci_budget_budget.eng_monthly_budget.id
+            threshold      = 100
+            threshold_type = "PERCENTAGE"
+            type           = "FORECAST" # Cảnh báo SỚM ngay khi tốc độ tiêu hiện tại dự báo vượt 100% cuối tháng!
+            recipients     = "finops@company.example,eng-lead@company.example"
+            display_name   = "alert-forecast-100pct"
+            message        = "Du bao chi tieu Compute/OCI cua Engineering se vuot 100% ngan sach thang."
+          }
+
+          resource "oci_budget_alert_rule" "eng_actual_80" {
+            budget_id      = oci_budget_budget.eng_monthly_budget.id
+            threshold      = 80
+            threshold_type = "PERCENTAGE"
+            type           = "ACTUAL"
+            recipients     = "finops@company.example,eng-lead@company.example"
+            display_name   = "alert-actual-80pct"
+            message        = "Chi tieu thuc te Engineering da dat 80% ngan sach thang."
+          }
+          ```
+
+          **B. Quy trình OCI Resource Manager Drift Detection & Khóa quyền ClickOps Console:**
+
+          ```bash
+          # 1. Chạy Drift Detection trên OCI Resource Manager Stack
+          oci resource-manager stack detect-stack-drift --stack-id "<EXAMPLE_STACK_OCID>" --wait-for-state SUCCEEDED
+          # Xem danh sách tài nguyên bị lệch giữa Console vs Terraform state:
+          oci resource-manager stack list-resource-drift-details --stack-id "<EXAMPLE_STACK_OCID>"
+
+          # 2. Nếu thay đổi tay là hợp lệ: cập nhật mã .tf tương ứng rồi chạy Plan Job xác nhận "0 to change"
+          # Nếu thay đổi tay là sai: chạy Apply Job từ Git/Resource Manager để khôi phục cấu hình chuẩn!
+
+          # 3. Thu hẹp quyền nhóm DevOps trên Production: chỉ cấp `read` trên Console và chỉ cho `use orm-stacks` qua CI/CD:
+          # Policy: "Allow group ProdEngineers to read all-resources in compartment Prod"
+          # Policy: "Allow group CicdDeployers to manage all-resources in compartment Prod where request.principal.type = 'resourcemanager'"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh Terraform & tìm tất cả tài nguyên đang thiếu Cost-Tracking Tag trên OCI:**
+            ```bash
+            terraform fmt -check && terraform validate
+            # Dùng OCI Search tìm mọi Compute Instance chưa có defined tag FinOps.Department:
+            oci search resource structured-search --query-text "query instance resources where (definedTags.namespace != 'FinOps')"
+            ```
+          - **Case biên thực hành 1:** Một bẫy kinh điển của OCI Cost Analysis là quên bật **`is_cost_tracking = true`** (hoặc tạo vượt giới hạn 10 cost-tracking tags/tenancy) khi định nghĩa Tag — tag vẫn gắn lên resource bình thường nhưng **không xuất hiện trong bộ lọc Cost Analysis hay Budget target**!
+          - **Case biên thực hành 2:** Với **Tag Defaults**, các tài nguyên đã tạo *trước đó* không tự động được hồi tố gắn tag; cần chạy một script CLI/OCI Tagging bulk-edit để bổ sung tag cho tài nguyên cũ sau khi bật `oci_identity_tag_default`.
         readmeRelated:
           anchorList: []

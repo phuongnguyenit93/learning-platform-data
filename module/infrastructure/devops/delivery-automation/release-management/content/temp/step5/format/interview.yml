@@ -5,13 +5,81 @@ interviewQuestion:
       - index: 0
         question: "Bạn sẽ lập kế hoạch cho một bản phát hành gồm nhiều thay đổi như thế nào để xác định phạm vi, mốc thời gian, người phụ trách và điều kiện sẵn sàng trước khi triển khai?"
         knowledge: "Khung lập kế hoạch phát hành (Release Planning): xác định phạm vi thay đổi (release scope) và ma trận phụ thuộc giữa các nhóm/dịch vụ; thiết lập mốc thời gian (code freeze, cửa sổ triển khai ít tải, thời lượng rollout); phân công rõ vai trò (Release Manager, Deployer, On-call, QA); và định nghĩa tiêu chí sẵn sàng trước khi ra quân (Release Readiness Checklist / Definition of Done cho phát hành)."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để lập kế hoạch cho một bản phát hành chứa nhiều thay đổi, tôi khóa **4 trụ cột trước khi triển khai**: chốt **phạm vi và ma trận phụ thuộc**, ấn định **mốc thời gian & cửa sổ rollout**, phân định rõ **người chịu trách nhiệm cho từng vai trò**, và thông qua **Release Readiness Checklist** có điều kiện chặn (Go/No-Go) rõ ràng.
+
+          **2. Khung lập kế hoạch phát hành đa thay đổi**
+          - **Xác định phạm vi & ma trận phụ thuộc (Release Scope & Dependency Matrix):**
+            - Gom danh sách ticket/PR dự kiến phát hành, phân loại nhóm thay đổi (tính năng, DB migration, cấu hình hạ tầng, nâng cấp thư viện).
+            - Lập ma trận phụ thuộc liên dịch vụ để xác định thành phần nào phải chạy trước/sau hoặc yêu cầu triển khai đồng bộ, loại bỏ thay đổi chưa sẵn sàng khỏi scope trước hạn đóng code.
+          - **Thiết lập mốc thời gian & cửa sổ triển khai:**
+            - Chốt mốc **Code Freeze / Feature Freeze** để đội QA kiểm thử trên một tập mã cố định, tránh "dịch chuyển mục tiêu".
+            - Chọn **Release Window** vào khung giờ ít tải (kèm thời lượng dự kiến cho rollout, smoke test và quỹ thời gian dự phòng cho rollback).
+          - **Phân công trách nhiệm rõ ràng (RACI vận hành):**
+            - *Release Manager:* Điều phối lịch, chủ trì họp Go/No-Go và phát tín hiệu dừng/tiếp tục.
+            - *Deployer:* Thực thi pipeline/rollout và giám sát tiến trình cắt chuyển.
+            - *QA / Verifier:* Chạy bộ smoke test/regression xác nhận trước và sau rollout.
+            - *On-call Engineer (từ các dịch vụ ảnh hưởng):* Trực tiếp theo dõi telemetry và thực hiện rollback nếu có sự cố.
+          - **Điều kiện sẵn sàng (Release Readiness Checklist):**
+            - Toàn bộ kiểm thử tự động & quét bảo mật đạt ngưỡng, ghi chú cấu hình/env và script migration đã kiểm chứng ở staging, có runbook xử lý lỗi + phương án rollback được test, và đã thông báo trước cho vận hành/CSKH.
+
+          **3. Ví dụ minh họa cụ thể**
+          Kế hoạch tóm tắt cho đợt phát hành `v2.8.0` (gồm API thanh toán + DB migration + cập nhật cấu hình webhook):
+          ```yaml
+          release_plan:
+            version: "v2.8.0"
+            scope: ["PAY-104 (API retry)", "PAY-109 (thêm cột idempotency_key)", "CFG-22 (webhook timeout)"]
+            dependencies: "PAY-109 (DB expand) phải chạy xong trước PAY-104"
+            timeline:
+              code_freeze: "Thứ 4 17:00"
+              staging_signoff: "Thứ 5 15:00"
+              prod_window: "Thứ 6 01:00–02:30 (tải thấp, dự phòng 30p rollback)"
+            owners: { release_manager: "Lan", deployer: "Hùng", qa: "Minh", on_call: "Tuấn" }
+            go_no_go_gate: "Pass E2E + zero Critical CVE + xác nhận staging migration + rollback command ready"
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Nhồi thêm fix nhỏ sau Code Freeze nhưng bỏ qua kiểm thử lại":** Một thay đổi tưởng nhỏ sau khi đóng băng mã nguồn vẫn có thể phá vỡ phụ thuộc khác; mọi bổ sung sau freeze phải qua quy trình ngoại lệ và bắt buộc tạo lại bản RC kiểm thử từ đầu.
+          - **Thiếu người trực On-call hoặc quyền hạn khi xảy ra lỗi:** Nhiều kế hoạch ghi chi tiết giờ deploy nhưng không xác định ai có quyền bấm nút rollback trong 5 phút đầu sự cố — dẫn đến tranh luận kéo dài thời gian gián đoạn (MTTR tăng vọt).
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Khi một đợt phát hành chứa tính năng mới, bản vá lỗi và thay đổi không tương thích ngược, bạn phân loại các thay đổi và lựa chọn số phiên bản theo nguyên tắc nào?"
         knowledge: "Quy tắc Semantic Versioning (SemVer: MAJOR.MINOR.PATCH) kết hợp quy ước mô tả thay đổi (như Conventional Commits): nguyên tắc tăng MAJOR khi có breaking change, MINOR khi bổ sung tính năng tương thích ngược và PATCH cho bản vá lỗi; cách xử lý khi gộp nhiều loại thay đổi trong cùng một đợt phát hành (lấy mức tác động cao nhất), quản lý ghi chú nâng cấp/deprecation và các hậu tố pre-release."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi phân loại mọi thay đổi theo quy ước **Conventional Commits** và đánh số phiên bản theo **Semantic Versioning (`MAJOR.MINOR.PATCH`)** dựa trên **nguyên tắc mức tác động cao nhất**: nếu một đợt phát hành gộp cả sửa lỗi, tính năng mới và thay đổi không tương thích ngược (breaking change), số phiên bản bắt buộc phải tăng **MAJOR** (và reset `MINOR`, `PATCH` về `0`).
+
+          **2. Quy tắc phân loại thay đổi và nâng số phiên bản SemVer**
+          - **Ánh xạ loại thay đổi sang SemVer:**
+            | Loại thay đổi | Ví dụ Conventional Commits | Phần tăng trên `MAJOR.MINOR.PATCH` | Quy tắc reset |
+            | :--- | :--- | :--- | :--- |
+            | **Breaking change** (không tương thích ngược API/schema/hành vi công khai) | `feat!: ...` hoặc footer `BREAKING CHANGE:` | Tăng **MAJOR** (`1.4.2` → `2.0.0`) | Đặt `MINOR = 0`, `PATCH = 0` |
+            | **Tính năng mới** tương thích ngược | `feat: ...` | Tăng **MINOR** (`1.4.2` → `1.5.0`) | Đặt `PATCH = 0` |
+            | **Bản vá lỗi** tương thích ngược | `fix: ...`, `perf: ...` | Tăng **PATCH** (`1.4.2` → `1.4.3`) | Giữ nguyên `MAJOR`, `MINOR` |
+          - **Xử lý đợt phát hành hỗn hợp:**
+            - Không cộng dồn (không tăng cả MAJOR lẫn MINOR thành `2.1.0`); chỉ nâng đúng bậc cao nhất là `2.0.0`, vì mọi người dùng/client chỉ cần nhìn chữ số `MAJOR` tăng là biết phải kiểm tra nâng cấp.
+          - **Hậu tố Pre-release & Lộ trình Deprecation:**
+            - Các bản thử nghiệm trước khi chốt dùng hậu tố `-rc.1`, `-beta.1` (ví dụ `2.0.0-rc.1`, có độ ưu tiên thấp hơn `2.0.0`).
+            - Trước khi bỏ API cũ ở bản `MAJOR` kế tiếp, nên phát hành trước ở bản `MINOR` với đánh dấu **deprecated + cảnh báo** và kèm **Migration Guide** chi tiết trong Release Notes khi lên `MAJOR`.
+
+          **3. Ví dụ minh họa cụ thể**
+          Phiên bản hiện tại đang chạy production là `v2.3.4`. Đợt phát hành sắp tới gồm 3 PR:
+          ```text
+          PR #410: fix: sửa lỗi làm tròn thuế VAT                    -> mức PATCH
+          PR #412: feat: thêm bộ lọc đơn hàng theo chi nhánh        -> mức MINOR
+          PR #415: feat!: đổi trường total_amount từ integer sang object {amount, currency}
+                   BREAKING CHANGE: client cũ đọc number trực tiếp sẽ bị lỗi parse -> mức MAJOR
+
+          => Mức tác động cao nhất là MAJOR.
+          => Phiên bản thử nghiệm: v3.0.0-rc.1 -> Phiên bản chính thức: v3.0.0
+          => Release Notes bắt buộc có mục "Breaking Changes & Upgrade Steps" cho PR #415.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "chỉ sửa bug nhưng vô tình gây breaking change":** Nếu bản `fix:` sửa một hành vi lỗi lâu nay mà các hệ thống tích hợp đang phụ thuộc vào đúng định dạng phản hồi đó (hoặc đổi mã lỗi HTTP), về mặt SemVer nó có thể làm hỏng client và vẫn cần cân nhắc đánh dấu breaking change hoặc giữ cờ tương thích.
+          - **Giai đoạn `0.y.z` (Pre-1.0.0):** Trong SemVer, `0.x.y` cho phép breaking change ở mức `MINOR` vì API chưa ổn định; khi đã phục vụ production cho đối tác/nhiều nhóm, cần sớm chốt mốc `1.0.0` để giữ hợp đồng tương thích nghiêm ngặt.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -20,13 +88,68 @@ interviewQuestion:
       - index: 0
         question: "Bạn tổ chức nhánh phát hành, Git tag, danh sách thay đổi và liên kết đến các yêu cầu công việc như thế nào để truy vết chính xác nội dung của từng phiên bản?"
         knowledge: "Nguyên lý truy vết hai chiều (end-to-end traceability) trong phát hành: liên kết chặt chẽ giữa Issue/Ticket ID, Commit SHA, Pull Request, Release Branch, Annotated Git Tag bất biến và bản phát hành; phương pháp sinh Changelog/Release Notes tự động từ lịch sử commit/PR giữa hai tag để đối chiếu chính xác từng thay đổi có mặt trong một phiên bản."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để truy vết chính xác từ một phiên bản đang chạy ngược về từng dòng code và yêu cầu nghiệp vụ, tôi thiết lập **chuỗi liên kết bất biến hai chiều**: `Ticket/Issue ID ↔ Commit SHA & Pull Request ↔ Nhánh phát hành (Release Branch) ↔ Annotated Git Tag ↔ Artifact Digest + Changelog tự động`.
+
+          **2. Tổ chức nhánh, Tag, Changelog và liên kết công việc**
+          - **Liên kết Commit/PR với yêu cầu công việc:**
+            - Ép buộc quy tắc commit/PR (qua Git hook hoặc CI check) phải gắn **Ticket ID** (ví dụ `feat(order): [ORD-215] hỗ trợ mã giảm giá`) để bất kỳ công cụ quản lý dự án nào cũng tự động liên kết được yêu cầu ↔ PR ↔ mã nguồn.
+          - **Tổ chức Nhánh phát hành (Release Branch) & Annotated Git Tag:**
+            - Tách nhánh phát hành `release/v2.4` từ nhánh chính khi đến mốc freeze để tiếp nhận kiểm thử và vá lỗi ổn định (stabilization) mà không làm tắc luồng phát triển tính năng mới trên `main`.
+            - Khi chốt bản phát hành, gắn **Annotated Git Tag** (có tên người tạo, thời gian, thông điệp phát hành, khuyến nghị ký GPG/SSH) thay vì Lightweight tag; thiết lập **Tag Protection Rule** cấm xóa hoặc ghi đè tag cũ.
+          - **Sinh Changelog / Release Notes tự động theo khoảng Tag:**
+            - Dùng công cụ tự động (như `release-please`, `semantic-release`, hoặc script `git log v2.3.0..v2.4.0`) nhóm các PR/commit theo nhãn (`Features`, `Bug Fixes`, `Breaking Changes`), đính kèm link PR, Ticket ID và commit SHA rút gọn.
+            - Lưu **Artifact Build Provenance** (metadata gắn với image digest/JAR checksum ghi rõ `git_commit_sha`, `git_tag`, `pipeline_run_id`) để biết ngay môi trường production đang chạy đúng commit nào.
+
+          **3. Ví dụ minh họa cụ thể**
+          Dữ liệu truy vết của một bản phát hành trong Git và hệ thống phát hành:
+          ```bash
+          # 1. Tạo annotated tag bất biến từ nhánh release/v2.4
+          git tag -a v2.4.0 -m "Release v2.4.0 - Order voucher support"
+
+          # 2. Liệt kê chính xác mọi thay đổi giữa bản trước và bản hiện tại
+          git log v2.3.1..v2.4.0 --oneline
+          # a91f0c2 feat(order): [ORD-215] ap dung voucher theo nhom hang (#342)
+          # 4e8b119 fix(auth): [AUTH-88] sua loi het han refresh token (#345)
+          ```
+          Từ đây, khi sự cố xảy ra trên `v2.4.0`, đội vận hành tra từ image digest → tag `v2.4.0` → diff `v2.3.1..v2.4.0` → thấy ngay PR `#342` (`ORD-215`) và PR `#345` (`AUTH-88`).
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Dịch chuyển/Ghi đè Git Tag" (`git tag -f`):** Xóa rồi gắn lại cùng một tag `v2.4.0` vào commit mới sẽ phá hủy tính toàn vẹn kiểm toán (audit), làm lệch cache build và khiến hai môi trường tưởng chạy cùng `v2.4.0` nhưng thực chất khác mã nguồn — tag đã gắn phải bất biến tuyệt đối.
+          - **Viết Changelog bằng tay:** Dễ sót hoặc ghi sai phạm vi thực tế (ví dụ ticket ghi đã phát hành nhưng PR thực ra bị lùi sang bản sau); phải sinh danh sách thay đổi từ chính lịch sử commit giữa hai tag của nhánh phát hành.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Bạn tạo và quản lý các bản release candidate như thế nào để việc sửa lỗi, kiểm thử lại và chốt artifact cuối cùng không làm mất dấu phiên bản đã được xác minh?"
         knowledge: "Vòng đời Release Candidate (RC) với định danh tuần tự (`vX.Y.Z-rc.1`, `-rc.2`, ...) và nguyên tắc bất biến artifact: không ghi đè RC cũ khi phát hiện lỗi mà tạo RC mới từ commit sửa lỗi trên nhánh phát hành; đồng bộ bản vá ngược về nhánh chính (cherry-pick/merge back); và nguyên tắc promotion giữ nguyên artifact/digest của RC đã vượt qua kiểm thử cuối cùng thay vì build lại khi chốt bản chính thức."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi quản lý Release Candidate theo **vòng đời đánh số tuần tự (`vX.Y.Z-rc.1`, `-rc.2`, ...)** gắn liền với **nguyên tắc bất biến artifact (Build Once, Promote Many)**: mỗi lần sửa lỗi trên nhánh phát hành phải tạo một RC mới chứ không ghi đè bản cũ, đồng bộ bản vá về `main`, và khi chốt phát hành chính thức thì **promote nguyên vẹn đúng artifact/digest của RC cuối cùng đã qua kiểm thử** thay vì build lại từ đầu.
+
+          **2. Vòng đời Release Candidate và nguyên tắc giữ dấu xác minh**
+          - **Định danh & tạo RC tuần tự:**
+            - Từ nhánh phát hành `release/v1.8`, gắn tag `v1.8.0-rc.1` và build artifact đưa lên Staging/UAT.
+            - Nếu QA phát hiện lỗi ở `-rc.1`, lập trình viên sửa lỗi trên nhánh phát hành (hoặc PR vào `release/v1.8`), gắn tag mới **`v1.8.0-rc.2`** và build artifact mới. Không bao giờ ghi đè tag `-rc.1` hay overwrite file/image cùng tên tag.
+          - **Đồng bộ bản vá ngược về nhánh chính (Merge-back / Cherry-pick):**
+            - Mọi commit vá lỗi sinh ra trong giai đoạn RC trên `release/v1.8` phải được **merge ngược hoặc cherry-pick về `main`** ngay lập tức để lỗi đó không tái xuất hiện ở bản phát hành `v1.9.0` kế tiếp.
+          - **Promote nguyên artifact thay vì Re-build khi chốt bản chính thức:**
+            - Khi `v1.8.0-rc.2` vượt qua toàn bộ kiểm thử cuối cùng, ta **re-tag / promote chính binary hoặc container image theo `sha256` digest đó** thành `v1.8.0` (và gắn Git tag `v1.8.0` trỏ vào đúng commit của `v1.8.0-rc.2`).
+            - Nhờ vậy, thứ chạy trên production chính xác từng byte với thứ mà QA đã ký xác nhận trên staging.
+
+          **3. Ví dụ minh họa cụ thể**
+          Dòng chảy promotion một container image qua các vòng RC:
+          ```text
+          1. Build trên release/v1.8 (commit c101a): tag v1.8.0-rc.1 -> digest sha256:aaa111... -> QA báo lỗi UI.
+          2. Sửa lỗi trên release/v1.8 (commit c102b) + cherry-pick về main.
+          3. Build lại từ commit c102b: tag v1.8.0-rc.2 -> digest sha256:bbb222... -> QA ký duyệt PASS.
+          4. Chốt phát hành: Promote digest sha256:bbb222... thành v1.8.0 (KHÔNG chạy lại `docker build`).
+             -> Production chạy sha256:bbb222..., khớp 100% với bản đã kiểm thử ở Staging.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Build lại từ mã nguồn lúc Go-Live":** Nếu chạy lại `build` khi đổi tên thành `v1.8.0` dù trên cùng commit, thư viện phụ thuộc chưa pin chặt phiên bản, thời gian build, hoặc cache CI thay đổi có thể tạo ra artifact khác với bản `-rc.2` vừa kiểm thử — phá vỡ hoàn toàn giá trị xác minh của giai đoạn RC.
+          - **Bẫy "Sửa bug nóng trên nhánh release nhưng quên đưa về `main`":** Rất hay xảy ra trong đợt phát hành gấp, dẫn đến "regression hồi sinh" (cùng một lỗi cũ quay lại ở bản phát hành tháng sau).
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -35,13 +158,72 @@ interviewQuestion:
       - index: 0
         question: "Bạn sẽ thiết kế cổng chất lượng trước phát hành dựa trên kết quả kiểm thử, quét bảo mật, đánh giá hiệu năng và mức độ sẵn sàng vận hành ra sao?"
         knowledge: "Thiết kế Release Quality Gates và Operational Readiness Review (ORR): tiêu chí đo lường tự động từ kim tự tháp kiểm thử (unit, integration, E2E/regression), quét bảo mật (SAST, SCA/SBOM, DAST/container scan), kiểm thử tải/hiệu năng đối chiếu baseline; kết hợp điều kiện sẵn sàng vận hành như runbook, dashboard, cảnh báo, phương án rollback và giám sát error budget."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi thiết kế cổng chất lượng trước phát hành thành **hai tầng kết hợp**: **Quality Gates tự động trên pipeline** (đo chất lượng mã, bảo mật và hiệu năng theo ngưỡng định lượng) và **Operational Readiness Review (ORR)** trước khi bấm nút phát hành (xác minh khả năng quan sát, runbook, rollback và ngân sách lỗi). Chỉ khi cả hai tầng đều đạt tiêu chuẩn thì bản phát hành mới được thông qua.
+
+          **2. Bốn nhóm tiêu chí của Cổng chất lượng & ORR**
+          - **Cổng kiểm thử chức năng (Testing Pyramid):**
+            - *Unit & Integration tests:* Đạt tỷ lệ pass `100%`, không bỏ qua test thất bại, kèm ngưỡng bao phủ code ở các luồng lõi thanh toán/xác thực.
+            - *E2E & Regression trên Staging:* Xác nhận luồng nghiệp vụ đầu-cuối, kiểm tra hợp đồng API (Contract Test) với các dịch vụ lân cận.
+          - **Cổng bảo mật & chuỗi cung ứng (Security & Compliance Gates):**
+            - *SAST & Secret Scanning:* Không có lỗ hổng mức Critical/High mới phát sinh hoặc thông tin nhạy cảm rò rỉ trong commit/artifact.
+            - *SCA / Container Image Scan & SBOM:* Đính kèm SBOM cho mỗi Release Candidate; chặn phát hành nếu có CVE nghiêm trọng đã có bản vá.
+            - *DAST (nếu áp dụng):* Quét các endpoint mới hoặc thay đổi trên môi trường tiền sản xuất.
+          - **Cổng hiệu năng (Performance Baseline Gate):**
+            - Chạy load/soak test so với đường nền bản trước: kiểm tra độ trễ `p95`/`p99`, tỷ lệ lỗi dưới tải mục tiêu và mức tiêu thụ CPU/RAM (tránh rò rỉ bộ nhớ hoặc truy vấn N+1 mới).
+          - **Cổng sẵn sàng vận hành (Operational Readiness Review — ORR):**
+            - Có dashboard theo dõi phiên bản mới, cảnh báo ngưỡng SLO, **error budget** hiện tại còn dương (chưa vượt ngưỡng đóng băng phát hành), có **runbook xử lý sự cố** và lệnh/kịch bản **rollback** đã kiểm chứng.
+
+          **3. Ví dụ minh họa cụ thể**
+          Bảng ngưỡng Release Gate định lượng cho dịch vụ Checkout trước khi promote lên Production:
+          ```yaml
+          release_gates:
+            functional:  { unit_pass: "100%", integration_pass: "100%", staging_e2e_critical: "100%" }
+            security:    { critical_cve: 0, high_cve_fixable: 0, secret_leaks: 0, sbom_attached: true }
+            performance: { p99_latency_ms: "<= 350ms (không tăng > 10% so với baseline)", error_rate: "< 0.1%" }
+            operational: { dashboard_ready: true, runbook_linked: true, rollback_tested: true, error_budget_remaining: "> 10%" }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Tối ưu độ phủ dòng code (code coverage) làm số liệu đẹp nhưng thiếu test tích hợp/hiệu năng":** Coverage 90% bằng unit test mock hết DB vẫn không phát hiện được lỗi migration, deadlock hoặc độ trễ tăng gấp đôi dưới tải thật.
+          - **Bỏ qua trạng thái Error Budget khi thông qua ORR:** Nếu tháng vừa rồi hệ thống vừa cạn error budget do nhiều sự cố liên tiếp, cổng vận hành phải siết chặt lại (chỉ cho phép hotfix ổn định hệ thống, tạm hoãn tính năng rủi ro cao).
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Khi nhóm kinh doanh muốn phát hành gấp nhưng một điều kiện chất lượng chưa đạt, bạn tổ chức đánh giá rủi ro, ghi nhận ngoại lệ và phê duyệt quyết định như thế nào?"
         knowledge: "Quy trình quản trị ngoại lệ phát hành (Risk-Based Release Approval & Exception Handling): đánh giá rủi ro dựa trên mức độ nghiêm trọng (severity), xác suất xảy ra và bán kính ảnh hưởng (blast radius); thiết kế biện pháp giảm nhẹ tạm thời (compensating controls như giới hạn phạm vi rollout, feature flag, giám sát tăng cường); ghi nhận văn bản ngoại lệ có chữ ký người chịu trách nhiệm (Risk Owner), lý do và thời hạn khắc phục bắt buộc."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Không dùng quyền cá nhân để "âm thầm bỏ qua" quality gate cũng như không cứng nhắc từ chối mù quáng, tôi kích hoạt **quy trình phê duyệt ngoại lệ dựa trên rủi ro (Risk-Based Exception)**: định lượng **mức độ nghiêm trọng × xác suất × bán kính ảnh hưởng**, áp dụng **biện pháp giảm nhẹ (compensating controls)**, và ghi nhận **biên bản ngoại lệ có chữ ký Risk Owner cùng hạn chót khắc phục**.
+
+          **2. Quy trình 4 bước xử lý ngoại lệ phát hành gấp**
+          - **Bước 1 — Phân loại & định lượng rủi ro thực tế:**
+            - Tách rạch ròi: lỗi *không thể miễn trừ* (như lỗ hổng bảo mật Critical lộ dữ liệu, mất toàn vẹn giao dịch tiền tệ, không có khả năng rollback) với lỗi *có thể cân nhắc ngoại lệ tạm thời* (ví dụ test E2E một luồng phụ ít dùng bị lỗi môi trường, hoặc CVE mức Medium chưa có đường khai thác trực tiếp từ bên ngoài).
+            - Đánh giá theo **Severity × Likelihood × Blast Radius** (ảnh hưởng 100% khách hàng hay chỉ 2% người dùng tính năng mới?).
+          - **Bước 2 — Thiết kế Biện pháp giảm nhẹ (Compensating Controls):**
+            - Nếu quyết định cho đi, bắt buộc gắn thêm lớp bảo vệ bù đắp: bọc tính năng sau **Feature Flag / Kill Switch**, triển khai **Canary 5%** thay vì 100%, khóa IP/WAF tạm thời (nếu là rủi ro bảo mật vừa), tăng tần suất trực On-call và thu hẹp ngưỡng cảnh báo tự động rollback.
+          - **Bước 3 — Phê duyệt đúng thẩm quyền & Ghi nhận dấu vết (Audit Trail):**
+            - Lập **Release Waiver / Exception Record** ghi rõ: điều kiện gate nào chưa đạt, lý do kinh doanh cần gấp, bằng chứng đánh giá rủi ro, biện pháp giảm nhẹ đi kèm và người ký chịu trách nhiệm (**Risk Owner** — đại diện Business/Product + Tech/Security Lead tùy loại rủi ro, **không để người viết code tự ký duyệt cho mình**).
+          - **Bước 4 — Đặt Thời hạn đóng ngoại lệ (Expiry & Follow-up SLA):**
+            - Mọi ngoại lệ đều phải có **ngày hết hạn** (ví dụ 7–14 ngày) và gắn sẵn ticket ưu tiên cao trong sprint kế tiếp; quá hạn mà chưa vá, pipeline tự động khóa các lần phát hành tính năng tiếp theo.
+
+          **3. Ví dụ minh họa cụ thể**
+          Hồ sơ ngoại lệ khi nhóm kinh doanh cần ra mắt chiến dịch khuyến mãi trước 1 ngày nhưng phát hiện cảnh báo High CVE ở thư viện xuất PDF hóa đơn:
+          ```yaml
+          exception_id: REL-EXC-2026-041
+          failed_gate: "SCA Scan - 1 High CVE trong thư viện export-pdf (chưa có bản vá upstream)"
+          risk_assessment: "Likelihood thấp (chỉ nhận dữ liệu đã chuẩn hóa từ nội bộ, không nhận input tự do từ user); Blast radius giới hạn ở luồng tải PDF"
+          compensating_controls:
+            - "Bọc nút 'Tải PDF' bằng Feature Flag cho phép tắt tức thì nếu phát hiện bất thường"
+            - "Áp dụng CSP & sandbox cho service render PDF + bật alert log lỗi"
+          approvers: { tech_security: "Lead Security", business_owner: "VP Product" }
+          remediation_deadline: "14 ngày (chuyển sang thư viện thay thế trong ticket SEC-309)"
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Cho qua bằng miệng trên chat rồi quên luôn":** Không ghi biên bản ngoại lệ và không đặt expiry date khiến nợ bảo mật/kỹ thuật tích tụ âm thầm, đến khi sự cố xảy ra không ai chịu trách nhiệm và không biết vì sao cổng chất lượng từng bị tắt.
+          - **Ngoại lệ hóa mọi thứ thành thói quen:** Nếu cùng một team xin exception liên tục cho mọi release, vấn đề nằm ở ngưỡng gate chưa hợp lý hoặc kỷ luật kỹ thuật đang đi xuống — cần rà soát lại quy trình thay vì mở ngoại lệ vô thời hạn.
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -50,19 +232,102 @@ interviewQuestion:
       - index: 0
         question: "Nếu một đợt phát hành đồng thời thay đổi API, dịch vụ nền và cấu trúc cơ sở dữ liệu, bạn sắp xếp thứ tự triển khai và kiểm soát tính tương thích giữa các phiên bản ra sao?"
         knowledge: "Nguyên lý triển khai không gián đoạn đa thành phần và mẫu Expand–Contract (Parallel Change): bảo đảm tương thích ngược và tương thích tiến (backward/forward compatibility) trong giai đoạn chuyển tiếp khi phiên bản cũ và mới cùng tồn tại; trình tự triển khai an toàn (mở rộng schema trước, triển khai consumer/producer tương thích cả hai định dạng, kiểm chứng dữ liệu, sau cùng mới dọn dẹp phần cũ)."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Khi một bản phát hành chạm đồng thời vào **cơ sở dữ liệu, dịch vụ nền và API**, tôi tuyệt đối không triển khai thay đổi phá vỡ đồng loạt ("big bang"), mà áp dụng mẫu **Expand–Contract (Parallel Change)** qua nhiều bước nhỏ tương thích ngược/tiến, theo trình tự: **Mở rộng DB trước → Triển khai dịch vụ đọc/ghi song song hai dạng & backfill dữ liệu → Chuyển API/consumer sang chuẩn mới → Cuối cùng mới thu gọn phần cũ**.
+
+          **2. Trình tự triển khai đa thành phần không gián đoạn (Expand–Contract)**
+          - **Nguyên lý cốt lõi:** Trong quá trình rolling deploy, phiên bản `v1` và `v2` của API/worker luôn chạy song song một khoảng thời gian; vì vậy **mọi thay đổi ở DB và message/API phải tương thích cho cả `v1` và `v2` cùng đọc ghi an toàn**.
+          - **4 pha triển khai chuẩn:**
+            1. **Expand (Mở rộng Schema & hợp đồng):** Thêm cột mới (cho phép `NULL` hoặc có `default`), bảng mới, hoặc hỗ trợ nhận cả field cũ và mới ở API. Không xóa hay đổi tên cột cũ, không gắn ràng buộc `NOT NULL` chặt ngay lập tức gây khóa bảng hoặc làm crash code `v1`.
+            2. **Deploy Code Tương Thích Kép & Backfill:** Triển khai dịch vụ nền và API mới **ghi đồng thời (dual-write)** cả cột cũ lẫn cột mới, khi đọc thì ưu tiên cột mới và fallback sang cột cũ nếu chưa có. Chạy job backfill dữ liệu lịch sử theo lô nhỏ (batch) để tránh quá tải DB.
+            3. **Switch & Verify (Chuyển hoàn toàn sang định dạng mới):** Khi 100% node đã lên `v2` và dữ liệu đã đồng bộ xong (kiểm chứng độ lệch = 0), chuyển consumer/API đọc hoàn toàn từ cấu trúc mới (vẫn giữ bước này tách riêng một release hoặc sau cửa sổ ổn định để có đường rollback an toàn).
+            4. **Contract (Dọn dẹp ở đợt phát hành sau):** Sau khi chắc chắn không còn cần rollback về `v1`, mới chạy migration xóa cột/field/endpoint cũ đã đánh dấu deprecated.
+
+          **3. Ví dụ minh họa cụ thể**
+          Bài toán đổi tên và tách cột `full_name` thành `first_name` + `last_name` trên bảng `customers` (API + Worker + PostgreSQL):
+          ```text
+          Đợt 1 (Expand DB):
+            ALTER TABLE customers ADD COLUMN first_name TEXT NULL, ADD COLUMN last_name TEXT NULL;
+            -> API v1 & Worker v1 vẫn chạy bình thường với full_name.
+
+          Đợt 2 (Dual-write & Backfill):
+            Deploy API v2 + Worker v2: nhận cả {full_name} hoặc {first_name, last_name}; ghi cả 3 cột; đọc ưu tiên first/last, fallback full_name.
+            Chạy backfill theo batch 5.000 dòng cho các bản ghi cũ.
+
+          Đợt 3 (Contract - sau khi ổn định 1–2 tuần):
+            Thêm NOT NULL nếu cần (NOT VALID -> VALIDATE CONSTRAINT), ngừng dual-write, sau cùng mới DROP COLUMN full_name.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Triển khai App mới trước rồi mới chạy DB Migration" (hoặc ngược lại bằng `RENAME COLUMN`):** Nếu chạy `RENAME COLUMN` trước khi deploy app, `v1` đang chạy lập tức chết sạch vì mất cột cũ; nếu deploy app đọc cột mới trước khi migrate DB, `v2` vừa khởi động đã lỗi SQL ngay — chỉ Expand–Contract mới loại bỏ được khe hở này.
+          - **Quên tác động của Message Queue (Kafka/RabbitMQ):** Khi rollback hoặc rollout worker nền, trong hàng đợi vẫn còn tồn các message do phiên bản trước đẩy vào — dịch vụ nền mới bắt buộc phải parse được cả schema sự kiện cũ (backward compatibility).
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Bạn lựa chọn giữa triển khai toàn bộ, canary và blue-green như thế nào dựa trên mức độ rủi ro, lưu lượng người dùng và khả năng quan sát hệ thống?"
         knowledge: "Khung đánh đổi các chiến lược rollout (Recreate/All-at-once, Rolling, Blue-Green, Canary): so sánh về thời gian cắt chuyển, chi phí tài nguyên nhân đôi, tốc độ rollback và bán kính ảnh hưởng lỗi; điều kiện tiên quyết để dùng Canary hiệu quả (đủ lưu lượng thống kê, hệ thống observability nhạy theo phiên bản) và những hạn chế với workload có trạng thái hoặc thay đổi dữ liệu dùng chung."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Việc chọn **All-at-once (Recreate)**, **Blue-Green** hay **Canary** là bài toán đánh đổi giữa **bán kính ảnh hưởng rủi ro, chi phí hạ tầng, tốc độ rollback và độ chín của hệ thống observability**: môi trường nội bộ/non-prod dùng All-at-once cho đơn giản; hệ thống cần chuyển đổi tức thì và rollback nguyên trạng dùng Blue-Green; dịch vụ tải cao rủi ro thay đổi hành vi phức tạp dùng Canary nếu có observability tách được theo từng phiên bản.
+
+          **2. So sánh các chiến lược Rollout và điều kiện áp dụng**
+          | Tiêu chí | All-at-once / Recreate | Blue-Green | Canary |
+          | :--- | :--- | :--- | :--- |
+          | **Cách cắt chuyển** | Tắt bản cũ hoàn toàn rồi bật bản mới (hoặc thay toàn bộ nhanh) | Dựng song song môi trường Green mới rồi đảo router 100% từ Blue sang Green | Chia một tỷ lệ nhỏ traffic (1%→5%→25%→100%) sang bản mới |
+          | **Bán kính ảnh hưởng lỗi** | **100%** người dùng + có downtime (với Recreate) | **0%** trước khi cắt, **100%** nếu lỗi chỉ lộ dưới tải thật sau khi đảo | **Nhỏ nhất** (giới hạn trong 1–5% lưu lượng thử nghiệm ban đầu) |
+          | **Chi phí tài nguyên** | Thấp (1x) | **Cao nhất** (tạm thời gấp đôi 2x toàn bộ cụm compute khi chuyển) | Thấp–Trung bình (chỉ thêm phần nhỏ bản Canary) |
+          | **Tốc độ Rollback** | Chậm (phải deploy lại hoặc khởi động lại bản cũ) | **Tức thì** (đảo router ngược về Blue còn nguyên ấm nóng) | **Nhanh** (rút trọng số traffic về 0% cho nhánh Canary) |
+          | **Điều kiện tiên quyết** | Chấp nhận downtime hoặc môi trường Dev/Test | Ứng dụng stateless, có đủ quota/ngân sách nhân 2x | **Đủ lưu lượng thống kê** + **observability gắn nhãn version** |
+
+          **3. Ví dụ minh họa cụ thể**
+          Áp dụng thực tế cho 3 loại dịch vụ khác nhau trong cùng doanh nghiệp:
+          ```text
+          1. Cổng báo cáo nội bộ dùng cho 20 nhân viên ngoài giờ hành chính:
+             -> Chọn Recreate / Rolling đơn giản để tiết kiệm chi phí vận hành.
+          2. API xác thực đăng nhập yêu cầu 0 downtime khi nâng cấp lớn runtime/OS:
+             -> Chọn Blue-Green: dựng xong cụm Green, chạy smoke test trực tiếp trên Green rồi đảo Load Balancer; có biến lập tức trỏ ngược Blue trong < 5 giây.
+          3. Thuật toán gợi ý / thanh toán phục vụ 10.000 req/phút:
+             -> Chọn Canary: mở 2% traffic cho v2 trong 30 phút, so sánh metric 5xx, p99 và tỷ lệ chuyển đổi đơn hàng giữa nhãn version=v1 và version=v2 trước khi tăng lên 20% -> 100%.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Canary nhưng hệ thống quá ít traffic hoặc không tách metric theo version":** Nếu dịch vụ chỉ có vài chục request mỗi giờ hoặc dashboard cộng gộp chung metric của `v1` và `v2`, lỗi ở nhánh Canary 5% sẽ bị pha loãng và không đủ ý nghĩa thống kê — lúc đó Canary chỉ tạo cảm giác an toàn giả tạo.
+          - **Hạn chế chung với Stateful / Shared Database:** Cả Blue-Green lẫn Canary đều **cùng trỏ về một Database dùng chung**; nếu bản mới làm hỏng dữ liệu hoặc chạy migration phá vỡ schema, việc đảo router về Blue hay rút Canary về 0% **không tự hoàn tác được dữ liệu đã ghi sai** — vẫn bắt buộc tuân thủ tương thích ngược schema.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Bạn sẽ phối hợp feature flag với việc triển khai artifact như thế nào để mở tính năng theo từng nhóm người dùng và có thể tắt tính năng mà không phải phát hành lại?"
         knowledge: "Nguyên lý tách rời Deployment (đưa mã lên hạ tầng) với Release (kích hoạt tính năng cho người dùng) thông qua Feature Flags: phân loại release toggle, ops toggle và experiment toggle; chiến lược progressive delivery mở theo phần trăm, phân khúc người dùng hoặc nội bộ; cơ chế kill switch tắt tính năng tức thì khi có sự cố; và kỷ luật dọn dẹp flag cũ để tránh nợ kỹ thuật."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi phối hợp Feature Flag với triển khai artifact bằng nguyên lý **tách rời Deployment (đẩy code lên hạ tầng) khỏi Release (bật tính năng cho người dùng)**: đóng gói tính năng mới sau flag mặc định tắt (`OFF`), rollout artifact bình thường mà chưa ảnh hưởng khách hàng, sau đó bật dần theo từng nhóm người dùng (nội bộ → beta → phần trăm tăng dần) và dùng **Kill Switch** để tắt tức thì tính năng lỗi mà không cần build/rollback lại cả artifact.
+
+          **2. Phân loại Flag, Progressive Delivery và Kỷ luật quản trị**
+          - **Phân loại Feature Toggle theo vòng đời & mục đích:**
+            - *Release Toggle (ngắn hạn):* Che code tính năng chưa hoàn thiện hoặc bật dần khi phát hành (cần dọn sau khi ra mắt ổn định).
+            - *Experiment Toggle (ngắn–trung hạn):* Phục vụ A/B testing, chia cohort ngẫu nhiên theo `user_id` nhất quán.
+            - *Ops Toggle / Kill Switch (dài hạn):* Công tắc tắt nhanh chức năng nặng tài nguyên hoặc tích hợp bên thứ ba đang lỗi (ví dụ tắt gợi ý AI, chuyển sang fallback tĩnh để bảo toàn hệ thống lõi).
+          - **Chiến lược mở tính năng theo phân khúc (Progressive Delivery):**
+            - Bước 1: Chỉ bật cho tài khoản QA/nhân viên nội bộ (`email endsWith @company.com`) để kiểm chứng trên dữ liệu thật của production (*testing in production* an toàn).
+            - Bước 2: Mở cho nhóm khách hàng beta hoặc một khu vực địa lý nhỏ (`region = VN-Pilot`).
+            - Bước 3: Tăng tỷ lệ phần trăm (`10% → 50% → 100%`) gắn với theo dõi metric; nếu có sự cố, tắt flag ở control plane để SDK phía ứng dụng nhận cập nhật gần như tức thì (streaming/polling ngắn).
+          - **Kỷ luật dọn dẹp (Flag Lifecycle Hygiene):**
+            - Mỗi Release Toggle bắt buộc gắn **chủ sở hữu + ngày hết hạn** ngay khi tạo; ngay sau khi mở `100%` ổn định (ví dụ 2 tuần), phải tạo ticket xóa nhánh `if/else` cũ trong code để tránh phình nợ kỹ thuật.
+
+          **3. Ví dụ minh họa cụ thể**
+          Đoạn mã phối hợp đánh giá flag theo ngữ cảnh người dùng kết hợp fallback an toàn:
+          ```python
+          # Artifact v3.2.0 đã deploy toàn bộ, nhưng flag "new_checkout_flow" mặc định OFF
+          context = {"user_id": user.id, "tier": user.tier, "is_internal": user.is_staff}
+          if feature_client.is_enabled("new_checkout_flow", context, default=False):
+              return process_new_checkout(order)
+          return process_legacy_checkout(order)  # Giữ đường chạy cũ + default=False nếu dịch vụ flag mất kết nối
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Quên dọn Feature Flag tạo tổ hợp nhánh chết người":** Nếu để tồn đọng 20 flag cũ lồng nhau trong code, số nhánh thực thi lý thuyết lên tới `2^20`, khiến QA không thể kiểm thử hết mọi tổ hợp và chính nhánh code tắt (hoặc dịch vụ flag sập) gây lỗi production bất ngờ.
+          - **Phụ thuộc cứng vào hệ thống Feature Flag:** Nếu server quản lý flag bị chậm hoặc sập, ứng dụng không được treo theo; SDK phải cache cấu hình cục bộ và có giá trị **`default` an toàn (fail-safe)** ở mỗi lần kiểm tra flag.
         readmeRelated:
           anchorList: []
   - groupID: 5
@@ -71,18 +336,105 @@ interviewQuestion:
       - index: 0
         question: "Sau khi rollout bắt đầu, bạn sử dụng những kiểm tra chức năng, chỉ số vận hành và ngưỡng cảnh báo nào để quyết định tiếp tục mở rộng hay tạm dừng phát hành?"
         knowledge: "Kỹ thuật Post-Deployment Verification và Progressive Rollout Gates: chạy smoke tests/synthetic checks xác nhận các luồng nghiệp vụ trọng yếu ngay sau triển khai; theo dõi Golden Signals (độ trễ p95/p99, tỷ lệ lỗi 4xx/5xx, lưu lượng, bão hòa tài nguyên) và chỉ số nghiệp vụ theo từng phiên bản; định nghĩa ngưỡng tự động tạm dừng hoặc hủy rollout (automated rollback trigger) khi vượt SLO/error budget."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Ngay khi rollout bắt đầu, tôi kết hợp **hai nhóm kiểm chứng liên tục** để ra quyết định mở rộng (promote) hay tạm dừng/thu hồi (pause/abort): chạy **smoke test & synthetic checks** để xác nhận đúng hành vi các luồng nghiệp vụ sống còn, đồng thời giám sát **4 Golden Signals cộng chỉ số nghiệp vụ theo từng phiên bản** gắn với **ngưỡng tự động ngắt rollout** khi vượt ngưỡng SLO.
+
+          **2. Bộ tiêu chí xác minh chức năng, vận hành và ngưỡng tự động dừng**
+          - **Kiểm tra chức năng tức thì (Smoke Tests & Synthetic Probes):**
+            - Chạy tự động ngay sau bước deploy đầu tiên (hoặc trên môi trường Green/Canary): kiểm tra endpoint sức khỏe sâu (`/readyz` xác nhận kết nối DB/cache), luồng đăng nhập, tạo đơn hàng/giao dịch mẫu (với tài khoản test riêng biệt), và đọc lại được dữ liệu vừa ghi.
+          - **Chỉ số vận hành & nghiệp vụ tách theo phiên bản (`version=new` vs `version=stable`):**
+            - *Golden Signals:* **Latency (`p95`/`p99`)**, **Errors (tỷ lệ HTTP `5xx`, tăng bất thường `4xx` như `400`/`401`/`429`)**, **Traffic (throughput)**, và **Saturation (CPU, RAM/heap, số pod restart/OOMKill, cạn DB connection pool)**.
+            - *Business KPI:* Tỷ lệ hoàn tất thanh toán, số đơn/phút, tỷ lệ webhook thất bại — tránh trường hợp API vẫn trả HTTP `200` nhưng trả về danh sách rỗng làm rớt đơn hàng.
+          - **Ngưỡng cảnh báo & Automated Rollback Trigger:**
+            - Định nghĩa rõ điều kiện **Hold (tạm dừng mở rộng)** hoặc **Abort & Rollback tự động** trong cửa sổ quan sát mỗi bước (ví dụ 10–15 phút ở bước Canary 5%): chẳng hạn `5xx > 1%` trong 3 phút, `p99` vượt quá `1.5x` đường nền, `pod CrashLoopBackOff > 0`, hoặc mức đốt **error budget** vượt ngưỡng cho phép.
+
+          **3. Ví dụ minh họa cụ thể**
+          Quy tắc Rollout Gate tự động (kiểu Argo Rollouts / Progressive Delivery) khi nâng cấp từ 10% lên 50%:
+          ```yaml
+          rollout_verification_gate:
+            smoke_checks: ["login_synthetic_ok == true", "checkout_sandbox_ok == true"]
+            observation_window: "15m"
+            promote_conditions:
+              http_5xx_rate: "< 0.5%"          # So với baseline 0.1%
+              p99_latency:   "<= 400ms"        # Baseline ~280ms
+              pod_restarts:  "== 0"
+              order_success_rate: ">= 98.5%"   # Bảo vệ chỉ số nghiệp vụ
+            auto_abort_trigger: "http_5xx_rate >= 1.5% trong 2 phút HOẶC smoke_checks fail"
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Chỉ kiểm tra HTTP 200 ở endpoint `/health` tĩnh":** Nếu `/health` chỉ trả cứng `200 OK` mà không kiểm tra cấu hình thực tế hay luồng nghiệp vụ (hoặc bỏ qua tỷ lệ `4xx` tăng vọt do bug validation), hệ thống có thể vẫn promote tiếp lên 100% dù khách hàng không đặt được đơn nào.
+          - **Cửa sổ quan sát quá ngắn:** Nhìn dashboard 30 giây sau deploy rồi bấm lên 100% thường bỏ sót các lỗi tích tụ theo thời gian như memory leak, connection leak hoặc batch job chạy theo chu kỳ 5–10 phút.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Nếu bản phát hành gây lỗi production trong khi đã có thay đổi schema dữ liệu, bạn lựa chọn rollback hay roll-forward và xác minh trạng thái khôi phục như thế nào?"
         knowledge: "Đánh đổi giữa Rollback và Roll-forward khi có thay đổi cơ sở dữ liệu có trạng thái: giới hạn của việc chạy script `down` migration (nguy cơ mất dữ liệu mới ghi hoặc khóa bảng); tiêu chí chọn rollback code nhanh (khi schema đã thiết kế tương thích ngược theo Expand–Contract) so với roll-forward bản vá nóng hoặc khôi phục snapshot/PITR; và quy trình kiểm chứng tính toàn vẹn dữ liệu cùng trạng thái dịch vụ sau khôi phục."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Khi lỗi production xảy ra sau một bản phát hành có thay đổi DB schema, tôi **ưu tiên rollback nhanh lớp ứng dụng mà KHÔNG vội chạy script `down` migration phá hủy dữ liệu** nếu schema đã được mở rộng tương thích ngược; ngược lại, nếu việc hạ cấp DB có nguy cơ làm mất dữ liệu vừa phát sinh hoặc sửa đơn giản ở tầng code/query, tôi chọn **roll-forward bản vá nóng** (và chỉ dùng **snapshot/PITR** làm phương án cuối khi dữ liệu đã bị hỏng lan rộng).
+
+          **2. Khung quyết định Rollback vs Roll-forward và quy trình xác minh**
+          - **Vì sao chạy `down` migration trên production rất nguy hiểm:**
+            - Lệnh `DROP COLUMN` / `DROP TABLE` làm **mất vĩnh viễn dữ liệu** người dùng vừa tạo trong những phút sau phát hành.
+            - Lệnh `ALTER TABLE` lớn có thể **giữ khóa bảng (table lock)** làm kẹt toàn bộ truy vấn đang chạy, khiến sự cố trầm trọng thêm.
+          - **Tiêu chí lựa chọn phương án xử lý:**
+            | Tình huống thực tế | Quyết định tối ưu | Lý do & điều kiện |
+            | :--- | :--- | :--- |
+            | Schema chỉ mới **Expand** (thêm cột/bảng mới, vẫn giữ cột cũ tương thích) | **Rollback ứng dụng về bản trước** (giữ nguyên DB) | Phục hồi nhanh nhất (vài phút), không mất dữ liệu mới ghi, code cũ vẫn chạy bình thường trên schema mở rộng |
+            | Lỗi do bug logic/query mới dễ cô lập (nhưng DB đã chuyển schema hoặc cần giữ dữ liệu mới ghi) | **Roll-forward** (hotfix bản vá hoặc tắt bằng Feature Flag) | Tránh mất dữ liệu phát sinh hoặc downtime do migration ngược |
+            | Script migration chạy hỏng nửa chừng, làm sai lệch/mất dữ liệu diện rộng | **Snapshot / Point-in-Time Recovery (PITR)** | Khôi phục về ngay trước thời điểm chạy migration; chấp nhận RPO rất nhỏ + đối soát dữ liệu bù |
+          - **Quy trình xác minh trạng thái khôi phục (Post-Recovery Verification):**
+            - Kiểm tra dịch vụ đã về version ổn định và tỷ lệ lỗi `5xx`/`p99` trở về mức nền.
+            - Kiểm chứng **tính toàn vẹn dữ liệu**: đối chiếu số lượng bản ghi, ràng buộc khóa ngoại, kiểm tra các giao dịch phát sinh trong khung thời gian lỗi (orphan/partial records) để chạy job đối soát hoặc xử lý bù nếu cần.
+
+          **3. Ví dụ minh họa cụ thể**
+          Kịch bản sự cố sau khi phát hành `v4.1.0` có thêm cột `loyalty_points_v2` (nullable) và hàm tính điểm mới bị lỗi cộng sai:
+          ```text
+          - Đánh giá nhanh: Cột mới được thêm theo Expand-Contract (nullable, không sửa cột cũ).
+          - Quyết định: Rollback ngay deployment ứng dụng về v4.0.9 (mất 2 phút); KHÔNG chạy DROP COLUMN loyalty_points_v2.
+          - Xác minh khôi phục:
+            1. Tỷ lệ lỗi & API tính điểm v4.0.9 hoạt động bình thường.
+            2. Chạy query kiểm tra các đơn phát sinh trong 10 phút v4.1.0 chạy lỗi để tính lại số điểm chuẩn.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Tin rằng `flyway/liquibase down` lúc nào cũng rollback sạch sẽ mọi bản release":** Trong môi trường có dữ liệu thực đang ghi liên tục từng giây, migration ngược chỉ an toàn ở môi trường dev/test hoặc khi chưa có dữ liệu mới ghi vào cấu trúc vừa đổi; ở production, an toàn rollback thực sự đến từ **thiết kế schema tương thích ngược** từ lúc đầu.
+          - **Quên xử lý dữ liệu "bẩn" sinh ra trong cửa sổ sự cố:** Rollback code giúp API hết văng `500`, nhưng những đơn hàng hoặc bản ghi đã lưu sai trạng thái trong 5–15 phút lỗi vẫn nằm trong DB — bắt buộc phải có bước kiểm tra và làm sạch/đối soát dữ liệu sau khi khôi phục.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Bạn xây dựng kế hoạch truyền thông trước, trong và sau phát hành như thế nào để các nhóm liên quan nắm được phạm vi thay đổi, tình trạng triển khai, sự cố và bài học cải tiến?"
         knowledge: "Quản trị truyền thông phát hành (Release Communication Lifecycle) theo từng nhóm đối tượng (kỹ thuật, vận hành/CSKH, lãnh đạo, người dùng cuối): thông báo trước phát hành về phạm vi, tác động dự kiến và lịch trình; cập nhật trạng thái thời gian thực trong lúc rollout hoặc khi kích hoạt sự cố/rollback; và tổng kết sau phát hành (Release Summary, theo dõi ổn định và Blameless Postmortem nếu có sự cố)."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi tổ chức truyền thông phát hành theo **3 giai đoạn (Trước – Trong – Sau)** và **may đo thông điệp theo từng nhóm đối tượng** (Kỹ thuật/SRE, Vận hành/CSKH, Lãnh đạo/Product và Khách hàng cuối), bảo đảm mọi bên luôn cùng một nguồn sự thật về phạm vi thay đổi, trạng thái rollout theo thời gian thực, tín hiệu sự cố/rollback và bài học rút ra sau phát hành.
+
+          **2. Kế hoạch truyền thông theo vòng đời phát hành & đối tượng**
+          - **Trước phát hành (T-24h đến T-1h — Chuẩn bị & đồng bộ kỳ vọng):**
+            - *Kỹ thuật & SRE:* Gửi Release Plan gồm phiên bản, link Changelog/PR, thay đổi cấu hình/DB, lịch deploy, người trực On-call và kênh Slack/Teams chiến dịch.
+            - *CSKH & Vận hành kinh doanh:* Gửi bản tóm tắt **ngôn ngữ nghiệp vụ** ("có tính năng gì mới, UI đổi ở đâu, các lỗi đã biết hoặc hướng dẫn giải đáp khi khách hỏi").
+            - *Người dùng cuối / Đối tác (nếu có bảo trì hoặc breaking change):* Thông báo trước lịch bảo trì trên Status Page/email đúng SLA.
+          - **Trong khi phát hành (Thời gian thực — Minh bạch trạng thái):**
+            - Cập nhật theo mốc chuẩn tại kênh phát hành chung (tự động từ pipeline hoặc qua Release Manager): `Bắt đầu rollout` → `Hoàn tất Canary 10%` → `Hoàn tất 100%`.
+            - *Nếu kích hoạt sự cố / Rollback:* Phát thông báo khẩn ngắn gọn (đã phát hiện lỗi gì, đang rollback về bản nào, **ETA khôi phục**, và tạm khóa thay đổi khác); cập nhật Status Page cho CSKH/khách hàng theo chu kỳ cố định (ví dụ mỗi 15 phút) để tránh nhiễu thông tin.
+          - **Sau phát hành (T+2h đến T+48h — Xác nhận & Cải tiến):**
+            - Gửi **Release Summary** sau khi qua cửa sổ theo dõi ổn định (xác nhận thành công hay rollback, link Release Notes chính thức).
+            - Nếu có sự cố hoặc rollback: tổ chức **Blameless Postmortem** (không đổ lỗi cá nhân, tập trung vào lỗ hổng quy trình/công cụ/kiểm thử) và công khai các **Action Items** có người phụ trách + hạn chót cho các nhóm liên quan.
+
+          **3. Ví dụ minh họa cụ thể**
+          Mẫu cập nhật trạng thái chuẩn hóa trong kênh `#release-war-room` khi phát sinh lỗi giữa chừng:
+          ```text
+          [14:15] STATUS: ROLLBACK_TRIGGERED | Release: v3.4.0 (Order Service)
+          - Triệu chứng: HTTP 500 tăng lên 3.2% ở bước Canary 20% tại luồng áp dụng voucher.
+          - Hành động: Đã rút Canary về 0% (lưu lượng quay lại v3.3.2); không ảnh hưởng DB schema.
+          - Tác động: Khoảng 20% lượt checkout trong 4 phút (14:10–14:14); CSKH dùng FAQ #42 hỗ trợ khách.
+          - Cập nhật kế tiếp: 14:30 xác nhận ổn định và chốt lịch Postmortem ngày mai 10:00.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Dùng một email toàn thuật ngữ kỹ thuật (commit SHA, Kubernetes pod) để gửi cho CSKH và Lãnh đạo":** CSKH không cần biết tên nhánh Git, họ cần biết **tính năng nào đổi với người dùng, giờ nào bắt đầu, có khả năng gián đoạn không và phải trả lời khách hàng thế nào khi có lỗi**.
+          - **Truyền thông chậm hoặc im lặng khi rollback:** Khi có sự cố, sự im lặng khiến hàng chục người tự nhắn tin hỏi riêng đội kỹ thuật làm phân tâm người đang xử lý (tăng MTTR); chỉ định **Communication Lead** tách khỏi người trực tiếp sửa lỗi và giữ nhịp cập nhật đều đặn là nguyên tắc vàng trong quản trị phát hành.
         readmeRelated:
           anchorList: []

@@ -6,14 +6,184 @@ caseStudy:
         situation: "Một doanh nghiệp phân phối dược phẩm chạy hệ thống kiểm kê cũ trên một máy ảo với dịch vụ ứng dụng và tiến trình ghi tệp độc quyền, không thể chạy đồng thời hai phiên bản vì cả hai sẽ tranh quyền ghi vào cùng kho dữ liệu. Mỗi Chủ nhật doanh nghiệp cho phép ngừng phục vụ tối đa 12 phút, nhưng lần nâng cấp trước phải mất 35 phút do việc khởi động dịch vụ và kiểm tra dữ liệu kéo dài hơn dự kiến. Đội vận hành đang cân nhắc Recreate so với việc bổ sung hạ tầng để hỗ trợ các chiến lược khác, trong khi chưa có cơ chế tự động xác nhận dịch vụ sẵn sàng. Nhóm cần đánh giá giới hạn chấp nhận downtime, các phụ thuộc trạng thái, kế hoạch kiểm tra trước khi mở lại lưu lượng và điều kiện khôi phục phiên bản cũ nếu nâng cấp thất bại."
         resolve: "Với ràng buộc tiến trình ghi tệp độc quyền không thể chạy song song hai phiên bản, Recreate vẫn là chiến lược phù hợp trước mắt nếu rút ngắn được tổng thời gian ngừng dưới ngưỡng 12 phút: chuẩn bị sẵn gói triển khai và kiểm tra tính tương thích dữ liệu trước cửa sổ bảo trì, chuẩn hóa tắt dịch vụ sạch (graceful shutdown) để giải phóng khóa tệp, và tự động hóa kiểm tra sức khỏe cùng tính toàn vẹn dữ liệu trước khi mở lại lưu lượng. Thực hiện sao lưu snapshot kho dữ liệu ngay trước khi nâng cấp để có thể khôi phục tức thì phiên bản cũ kèm dữ liệu gốc nếu kiểm tra sau khởi động thất bại (trong điều kiện chưa nhận ghi mới). Nếu sau tối ưu mà thời gian khởi động và kiểm tra dữ liệu vẫn vượt 12 phút, cần đầu tư tách kho dữ liệu dùng chung để chuyển sang mô hình hỗ trợ cập nhật không gián đoạn."
         knowledge: "Chiến lược Recreate dừng hoàn toàn phiên bản cũ trước khi khởi chạy phiên bản mới nên phù hợp với hệ thống tồn tại khóa tài nguyên độc quyền (single-writer lock) và có cửa sổ bảo trì cho phép downtime. Thời gian gián đoạn thực tế của Recreate bao gồm toàn bộ chuỗi rút kết nối, giải phóng khóa, khởi động tiến trình và kiểm tra sẵn sàng; đồng thời khả năng rollback trên hệ thống có trạng thái gắn chặt với bản sao lưu trước nâng cấp."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Do kiến trúc dùng **single-writer file lock** trên cùng kho dữ liệu cục bộ, mọi chiến lược chạy song song hai tiến trình (Rolling Update, Blue-Green, Canary) đều gây hỏng/tranh chấp file lock ngay lập tức. `Recreate` là bắt buộc về mặt kỹ thuật hiện tại, nhưng lần trước mất 35 phút (> ngân sách 12 phút) vì:
+            1. Tải/giải nén gói và sao lưu thủ công *bên trong* cửa sổ downtime.
+            2. Tắt ứng dụng bằng `kill -9` hoặc không chờ giải phóng file lock (khiến bản mới phải chờ lock timeout hoặc chạy file recovery mất 15 phút).
+            3. Kiểm tra dữ liệu và sức khỏe sau nâng cấp làm bằng tay.
+          - **Phản ví dụ (ngân sách downtime 12 phút nhưng làm tuần tự thủ công 35 phút):**
+            ```text
+            # SAI: Toàn bộ công việc chuẩn bị + test tay nằm hết trong cửa sổ cắt mạng Chủ nhật:
+            [Chặn traffic] -> Tải artifact (5m) -> Backup copy tay (10m) -> Kill tiến trình (3m) -> Start + Index rebuild (12m) -> Test tay (5m) = 35m!
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **1) Bảng phân bổ ngân sách thời gian Recreate mục tiêu (< 12 phút, dự phòng rollback tại `T+08m`):**
+          | Giai đoạn | Thời điểm | Thời lượng | Việc làm |
+          |---|---|---|---|
+          | **Pre-staging (Ngoài cửa sổ downtime)** | `T - 30m` | 0m downtime | Tải sẵn artifact + kiểm tra checksum + giải nén vào `/opt/inventory/releases/vNext` |
+          | **1. Ngừng nhận traffic & Graceful Stop** | `T + 00m` | ≤ 2 phút | Đóng cổng LB/Nginx (trả 503 Maintenance), `systemctl stop inventory` nhả sạch file lock |
+          | **2. Snapshot nhanh kho dữ liệu** | `T + 02m` | ≤ 1 phút | Tạo LVM/EBS Snapshot (Copy-on-Write tức thì) tại trạng thái đã dừng sạch ghi |
+          | **3. Chuyển symlink & Start vNext** | `T + 03m` | ≤ 3 phút | Đổi symlink `current -> vNext`, `systemctl start inventory` |
+          | **4. Auto Verification Gate** | `T + 06m` | ≤ 2 phút | Script tự động kiểm tra `/health/ready`, lock file, checksum DB; **nếu fail ở `T+08m` -> Rollback ngay** |
+          | **5. Mở lại traffic (hoặc Rollback)** | `T + 08m` | ≤ 2 phút | Mở LB (Tổng downtime = **~8–9 phút < 12 phút**) |
+
+          **2) Runbook Script Tự động hóa Recreate + Pre-flight + Snapshot Rollback (`recreate-deploy.sh`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          NEW_VER="${1:?Usage: $0 <version>}"
+          OLD_VER=$(basename "$(readlink -f /opt/inventory/current)")
+          DATA_VOL_ID="vol-0abc123def456"
+
+          # Pha 0 (NGOÀI cửa sổ downtime): Pre-stage gói mới và xác minh toàn vẹn trước khi ngắt dịch vụ
+          test -f "/opt/inventory/releases/${NEW_VER}/inventory.jar"
+
+          echo "[T+00m] Enabling maintenance mode on edge proxy & stopping old version gracefully..."
+          ln -sfn /etc/nginx/maintenance.on /etc/nginx/sites-enabled/inventory-maint && nginx -s reload
+          systemctl stop inventory.service # Unit đặt TimeoutStopSec=60 để nhả sạch file lock!
+
+          # Đảm bảo không còn tiến trình nào giữ lock trên /var/lib/inventory/data
+          ! lsof +D /var/lib/inventory/data
+
+          echo "[T+02m] Creating point-in-time snapshot before starting new version..."
+          SNAP_ID=$(aws ec2 create-snapshot --volume-id "$DATA_VOL_ID" --description "pre-upgrade-${NEW_VER}" --query SnapshotId --output text)
+
+          echo "[T+03m] Switching release symlink & starting ${NEW_VER}..."
+          ln -sfn "/opt/inventory/releases/${NEW_VER}" /opt/inventory/current
+          systemctl start inventory.service
+
+          # Pha 4: Automated Readiness & Data Integrity Gate (chỉ mở traffic khi Pass, ngược lại tự rollback!)
+          rollback() {
+            echo "ALERT: Verification FAILED! Rolling back to ${OLD_VER} (using pre-upgrade state, no new writes accepted yet)..." >&2
+            systemctl stop inventory.service || true
+            ln -sfn "/opt/inventory/releases/${OLD_VER}" /opt/inventory/current
+            systemctl start inventory.service
+            rm -f /etc/nginx/sites-enabled/inventory-maint && nginx -s reload
+            exit 1
+          }
+
+          for i in $(seq 1 24); do
+            if curl -fsS http://127.0.0.1:8080/health/ready | grep -q '"dataIntegrity":"OK"'; then
+              echo "[T+07m] Verification PASSED! Re-opening user traffic..."
+              rm -f /etc/nginx/sites-enabled/inventory-maint && nginx -s reload
+              echo "SUCCESS: Recreate upgrade to ${NEW_VER} completed within SLA."
+              exit 0
+            fi
+            sleep 5
+          done
+          rollback
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng thời gian Recreate trên môi trường staging có kích thước dữ liệu tương đương production:**
+            ```bash
+            # Đo tổng thời gian từ lúc chạy script tới lúc HTTP 200 quay lại:
+            time sudo ./recreate-deploy.sh 4.2.0
+            # Kiểm tra snapshot đã được tạo thành công trước khi bản mới khởi động:
+            aws ec2 describe-snapshots --filters "Name=description,Values=pre-upgrade-4.2.0" --query "Snapshots[].{ID:SnapshotId,State:State,StartTime:StartTime}"
+            ```
+          - **Case biên thực hành:**
+            1. **Điều kiện tiên quyết để rollback bản cũ an toàn:** Phải thực hiện rollback **trước khi mở lại lưu lượng ghi của người dùng**! Nếu mở traffic cho người dùng ghi dữ liệu mới theo schema mới rồi mới phát hiện lỗi sau 1 giờ, khôi phục về snapshot `T+02m` sẽ làm mất toàn bộ giao dịch trong 1 giờ đó.
+            2. Nếu dữ liệu kiểm kê tiếp tục phình lớn khiến thời gian kiểm tra sau khởi động vượt ngưỡng 12 phút dù đã tự động hóa, phải lên roadmap chuyển kho file độc quyền sang PostgreSQL/DB hỗ trợ multi-reader/writer để nâng cấp lên Rolling Update hoặc Blue-Green.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một website thương mại điện tử chạy sáu replica API trên Kubernetes, được yêu cầu không gián đoạn trong giờ cao điểm; mỗi replica dùng gần 2 GiB RAM và cụm chỉ còn đủ chỗ cho một replica bổ sung. Nhóm đang dùng Rolling Update nhưng khi triển khai, ba pod mới đã nhận lưu lượng ngay sau khi tiến trình mở cổng dù kết nối cơ sở dữ liệu chưa sẵn sàng, làm tỷ lệ lỗi thanh toán tăng 6%. Nếu dừng quá nhiều pod cũ thì không đủ năng lực phục vụ, còn giữ quá lâu cả hai phiên bản khiến tài nguyên bị cạn. Đội kỹ thuật phải phân tích điều kiện sẵn sàng, giới hạn số replica được tạo thêm hoặc ngừng phục vụ, tốc độ triển khai, hành vi khi rollout bị kẹt và những tín hiệu cần theo dõi để quyết định tiếp tục hay dừng phát hành."
         resolve: "Điều chỉnh cấu hình Rolling Update phù hợp chính xác giới hạn bộ nhớ của cụm: đặt `maxSurge: 1` (vừa khít chỗ trống 1 replica bổ sung) và `maxUnavailable: 0` để luôn duy trì đủ 6 pod phục vụ giờ cao điểm mà không làm cạn RAM. Tách `readinessProbe` (kết hợp `startupProbe` nếu ứng dụng khởi động chậm) khỏi kiểm tra mở cổng đơn thuần để pod mới chỉ nhận lưu lượng sau khi pool kết nối cơ sở dữ liệu đã sẵn sàng, đồng thời đặt `minReadySeconds` kiểm chứng ổn định trước khi chuyển sang pod kế tiếp. Thiết lập `progressDeadlineSeconds` để phát hiện rollout bị kẹt và giám sát tỷ lệ lỗi thanh toán 5xx, độ trễ p95 cùng sự kiện Pending/OOMKilled làm điều kiện dừng hoặc chạy `rollout undo` ngay khi có bất thường."
         knowledge: "Rolling Update trên Kubernetes điều phối tốc độ thay thế pod qua `maxSurge` và `maxUnavailable` nhằm cân bằng giữa năng lực chịu tải tối thiểu và tài nguyên dự phòng của cụm. Tuy nhiên, chiến lược này chỉ đạt zero-downtime khi `readinessProbe` kiểm chứng đúng khả năng xử lý thực chất (như kết nối DB sẵn sàng), nếu không load balancer sẽ đẩy lưu lượng vào các pod chưa hoàn tất khởi tạo."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:**
+            1. **Rolling Update mặc định (`maxSurge: 25%`, `maxUnavailable: 25%`):** Với 6 replicas, 25% làm tròn lên thành `2` hoặc cấu hình cũ đẩy 3 pod mới cùng lúc -> đòi `3 × 2 GiB = 6 GiB` RAM vượt quá chỗ trống `1 pod (2 GiB)` gây kẹt `Pending` / `OOMKilled`, hoặc hạ bớt pod cũ làm giảm năng lực giờ cao điểm.
+            2. **Readiness Probe nông (`tcpSocket` / `/live`):** Pod mở cổng 8080 trước khi khởi tạo xong DB connection pool, nhưng kubelet đã đánh dấu `Ready: True` -> kube-proxy/Ingress bơm ngay traffic thanh toán vào 3 pod mới khiến tỷ lệ lỗi vọt +6%!
+          - **Phản ví dụ (Before - `Deployment` thiếu tuning `maxSurge`/`maxUnavailable` và dùng `tcpSocket` làm `readinessProbe`):**
+            ```yaml
+            # SAI: Cho phép 3 pod mới lên cùng lúc (tràn RAM cụm!) và check TCP port 8080 cho readiness!
+            strategy:
+              type: RollingUpdate
+              rollingUpdate: { maxSurge: 3, maxUnavailable: 2 }
+            readinessProbe:
+              tcpSocket: { port: 8080 } # Mở cổng là đẩy traffic dù DB pool chưa sẵn sàng!
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **Manifest Kubernetes `Deployment` tối ưu cho 6 replicas × 2 GiB RAM (chỗ trống 1 pod) & Zero-Downtime Rolling Update (`k8s/ecommerce-api.yaml`):**
+          ```yaml
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: ecommerce-api
+            namespace: prod
+          spec:
+            replicas: 6
+            revisionHistoryLimit: 5
+            # Nếu rollout kẹt quá 10 phút (vd Pending vì thiếu RAM hoặc ImagePullBackOff) -> đánh dấu ProgressDeadlineExceeded
+            progressDeadlineSeconds: 600
+            # Yêu cầu pod mới phải giữ Ready ổn định ít nhất 20s trước khi Kubernetes chuyển sang pod tiếp theo
+            minReadySeconds: 20
+            strategy:
+              type: RollingUpdate
+              rollingUpdate:
+                maxSurge: 1        # Chỉ tạo thêm tối đa 1 pod mới (vừa khít 2 GiB RAM trống của cụm!)
+                maxUnavailable: 0  # Luôn giữ đủ tối thiểu 6/6 pod Ready phục vụ giờ cao điểm
+            selector:
+              matchLabels: { app: ecommerce-api }
+            template:
+              metadata:
+                labels: { app: ecommerce-api }
+              spec:
+                terminationGracePeriodSeconds: 45
+                containers:
+                  - name: api
+                    image: registry.company.internal/prod/ecommerce-api:v3.4.0
+                    ports: [{ containerPort: 8080 }]
+                    resources:
+                      requests: { cpu: "1000m", memory: "2Gi" }
+                      limits:   { memory: "2Gi" }
+                    # 1. StartupProbe: bảo vệ app khởi động chậm không bị livenessProbe giết sớm
+                    startupProbe:
+                      httpGet: { path: /health/live, port: 8080 }
+                      failureThreshold: 24
+                      periodSeconds: 5
+                    # 2. LivenessProbe: chỉ check JVM/process sống, KHÔNG check DB ngoài để tránh restart dây chuyền
+                    livenessProbe:
+                      httpGet: { path: /health/live, port: 8080 }
+                      periodSeconds: 10
+                      failureThreshold: 3
+                    # 3. ReadinessProbe: chỉ trả 200 khi DB pool & cache đã khởi tạo xong và query SELECT 1 thành công!
+                    readinessProbe:
+                      httpGet: { path: /health/ready, port: 8080 }
+                      periodSeconds: 5
+                      timeoutSeconds: 3
+                      failureThreshold: 2
+                    lifecycle:
+                      preStop:
+                        exec:
+                          # Chờ 10s để Endpoints/ALB kịp rút IP pod cũ trước khi app đóng server socket
+                          command: ["sh", "-c", "sleep 10"]
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng tiến trình Rolling Update trong CI/CD (tự động dừng và rollback nếu kẹt hoặc lỗi thanh toán tăng):**
+            ```bash
+            # 1. Áp dụng bản mới và chờ trong giới hạn progressDeadlineSeconds (rollout status trả != 0 nếu kẹt!)
+            kubectl apply -f k8s/ecommerce-api.yaml
+            if ! kubectl rollout status deployment/ecommerce-api -n prod --timeout=620s; then
+              echo "ROLLOUT FAILED OR STALLED! Checking pod events and rolling back..."
+              kubectl describe pods -l app=ecommerce-api -n prod | tail -n 30
+              kubectl rollout undo deployment/ecommerce-api -n prod
+              exit 1
+            fi
+
+            # 2. Theo dõi tín hiệu thực tế trong quá trình thay từng pod (maxSurge=1, maxUnavailable=0 -> luôn có 6-7 pod):
+            kubectl get pods -l app=ecommerce-api -n prod -w
+            ```
+          - **Case biên thực hành:**
+            1. **Hiểu đúng hành vi khi `maxUnavailable: 0` gặp Pod mới lỗi khởi động:** Pod mới kẹt ở `CrashLoopBackOff` / `NotReady` -> Kubernetes **ngừng ngay việc xóa thêm bất kỳ pod cũ nào**, giữ nguyên 6/6 pod cũ khỏe mạnh chạy bình thường cho đến khi hết `progressDeadlineSeconds` (600s) -> không gây downtime!
+            2. Chú ý `lifecycle.preStop: sleep 10`: trong Kubernetes, việc gửi `SIGTERM` tới Pod và việc gỡ IP khỏi `kube-proxy`/ALB chạy **song song**; thiếu `preStop` sẽ làm rớt các request vừa được gửi tới pod cũ trong vài trăm mili-giây đầu lúc tắt.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -23,14 +193,185 @@ caseStudy:
         situation: "Một nền tảng ngân hàng số muốn phát hành phiên bản dịch vụ chuyển tiền trên hạ tầng cloud với SLO sẵn sàng 99,99%; hệ thống hiện có khả năng duy trì hai môi trường ứng dụng độc lập nhưng chỉ đủ ngân sách chạy bản sao thứ hai trong tối đa hai giờ quanh thời điểm phát hành. Nhóm đề xuất chuyển lưu lượng giữa môi trường Blue và Green qua bộ cân bằng tải, trong khi có phiên đăng nhập kéo dài, kết nối đang mở và các giao dịch cần hoàn tất trước khi máy cũ được tắt. Lần thử trước, kiểm tra HTTP trả thành công nhưng một nghiệp vụ dùng dịch vụ phụ trợ bị lỗi khi nhận lưu lượng thật. Nhóm cần phân tích tiêu chí xác nhận môi trường mới, phương án chuyển và rút lưu lượng, rủi ro của phiên đang xử lý, chi phí tài nguyên trùng lặp và khả năng quay về môi trường cũ mà không gây giao dịch trùng."
         resolve: "Bổ sung quy trình xác nhận môi trường Green trước khi chuyển lưu lượng: chạy kiểm thử tổng hợp đầu cuối qua đầy đủ dịch vụ phụ trợ (thay vì chỉ kiểm tra HTTP healthcheck) và cân nhắc phản chiếu lưu lượng đọc an toàn (shadow traffic) để kiểm chứng tích hợp trước cutover. Khi chuyển hướng trên bộ cân bằng tải, áp dụng connection draining để ngừng cấp kết nối mới cho Blue nhưng cho phép các giao dịch và kết nối đang mở hoàn tất êm ái trước khi tắt máy cũ, đồng thời lưu trạng thái phiên đăng nhập ở kho chia sẻ ngoài tiến trình để tránh ngắt phiên người dùng. Giữ môi trường Blue trong giới hạn ngân sách hai giờ như bản dự phòng nóng để chuyển ngược tức thì khi có sự cố, kết hợp khóa bất biến (idempotency keys) trên giao dịch chuyển tiền nhằm ngăn xử lý trùng nếu người dùng gửi lại trong lúc chuyển đổi."
         knowledge: "Blue-Green deployment cung cấp cơ chế chuyển đổi nhanh và rollback tức thì giữa hai môi trường tách biệt nhưng tiêu tốn chi phí tài nguyên gấp đôi trong thời gian duy trì song song. Tính an toàn của mô hình này đòi hỏi kiểm chứng phụ thuộc sâu trước lúc cắt lưu lượng, tách trạng thái phiên khỏi tiến trình ứng dụng, rút kết nối có kiểm soát (connection draining) và thiết kế giao dịch bất biến khi quay về môi trường cũ."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc (Shallow Green Verification & Unsafe Cutover):**
+            1. Chỉ kiểm tra `GET /health` trả `200` trên Green không chứng minh các kết nối tích hợp sâu (dịch vụ chấm điểm gian lận, Core Banking adapter, TLS client cert) hoạt động -> khi cắt 100% lưu lượng sang Green thì nghiệp vụ chuyển tiền sập!
+            2. Chuyển Target Group đột ngột mà không có `deregistration_delay` (connection draining) hoặc giữ phiên trong RAM làm đứt giao dịch đang bay; khi user bấm gửi lại ở trạng thái mập mờ hoặc khi rollback về Blue có nguy cơ **chuyển tiền trùng** nếu thiếu Idempotency Key.
+            3. Duy trì 2 môi trường liên tục ngoài cửa sổ 2 giờ sẽ vượt trần ngân sách.
+          - **Phản ví dụ (Cutover không kiểm thử tích hợp sâu & cắt kết nối cũ ngay lập tức):**
+            ```hcl
+            # SAI: deregistration_delay = 0 cắt ngang mọi giao dịch chuyển tiền đang xử lý dở!
+            resource "aws_lb_target_group" "blue" {
+              deregistration_delay = 0
+            }
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **1) Cấu hình Blue-Green Controlled Cutover với Argo Rollouts (`rollouts/money-transfer-bg.yaml`) giới hạn thời gian giữ Blue tối đa 90 phút (trong ngân sách 2h) + `prePromotionAnalysis` kiểm chứng tích hợp sâu:**
+          ```yaml
+          apiVersion: argoproj.io/v1alpha1
+          kind: Rollout
+          metadata:
+            name: money-transfer-service
+            namespace: banking-prod
+          spec:
+            replicas: 8
+            strategy:
+              blueGreen:
+                activeService: money-transfer-active
+                previewService: money-transfer-preview # Địa chỉ nội bộ chỉ dùng chạy E2E synthetic trước khi cutover!
+                autoPromotionEnabled: false            # Chờ Pre-Promotion Analysis & phê duyệt Release
+                scaleDownDelaySeconds: 5400            # Giữ môi trường Blue 90 phút làm dự phòng nóng (< giới hạn ngân sách 2 giờ!)
+                prePromotionAnalysis:
+                  templates:
+                    - templateName: transfer-e2e-integration-check
+                  args:
+                    - name: preview-url
+                      value: "http://money-transfer-preview.banking-prod.svc.cluster.local"
+          ```
+
+          **2) Cấu hình Connection Draining + Idempotency Layer trước lúc Cutover (Terraform ALB + SQL/Redis Idempotency):**
+          ```hcl
+          # AWS ALB Target Group: Cho phép kết nối & giao dịch chuyển tiền đang mở hoàn tất êm ái trong 60s
+          resource "aws_lb_target_group" "transfer" {
+            name                 = "transfer-prod-tg"
+            port                 = 8080
+            protocol             = "HTTP"
+            deregistration_delay = 60 # Connection draining 60 giây!
+            health_check {
+              path                = "/health/deep" # Kiểm tra cả Core Banking & Redis session store
+              healthy_threshold   = 2
+              unhealthy_threshold = 2
+            }
+          }
+          ```
+          ```sql
+          -- Khóa Idempotency tại DB dùng chung giữa Blue và Green (chống chuyển tiền trùng khi retry hoặc rollback):
+          CREATE TABLE IF NOT EXISTS transfer_idempotency (
+            idempotency_key VARCHAR(128) PRIMARY KEY,
+            user_id         BIGINT NOT NULL,
+            request_hash    CHAR(64) NOT NULL,
+            status          VARCHAR(16) NOT NULL, -- PROCESSING | SUCCEEDED | FAILED
+            response_json   JSONB,
+            created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+          );
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng quy trình Blue -> Green Cutover -> Instant Rollback trong cửa sổ 2 giờ:**
+            ```bash
+            # 1. Xem trạng thái Preview (Green) đã chạy qua prePromotionAnalysis trên endpoint preview-url chưa
+            kubectl argo rollouts get rollout money-transfer-service -n banking-prod
+            # 2. Thực hiện Promote chuyển Active Service sang Green (Blue vẫn giữ nóng trong 5400s):
+            kubectl argo rollouts promote money-transfer-service -n banking-prod
+            # 3. Nếu phát hiện bất thường trong 90 phút đầu -> Rollback tức thì về Blue (< 5 giây!):
+            kubectl argo rollouts undo money-transfer-service -n banking-prod
+            ```
+          - **Case biên thực hành:**
+            1. Đảm bảo **cả Blue và Green** cùng kết nối vào **Redis session cluster chung** (trạng thái đăng nhập không nằm trong heap ứng dụng) và dùng cùng bảng `transfer_idempotency` tương thích schema hai chiều.
+            2. Để tối ưu chi phí hơn nữa trong cửa sổ 2 giờ: dùng **Shadow Mirroring** lưu lượng đọc sang Green trước khi mở đủ quy mô máy hoặc tự động chạy job `scaleDown` ngay sau khi hoàn tất 90 phút ổn định.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một dịch vụ gợi ý sản phẩm xử lý 900.000 yêu cầu mỗi ngày chuẩn bị phát hành thuật toán mới và muốn triển khai Canary trước khi mở rộng toàn bộ người dùng. Trong thử nghiệm nội bộ, thuật toán mới tăng tỷ lệ nhấp nhưng độ trễ p95 cũng tăng; đường dẫn dành cho khách doanh nghiệp có lưu lượng thấp song mang lại phần lớn doanh thu. Nếu chỉ chuyển 1% lưu lượng tổng thể, nhóm sợ không đủ mẫu để phát hiện lỗi hiếm, còn tăng nhanh lên 30% có thể ảnh hưởng nhiều đơn hàng. Các nhóm sản phẩm và SRE cần đánh giá cách chia nhóm nhận bản mới, thời gian quan sát, so sánh với nhóm đối chứng, tín hiệu kỹ thuật lẫn nghiệp vụ, điều kiện tăng hoặc giảm tỷ lệ lưu lượng và cách tránh kết luận từ số liệu không đại diện."
         resolve: "Áp dụng định tuyến Canary theo phân khúc thay vì chia tỷ lệ thuần ngẫu nhiên trên toàn bộ lưu lượng: tách riêng đường dẫn khách doanh nghiệp để giữ an toàn ở giai đoạn đầu hoặc thử nghiệm trên nhóm khách hàng phổ thông ở mức 2%–5% trong thời gian đủ dài (qua nhiều khung giờ biến động tải) để đạt ý nghĩa thống kê mà vẫn khống chế rủi ro đơn hàng. So sánh trực tiếp nhóm Canary với nhóm đối chứng (baseline) trên cùng khoảng thời gian để loại trừ sai lệch do thời điểm truy cập. Thiết lập tiêu chí tăng/giảm hoặc dừng rollout dựa trên tổ hợp tín hiệu kỹ thuật (độ trễ p95/p99, tỷ lệ lỗi, tiêu thụ tài nguyên) và tín hiệu nghiệp vụ (tỷ lệ chuyển đổi đơn hàng, doanh thu trên phiên) theo từng phân khúc, tránh để số lượng nhấp tăng ở nhóm phổ thông che khuất suy giảm ở nhóm doanh nghiệp."
         knowledge: "Canary release giảm bán kính ảnh hưởng bằng cách dẫn dần lưu lượng thực vào phiên bản mới và đối chiếu thống kê với phiên bản nền (baseline). Tuy nhiên, chia lưu lượng quá nhỏ dễ thiếu mẫu phát hiện lỗi hiếm, còn không phân tách phân khúc giá trị cao sẽ dẫn đến kết luận sai lệch từ số liệu trung bình không đại diện."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc (Simpson's Paradox & Thiếu mẫu thống kê):**
+            1. **Với 900.000 req/ngày (~10,4 req/s trung bình):** Ở mức 1% (~0,1 req/s = ~360 req/giờ), nếu một lỗi hoặc suy giảm conversion xảy ra với xác suất 0,5%, một cửa sổ quan sát ngắn 15–30 phút chỉ có ~100 request — hoàn toàn **không đủ cỡ mẫu thống kê**! Ngược lại nhảy thẳng 30% là quá mạo hiểm.
+            2. **Ẩn rủi ro phân khúc Doanh nghiệp (B2B):** Khách B2B chiếm tỷ trọng request nhỏ (vd 5%) nhưng chiếm phần lớn doanh thu. Nếu trộn chung số liệu trung bình, CTR tăng ở 95% khách lẻ sẽ **che khuất** việc p95 latency tăng làm rớt đơn hàng giá trị lớn ở phân khúc B2B!
+          - **Phản ví dụ (chia % ngẫu nhiên mù quáng không tách phân khúc B2B):**
+            ```yaml
+            # SAI: Chia 10% mọi request bất kể là khách B2B mang doanh thu chính hay khách phổ thông!
+            http:
+              - route:
+                  - destination: { host: rec-svc, subset: stable }
+                    weight: 90
+                  - destination: { host: rec-svc, subset: canary }
+                    weight: 10
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **1) Định tuyến Canary theo Phân khúc bằng Istio `VirtualService` (cô lập 100% B2B ở `stable` trong pha đầu, chỉ thử 5% trên phân khúc phổ thông ≈ 45.000 req/ngày để đủ cỡ mẫu thống kê trong 2–4 giờ qua cả giờ cao điểm):**
+          ```yaml
+          # istio/recommendation-canary-vs.yaml
+          apiVersion: networking.istio.io/v1beta1
+          kind: VirtualService
+          metadata:
+            name: recommendation-service
+            namespace: prod
+          spec:
+            hosts: [recommendation.prod.svc.cluster.local]
+            http:
+              # Luật 1: Khách Doanh nghiệp (B2B) luôn đi 100% vào bản Stable ở các vòng Canary đầu!
+              - match:
+                  - headers:
+                      x-customer-tier:
+                        exact: "enterprise"
+                route:
+                  - destination: { host: recommendation.prod.svc.cluster.local, subset: stable }
+                    weight: 100
+
+              # Luật 2: Khách phổ thông -> Canary 5% (~42.750 req/ngày) so sánh song song với Baseline 95% cùng thời điểm!
+              - route:
+                  - destination: { host: recommendation.prod.svc.cluster.local, subset: stable }
+                    weight: 95
+                  - destination: { host: recommendation.prod.svc.cluster.local, subset: canary }
+                    weight: 5
+          ```
+
+          **2) Cổng đánh giá Canary vs Baseline song song (Argo Rollouts `AnalysisTemplate` kết hợp cả Tín hiệu Kỹ thuật p95/5xx lẫn Tín hiệu Nghiệp vụ Conversion Rate):**
+          ```yaml
+          apiVersion: argoproj.io/v1alpha1
+          kind: AnalysisTemplate
+          metadata:
+            name: recommendation-canary-vs-baseline
+            namespace: prod
+          spec:
+            metrics:
+              # 1. Kỹ thuật: Độ trễ p95 của Canary không được vượt Baseline quá +15% (tránh lỗi chỉ tăng CTR nhưng làm chậm trang!)
+              - name: p95-latency-ratio-vs-baseline
+                interval: 5m
+                failureLimit: 2
+                successCondition: result[0] <= 1.15
+                provider:
+                  prometheus:
+                    address: http://prometheus.monitoring.svc:9090
+                    query: |
+                      histogram_quantile(0.95, sum(rate(rec_latency_seconds_bucket{version="canary",tier="standard"}[10m])) by (le))
+                      /
+                      clamp_min(histogram_quantile(0.95, sum(rate(rec_latency_seconds_bucket{version="stable",tier="standard"}[10m])) by (le)), 0.001)
+
+              # 2. Nghiệp vụ: Tỷ lệ chuyển đổi đơn hàng (Add-to-Cart / Order Conversion) của Canary >= 98% Baseline
+              - name: order-conversion-vs-baseline
+                interval: 15m
+                failureLimit: 2
+                successCondition: result[0] >= 0.98
+                provider:
+                  prometheus:
+                    address: http://prometheus.monitoring.svc:9090
+                    query: |
+                      (sum(rate(rec_order_conversions_total{version="canary",tier="standard"}[15m])) / clamp_min(sum(rate(rec_impressions_total{version="canary",tier="standard"}[15m])), 1))
+                      /
+                      clamp_min((sum(rate(rec_order_conversions_total{version="stable",tier="standard"}[15m])) / clamp_min(sum(rate(rec_impressions_total{version="stable",tier="standard"}[15m])), 1)), 0.0001)
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng định tuyến tách phân khúc và logic so sánh đối chứng:**
+            ```bash
+            # 1. Xác nhận 100% header x-customer-tier: enterprise đều vào subset stable:
+            for i in $(seq 1 20); do
+              curl -s -H "x-customer-tier: enterprise" http://recommendation.prod/api/version
+            done | sort | uniq -c
+
+            # 2. Validate cấu hình Istio VirtualService & Argo AnalysisTemplate:
+            istioctl analyze istio/recommendation-canary-vs.yaml
+            ```
+          - **Case biên thực hành:**
+            1. **Tránh thiên lệch thời điểm (Time-of-day bias):** Không bao giờ so sánh Canary hôm nay với số liệu Baseline hôm qua; luôn chạy **song song cùng thời điểm** qua khung giờ thấp điểm lẫn cao điểm (tối thiểu 2–4 giờ ở mốc 5% trước khi lên 20% → 50% → riêng nhóm Enterprise Canary 5% được theo dõi riêng!).
+            2. Sử dụng **Sticky/Consistent Hashing** (theo `user_id` hoặc `session_id`) khi định tuyến Canary cho thuật toán gợi ý để cùng 1 người dùng không nhảy qua lại giữa thuật toán cũ và mới giữa hai lần tải trang làm nhiễu dữ liệu conversion!
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -40,14 +381,153 @@ caseStudy:
         situation: "Một dịch vụ đặt phòng dùng PostgreSQL với bảng đặt chỗ 120 triệu dòng, sắp bổ sung trường trạng thái mới và thay đổi ý nghĩa của một trường cũ; quá trình triển khai ứng dụng trên Kubernetes theo từng đợt kéo dài 40 phút nên phiên bản cũ và mới sẽ cùng truy cập cơ sở dữ liệu. Đề xuất migration ban đầu xóa cột cũ ngay khi phiên bản mới được triển khai, trong khi khách hàng yêu cầu không gián đoạn đặt phòng và có thể rollback nếu phát hiện sai lệch dữ liệu sau hai giờ. Đội kiến trúc phải đánh giá khả năng tương thích đọc ghi giữa các phiên bản, thứ tự thay đổi lược đồ và ứng dụng, rủi ro khóa bảng khi cập nhật dữ liệu lớn và giới hạn thực tế của rollback khi dữ liệu đã được ghi theo định dạng mới."
         resolve: "Hủy bỏ phương án xóa cột cũ trong cùng đợt triển khai ứng dụng; áp dụng chiến lược Expand-and-Contract qua nhiều bước tách rời để bảo đảm tương thích đọc-ghi hai chiều suốt 40 phút rollout và cửa sổ rollback hai giờ: (1) Expand — thêm cột trạng thái mới cho phép NULL (hoặc dùng thao tác metadata nhanh, tránh khóa ghi bảng 120 triệu dòng và tạo index với `CONCURRENTLY`), triển khai phiên bản ứng dụng mới ghi song song cả cột cũ lẫn cột mới (dual-write) và đọc an toàn có cơ chế fallback; (2) điền bù dữ liệu cũ (backfill) theo từng lô nhỏ có giới hạn tốc độ nhằm tránh nghẽn I/O và khóa hàng dài; (3) chỉ loại bỏ ghi cột cũ và xóa cột (Contract) ở một đợt phát hành sau khi xác nhận hoàn toàn không còn rollback. Đồng thời thiết kế quy tắc ánh xạ ngược (backward mapping) nếu cần giữ dữ liệu mới phát sinh trong hai giờ khi quay lui."
         knowledge: "Khi hai phiên bản ứng dụng cùng truy cập một cơ sở dữ liệu trong Rolling Update hoặc cần cửa sổ rollback sau phát hành, lược đồ dữ liệu và mã ứng dụng phải duy trì tương thích tiến-lùi (backward & forward compatibility). Mẫu Expand-and-Contract ngăn gián đoạn do xóa cột sớm, tránh khóa bảng lớn bằng backfill theo lô và giải quyết giới hạn rollback khi dữ liệu đã ghi theo định dạng mới."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc (Breaking Schema Migration trong Coexistence Window):**
+            1. **Rolling Update 40 phút:** Pod v1 (cũ) và Pod v2 (mới) cùng đọc/ghi một bảng `reservations` 120 triệu dòng suốt 40 phút. Nếu migration chạy `DROP COLUMN legacy_status` hoặc `ALTER TABLE ... ADD COLUMN ... NOT NULL` (trên bản PG cũ hoặc kèm `UPDATE` toàn bảng), `ACCESS EXCLUSIVE` lock sẽ chặn toàn bộ đặt phòng và làm v1 sập hàng loạt (`column does not exist`)!
+            2. **Cửa sổ Rollback 2 giờ:** Nếu v2 chỉ ghi vào cột mới mà không ghi ngược lại cột cũ (`dual-write`), khi rollback về v1 sau 2 giờ, mọi đơn đặt phòng tạo ra trong 2 giờ đó sẽ thiếu dữ liệu ở cột cũ và v1 đọc bị sai!
+          - **Phản ví dụ (migration xóa/sửa cột phá vỡ tương thích và khóa toàn bảng 120M dòng):**
+            ```sql
+            -- SAI: Khóa bảng 120 triệu dòng và làm vỡ toàn bộ Pod v1 đang chạy trong 40 phút rollout!
+            ALTER TABLE reservations DROP COLUMN legacy_status;
+            ALTER TABLE reservations ADD COLUMN booking_state VARCHAR(32) NOT NULL DEFAULT 'PENDING';
+            UPDATE reservations SET booking_state = ...; -- Full table lock + WAL explosion!
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **Quy trình 4 bước Expand → Dual-Write → Throttled Backfill → Contract (tương thích 40m rollout + 2h rollback):**
+          ```sql
+          -- BƯỚC 1 (EXPAND - Phát hành #1): Chỉ thêm cột NULLABLE (metadata-only O(1) trên PG 11+) & index CONCURRENTLY
+          SET lock_timeout = '3s'; -- Fail-fast nếu kẹt lock dài thay vì xếp hàng chặn toàn bộ app!
+          ALTER TABLE reservations ADD COLUMN IF NOT EXISTS booking_state VARCHAR(32);
+          CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_reservations_booking_state ON reservations (booking_state);
+          ```
+          ```java
+          // BƯỚC 2 (DUAL-WRITE + FALLBACK READ trong App v2 - chạy song song cùng v1 suốt 40m + 2h rollback):
+          public void saveReservation(Reservation r) {
+              // Ghi đồng thời cả cột mới lẫn ánh xạ ngược sang cột cũ để nếu rollback về v1 sau 2h, v1 vẫn đọc đúng!
+              String legacyVal = mapNewStateToLegacy(r.getBookingState());
+              jdbc.update("INSERT INTO reservations (id, legacy_status, booking_state) VALUES (?, ?, ?)",
+                  r.getId(), legacyVal, r.getBookingState());
+          }
+          public String readBookingState(ResultSet rs) throws SQLException {
+              String state = rs.getString("booking_state");
+              return (state != null) ? state : mapLegacyToNewState(rs.getString("legacy_status"));
+          }
+          ```
+          ```sql
+          -- BƯỚC 3 (THROTTLED BACKFILL - Chạy nền theo từng lô 5.000 dòng sau khi v2 ổn định):
+          -- Chỉ cập nhật các dòng chưa có booking_state, nghỉ 100ms giữa các lô tránh nghẽn I/O và replication lag
+          DO $$
+          DECLARE rows_updated INT;
+          BEGIN
+            LOOP
+              WITH batch AS (
+                SELECT id FROM reservations WHERE booking_state IS NULL LIMIT 5000 FOR UPDATE SKIP LOCKED
+              )
+              UPDATE reservations r
+              SET booking_state = CASE legacy_status WHEN 1 THEN 'CONFIRMED' ELSE 'PENDING' END
+              FROM batch WHERE r.id = batch.id;
+              GET DIAGNOSTICS rows_updated = ROW_COUNT;
+              EXIT WHEN rows_updated = 0;
+              COMMIT;
+              PERFORM pg_sleep(0.1);
+            END LOOP;
+          END $$;
+
+          -- BƯỚC 4 (CONTRACT - Phát hành #2 sau vài ngày, khi chắc chắn không còn Pod v1 và hết nhu cầu rollback):
+          -- Triển khai v3 bỏ đọc/ghi legacy_status, rồi mới kiểm tra NOT VALID constraint và DROP COLUMN:
+          ALTER TABLE reservations ADD CONSTRAINT chk_booking_state_nn CHECK (booking_state IS NOT NULL) NOT VALID;
+          ALTER TABLE reservations VALIDATE CONSTRAINT chk_booking_state_nn; -- Chỉ giữ ShareUpdateExclusiveLock, không chặn đọc/ghi!
+          ALTER TABLE reservations DROP COLUMN legacy_status;
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng độ an toàn lock và khả năng rollback sau 2 giờ:**
+            ```sql
+            -- 1. Trên staging, kiểm tra thời gian chạy Bước 1 phải < 50ms (chỉ sửa catalog, không rewrite 120M rows)
+            -- 2. Kiểm chứng trong lúc dual-write: kiểm tra tỷ lệ lệch giữa legacy_status và booking_state = 0:
+            SELECT count(*) FROM reservations WHERE booking_state IS NOT NULL AND legacy_status IS NULL;
+            ```
+          - **Case biên thực hành:**
+            1. **Giới hạn thực tế của rollback khi thay đổi ngữ nghĩa (semantic change):** Nếu cột mới chứa một trạng thái nghiệp vụ mới hoàn toàn (vd `PARTIALLY_REFUNDED`) mà mô hình cũ chỉ có `PAID`/`CANCELLED`, phải định nghĩa rõ **bảng ánh xạ mất mát chấp nhận được (lossy backward mapping)** cho cửa sổ 2 giờ hoặc chặn bật tính năng mới đó bằng Feature Flag cho tới khi qua hẳn 2 giờ ổn định!
+            2. Đặt `lock_timeout = '3s'` ở đầu mọi script migration: nếu có câu truy vấn báo cáo dài đang giữ khóa bảng `reservations`, `ALTER TABLE` sẽ tự hủy sau 3s thay vì nằm chờ rồi chặn hàng nghìn lệnh `SELECT/INSERT` phía sau tạo sập toàn bộ hệ thống!
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một công ty logistics có 50 worker xử lý sự kiện vận đơn qua hàng đợi; phiên bản mới bổ sung bước gọi đối tác và thay đổi cấu trúc thông điệp, nhưng một phần thông điệp cũ có thể nằm trong hàng đợi nhiều giờ. Đội phát triển muốn Canary cho 10% worker, tuy nhiên việc phân phối công việc không bảo đảm thông điệp của cùng một đơn luôn đến đúng phiên bản; khi một worker lỗi, thông điệp có thể được gửi lại và phát sinh nhãn vận chuyển trùng. Công ty không được phép mất sự kiện hoặc dừng xử lý quá năm phút. Nhóm vận hành cần phân tích phạm vi thử nghiệm bản mới đối với consumer bất đồng bộ, tương thích định dạng, xử lý lặp, tín hiệu tồn đọng và lỗi nghiệp vụ, cùng các rủi ro khi thu hồi hoặc triển khai mở rộng phiên bản mới."
         resolve: "Bảo đảm worker phiên bản mới có thể phân tích và xử lý tương thích cả cấu trúc thông điệp cũ tồn đọng nhiều giờ lẫn cấu trúc mới (upcasting/schema compatibility), đồng thời giữ tương thích ngược nếu phải thu hồi về phiên bản cũ. Áp dụng khóa bất biến (idempotency key gắn với mã vận đơn) trước khi gọi API tạo nhãn của đối tác để chống phát sinh nhãn vận chuyển trùng khi thông điệp bị retry hoặc chuyển giữa hai phiên bản worker. Khi dùng chung một hàng đợi cạnh tranh không giữ affinity theo đơn, kiểm soát tỷ lệ thử nghiệm bằng cách tách hàng đợi/routing riêng cho luồng thử nghiệm hoặc bật feature flag kiểm soát bước gọi đối tác mới, kết hợp giám sát chặt độ trễ hàng đợi (queue lag), tỷ lệ vào dead-letter queue (DLQ) và tỷ lệ lỗi đối tác để thu hồi ngay dưới ngưỡng năm phút."
         knowledge: "Với mô hình consumer bất đồng bộ cạnh tranh trên một hàng đợi (competing consumers), thông điệp cũ và mới tồn tại đồng thời và có thể được phân phối lại khi retry mà không giữ cố định phiên bản worker. Phát hành an toàn cho worker đòi hỏi tương thích lược đồ thông điệp hai chiều, xử lý bất biến chống trùng lặp tác vụ bên ngoài và giám sát hàng đợi tồn đọng lẫn DLQ."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc (Competing Consumers + Schema Skew + Non-Idempotent Side Effect):**
+            1. **Phân mảnh định dạng (Schema Skew):** Hàng đợi chứa thông điệp v1 tồn đọng nhiều giờ lẫn thông điệp v2 mới phát sinh. Nếu worker v2 crash khi đọc v1, hoặc nếu rollback v2 -> v1 trong khi producer đã gửi v2 vào queue làm v1 crash đẩy vào DLQ, toàn bộ pipeline sẽ tắc nghẽn!
+            2. **Trùng nhãn vận chuyển khi Canary & Retry:** Trên mô hình 50 competing consumers (5 worker mới = 10%, 45 worker cũ = 90%), worker v2 gọi API đối tác tạo nhãn xong nhưng crash trước khi `ACK` -> broker giao lại message đó cho worker khác -> tạo nhãn lần 2 (trùng phí vận chuyển/mã vận đơn)!
+          - **Phản ví dụ (worker v2 parse cứng schema mới và gọi API đối tác không có khóa bất biến):**
+            ```json
+            // Message v1 (tồn đọng 4h): { "waybillId": "WB1001", "weightKg": 2.5 }
+            // Message v2 (mới):          { "waybillId": "WB1002", "package": { "weightGrams": 2500 }, "schemaVersion": 2 }
+            // SAI: Worker v2 đọc thẳng msg.package.weightGrams -> NullPointerException trên mọi message v1!
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **1) Bộ giải mã tương thích hai chiều (Upcaster) + Bảng Idempotency chống tạo trùng nhãn đối tác (`ShipmentWorkerHandler.java` / Pseudocode & SQL):**
+          ```sql
+          -- Bảng khóa bất biến tại DB chung trước khi gọi API đối tác tạo nhãn vận chuyển:
+          CREATE TABLE IF NOT EXISTS shipment_label_idempotency (
+            waybill_id        VARCHAR(64) PRIMARY KEY,
+            partner_label_id  VARCHAR(128),
+            status            VARCHAR(16) NOT NULL, -- IN_PROGRESS | CREATED
+            updated_at        TIMESTAMPTZ NOT NULL DEFAULT now()
+          );
+          ```
+          ```java
+          // Worker tương thích cả v1 và v2 + Idempotent Partner API call:
+          public void handleEvent(JsonNode payload) {
+              String waybillId = payload.path("waybillId").asText();
+              int version = payload.path("schemaVersion").asInt(1);
+              int weightGrams = (version == 1)
+                  ? (int) Math.round(payload.path("weightKg").asDouble() * 1000)
+                  : payload.path("package").path("weightGrams").asInt();
+
+              // 1. Giành quyền bất biến bằng INSERT ... ON CONFLICT DO NOTHING (hoặc truyền Idempotency-Key tới API đối tác)
+              boolean acquired = idempotencyRepo.tryAcquireOrReturnExisting(waybillId);
+              if (!acquired) {
+                  log.info("Skip duplicate shipment label creation for waybill={}", waybillId);
+                  return; // Đã được xử lý bởi worker trước -> ACK ngay, không tạo trùng nhãn!
+              }
+              // 2. Gọi API đối tác kèm header Idempotency-Key: waybillId rồi lưu partner_label_id & ACK message
+              partnerClient.createLabel(waybillId, weightGrams, waybillId);
+          }
+          ```
+
+          **2) Kiểm soát Canary an toàn cho Worker (< 5 phút rollback): Tách Routing/Feature Flag + Giám sát Queue Lag & DLQ (`worker-canary-alerts.yml`):**
+          - **Bước A (Deploy Consumer trước, Producer sau):** Triển khai 10% -> 100% worker mới hỗ trợ đọc cả v1 & v2 (vẫn tắt bước gọi đối tác mới bằng Feature Flag `enable_partner_v2_call = false` hoặc chỉ bật cho 5% `waybill_id` hash). Khi ổn định toàn bộ worker mới mở producer sinh v2 -> đảm bảo thu hồi cực nhanh trong < 1 phút chỉ bằng tắt flag!
+          ```yaml
+          # Prometheus Alerting: Phát hiện lỗi worker/DLQ trong < 2 phút để thu hồi dưới ngưỡng SLA 5 phút
+          groups:
+            - name: logistics-worker-canary
+              rules:
+                - alert: LogisticsWorkerDLQSpike
+                  expr: increase(rabbitmq_queue_messages{queue="shipment.events.dlq"}[2m]) > 5
+                  for: 1m
+                  labels: { severity: critical }
+                - alert: LogisticsQueueLagGrowing
+                  expr: rabbitmq_queue_messages_ready{queue="shipment.events"} > 5000
+                  for: 2m
+                  labels: { severity: critical }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng tương thích schema hai chiều và chống trùng lặp trước khi mở rộng từ 10% lên 100%:**
+            ```bash
+            # 1. Chạy contract test bơm lẫn message v1 và v2 vào worker mới; kiểm tra cả 2 đều ACK sạch không vào DLQ
+            # 2. Giả lập retry cùng waybillId=WB1001 3 lần liên tiếp vào worker cũ và mới -> kiểm tra bảng shipment_label_idempotency chỉ có 1 partner_label_id duy nhất!
+            psql -U app -d logistics -c "SELECT waybill_id, count(*) FROM shipment_label_idempotency GROUP BY waybill_id HAVING count(*) > 1;"
+            ```
+          - **Case biên thực hành:**
+            1. **Kịch bản rollback từ 10% về 0%:** Không được triển khai producer gửi format v2 mới trước khi **100% worker** đã hiểu format v2; nếu không, khi rollback 5 worker mới xuống v1, các message v2 nằm trong queue sẽ làm v1 crash và rơi sạch vào DLQ!
+            2. Nếu worker giữ `IN_PROGRESS` trong bảng idempotency rồi chết đột ngột trước khi gọi API đối tác, cần dùng trạng thái `IN_PROGRESS` có lease timeout (`updated_at < now() - interval '60 seconds'`) để lần retry sau có thể tiếp quản lại an toàn.
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -57,14 +537,156 @@ caseStudy:
         situation: "Một nền tảng quản lý kho vận hành một dịch vụ có trạng thái trên Kubernetes, sử dụng volume chỉ hỗ trợ một nút ghi tại một thời điểm và có cơ chế giữ khóa xử lý đơn độc quyền. Trong lần Rolling Update trước, pod mới không thể gắn volume khi pod cũ còn hoạt động, còn việc buộc dừng pod cũ khiến 200 tác vụ chưa xác nhận bị đưa lại vào hàng đợi. Hợp đồng cho phép gián đoạn tối đa ba phút và yêu cầu không xử lý trùng đơn hàng, nhưng công ty chưa đủ ngân sách thay kiến trúc lưu trữ ngay. Đội kỹ thuật phải so sánh các chiến lược cập nhật phù hợp với ràng buộc single-writer, thời điểm tháo gắn volume, cơ chế hoàn tất công việc đang chạy, tiêu chí phục hồi và những rủi ro chưa thể loại bỏ chỉ bằng cấu hình rollout."
         resolve: "Thay thế Rolling Update mặc định (vốn cố tạo pod mới trước khi xóa pod cũ) bằng chiến lược `Recreate` (hoặc cấu hình cập nhật tắt pod cũ hoàn toàn rồi mới khởi tạo pod mới với `maxSurge: 0, maxUnavailable: 1`) để tuân thủ ràng buộc volume single-writer (RWO) và tránh kẹt gắn volume. Cấu hình xử lý tín hiệu `SIGTERM` cùng `terminationGracePeriodSeconds` hợp lý để pod cũ ngừng nhận đơn mới, hoàn tất dứt điểm hoặc nhả sạch 200 tác vụ đang giữ trong giới hạn thời gian bảo đảm tổng gián đoạn tháo volume - gắn volume - khởi động lại dưới ba phút. Đồng thời bổ sung cơ chế chống trùng lặp (idempotency/deduplication) ở tầng xử lý đơn vì cấu hình rollout chỉ xử lý được nâng cấp có kế hoạch chứ không thể loại bỏ rủi ro giao lại thông điệp khi node gặp sự cố đột ngột."
         knowledge: "Dịch vụ có trạng thái gắn với volume single-writer (ReadWriteOnce) không thể vận hành đồng thời hai pod ghi, do đó buộc phải tuân thủ trình tự dừng sạch pod cũ -> tháo volume -> gắn volume cho pod mới. Cơ chế graceful shutdown giảm thiểu tác vụ dở dang khi nâng cấp, nhưng để bảo đảm không xử lý trùng đơn trong mọi tình huống lỗi đột ngột vẫn cần tính bất biến ở tầng nghiệp vụ."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc (RWO Volume Attachment Deadlock & Abrupt Termination):**
+            1. PersistentVolumeClaim chế độ **`ReadWriteOnce` (RWO)** chỉ cho phép **1 node** gắn quyền đọc/ghi tại một thời điểm. Rolling Update mặc định (`maxSurge: 1`) tạo Pod mới trước khi tắt Pod cũ -> Pod mới rơi vào `ContainerCreating` vô thời hạn với lỗi `Multi-Attach error for volume` (đặc biệt khi được lập lịch sang node khác)!
+            2. Khi bị xóa cưỡng bức (hết `terminationGracePeriodSeconds=30` mặc định rồi dính `SIGKILL`), Pod cũ không kịp hoàn tất 200 tác vụ in-flight -> broker đưa lại cả 200 tác vụ vào hàng đợi, gây xử lý trùng đơn hàng!
+          - **Phản ví dụ (Before - `Deployment` dùng `RollingUpdate` trên RWO volume + tắt đột ngột):**
+            ```yaml
+            # SAI: RollingUpdate tạo pod mới TRƯỚC khi pod cũ nhả volume RWO -> kẹt Multi-Attach!
+            strategy:
+              type: RollingUpdate
+              rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **1) Bảng So sánh Chiến lược cho dịch vụ Single-Writer RWO (giới hạn downtime < 3 phút):**
+          | Chiến lược | Hành vi với Volume RWO | Trạng thái 200 tác vụ đang chạy | Tổng thời gian gián đoạn | Phù hợp? |
+          |---|---|---|---|---|
+          | `RollingUpdate (maxSurge: 1)` | **Lỗi Multi-Attach** (Pod mới kẹt mãi) | Chưa giải quyết | Treo vô hạn | **Không** |
+          | `Blue-Green` | Cần 2 volume RWO độc lập (không hợp single-writer) | Xung đột khóa ghi | Không áp dụng được | **Không** |
+          | **`Recreate` + Graceful Drain (`90s`)** | **Dừng sạch Pod cũ -> Tháo volume -> Gắn Pod mới** | Hoàn tất nốt 200 tác vụ trước khi nhả volume | **~90s drain + ~40s attach/start ≈ 2 phút 10s (< 3 phút!)** | **Phù hợp nhất** |
+
+          **2) Manifest Kubernetes `Deployment` dùng `Recreate` + Graceful Drain 90s (`k8s/warehouse-worker.yaml`):**
+          ```yaml
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: warehouse-lock-worker
+            namespace: prod
+          spec:
+            replicas: 1
+            strategy:
+              type: Recreate # Bắt buộc: Xóa sạch pod cũ & unmount RWO volume trước khi tạo pod mới!
+            template:
+              metadata:
+                labels: { app: warehouse-lock-worker }
+              spec:
+                terminationGracePeriodSeconds: 100 # Đủ cho preStop + xả hết 200 tác vụ đang giữ (~60-90s)
+                containers:
+                  - name: worker
+                    image: registry.company.internal/prod/warehouse-worker:3.1.0
+                    lifecycle:
+                      preStop:
+                        exec:
+                          # Gọi API nội bộ ngừng nhận job mới từ queue ngay lập tức trước khi nhận SIGTERM
+                          command: ["sh", "-c", "curl -fsS -X POST http://127.0.0.1:8080/internal/pause-consumer || true"]
+                    volumeMounts:
+                      - name: state-vol
+                        mountPath: /var/lib/warehouse
+                volumes:
+                  - name: state-vol
+                    persistentVolumeClaim:
+                      claimName: warehouse-rwo-pvc
+          ```
+
+          **3) Cơ chế Chống Trùng Lặp (Deduplication) ở tầng nghiệp vụ phòng ngừa sự cố Node Crash bất ngờ (không thể giải quyết chỉ bằng cấu hình rollout!):**
+          ```sql
+          -- Ghi nhận idempotency trước khi xuất kho hoặc chốt đơn trên PostgreSQL/DB giao dịch:
+          INSERT INTO processed_warehouse_orders (order_id, worker_epoch, processed_at)
+          VALUES (:order_id, :epoch, now())
+          ON CONFLICT (order_id) DO NOTHING;
+          -- Chỉ thực hiện trừ tồn kho nếu số dòng chèn thành công == 1!
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng thời gian Recreate hoàn tất dưới 3 phút và 0 tác vụ trùng khi nâng cấp trên staging:**
+            ```bash
+            # 1. Đẩy 200 tác vụ giả lập vào hàng đợi rồi chạy rollout Recreate & bấm giờ:
+            time bash -c "kubectl apply -f k8s/warehouse-worker.yaml && kubectl rollout status deployment/warehouse-lock-worker -n prod --timeout=180s"
+            # 2. Kiểm tra event không còn lỗi Multi-Attach và pod cũ đã thoát exit code 0 (không phải 137 SIGKILL):
+            kubectl get events -n prod --sort-by='.lastTimestamp' | grep -E "AttachVolume|Killing|warehouse-lock-worker"
+            ```
+          - **Case biên thực hành:**
+            1. **Lưu ý thời gian `DetachVolume` của Cloud EBS/Disk (15–45 giây):** Tổng thời gian thực tế gồm `drain (<=90s) + CSI unmount/detach (~30s) + mount & start pod mới (~30s)`. Cần đo thực tế trên cụm cloud đang dùng để cân chỉnh `terminationGracePeriodSeconds` vừa đủ nhỏ hơn trần 180s (3 phút)!
+            2. Nếu `drain` kéo dài quá 90s vẫn còn tác vụ chậm chưa xong, tiến trình nhận `SIGKILL` ở giây 100 — khi đó chính bảng `processed_warehouse_orders` sẽ chặn xử lý trùng khi Pod mới khởi động lại và nhận lại message chưa ACK!
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một ứng dụng hỗ trợ khách hàng duy trì khoảng 60.000 kết nối WebSocket hoạt động cùng lúc, mỗi phiên có thể kéo dài 45 phút; sau lần Rolling Update trên cloud, các kết nối bị cắt đột ngột dù các pod mới đều vượt qua kiểm tra sức khỏe HTTP. Dịch vụ lưu trạng thái hội thoại trong bộ nhớ tiến trình và sử dụng thông báo thời gian thực; một số người dùng bị gửi trùng sự kiện khi ứng dụng tự kết nối lại. Nhóm phát hành muốn chuyển sang Blue-Green hoặc tiếp tục Rolling Update với cơ chế rút lưu lượng, nhưng hạ tầng có giới hạn về số kết nối đồng thời và thời gian duy trì hai phiên bản. Đội vận hành cần đánh giá xử lý kết nối dài hạn, trạng thái phiên, điều kiện ngừng nhận kết nối mới, thời gian chờ kết thúc phiên và cách đo trải nghiệm người dùng khi chuyển đổi bản phát hành."
         resolve: "Tách trạng thái hội thoại và chỉ số theo dõi thông báo ra khỏi bộ nhớ tiến trình vào kho chia sẻ bên ngoài (như Redis) gắn kèm mã định danh/thứ tự sự kiện để client kết nối lại khôi phục đúng vị trí mà không nhận trùng thông báo. Khi triển khai (bằng Rolling Update theo lô nhỏ hoặc Blue-Green ngắn hạn phù hợp giới hạn 60.000 kết nối và ngân sách tài nguyên), thực hiện rút lưu lượng có kiểm soát: gỡ pod/môi trường cũ khỏi target nhận kết nối mới, giữ kết nối hiện hữu trong thời gian chuyển tiếp và phát tín hiệu yêu cầu client chủ động kết nối lại với khoảng trễ ngẫu nhiên (jitter) để phân tán tải sang bản mới thay vì chờ hết 45 phút hoặc cắt đột ngột gây thundering herd. Theo dõi tỷ lệ rớt kết nối bất thường, thời gian phục hồi phiên và tỷ lệ thông báo trùng để đánh giá trải nghiệm thực tế."
         knowledge: "Với kết nối dài hạn như WebSocket, chuyển tiếp lưu lượng ở load balancer chỉ tác động lên kết nối mới chứ không tự di chuyển các socket đang mở; nếu xóa pod ngay khi pod mới qua HTTP readiness sẽ làm đứt phiên hàng loạt. Nâng cấp êm ái kết nối dài hạn đòi hỏi tách trạng thái phiên khỏi tiến trình, rút kết nối có kiểm soát, điều phối client tái kết nối có jitter và khử trùng lặp sự kiện."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc (Long-Lived WebSocket + Thundering Herd + Stateful Heap):**
+            1. **HTTP Readiness ≠ WebSocket Drain:** Load Balancer chỉ định tuyến **kết nối mới** sang pod mới; 60.000 kết nối WebSocket đang mở vẫn bám chặt vào các pod cũ. Khi Kubernetes xóa pod cũ sau `terminationGracePeriodSeconds=30s`, hàng chục nghìn socket bị cắt ngang cùng một giây -> 60.000 client đồng loạt reconnect tạo bão **Thundering Herd**!
+            2. **Trạng thái hội thoại nằm trong RAM & Thiếu Sequence ID:** Client nối lại sang pod mới không tìm thấy phiên cũ và không biết sự kiện cuối đã nhận (`lastEventSeq`), gây mất ngữ cảnh hoặc đẩy trùng thông báo!
+            3. **Không thể chờ hết 45 phút:** Giữ song song Blue-Green hoặc chờ `terminationGracePeriodSeconds=2700s` (45 phút) tốn gấp đôi tài nguyên vượt giới hạn hạ tầng.
+          - **Phản ví dụ (cắt socket ngay hoặc không có jitter khi reconnect):**
+            ```javascript
+            // SAI (Client): Tự động reconnect ngay 0ms khi WebSocket đóng -> 60.000 client dội vào pod mới cùng 1 mili-giây!
+            ws.onclose = () => connectWebSocket();
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **1) Kiến trúc chia sẻ trạng thái + Khử trùng lặp theo Sequence ID (`Redis` + `Last-Event-Seq`):**
+          ```text
+          Client <--- WebSocket (resume ?lastSeq=1042) ---> [Pod Mới] ---> Redis Cluster (Hội thoại + Stream/SortedSet Events)
+          ```
+          ```javascript
+          // Client WebSocket Reconnect với Exponential Backoff + Full Jitter (phân tán 60k kết nối trong 30-90s):
+          function scheduleReconnect(attempt, lastSeq) {
+            const baseMs = 1000;
+            const maxMs = 45000;
+            const exp = Math.min(maxMs, baseMs * Math.pow(2, attempt));
+            const jitterDelay = Math.floor(Math.random() * exp); // Jitter ngẫu nhiên chống thundering herd!
+            setTimeout(() => openSocket(`/ws/support?lastSeq=${lastSeq}`), jitterDelay);
+          }
+          ```
+
+          **2) Cơ chế Rút kết nối chủ động có kiểm soát (Staggered Graceful Drain trong 120s — phù hợp Rolling Update lô nhỏ `maxSurge: 2, maxUnavailable: 0` không cần nhân đôi 100% hạ tầng như Blue-Green):**
+          ```yaml
+          # k8s/ws-gateway.yaml
+          spec:
+            replicas: 12 # Mỗi pod ~5.000 kết nối; maxSurge: 2 chỉ cần thêm ~16% RAM dự phòng!
+            minReadySeconds: 15
+            strategy:
+              type: RollingUpdate
+              rollingUpdate: { maxSurge: 2, maxUnavailable: 0 }
+            template:
+              spec:
+                terminationGracePeriodSeconds: 150 # Đủ thời gian phát tín hiệu đóng rải đều trong 90-120s
+                containers:
+                  - name: ws-gateway
+                    lifecycle:
+                      preStop:
+                        exec:
+                          # 1. Đánh dấu pod NOT READY (trả 503 ở /health/ready) để LB ngừng đưa kết nối mới tới pod này
+                          # 2. Pod bắt đầu phát WebSocket Close Frame (1001 Going Away) rải đều theo batch trong 90 giây!
+                          command: ["sh", "-c", "curl -fsS -X POST http://127.0.0.1:8080/internal/drain-websockets?windowSec=90 && sleep 100"]
+          ```
+
+          **3) Logic Drain rải đều (Server-side Paced Disconnect) để 5.000 socket/pod không đóng cùng lúc:**
+          ```java
+          // Khi nhận /internal/drain-websockets?windowSec=90:
+          // Chia 5.000 socket thành 90 lô (~55 socket/giây), gửi thông điệp JSON {"type":"RECONNECT_SOON","jitterMaxSec":30}
+          // rồi đóng bằng WebSocket CloseStatus.GOING_AWAY (1001). Client tự mở kết nối mới sang Pod mới kèm lastSeq!
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng quá trình chuyển đổi 60.000 WebSocket êm ái không mất phiên và không trùng tin:**
+            ```bash
+            # 1. Theo dõi số kết nối trên Pod mới vs Pod cũ trong lúc Rolling Update:
+            kubectl get pods -l app=ws-gateway -n prod -w
+            # 2. Kiểm tra metric trải nghiệm người dùng sau rollout:
+            #    - ws_abnormal_disconnects_total (Close code 1006 không sạch) không tăng đột biến
+            #    - ws_reconnect_duration_seconds p95 < 5s
+            #    - ws_duplicate_events_filtered_total vs client_ack_errors == 0
+            ```
+          - **Case biên thực hành:**
+            1. **Tại sao chọn Rolling Update lô nhỏ (`maxSurge: 2`) thay vì Blue-Green toàn phần cho 60.000 WebSocket?** Vì hạ tầng giới hạn tổng kết nối đồng thời và thời gian chạy song song 2 bản; `maxSurge: 2` trên 12 pod chỉ cần +16% tài nguyên tạm thời và rải đều việc di chuyển 5.000 socket mỗi pod thay vì di chuyển cả 60.000 socket cùng 1 lần!
+            2. Đừng quên tăng **Idle Timeout** trên Cloud Load Balancer (ALB mặc định 60s!) và thiết lập WebSocket Ping/Pong mỗi 25s để LB không tự cắt phiên 45 phút giữa chừng.
         readmeRelated:
           anchorList: []
   - groupID: 5
@@ -74,13 +696,192 @@ caseStudy:
         situation: "Một doanh nghiệp cung cấp API tại Singapore và Frankfurt có cam kết lưu dữ liệu khách hàng trong khu vực tương ứng; mỗi khu vực chạy một cụm Kubernetes độc lập và có cơ chế định tuyến theo vùng. Lần cập nhật vừa qua được phát hành đồng loạt ở cả hai khu vực, sau đó một lỗi phụ thuộc chỉ xuất hiện tại Frankfurt khiến 35% khách hàng châu Âu bị ảnh hưởng; chuyển toàn bộ lưu lượng sang Singapore không được phép vì ràng buộc dữ liệu. Ban điều hành muốn giảm rủi ro của các bản phát hành tiếp theo mà vẫn giữ thời gian phân phối tính năng trong ngày và chi phí môi trường dự phòng có giới hạn. Nhóm kiến trúc cần đánh giá thứ tự triển khai theo khu vực, chiến lược Rolling/Canary/Blue-Green tại từng nơi, tiêu chí xác nhận sức khỏe theo vị trí và các phương án giới hạn phạm vi sự cố khi không thể chuyển lưu lượng xuyên vùng."
         resolve: "Chuyển từ phát hành đồng loạt hai khu vực sang triển khai phân đợt theo khu vực (wave/ring deployment): phát hành và quan sát tại một khu vực trước (kèm cửa sổ theo dõi đủ để phát hiện lỗi chung), sau đó mới triển khai sang khu vực thứ hai trong cùng ngày mà không làm tăng chi phí môi trường dự phòng cố định. Bên trong từng khu vực (đặc biệt tại Frankfurt nơi không thể điều hướng sang Singapore vì quy định lưu trú dữ liệu), áp dụng Canary hoặc Rolling Update theo bước nhỏ kèm tự động rollback tại chỗ để giới hạn phạm vi lỗi phụ thuộc địa phương ở tỷ lệ lưu lượng rất nhỏ thay vì 35% người dùng châu Âu. Thiết lập bộ kiểm tra sức khỏe và SLO độc lập theo từng khu vực nhằm phát hiện ngay lỗi tích hợp đặc thù vùng trước khi mở rộng."
         knowledge: "Khi ràng buộc cư trú dữ liệu (data residency) cấm chuyển lưu lượng dự phòng xuyên khu vực, không thể dựa vào failover đa vùng để che chở cho lỗi phát hành. Việc kết hợp triển khai tuần tự theo khu vực (regional wave rollout) với phát hành lũy tiến (Canary/Rolling) nội vùng và kiểm chứng sức khỏe theo vị trí giúp cô lập bán kính ảnh hưởng mà vẫn giữ tốc độ phân phối trong ngày."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc (Simultaneous Multi-Region Blast Radius + Data Residency Constraint):**
+            1. **Phát hành đồng loạt 2 khu vực (Singapore + Frankfurt):** Một bug chung bùng phát cùng lúc ở cả châu Á và châu Âu; còn lỗi phụ thuộc địa phương tại Frankfurt (như chứng chỉ CA/API thanh toán SEPA/GDPR endpoint) làm 35% khách hàng EU bị ảnh hưởng trực tiếp.
+            2. **Không thể chuyển tải EU → Singapore vì GDPR / Data Residency:** Khi Frankfurt hỏng, hệ thống không được phép đẩy dữ liệu khách hàng EU sang cụm Singapore, nên **mọi biện pháp cô lập lỗi tại Frankfurt buộc phải xảy ra ngay bên trong cụm Frankfurt**.
+            3. **Giới hạn chi phí:** Không thể nhân đôi hạ tầng 100% kiểu Blue-Green toàn phần ở cả hai khu vực.
+          - **Phản ví dụ (CI đẩy đồng thời sang cả 2 cụm ở tỷ lệ 100%):**
+            ```yaml
+            # SAI: Deploy song song Singapore & Frankfurt cùng lúc -> không có vùng đệm quan sát và lỗi vùng lan 35%!
+            deploy:
+              strategy:
+                matrix:
+                  region: [ap-southeast-1, eu-central-1]
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **1) Pipeline Triển khai Phân đợt theo Khu vực trong ngày (`Regional Wave Rollout` + `Intra-Region Canary`):**
+          ```yaml
+          # .github/workflows/multi-region-wave-deploy.yml
+          name: Regional Wave + Intra-Region Canary Rollout
+          on:
+            workflow_dispatch:
+              inputs:
+                image_digest: { required: true }
+
+          jobs:
+            # WAVE 1: Triển khai Singapore trước (kèm Canary 5% -> 25% -> 100% + Soak 60 phút trong cùng ngày)
+            deploy-singapore-wave1:
+              runs-on: ubuntu-latest
+              environment: prod-sg
+              steps:
+                - name: Trigger Argo Rollouts Canary in Singapore (5% -> 25% -> 100%)
+                  run: |
+                    kubectl --context=eks-singapore argo rollouts set image api-svc \
+                      api="registry.company.internal/prod/api@${{ inputs.image_digest }}" -n prod
+                    kubectl --context=eks-singapore argo rollouts status api-svc -n prod --timeout=3600s
+
+            # WAVE 2: Chỉ mở Frankfurt sau khi Singapore xanh ổn định; BÊN TRONG Frankfurt dùng Canary nhỏ 2% -> 10% -> 50% -> 100%
+            # để bắt lỗi phụ thuộc địa phương EU (SEPA/GDPR endpoints) mà chỉ ảnh hưởng tối đa 2% lưu lượng nếu lỗi!
+            deploy-frankfurt-wave2:
+              needs: deploy-singapore-wave1
+              runs-on: ubuntu-latest
+              environment: prod-eu
+              steps:
+                - name: Trigger Intra-Region Canary in Frankfurt (Auto-Abort on Regional Dependency Failure)
+                  run: |
+                    kubectl --context=eks-frankfurt argo rollouts set image api-svc \
+                      api="registry.company.internal/prod/api@${{ inputs.image_digest }}" -n prod
+                    kubectl --context=eks-frankfurt argo rollouts status api-svc -n prod --timeout=3600s
+          ```
+
+          **2) Argo Rollouts Canary nội vùng tại Frankfurt (chỉ tốn +5–10% tài nguyên phụ trội thay vì +100% như Blue-Green, tự rollback trong < 2 phút nếu phụ thuộc EU lỗi):**
+          ```yaml
+          # clusters/eu-central-1/api-rollout.yaml
+          apiVersion: argoproj.io/v1alpha1
+          kind: Rollout
+          metadata:
+            name: api-svc
+            namespace: prod
+          spec:
+            replicas: 20
+            strategy:
+              canary:
+                canaryService: api-svc-canary
+                stableService: api-svc-stable
+                steps:
+                  - setWeight: 2     # Chỉ 2% khách EU chạm bản mới ở bước 1 (thay vì 35%!)
+                  - pause: { duration: 15m }
+                  - analysis:
+                      templates: [{ templateName: regional-slo-check }]
+                      args: [{ name: region, value: "eu-central-1" }]
+                  - setWeight: 10
+                  - pause: { duration: 20m }
+                  - setWeight: 50
+                  - pause: { duration: 20m }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng phân tích SLO độc lập từng vùng và khả năng auto-abort tại Frankfurt:**
+            ```bash
+            # 1. Kiểm tra Prometheus query theo vùng eu-central-1 tách biệt hoàn toàn với ap-southeast-1:
+            curl -s "http://prom-eu.internal:9090/api/v1/query?query=sum(rate(http_requests_total{region='eu-central-1',version='canary',status=~'5..'}[5m]))/sum(rate(http_requests_total{region='eu-central-1',version='canary'}[5m]))"
+            # 2. Mô phỏng lỗi đối tác địa phương tại Frankfurt ở bước Canary 2% -> kiểm chứng Argo Rollouts tự Abort & trả 100% về Stable trong < 2 phút:
+            kubectl --context=eks-frankfurt argo rollouts get rollout api-svc -n prod
+            ```
+          - **Case biên thực hành:**
+            1. Để bảo đảm phát hành trong ngày, tổng thời gian Wave 1 (1h) + Wave 2 (1h) chỉ khoảng **2–3 giờ** — hoàn toàn đạt SLA release trong ngày nhưng tách biệt rủi ro 2 khu vực rõ ràng.
+            2. Luôn chạy **Synthetic Probe nội vùng** tại Frankfurt kiểm tra các phụ thuộc đặc thù châu Âu (IdP EU, payment provider EU, local KMS) ở mức 2% trước khi cho phép tăng lên 10%.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một tổ chức giáo dục triển khai API đăng nhập phục vụ 25.000 sinh viên qua pipeline CI/CD, cho phép chuyển 5%, 20% rồi 100% lưu lượng đến phiên bản mới khi các bước kiểm tra đạt yêu cầu. Trong lần phát hành gần nhất, healthcheck chỉ xác minh tiến trình hoạt động nên tỷ lệ HTTP thành công vẫn cao, nhưng người dùng xác thực bằng một nhà cung cấp danh tính cụ thể không thể đăng nhập; công cụ tự động tiếp tục nâng tỷ lệ lưu lượng và lệnh rollback chỉ thay image, không khôi phục cấu hình tính năng đã đổi. Nhà trường yêu cầu phát hiện vấn đề trong mười phút, lưu bằng chứng phê duyệt và giới hạn số tài khoản bị ảnh hưởng. Đội DevOps cần đánh giá các cổng kiểm tra tự động hoặc thủ công, tín hiệu theo phân khúc người dùng, kiểm soát thay đổi cấu hình ngoài image, điều kiện dừng phát hành và quy trình diễn tập rollback đầu cuối."
         resolve: "Nâng cấp các cổng kiểm tra tự động giữa các mốc 5% -> 20% -> 100% bằng kiểm thử đăng nhập tổng hợp (synthetic login checks) và metric tỷ lệ đăng nhập thành công phân đoạn theo từng nhà cung cấp danh tính (IdP) thay vì chỉ kiểm tra tiến trình sống hay tỷ lệ HTTP tổng hợp. Cấu hình ngưỡng dừng và tự động rollback trong cửa sổ dưới 10 phút khi bất kỳ phân khúc IdP nào suy giảm, kết hợp cổng phê duyệt lưu vết kiểm toán trước khi mở rộng lưu lượng toàn phần. Quản lý cấu hình và feature flag chung một đơn vị phiên bản bất biến với mã ứng dụng (qua GitOps hoặc config snapshot gắn theo release) để rollback khôi phục đồng thời cả image lẫn cấu hình, và tổ chức diễn tập rollback đầu cuối định kỳ nhằm kiểm chứng thời gian phục hồi thực tế."
         knowledge: "Phát hành lũy tiến theo phần trăm (5% -> 20% -> 100%) sẽ trở nên vô nghĩa nếu cổng kiểm tra không phản ánh chức năng nghiệp vụ theo từng phân khúc (IdP, luồng xác thực) để tự động hãm phanh kịp thời. Hơn nữa, rollback đầu cuối chỉ an toàn và nhất quán khi khôi phục đồng bộ cả container image, cấu hình và feature flag đi kèm."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc (Blinded Progressive Delivery & Split-Brain Rollback):**
+            1. **Tín hiệu cổng kiểm tra sai (Aggregate HTTP 200):** Khi một nhóm sinh viên dùng IdP riêng (ví dụ `azure-ad` hoặc `campus-ldap`, chiếm 15% tổng sinh viên) lỗi đăng nhập (hoặc trả HTTP 200 trang báo lỗi / 401), tỷ lệ HTTP 200 chung toàn trường vẫn > 90% -> Canary tưởng khỏe và tự đẩy 5% → 20% → 100%!
+            2. **Config & Feature Flag tách rời Image:** Lệnh rollback cũ chỉ sửa `image:` về v1 mà giữ nguyên `ConfigMap`/`FeatureFlag` mới của v2 -> tạo ra bản v1 chạy cấu hình v2 bị hỏng nặng hơn!
+          - **Phản ví dụ (Before - Rollback chỉ đổi tag image + AnalysisTemplate chỉ check HTTP tổng):**
+            ```bash
+            # SAI: Rollback mỗi image, bỏ quên ConfigMap/FeatureFlag đã bị chỉnh sửa trong lúc deploy!
+            kubectl set image deployment/auth-api api=registry/auth-api:v1.8.0
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **1) Argo Rollouts `AnalysisTemplate` phân đoạn theo từng IdP + Synthetic Login Check (phát hiện lỗi và auto-abort trong < 5 phút, đạt cam kết < 10 phút):**
+          ```yaml
+          apiVersion: argoproj.io/v1alpha1
+          kind: AnalysisTemplate
+          metadata:
+            name: segmented-idp-auth-gate
+            namespace: auth-prod
+          spec:
+            metrics:
+              # Kiểm tra tỷ lệ đăng nhập thành công TỪNG IdP riêng biệt (min by idp_provider), không lấy trung bình gộp!
+              - name: min-login-success-rate-by-idp
+                interval: 1m
+                count: 5
+                failureLimit: 2 # Phát hiện trong tối đa 3 phút (< ngưỡng 10 phút)!
+                successCondition: result[0] >= 0.985
+                provider:
+                  prometheus:
+                    address: http://prometheus.monitoring.svc:9090
+                    query: |
+                      min(
+                        sum by (idp_provider) (rate(auth_login_attempts_total{version="canary",outcome="success"}[3m]))
+                        /
+                        clamp_min(sum by (idp_provider) (rate(auth_login_attempts_total{version="canary"}[3m])), 1)
+                      )
+
+              # Synthetic check chủ động kiểm tra luồng đăng nhập qua mọi IdP ngay cả khi giờ thấp điểm ít sinh viên thật
+              - name: synthetic-idp-login-job
+                interval: 2m
+                failureLimit: 1
+                provider:
+                  job:
+                    spec:
+                      template:
+                        spec:
+                          restartPolicy: Never
+                          containers:
+                            - name: probe
+                              image: registry.company.internal/qa/synthetic-auth-probe:1.2.0
+                              args: ["--providers=google,azure-ad,campus-ldap", "--target=http://auth-api-canary.auth-prod.svc:8080"]
+          ```
+
+          **2) Đóng gói Image + Config + Feature Flags thành một GitOps Release Unit bất biến (`immutable ConfigMap` qua Kustomize `configMapGenerator` có hash suffix) + Cổng phê duyệt trước 100%:**
+          ```yaml
+          # clusters/prod/auth-api/kustomization.yaml
+          # Kustomize sinh ConfigMap bất biến có hash (vd auth-config-7f8a9c2b):
+          # Khi GitOps (`git revert`) rollback 1 commit duy nhất, ArgoCD khôi phục ĐỒNG BỘ cả Image Digest lẫn ConfigMap & Feature Flags cũ!
+          apiVersion: kustomize.config.k8s.io/v1beta1
+          kind: Kustomization
+          resources:
+            - rollout.yaml
+          configMapGenerator:
+            - name: auth-feature-flags
+              files:
+                - flags.json # Chứa cấu hình IdP & feature flags gắn chặt với release commit này
+          ```
+          ```yaml
+          # rollout.yaml: Dừng ở mốc 5% và 20% chạy AnalysisTemplate + Yêu cầu phê duyệt có audit trail trước 100%
+          steps:
+            - setWeight: 5
+            - pause: { duration: 5m }
+            - analysis: { templates: [{ templateName: segmented-idp-auth-gate }] }
+            - setWeight: 20
+            - pause: {} # Cổng phê duyệt thủ công (GitHub/ArgoCD/Change Ticket lưu audit người duyệt + timestamp!)
+            - analysis: { templates: [{ templateName: segmented-idp-auth-gate }] }
+            - setWeight: 100
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng E2E Rollback Drill (phải hoàn tất khôi phục cả Image + Config trong < 10 phút):**
+            ```bash
+            # 1. Kiểm tra Kustomize render ra tên ConfigMap có hash gắn chặt theo commit:
+            kustomize build clusters/prod/auth-api | grep -E "image:|auth-feature-flags-"
+            # 2. Diễn tập rollback bằng GitOps (khôi phục nguyên khối Image + ConfigMap + Feature Flags):
+            git revert --no-edit HEAD && git push origin main
+            argocd app sync auth-prod --prune
+            kubectl argo rollouts status rollout/auth-api -n auth-prod --timeout=300s
+            # 3. Xác nhận 100% synthetic check cả 3 IdP (google, azure-ad, campus-ldap) đều pass sau rollback!
+            ```
+          - **Case biên thực hành:**
+            1. **Tránh thiếu mẫu cho IdP ít người dùng khi ở mốc 5%:** Với 25.000 sinh viên, nếu IdP phụ chỉ có vài chục sinh viên đăng nhập trong 5 phút buổi sáng, PromQL theo traffic thật có thể bị nhiễu hoặc `0/0` (`clamp_min` che mất lỗi!). Chính `synthetic-idp-login-job` chạy chủ động mỗi 2 phút cho **đầy đủ mọi IdP** là chìa khóa bắt lỗi 100% bất kể giờ cao điểm hay thấp điểm!
+            2. Nếu dùng dịch vụ Feature Flag bên ngoài (LaunchDarkly/Unleash), lưu bản snapshot flag vào Git hoặc buộc bước rollback CI gọi API khôi phục flag về đúng tag phiên bản trước đồng thời với `git revert`.
         readmeRelated:
           anchorList: []

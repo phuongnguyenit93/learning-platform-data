@@ -6,14 +6,175 @@ caseStudy:
         situation: "Một dịch vụ đặt vé được quản lý bằng Argo CD với chế độ đồng bộ tự động và tự khôi phục sai lệch; khi production tăng lỗi, nhân viên trực ca sửa trực tiếp biến môi trường của Deployment qua Kubernetes để giảm tải tạm thời, nhưng controller nhanh chóng đưa cấu hình về giá trị trong Git và sự cố tái diễn. Bản thay đổi khẩn cấp chưa được review, còn nhóm quản lý repository chưa thể duyệt ngay ngoài giờ làm. Đội vận hành cần đánh giá mối quan hệ giữa trạng thái mong muốn, thay đổi thực tế và quy trình ứng cứu khi cơ chế đối soát liên tục xung đột với thao tác khẩn cấp."
         resolve: "Chuẩn hóa quy trình ứng cứu khẩn cấp tương thích với mô hình GitOps thay vì sửa trực tiếp vào cụm Kubernetes khi đang bật `self-heal`: thiết lập luồng xử lý sự cố ưu tiên cho phép người trực ca có thẩm quyền tạm dừng `auto-sync`/`self-heal` theo thời hạn gắn mã sự cố (break-glass) nếu cần can thiệp tức thì, hoặc tối ưu hơn là thiết kế cơ chế cấu hình ghi đè khẩn cấp ngay trong Git với quy tắc phê duyệt rút gọn (fast-track PR ngoài giờ cho nhóm trực). Ngay sau khi dịch vụ ổn định, bắt buộc hợp nhất thay đổi biến môi trường vào nhánh chính của Git và bật lại đối soát tự động để trạng thái mong muốn khớp hoàn toàn với thực tế."
         knowledge: "Trong GitOps, kho Git là nguồn chân lý duy nhất (Single Source of Truth) và controller (`self-heal`) liên tục ép trạng thái thực tế trên cụm quay về đúng khai báo trong Git. Mọi chỉnh sửa thủ công trực tiếp qua `kubectl` đều bị coi là sai lệch (drift) và bị ghi đè tự động, khiến sự cố tái diễn ngay lập tức. Vì vậy, quy trình ứng phó sự cố trong môi trường GitOps phải đưa thay đổi nóng đi qua đường phê duyệt khẩn cấp trong Git hoặc cơ chế tạm ngắt đồng bộ có kiểm soát và đối soát lại ngay hậu sự cố."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ (Before — Sửa tay `kubectl` chống lại `selfHeal: true`)
+
+          Khi Argo CD bật `automated.selfHeal: true`, Git là nguồn chân lý duy nhất và controller đối soát liên tục (thường mặc định mỗi 3 phút hoặc ngay qua Kubernetes informers watch event). Nếu nhân viên trực ca chạy `kubectl set env deployment/ticketing-api MAX_WORKERS=4` trực tiếp trên cụm Production, Argo CD lập tức coi đó là **drift** và ép `Deployment` quay lại đúng giá trị cũ trong Git — khiến lỗi tái diễn liên tục, còn thao tác sửa tay biến mất không dấu vết kiểm toán.
+
+          **Before (tắt nhầm kiểm soát hoặc sửa trực tiếp trên Production khi `selfHeal: true` đang chạy):**
+          ```bash
+          # SAI: Sửa trực tiếp trên cụm đang bật Argo CD selfHeal -> bị controller ghi đè lại trong vài giây!
+          kubectl -n prod-ticketing set env deployment/ticketing-api CIRCUIT_BREAKER_STRICT=true
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After — Fast-Track Incident PR Workflow + Break-Glass Auto-Sync Pause)
+
+          Chuẩn hóa 2 kịch bản khẩn cấp tương thích hoàn toàn với GitOps:
+          1. **Phương án ưu tiên (Fast-Track Emergency PR):** Tạo file cấu hình ghi đè khẩn cấp trong Git (`incident-override.yaml`) với nhánh `hotfix/*` hoặc `incident/*` cho phép **On-call Lead + 1 người chứng kiến (hoặc Incident Commander)** phê duyệt nhanh ngoài giờ qua `CODEOWNERS` chuyên biệt và tự động đồng bộ qua Argo CD trong `< 30s`.
+          2. **Phương án Break-Glass có kiểm soát (chỉ khi Git Server/CI sập):** Tạm tắt `automated` sync trên Application bằng script có gắn mã sự cố (`INC-xxxx`), alert tự động cho đến khi thay đổi được hợp nhất ngược về Git và bật lại `selfHeal: true`.
+
+          **1) Cấu hình `CODEOWNERS` & GitOps Overlay cho phép Fast-Track ngoài giờ (`CODEOWNERS` + `incident-override.yaml`):**
+          ```text
+          # .github/CODEOWNERS — Cho phép On-Call SRE tự duyệt riêng file incident-override.yaml ngoài giờ
+          /apps/ticketing/overlays/prod/                      @org/platform-maintainers
+          /apps/ticketing/overlays/prod/incident-override.yaml @org/sre-oncall-rotation @org/platform-maintainers
+          ```
+          ```yaml
+          # apps/ticketing/overlays/prod/incident-override.yaml (Kustomize strategic merge patch)
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: ticketing-api
+            annotations:
+              gitops.company.internal/incident-id: "INC-2026-4410"
+              gitops.company.internal/override-expires-at: "2026-12-01T08:00:00Z"
+          spec:
+            template:
+              spec:
+                containers:
+                  - name: ticketing-api
+                    env:
+                      - name: CIRCUIT_BREAKER_STRICT
+                        value: "true"
+          ```
+
+          **2) Script Break-Glass tạm tắt `selfHeal` có vết kiểm toán (chỉ dùng khi không đẩy được Git PR):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          APP_NAME="${1:?Usage: $0 <argocd-app> <incident-id>}"
+          INC_ID="${2:?Usage: $0 <argocd-app> <incident-id>}"
+
+          # 1. Gỡ bỏ automated sync tạm thời và ghi nhận annotation lý do + người thực hiện
+          kubectl -n argocd annotate application "$APP_NAME" \
+            "gitops.company.internal/breakglass-incident=${INC_ID}" \
+            "gitops.company.internal/breakglass-at=$(date -u +%Y-%m-%dT%H:%M:%SZ)" --overwrite
+          kubectl -n argocd patch application "$APP_NAME" --type json \
+            -p='[{"op":"remove","path":"/spec/syncPolicy/automated"}]'
+
+          echo "Auto-sync paused for ${APP_NAME} (${INC_ID}). Prometheus alert ArgoAutoSyncPaused will fire until restored!"
+          ```
+
+          **3) PromQL Alert giám sát bắt buộc khôi phục `selfHeal` sau sự cố:**
+          ```promql
+          # Cảnh báo nếu bất kỳ Production Application nào bị tắt auto-sync quá 2 giờ sau break-glass
+          argocd_app_info{project="production", autosync_enabled="false"} == 1
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Validate tĩnh Kustomize patch, script Break-Glass và trạng thái đồng bộ Argo CD:**
+            ```bash
+            kubectl apply --dry-run=client -f apps/ticketing/overlays/prod/incident-override.yaml
+            bash -n breakglass-pause-autosync.sh
+            argocd app get ticketing-prod --refresh
+            ```
+          - **Xác minh hậu sự cố (Post-Incident Reconciliation):** Sau khi hợp nhất cấu hình khẩn cấp vào Git `main` và bật lại `automated.prune: true` + `selfHeal: true`, chạy `argocd app diff ticketing-prod` — bắt buộc kết quả diff rỗng (`exit code 0`) và `argocd_app_info{autosync_enabled="false"}` quay về `0`.
+          - **Case biên tự thực hành:**
+            1. Thử cấu hình trên Argo CD **Sync Windows** (`allow` cho các thay đổi khẩn cấp mang label `incident-override`, hoặc `manual` window ngoài giờ) kết hợp webhook Slack thông báo mỗi khi `incident-override.yaml` thay đổi.
+            2. Thiết lập CI check hằng ngày báo lỗi nếu `override-expires-at` trong `incident-override.yaml` đã quá hạn mà nhóm sản phẩm chưa đưa giá trị chuẩn vào cấu hình chính thức.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một nhóm đổi tên Service và Deployment trong manifest Kustomize khi tách ứng dụng thành hai thành phần; Argo CD báo các tài nguyên cũ không còn được khai báo và đề xuất prune trong lần đồng bộ tiếp theo. Một hệ thống đối tác vẫn gọi DNS của Service cũ, còn workload xử lý dữ liệu sử dụng PersistentVolumeClaim và cơ chế lưu giữ dữ liệu chưa được nhóm xác minh; môi trường staging không có lưu lượng hay dữ liệu tồn tại lâu. Nhóm cần đánh giá tác động của việc xóa tài nguyên không còn trong Git, ranh giới sở hữu tài nguyên và tiêu chí an toàn trước khi chấp nhận đồng bộ."
         resolve: "Tạm hoãn cho phép prune và thực hiện chuyển đổi an toàn theo hai pha để tránh gián đoạn đối tác hoặc mất dữ liệu: (1) kiểm tra ngay `reclaimPolicy` của PersistentVolume/StorageClass và gắn tùy chọn bảo vệ không xóa tự động (`Prune=false`) cho PersistentVolumeClaim cũng như Service DNS cũ đang được hệ thống đối tác gọi; (2) triển khai hai thành phần mới song song với Service cũ làm cầu nối định tuyến trong giai đoạn chuyển tiếp cho tới khi đối tác chuyển hẳn sang DNS mới và dữ liệu PVC được xác minh di chuyển xong; (3) chỉ sau khi kiểm chứng không còn lưu lượng cũ và dữ liệu an toàn mới gỡ đánh dấu bảo vệ để prune tài nguyên thừa."
         knowledge: "Cơ chế `prune` của GitOps tự động xóa mọi tài nguyên đang chạy trên cụm nếu không còn nằm trong manifest Git hiện tại; khi đổi tên Service hoặc Deployment trong Kustomize, controller hiểu đó là xóa tài nguyên cũ và tạo tài nguyên mới. Môi trường staging thiếu lưu lượng đối tác thật và dữ liệu lâu dài thường che khuất rủi ro đứt DNS và mất dữ liệu gắn với PVC (`Delete` reclaim policy). Do đó quản trị vòng đời tài nguyên trong GitOps đòi hỏi phân định tài nguyên có trạng thái, gắn nhãn bảo vệ `Prune=false` và tách bước tạo mới khỏi bước thu hồi."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ (Before — Đổi tên trực tiếp khi bật `prune: true`)
+
+          Trong Kubernetes/GitOps, đối tượng được định danh theo `Group/Version/Kind + Namespace + Name`. Khi nhóm đổi `metadata.name` trong `kustomization.yaml` (`namePrefix` hoặc đổi tên file Service/Deployment/PVC) trong lúc Argo CD bật `automated.prune: true`:
+          1. **Đứt kết nối đối tác tức thì:** Argo CD xóa Service DNS cũ (`legacy-orders-svc.prod.svc.cluster.local`) khiến hệ thống đối tác đang gọi tên cũ nhận lỗi phân giải DNS `NXDOMAIN`.
+          2. **Nguy cơ mất trắng dữ liệu Production:** Nếu `PersistentVolumeClaim` bị đổi tên (hoặc bị xóa bởi `prune`) trên một `StorageClass` có `reclaimPolicy: Delete` (mặc định trên hầu hết cloud EBS/GCE PD), Kubernetes xóa `PVC` kéo theo xóa luôn ổ đĩa vật lý phía dưới! Môi trường staging không phát hiện được vì không có dữ liệu bền vững hay lưu lượng đối tác thật.
+
+          **Before (đổi tên đồng thời PVC + Service khi `prune: true` đang bật):**
+          ```yaml
+          # SAI: Đổi tên trực tiếp trong 1 commit -> Argo CD prune Service cũ (đứt đối tác) & PVC cũ (mất dữ liệu)!
+          apiVersion: v1
+          kind: PersistentVolumeClaim
+          metadata:
+            name: processor-data-v2 # Đổi từ processor-data -> bản cũ bị prune!
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After — `Prune=false` Protection + Two-Phase Strangler Migration)
+
+          Bảo vệ tuyệt đối PVC và tài nguyên có trạng thái bằng annotation `argocd.argoproj.io/sync-options: Prune=false` + `reclaimPolicy: Retain`, rồi thực hiện tách dịch vụ theo **chiến lược chuyển đổi 2 pha** (Phase 1: Tạo thành phần mới song song + giữ Service cũ định tuyến chuyển tiếp; Phase 2: Sau khi xác minh đối tác chuyển xong & dữ liệu PVC an toàn mới gỡ tài nguyên cũ).
+
+          **1) Bảo vệ PVC & Service cũ khỏi bị Prune (`legacy-bridge-protected.yaml`):**
+          ```yaml
+          apiVersion: v1
+          kind: PersistentVolumeClaim
+          metadata:
+            name: processor-data
+            namespace: prod-orders
+            annotations:
+              # Khóa cứng: Argo CD KHÔNG BAO GIỜ tự động prune PVC chứa dữ liệu ngay cả khi xóa khỏi Git!
+              argocd.argoproj.io/sync-options: Prune=false
+          spec:
+            accessModes: ["ReadWriteOnce"]
+            storageClassName: gp3-retain # Dùng StorageClass có reclaimPolicy: Retain
+            resources:
+              requests:
+                storage: 100Gi
+          ---
+          # Pha 1 chuyển tiếp: Giữ tên Service DNS cũ làm cầu nối trỏ sang Pod mới (selector cập nhật sang app mới)
+          apiVersion: v1
+          kind: Service
+          metadata:
+            name: legacy-orders-svc
+            namespace: prod-orders
+            annotations:
+              argocd.argoproj.io/sync-options: Prune=false
+              gitops.company.internal/deprecation-target: "2026-12-31"
+          spec:
+            selector:
+              app.kubernetes.io/name: orders-gateway-v2 # Điều hướng traffic từ DNS cũ sang workload tách mới!
+            ports:
+              - port: 80
+                targetPort: 8080
+          ```
+
+          **2) StorageClass an toàn cho Production (`storageclass-retain.yaml`) & Checklist trước khi Prune (`pre-prune-audit.sh`):**
+          ```yaml
+          apiVersion: storage.k8s.io/v1
+          kind: StorageClass
+          metadata:
+            name: gp3-retain
+          provisioner: ebs.csi.aws.com
+          reclaimPolicy: Retain # Kể cả xóa nhầm PVC, đĩa vật lý PV vẫn được giữ lại để khôi phục!
+          volumeBindingMode: WaitForFirstConsumer
+          ```
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          # Kiểm tra danh sách tài nguyên chuẩn bị bị Argo CD prune (OutOfSync / Requires Pruning) trước khi sync
+          argocd app diff orders-prod || true
+          kubectl -n prod-orders get pvc -o custom-columns=NAME:.metadata.name,VOLUME:.spec.volumeName,RECLAIM:.status.phase
+          # Kiểm tra còn traffic gọi tới Service DNS cũ trước khi bước vào Pha 2 xóa legacy-orders-svc
+          kubectl -n prod-orders get endpoints legacy-orders-svc
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Validate tĩnh manifests & kiểm tra kế hoạch prune không phá hủy:**
+            ```bash
+            kubectl apply --dry-run=client -f legacy-bridge-protected.yaml
+            kubectl apply --dry-run=client -f storageclass-retain.yaml
+            bash -n pre-prune-audit.sh
+            ```
+          - **Xác minh với `argocd app sync --dry-run`:** Chạy mô phỏng trước để thấy Argo CD ghi rõ `ignored (Prune=false)` đối với `processor-data` và `legacy-orders-svc`, không thực hiện lệnh `DELETE` trong pha chuyển tiếp.
+          - **Case biên tự thực hành:**
+            1. Với Flux (`Kustomization`): dùng annotation tương đương **`kustomize.toolkit.fluxcd.io/prune: disabled`** gắn lên `PVC`/`Namespace` trọng yếu để chống `spec.prune: true` xóa nhầm dữ liệu khi đổi tên hoặc tái cấu trúc thư mục Git.
+            2. Trước khi chạy Pha 2 (xóa hẳn `legacy-orders-svc`), kiểm tra metrics Ingress/Envoy hoặc CoreDNS query logs trong 7 ngày liên tiếp để xác nhận lượt truy vấn `legacy-orders-svc` đã về `0`.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -23,14 +184,206 @@ caseStudy:
         situation: "Repository GitOps dùng các overlay Kustomize riêng cho development, staging và production; bản sửa lỗi đã được kiểm thử trên staging bằng image có tag `release-4.7`, nhưng khi thay đổi overlay production, tag đó đã được pipeline khác cập nhật sang digest mới. Một kỹ sư còn chép thủ công thay đổi cấu hình từ nhánh development sang production nên giá trị giới hạn kết nối không giống bản đã phê duyệt. Nhóm phát hành cần phân tích khả năng truy vết phiên bản artifact, khác biệt cấu hình và quy trình thăng cấp thay đổi giữa các môi trường mà không đánh đồng tag với nội dung image."
         resolve: "Chuẩn hóa quy trình thăng cấp thay đổi giữa các môi trường dựa trên định danh bất biến và Pull Request tự động: (1) cấm sử dụng tag biến đổi (`release-4.7`) trong overlay Kustomize; bắt buộc tham chiếu chính xác bằng image digest (`@sha256:...`) hoặc tag bất biến duy nhất theo commit SHA để production luôn chạy đúng bản dựng đã qua kiểm thử trên staging; (2) bỏ thao tác chép tay cấu hình từ nhánh development sang production, thay bằng pipeline tự động mở PR chỉ cập nhật trường image/digest sang overlay tiếp theo trong khi giữ nguyên các tham số hạ tầng riêng của từng môi trường (như giới hạn kết nối) và kiểm tra qua git diff kèm phê duyệt bắt buộc trước khi merge."
         knowledge: "Trong quản lý phát hành GitOps, tag của container image chỉ là nhãn tham chiếu có thể bị ghi đè (mutable), còn digest mật mã (`sha256`) mới đại diện cho nội dung nhị phân bất biến thực sự. Tách biệt cấu hình chung và cấu hình đặc thù từng môi trường qua Kustomize base/overlays cho phép thăng cấp phiên bản ứng dụng (promotion) mà không vô tình mang nhầm tham số phát triển lên production. Kết hợp kiểm soát thay đổi qua Pull Request giúp bảo đảm tính truy vết đầy đủ từ bản dựng được QA duyệt tới phiên bản đồng bộ trên cụm."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ (Before — Dùng tag `release-4.7` khả biến & Copy tay từ Dev sang Prod)
+
+          Quy trình thăng cấp hiện tại mắc 2 lỗi nghiêm trọng phá vỡ tính tái lập:
+          1. **Dùng mutable tag `release-4.7` trong Kustomize overlay:** Khi một pipeline khác ghi đè `release-4.7` bằng digest mới, việc sửa overlay Production khiến Argo CD pull về bản dựng **chưa từng chạy qua kiểm thử Staging**.
+          2. **Chép tay từ nhánh `development` sang `production`:** Khi copy toàn bộ file cấu hình `ConfigMap`/overlay thay vì chỉ promote image digest, các thông số thử nghiệm (như `DB_MAX_POOL=5` ở dev hoặc `LOG_LEVEL=DEBUG`) bị mang nhầm lên Production.
+
+          **Before (Kustomize overlay dùng tag khả biến + trộn cấu hình môi trường khi copy tay):**
+          ```yaml
+          # apps/billing/overlays/prod/kustomization.yaml (SAI!)
+          apiVersion: kustomize.config.k8s.io/v1beta1
+          kind: Kustomization
+          resources:
+            - ../../base
+          images:
+            - name: registry.internal/apps/billing
+              newTag: release-4.7 # SAI: Tag khả biến -> trỏ sang digest khác sau khi staging test xong!
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After — Digest-Pinned Kustomize Overlays + Automated Promotion PR)
+
+          Tách biệt cấu trúc **`base/` + `overlays/{dev,staging,prod}/`**, chỉ ghim trường `digest: sha256:...` trong `kustomization.yaml` (cập nhật tự động bằng `kustomize edit set image` hoặc `yq` qua Promotion PR mà không chạm vào `configMapGenerator`/patch cấu hình riêng của Production).
+
+          **1) Cấu trúc Kustomize tách biệt Cấu hình Môi trường vs Image Digest (`overlays/staging` & `overlays/prod`):**
+          ```yaml
+          # apps/billing/overlays/staging/kustomization.yaml
+          apiVersion: kustomize.config.k8s.io/v1beta1
+          kind: Kustomization
+          resources:
+            - ../../base
+          patches:
+            - path: env-tuning-patch.yaml # Chứa DB_MAX_POOL=15 riêng của staging
+          images:
+            - name: registry.internal/apps/billing
+              newName: registry.internal/apps/billing
+              digest: sha256:8a91c34f2b884b6e35c4657d7d08d1f778c7969e3d3a1f73f5b46e68a25d9a10
+          ```
+          ```yaml
+          # apps/billing/overlays/prod/kustomization.yaml
+          apiVersion: kustomize.config.k8s.io/v1beta1
+          kind: Kustomization
+          resources:
+            - ../../base
+          patches:
+            - path: env-tuning-patch.yaml # Luôn giữ nguyên DB_MAX_POOL=60 riêng của production!
+          images:
+            - name: registry.internal/apps/billing
+              newName: registry.internal/apps/billing
+              # Chỉ trường `digest` này được phép cập nhật khi thăng cấp từ Staging -> Production
+              digest: sha256:8a91c34f2b884b6e35c4657d7d08d1f778c7969e3d3a1f73f5b46e68a25d9a10
+          ```
+
+          **2) GitHub Actions Promotion Workflow tự động mở PR chỉ nâng Digest từ Staging sang Production (`gitops-promote.yml`):**
+          ```yaml
+          name: Promote Verified Staging Digest to Production
+          on:
+            workflow_dispatch:
+              inputs:
+                service:
+                  required: true
+                  default: "billing"
+
+          jobs:
+            open-prod-promotion-pr:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+
+                - name: Extract verified digest from staging overlay and update ONLY prod image digest
+                  run: |
+                    STG_FILE="apps/${{ inputs.service }}/overlays/staging/kustomization.yaml"
+                    PROD_FILE="apps/${{ inputs.service }}/overlays/prod/kustomization.yaml"
+
+                    # Lấy chính xác sha256 đã chạy qua staging (không dùng mutable tag!)
+                    STG_DIGEST=$(yq '.images[0].digest' "$STG_FILE")
+                    [[ "$STG_DIGEST" == sha256:* ]] || { echo "ERROR: Staging must be pinned by sha256 digest!"; exit 1; }
+
+                    # Chỉ cập nhật .images[0].digest ở prod, giữ nguyên toàn bộ env-tuning-patch.yaml của prod!
+                    yq -i ".images[0].digest = \"${STG_DIGEST}\"" "$PROD_FILE"
+
+                    git diff "$PROD_FILE"
+                    # Mở Pull Request bắt buộc 2 reviewer (Release Lead + App Owner) duyệt trước khi merge
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Validate tĩnh Kustomize render và chặn mutable tag trong CI (`kustomize-promote-check.sh`):**
+            ```bash
+            # 1. Render thực tế manifest cho prod và kiểm tra image bắt buộc có @sha256:
+            kubectl kustomize apps/billing/overlays/prod | grep -E "image: "
+            # 2. Chặn tuyệt đối bất kỳ PR nào vào overlays/prod sử dụng `newTag` thay vì `digest`
+            if grep -rn "newTag:" apps/*/overlays/prod/kustomization.yaml; then
+              echo "ERROR: Mutable newTag forbidden in prod GitOps overlay!" >&2
+              exit 1
+            fi
+            ```
+          - **Xác minh truy vết cấu hình khi review PR:** Khi xem `git diff` của Promotion PR, reviewer chỉ thấy thay đổi đúng 1 dòng `digest: sha256:...` (kèm liên kết tới commit nguồn & báo cáo test staging), loại bỏ hoàn toàn nguy cơ lẫn tham số `dev` sang `prod`.
+          - **Case biên tự thực hành:**
+            1. Trường hợp bản sửa lỗi vừa đổi code vừa cần **thêm một key cấu hình mới** trong `ConfigMap` (không phải sửa giá trị `dev` sang `prod`): đưa cấu trúc khóa mặc định an toàn vào `base/configmap.yaml`, và dùng Kustomize `patches` riêng trong từng `overlays/{dev,staging,prod}` để gán giá trị đặc thù môi trường; Promotion PR kiểm tra `kustomize build` không để thiếu biến môi trường ở Production.
+            2. Kết hợp **Kyverno ClusterPolicy** từ chối các Pod trên Production không mang `@sha256:` làm chốt chặn bảo vệ lớp cuối trên cluster.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một đội lưu manifest Kubernetes trong Git để Argo CD đối soát, nhưng một commit vô tình chứa mật khẩu cơ sở dữ liệu trong Secret dạng base64 và đã được đồng bộ sang cả staging lẫn production. Sau khi xóa giá trị khỏi nhánh chính, thông tin nhạy cảm vẫn có trong lịch sử repository và bản sao của các lập trình viên; một số nhóm đề xuất mã hóa secret trước khi commit, nhóm khác muốn controller lấy giá trị từ kho bí mật bên ngoài. Đội bảo mật cần đánh giá các ranh giới tin cậy, quyền truy cập và vòng đời khóa bí mật khi chọn cách quản lý secret trong luồng GitOps."
         resolve: "Xử lý ngay sự cố lộ bí mật bằng cách xoay vòng (rotate) mật khẩu cơ sở dữ liệu trên cả staging và production vì giá trị base64 vẫn nằm trong lịch sử Git và máy cục bộ của lập trình viên, đồng thời kích hoạt quét secret tự động trong CI/pre-commit để chặn commit nhầm về sau. Để quản lý dài hạn trong GitOps, lựa chọn theo mô hình hạ tầng: ưu tiên dùng External Secrets Operator lấy giá trị trực tiếp từ kho bí mật tập trung (như Vault hoặc Cloud Secret Manager) theo phân quyền IAM từng môi trường nếu cần xoay khóa tập trung và không lưu bất kỳ dữ liệu mật nào trong Git; hoặc dùng Sealed Secrets/SOPS nếu muốn lưu bản đã mã hóa trong Git nhưng phải tách khóa giải mã riêng cho từng môi trường và quản lý chặt chu kỳ xoay khóa."
         knowledge: "Mã hóa `base64` trong Kubernetes `Secret` chỉ là bước chuyển đổi định dạng văn bản, hoàn toàn không có khả năng bảo mật; một khi đã commit vào Git, bí mật tồn tại vĩnh viễn trong lịch sử phân tán. Quản lý secrets theo chuẩn GitOps gồm hai hướng chính có ranh giới tin cậy khác nhau: (1) mã hóa tại client trước khi đưa vào Git (Sealed Secrets, SOPS) giữ nguyên tính khai báo đơn nguồn nhưng đòi hỏi bảo vệ và xoay vòng khóa giải mã theo từng cụm; (2) tích hợp kho bí mật ngoài (External Secrets Operator) chỉ lưu tham chiếu trong Git và ủy thác việc đọc/xoay khóa cho bộ quản lý bí mật chuyên dụng."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ (Before — Commit Secret `base64` vào Git)
+
+          `base64` chỉ là mã hóa biểu diễn (encoding), bất kỳ ai đọc repo đều giải mã tức thì bằng `echo ... | base64 -d`. Khi đã commit lên nhánh chính và Argo CD đã đồng bộ sang Staging & Production:
+          1. **Xóa ở commit sau là vô tác dụng:** Mật khẩu vẫn nằm vĩnh viễn trong lịch sử `git log` và bản clone của toàn bộ lập trình viên.
+          2. **Rủi ro chung môi trường:** Một khi DB password cũ bị lộ trong lịch sử Git, kẻ tấn công chỉ cần truy cập tới DB endpoint là kết nối được ngay.
+
+          **Before (Kubernetes Secret chứa base64 plaintext trong GitOps repo):**
+          ```yaml
+          # NGUY HIỂM: base64 KHÔNG PHẢI MÃ HÓA! Bất kỳ ai đọc repo đều decode được mật khẩu thật!
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: db-credentials
+          type: Opaque
+          data:
+            password: PGV4YW1wbGVfZGVjb2RlZF9wbGFpbnRleHQ+
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After — Incident Rotation + External Secrets Operator vs SOPS + CI Gate)
+
+          Thực hiện xử lý sự cố trước tiên (**Rotate mật khẩu DB ngay trên Staging & Production**, dọn lịch sử Git và chặn `kind: Secret` plaintext trong CI), sau đó chuẩn hóa kiến trúc quản lý secret bằng **External Secrets Operator (ESO)** (khuyến nghị khi đã có Vault/Cloud Secret Manager) hoặc **SOPS/Sealed Secrets** (khi cần tự chứa trong Git).
+
+          **1) Bảng phân tích Ranh giới Tin cậy & Quyền truy cập:**
+          | Tiêu chí | `External Secrets Operator (ESO)` | `Sealed Secrets / SOPS` |
+          |---|---|---|
+          | **Dữ liệu lưu trong Git** | **Không** lưu secret (chỉ lưu `ExternalSecret` reference tới path Vault/AWS) | Lưu **ciphertext** đã mã hóa trong Git |
+          | **Ranh giới tin cậy giải mã** | `SecretStore` + Workload Identity (`IRSA`) đọc từ Vault/KMS tại từng cụm | Controller trong cụm giữ Private Key (Sealed Secrets) hoặc KMS/Age key (SOPS) |
+          | **Xoay vòng mật khẩu (Rotation)** | **Rất dễ**: đổi trong Vault/AWS → ESO tự sync (`refreshInterval: 1h`) không cần commit Git | Phải mã hóa lại ciphertext và mở PR commit lại vào Git |
+
+          **2) Triển khai chuẩn External Secrets Operator (chỉ lưu tham chiếu an toàn trong Git — `external-db-secret.yaml`):**
+          ```yaml
+          apiVersion: external-secrets.io/v1beta1
+          kind: SecretStore
+          metadata:
+            name: vault-prod-store
+            namespace: prod-orders
+          spec:
+            provider:
+              aws: # Hoặc HashiCorp Vault với Kubernetes Auth riêng cho prod-orders!
+                service: SecretsManager
+                region: ap-southeast-1
+                auth:
+                  jwt:
+                    serviceAccountRef:
+                      name: eso-prod-orders-sa # Cô lập IAM chỉ đọc đúng secret của prod-orders
+          ---
+          apiVersion: external-secrets.io/v1beta1
+          kind: ExternalSecret
+          metadata:
+            name: db-credentials
+            namespace: prod-orders
+          spec:
+            refreshInterval: "1h" # Tự động cập nhật khi secret được xoay vòng trong Secret Manager
+            secretStoreRef:
+              name: vault-prod-store
+              kind: SecretStore
+            target:
+              name: db-credentials
+              creationPolicy: Owner
+            data:
+              - secretKey: password
+                remoteRef:
+                  key: "prod/orders/postgres"
+                  property: "password"
+                  version: "AWSCURRENT"
+          ```
+
+          **3) Cổng kiểm tra CI chặn tuyệt đối commit Kubernetes `Secret` trần vào GitOps (`block-plaintext-secrets.sh`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          # 1. Quét Gitleaks toàn lịch sử PR
+          gitleaks detect --source . --verbose --redact
+          # 2. Chặn bất kỳ manifest YAML nào khai báo kind: Secret trần (chỉ cho phép ExternalSecret hoặc SealedSecret)
+          if grep -rnE "^kind:\s*Secret\s*$" apps/ platform/; then
+            echo "ERROR: Plaintext Kubernetes 'kind: Secret' is forbidden in GitOps repo! Use ExternalSecret or SealedSecret." >&2
+            exit 1
+          fi
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Validate tĩnh manifests ESO và script chặn Secret trần:**
+            ```bash
+            kubectl apply --dry-run=client -f external-db-secret.yaml
+            bash -n block-plaintext-secrets.sh
+            ```
+          - **Xác minh sau xoay vòng sự cố:**
+            1. Đổi mật khẩu DB mới trực tiếp trong AWS Secrets Manager / Vault (giá trị cũ trong lịch sử Git lập tức vô hiệu).
+            2. Theo dõi `kubectl -n prod-orders get externalsecret db-credentials` cho tới khi `STATUS=SecretSynced`, `READY=True`, rồi kiểm tra log kết nối DB của Pod mới chạy thành công.
+          - **Case biên tự thực hành:**
+            1. Trường hợp dùng **Sealed Secrets / SOPS** cho môi trường air-gapped không có Vault ngoài: phải cấu hình khóa giải mã **tách riêng theo từng cụm (`staging-key` vs `prod-key`)** để secret mã hóa cho Staging không bao giờ giải mã hoặc dùng nhầm trên Production, đồng thời thiết lập lịch xoay vòng khóa định kỳ (`kubeseal` key rotation).
+            2. Đảm bảo quyền đọc `Secret` trên Kubernetes RBAC chỉ cấp cho đúng `ServiceAccount` hoặc ESO/controller cần thiết, không cấp `get/list secrets` toàn cục cho user đọc dashboard.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -40,14 +393,258 @@ caseStudy:
         situation: "Một cụm Kubernetes dùng chung được quản lý bằng Argo CD cho nhiều nhóm sản phẩm; mỗi nhóm có repository riêng, nhưng một Application do lập trình viên tạo có thể chọn namespace production của nhóm khác và tham chiếu manifest định nghĩa ClusterRoleBinding. Tài khoản đăng nhập portal chỉ được quyền sửa một ứng dụng, trong khi service account của controller có quyền triển khai rộng trên toàn cụm và cấu hình AppProject chưa giới hạn đầy đủ nguồn Git hay đích triển khai. Nhóm platform cần phân tích đường đi của quyền từ người dùng, repository đến controller và khả năng áp dụng chính sách cô lập nhiều tenant."
         resolve: "Bịt lỗ hổng leo thang đặc quyền trên đường truyền quyền từ người dùng qua controller bằng ba lớp kiểm soát: (1) cấu hình chặt chẽ từng `AppProject` cho mỗi nhóm sản phẩm để khóa danh sách `sourceRepos` được phép, giới hạn `destinations` chỉ vào đúng cụm/namespace thuộc sở hữu của nhóm và chặn tài nguyên cấp cụm (`clusterResourceWhitelist` bỏ trống hoặc loại trừ `ClusterRoleBinding`); (2) thu hẹp quyền tạo/sửa `Application` của lập trình viên trên portal (hoặc buộc định nghĩa `Application` qua template được platform kiểm soát trong namespace riêng theo mô hình App-of-Apps/ApplicationSet có kiểm duyệt); (3) kết hợp policy engine (Kyverno/OPA Gatekeeper) tại tầng Kubernetes API Server làm lớp chặn cuối đối với các manifest vượt quyền."
         knowledge: "Trong nền tảng GitOps đa thuê bao (multi-tenant), controller thường sở hữu quyền quản trị cụm rộng lớn để triển khai nhiều dịch vụ; nếu không ràng buộc chặt phạm vi triển khai theo từng tenant, hệ thống dễ gặp lỗ hổng ủy quyền nhầm lẫn (Confused Deputy), cho phép một người dùng có quyền hạn chế trên ứng dụng chiếm quyền namespace khác hoặc tự cấp `ClusterRoleBinding`. Do đó phân quyền giao diện portal (RBAC) chưa đủ an toàn mà phải kết hợp cô lập phạm vi nguồn-đích tại `AppProject` và chính sách kiểm soát tại Admission Controller của Kubernetes."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ (Before — Lỗ hổng Confused Deputy trong Argo CD)
+
+          Lập trình viên dù chỉ có quyền trên portal với một `Application` vẫn có thể leo thang đặc quyền chiếm toàn bộ cụm qua **chuỗi ủy quyền nhầm lẫn (Confused Deputy)**:
+          1. **Controller có `cluster-admin`:** ServiceAccount của `argocd-application-controller` cần quyền rộng để triển khai cho nhiều đội.
+          2. **`AppProject` mở quá rộng (`default` hoặc `*`):** `sourceRepos: ['*']`, `destinations: [{namespace: '*', server: '*'}]`, và `clusterResourceWhitelist: [{group: '*', kind: '*'}]` cho phép `Application` của Team A trỏ sang `namespace: team-b-prod` hoặc đẩy `ClusterRoleBinding` tự phong `cluster-admin` cho Pod của mình!
+          3. **Thiếu lớp chặn ở K8s API Server:** Không có Kyverno/OPA chặn việc tạo `Application` vượt phạm vi hoặc chặn `ClusterRoleBinding` ngoài namespace `argocd-platform`.
+
+          **Before (AppProject lỏng lẻo cho phép chiếm namespace nhóm khác và tạo `ClusterRoleBinding`):**
+          ```yaml
+          # NGUY HIỂM: AppProject mặc định mở toang sourceRepos, destinations và clusterResourceWhitelist!
+          apiVersion: argoproj.io/v1alpha1
+          kind: AppProject
+          metadata:
+            name: team-a-project
+            namespace: argocd
+          spec:
+            sourceRepos: ["*"]
+            destinations:
+              - namespace: "*"
+                server: "https://kubernetes.default.svc"
+            clusterResourceWhitelist:
+              - group: "*"
+                kind: "*"
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After — 3-Layer Multi-Tenant Isolation)
+
+          Khóa chặt đường đi quyền hạn qua 3 lớp phòng thủ sâu: (1) **`AppProject` cô lập tuyệt đối** cho từng team (khóa `sourceRepos`, khóa `destinations` chỉ vào namespace của team đó, cấm mọi tài nguyên cấp cluster trừ `Namespace` nếu platform tạo trước), (2) **Argo CD RBAC (`argocd-rbac-cm`)** không cho user tự chọn `project` khác hoặc sửa `AppProject`, kết hợp `ApplicationSet` / `App-of-Apps` do Platform quản lý, và (3) **Kyverno ClusterPolicy** chặn mọi manifest `ClusterRoleBinding` hoặc `Application` vượt namespace ngay tại Kubernetes Admission.
+
+          **1) `AppProject` cô lập chặt cho Team A (`team-a-appproject.yaml`):**
+          ```yaml
+          apiVersion: argoproj.io/v1alpha1
+          kind: AppProject
+          metadata:
+            name: team-a
+            namespace: argocd
+          spec:
+            description: "Isolated GitOps Project for Team A"
+            # 1. Chỉ cho phép đồng bộ từ đúng repo Git của Team A
+            sourceRepos:
+              - "https://git.internal/team-a/*"
+            # 2. Chỉ cho phép triển khai vào các namespace thuộc sở hữu Team A
+            destinations:
+              - namespace: "team-a-dev"
+                server: "https://kubernetes.default.svc"
+              - namespace: "team-a-prod"
+                server: "https://kubernetes.default.svc"
+            # 3. CẤM TUYỆT ĐỐI tài nguyên cấp Cluster (ClusterRole, ClusterRoleBinding, CRD, MutatingWebhook)!
+            clusterResourceWhitelist: []
+            # 4. Chỉ cho phép tạo các tài nguyên namespaced an toàn, loại trừ NetworkPolicy/ResourceQuota nếu platform quản lý
+            namespaceResourceBlacklist:
+              - group: "argoproj.io"
+                kind: "AppProject"
+              - group: "argoproj.io"
+                kind: "Application"
+          ```
+
+          **2) Argo CD RBAC cô lập thao tác theo từng `AppProject` (`argocd-rbac-cm.yaml`):**
+          ```yaml
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: argocd-rbac-cm
+            namespace: argocd
+          data:
+            policy.default: ""
+            policy.csv: |
+              # Team A chỉ được xem và sync các Application thuộc project `team-a`, KHÔNG được sửa AppProject hay tạo app vào project khác!
+              p, role:team-a-dev, applications, get, team-a/*, allow
+              p, role:team-a-dev, applications, sync, team-a/*, allow
+              p, role:team-a-dev, applications, override, team-a/*, deny
+              p, role:team-a-dev, projects, get, team-a, allow
+              g, okta-group-team-a, role:team-a-dev
+          ```
+
+          **3) Kyverno Policy lớp chặn cuối tại K8s API Server (`restrict-argocd-applications.yaml`):**
+          ```yaml
+          apiVersion: kyverno.io/v1
+          kind: ClusterPolicy
+          metadata:
+            name: enforce-tenant-argocd-boundaries
+          spec:
+            validationFailureAction: Enforce
+            rules:
+              - name: block-cross-namespace-or-default-project
+                match:
+                  any:
+                    - resources:
+                        kinds: ["Application"]
+                        namespaces: ["argocd"]
+                validate:
+                  message: "Application must NOT use 'default' project; destination namespace must start with project prefix."
+                  pattern:
+                    spec:
+                      project: "!default"
+              - name: block-clusterrolebinding-outside-platform-ns
+                match:
+                  any:
+                    - resources:
+                        kinds: ["ClusterRoleBinding", "ClusterRole"]
+                preconditions:
+                  all:
+                    - key: "{{ request.userInfo.username }}"
+                      operator: Equals
+                      value: "system:serviceaccount:argocd:argocd-application-controller"
+                validate:
+                  message: "Argo CD application controller cannot apply ClusterRoleBinding unless labeled platform-owned."
+                  pattern:
+                    metadata:
+                      labels:
+                        platform.company.internal/managed-by: "platform-gitops"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Validate tĩnh manifests `AppProject`, `ConfigMap` RBAC và `ClusterPolicy`:**
+            ```bash
+            kubectl apply --dry-run=client -f team-a-appproject.yaml
+            kubectl apply --dry-run=client -f argocd-rbac-cm.yaml
+            kubectl apply --dry-run=client -f restrict-argocd-applications.yaml
+            ```
+          - **Kiểm thử kịch bản leo thang đặc quyền (Negative Security Test):**
+            1. Thử thêm `ClusterRoleBinding` vào repo `https://git.internal/team-a/app-gitops` -> Argo CD từ chối sync ngay với lỗi `ClusterRoleBinding is not permitted in project team-a`.
+            2. Thử sửa `destination.namespace: team-b-prod` trong `Application` thuộc `team-a` -> bị từ chối ở cả `AppProject` lẫn `argocd-rbac-cm`.
+          - **Case biên tự thực hành:**
+            1. Với Argo CD v2.5+ hỗ trợ tính năng **Applications in any namespace**: nếu cho phép team đặt CRD `Application` trong chính namespace `team-a-gitops` của họ, hãy kiểm tra cấu hình `sourceNamespaces` trên `AppProject` chỉ cho phép `team-a` nhận `Application` từ đúng `team-a-gitops` (chống Team B tạo app trỏ vào project Team A).
+            2. Tách hẳn **hai Argo CD instance** (1 instance cho `platform-infra` có quyền `ClusterRole`/`CRD`, và 1 instance cho `tenant-apps` chỉ có quyền `Role` trong các namespace ứng dụng) để giảm bán kính ảnh hưởng xuống mức tuyệt đối.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một hệ thống sử dụng Flux để đồng bộ CustomResource của operator cơ sở dữ liệu cùng manifest cài đặt CRD và controller trong các thành phần độc lập; khi khởi tạo cụm mới, tài nguyên tùy biến được áp dụng trước khi CRD sẵn sàng nên lần reconcile đầu thất bại. Những lần chạy sau có lúc thành công, có lúc workload vẫn chưa sẵn sàng dù manifest đã được áp dụng, còn ứng dụng phụ thuộc đã bắt đầu nhận lưu lượng. Đội vận hành cần đánh giá thứ tự phụ thuộc, khác biệt giữa áp dụng thành công và hoạt động khỏe mạnh, cũng như khả năng tái tạo kết quả khi bootstrap môi trường GitOps từ đầu."
         resolve: "Thiết lập đồ thị phụ thuộc tường minh và kiểm tra điều kiện khỏe mạnh trong cấu hình Flux để quá trình bootstrap cụm mới luôn tái tạo tất định: tách riêng các `Kustomization` theo từng tầng gồm tầng hạ tầng (CRD + controller operator) và tầng dữ liệu (CustomResource), khai báo trường `dependsOn` để tầng sau chỉ chạy khi tầng trước đã hoàn tất. Đồng thời bật `wait: true` hoặc khai báo `healthChecks` cụ thể cho Deployment của operator và CustomResource cơ sở dữ liệu (chờ điều kiện `Ready` thay vì chỉ kiểm tra lệnh apply thành công), bảo đảm các ứng dụng phụ thuộc chỉ đồng bộ hoặc nhận lưu lượng sau khi database thực sự sẵn sàng phục vụ."
         knowledge: "Trong Kubernetes và GitOps, việc áp dụng manifest thành công (`Synced`/`Applied`) chỉ phản ánh rằng API Server đã lưu đặc tả vào `etcd`, không đồng nghĩa với việc CRD đã được đăng ký xong hoặc pod/database bên dưới đã hoạt động khỏe mạnh (`Healthy`/`Ready`). Khi các thành phần có quan hệ phụ thuộc vòng đời (CRD → Operator → CustomResource → Ứng dụng) được đồng bộ song song mà thiếu `dependsOn` (hoặc `sync-wave`) và kiểm tra sức khỏe đầu-cuối, quá trình khởi tạo cụm mới từ đầu (clean bootstrap) sẽ rơi vào điều kiện tranh đua (race condition) và cho kết quả thiếu ổn định."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ (Before — Reconcile song song không `dependsOn` / `healthChecks`)
+
+          Khi bootstrap cụm mới hoàn toàn bằng Flux mà tách CRD/Operator, Database CustomResource (`PostgresCluster`) và Ứng dụng thành các `Kustomization` chạy song song không có thứ tự phụ thuộc:
+          1. **Race Condition ở bước Apply:** `Kustomization` chứa `PostgresCluster` chạy trước khi CRD được API Server đăng ký → lỗi `no matches for kind "PostgresCluster" in version "..."`.
+          2. **Nhầm lẫn "Applied" với "Healthy/Ready":** Dù áp dụng xong CRD và tạo Deployment Operator thành công (`Applied`), nhưng nếu không bật `wait: true` hay `healthChecks`, Flux cho phép chạy tiếp ngay trước khi Operator Pod sẵn sàng hoặc trước khi Database Cluster khởi tạo xong bảng & nhận kết nối → Ứng dụng khởi động sớm gặp `CrashLoopBackOff` và nhận lưu lượng lỗi!
+
+          **Before (3 Kustomization chạy đồng thời không `dependsOn` và không kiểm tra sức khỏe):**
+          ```yaml
+          # SAI: Chạy song song cùng lúc -> fails ngẫu nhiên khi bootstrap cụm mới!
+          apiVersion: kustomize.toolkit.fluxcd.io/v1
+          kind: Kustomization
+          metadata:
+            name: app-backend
+            namespace: flux-system
+          spec:
+            interval: 5m
+            path: ./apps/backend
+            prune: true
+            # Thiếu dependsOn + thiếu healthChecks trên tầng DB!
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After — Flux Layered Dependency Graph + Health Checks)
+
+          Phân tầng khởi tạo tất định (Deterministic Bootstrap) theo đúng đồ thị phụ thuộc **4 lớp (`infra-crds` → `db-operator` → `db-cluster-cr` → `apps`)** với **`dependsOn`**, **`wait: true`** và **`healthChecks`** cho cả `Deployment` lẫn `CustomResource` cơ sở dữ liệu.
+
+          ```yaml
+          # clusters/prod/bootstrap-graph.yaml — Chuỗi phụ thuộc tất định trong Flux v2
+          ---
+          # Tầng 1: Cài đặt CRD trước và chờ CRD Established
+          apiVersion: kustomize.toolkit.fluxcd.io/v1
+          kind: Kustomization
+          metadata:
+            name: 01-db-crds
+            namespace: flux-system
+          spec:
+            interval: 10m
+            sourceRef:
+              kind: GitRepository
+              name: gitops-repo
+            path: ./infrastructure/postgres-operator/crds
+            prune: false # Bảo vệ CRD không bị prune nhầm làm mất toàn bộ DB CR!
+            wait: true   # Chờ CRD sẵn sàng trên API Server
+          ---
+          # Tầng 2: Triển khai Controller Operator và đợi Pod Operator Ready
+          apiVersion: kustomize.toolkit.fluxcd.io/v1
+          kind: Kustomization
+          metadata:
+            name: 02-db-operator
+            namespace: flux-system
+          spec:
+            interval: 10m
+            dependsOn:
+              - name: 01-db-crds
+            sourceRef:
+              kind: GitRepository
+              name: gitops-repo
+            path: ./infrastructure/postgres-operator/controller
+            prune: true
+            wait: true
+            timeout: 5m
+          ---
+          # Tầng 3: Tạo CustomResource Database và CHỜ điều kiện Ready=True của DB Cluster
+          apiVersion: kustomize.toolkit.fluxcd.io/v1
+          kind: Kustomization
+          metadata:
+            name: 03-payments-db
+            namespace: flux-system
+          spec:
+            interval: 5m
+            retryInterval: 30s
+            dependsOn:
+              - name: 02-db-operator
+            sourceRef:
+              kind: GitRepository
+              name: gitops-repo
+            path: ./data/payments-db
+            prune: false
+            wait: true # Kiểm tra status.conditions[type=Ready] trên các tài nguyên hỗ trợ kstatus!
+            timeout: 10m
+            healthChecks:
+              - apiVersion: postgresql.cnpg.io/v1
+                kind: Cluster
+                name: payments-pg-cluster
+                namespace: prod-payments
+          ---
+          # Tầng 4: Chỉ đồng bộ & mở traffic cho ứng dụng SAU KHI Database thực sự Healthy/Ready!
+          apiVersion: kustomize.toolkit.fluxcd.io/v1
+          kind: Kustomization
+          metadata:
+            name: 04-payments-app
+            namespace: flux-system
+          spec:
+            interval: 5m
+            dependsOn:
+              - name: 03-payments-db
+            sourceRef:
+              kind: GitRepository
+              name: gitops-repo
+            path: ./apps/payments/overlays/prod
+            prune: true
+            wait: true
+            timeout: 5m
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Validate tĩnh manifests Flux & theo dõi đồ thị phụ thuộc khi bootstrap:**
+            ```bash
+            kubectl apply --dry-run=client -f clusters/prod/bootstrap-graph.yaml
+            # Theo dõi trạng thái từng tầng theo đúng thứ tự 01 -> 02 -> 03 -> 04:
+            flux get kustomizations -n flux-system --watch
+            ```
+          - **Kiểm chứng tính tất định trên cụm trắng (Clean Bootstrap Test):**
+            Chạy thử trên một cụm kind/staging trắng xóa và xác nhận lần reconcile đầu tiên của `04-payments-app` chuyển sang trạng thái `DependencyNotReady` chờ `03-payments-db` đạt `Ready=True`, hoàn toàn không phát sinh lỗi `no matches for kind` hay `CrashLoopBackOff`.
+          - **Case biên tự thực hành:**
+            1. Trường hợp CustomResource của vendor bên thứ ba **không** tuân theo chuẩn `kstatus` (`status.conditions[].type=Ready` không tồn tại, ví dụ dùng `status.phase=Running`): sử dụng trường `healthCheckExprs` (CEL expression từ Flux v2.2+) ngay trong `Kustomization` để viết điều kiện kiểm tra chính xác `status.phase == 'Running'`.
+            2. Với **Argo CD**, thực hiện cơ chế tương đương bằng annotation `argocd.argoproj.io/sync-wave` (`"-2"` cho CRD, `"-1"` cho Operator, `"0"` cho DB CR kèm custom Lua Health Check trong `argocd-cm`, `"1"` cho Ứng dụng).
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -57,14 +654,181 @@ caseStudy:
         situation: "Một Deployment được GitOps quản lý có số replica mặc định trong Git, trong khi Horizontal Pod Autoscaler điều chỉnh replica theo tải và một admission webhook tự thêm nhãn vào pod template. Dashboard Argo CD thường xuyên hiển thị OutOfSync dù ứng dụng vẫn hoạt động, còn tùy chọn self-heal khiến số replica vừa được hệ thống autoscaling cập nhật có thể bị ghi đè khi đối soát. Đội SRE muốn bỏ qua mọi khác biệt để tránh cảnh báo, nhưng một lần sửa image ngoài Git từng gây sự cố. Nhóm cần đánh giá trường nào do từng controller sở hữu và cách phân biệt drift có chủ ý với thay đổi trái phép."
         resolve: "Không tắt toàn bộ phát hiện sai lệch vì sẽ làm mất khả năng phát hiện sửa đổi trái phép như trường hợp thay đổi `image` ngoài Git. Thay vào đó, xử lý theo phân quyền sở hữu từng trường dữ liệu: bỏ khai báo trường `spec.replicas` khỏi manifest Deployment khi tài nguyên đó đã giao cho HPA điều phối (hoặc cấu hình `ignoreDifferences` chính xác cho đường dẫn `/spec/replicas` và các nhãn do admission webhook thêm tại `/spec/template/metadata/labels`), kết hợp bật `RespectIgnoreDifferences=true` trong sync options để `self-heal` không ghi đè lại trạng thái của HPA. Giữ nguyên giám sát drift và tự động khôi phục đối với mọi trường cốt lõi do GitOps làm chủ như `image`, biến môi trường và cấu hình tài nguyên."
         knowledge: "Trong Kubernetes, một tài nguyên thường chịu sự quản lý đồng thời của nhiều controller (shared field ownership): GitOps nắm đặc tả ứng dụng và `image`, HPA điều chỉnh động `spec.replicas`, còn Mutating Admission Webhook chèn nhãn hoặc sidecar lúc khởi tạo. Nếu không tách biệt quyền sở hữu trường qua cấu hình bỏ qua có chọn lọc (`ignoreDifferences`) hoặc cơ chế `Server-Side Apply`, controller GitOps sẽ coi mọi thay đổi hợp lệ từ HPA/webhook là drift (`OutOfSync`) và ghi đè ngược lại, hoặc khiến đội vận hành phải tắt cảnh báo một cách nguy hiểm."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ (Before — Shared Field Ownership Conflict & Tắt hết Drift Check)
+
+          Trong một Deployment có HPA và Mutating Admission Webhook (ví dụ Istio sidecar hoặc policy injector), nhiều controller cùng chạm vào một resource:
+          - **Xung đột `spec.replicas`:** Git ghi `replicas: 3`; lúc cao điểm HPA nâng lên `12` pod; Argo CD `selfHeal: true` thấy `12 != 3` liền ép giảm ngược về `3` gây quá tải sập dịch vụ!
+          - **Drift giả từ Mutating Webhook:** Webhook tự chèn thêm nhãn (như `security.company.internal/injected: "true"`) làm Argo CD báo `OutOfSync` liên tục.
+          - **Phản ứng sai của SRE:** Tắt toàn bộ phát hiện drift hoặc bỏ `selfHeal` hoàn toàn sẽ tạo điểm mù nguy hiểm nếu ai đó sửa trái phép `image`, `env` hoặc `securityContext` ngoài Git.
+
+          **Before (khai báo cứng `replicas` trong Git khi đã dùng HPA + thiếu `ignoreDifferences`):**
+          ```yaml
+          # apps/api/deployment.yaml (SAI: vừa khai báo `replicas: 3` vừa chạy HPA!)
+          spec:
+            replicas: 3 # Ghi đè ngược quyết định của HPA mỗi lần Argo CD self-heal!
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After — Field Ownership Separation + Selective `ignoreDifferences` + `RespectIgnoreDifferences`)
+
+          Tách biệt rõ quyền sở hữu từng trường (**Shared Field Ownership**):
+          1. **Loại bỏ `spec.replicas` khỏi `Deployment` trong Git** khi đã giao cho `HorizontalPodAutoscaler` quản lý (hoặc cấu hình `ignoreDifferences` kèm `RespectIgnoreDifferences=true` để `self-heal` tôn trọng phần đã ignore).
+          2. **Chỉ định `ignoreDifferences` hẹp đúng đường dẫn JSON Pointer** cho các nhãn do admission webhook sinh ra (tuyệt đối không ignore `/spec/template/spec/containers` để giữ 100% giám sát drift cho `image`, `env`, `resources`).
+          3. Bật **`ServerSideApply=true`** để Kubernetes `managedFields` theo dõi rạch ròi chủ sở hữu từng field.
+
+          **1) Deployment bỏ `spec.replicas` (nhường quyền cho HPA) + Argo CD `Application` chuẩn (`argocd-hpa-aware-app.yaml`):**
+          ```yaml
+          # apps/api/base/deployment.yaml — KHÔNG đặt `spec.replicas` khi có HPA!
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: orders-api
+          spec:
+            selector:
+              matchLabels:
+                app: orders-api
+            template:
+              metadata:
+                labels:
+                  app: orders-api
+              spec:
+                containers:
+                  - name: orders-api
+                    image: registry.internal/apps/orders:v3.1.0@sha256:4b227777d4dd1fc61c6f884f48641d02b4d121d3fd328cb08b5531fcacdabf8a
+          ---
+          # argocd-hpa-aware-app.yaml
+          apiVersion: argoproj.io/v1alpha1
+          kind: Application
+          metadata:
+            name: orders-api-prod
+            namespace: argocd
+          spec:
+            project: production
+            source:
+              repoURL: "https://git.internal/platform/gitops-manifests.git"
+              targetRevision: main
+              path: apps/api/overlays/prod
+            destination:
+              server: https://kubernetes.default.svc
+              namespace: prod-orders
+            syncPolicy:
+              automated:
+                prune: true
+                selfHeal: true
+              syncOptions:
+                # BẮT BUỘC: Bảo đảm selfHeal không ghi đè các field đã liệt kê trong ignoreDifferences!
+                - RespectIgnoreDifferences=true
+                - ServerSideApply=true
+            ignoreDifferences:
+              # Nếu manifest cũ vẫn giữ spec.replicas, ignore có chọn lọc đúng đường dẫn này:
+              - group: apps
+                kind: Deployment
+                jsonPointers:
+                  - /spec/replicas
+              # Chỉ bỏ qua nhãn cụ thể do admission webhook tự chèn (dùng jqPathExpressions chính xác theo tên nhãn)
+              - group: apps
+                kind: Deployment
+                jqPathExpressions:
+                  - .spec.template.metadata.labels."webhook.company.internal/policy-version"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Validate tĩnh manifests & thử nghiệm phân biệt drift có chủ ý vs trái phép:**
+            ```bash
+            kubectl apply --dry-run=client -f argocd-hpa-aware-app.yaml
+            # Test 1 (Drift có chủ ý từ HPA): HPA scale Deployment lên 8 pod -> Argo CD vẫn phải báo Synced!
+            kubectl -n prod-orders scale deployment/orders-api --replicas=8
+            argocd app get orders-api-prod # Kỳ vọng: Status=Synced (không bị selfHeal ép về 3!)
+
+            # Test 2 (Drift trái phép ở `image`): Sửa image ngoài Git -> Argo CD BẮT BUỘC phát hiện & self-heal ngay lập tức!
+            kubectl -n prod-orders set image deployment/orders-api orders-api=nginx:latest
+            argocd app diff orders-api-prod # Hoặc quan sát selfHeal lập tức trả về @sha256:4b22...
+            ```
+          - **Case biên tự thực hành:**
+            1. Kiểm tra tính năng **`managedFieldsManagers`** trong `ignoreDifferences` (từ Argo CD 2.5+) kết hợp `ServerSideApply=true`: khai báo `managedFieldsManagers: ["kube-controller-manager"]` hoặc `["istio-injector"]` để Argo CD tự động tôn trọng các field do controller cụ thể sở hữu mà không cần liệt kê thủ công từng JSON pointer.
+            2. Với **Flux (`Kustomization`)**, Flux dùng **Server-Side Apply** mặc định; chỉ cần **bỏ `spec.replicas`** khỏi file YAML trong Git là Flux không bao giờ chạm hay ghi đè số replica do HPA điều chỉnh! Hãy kiểm tra `kubectl get deploy orders-api -o yaml --show-managed-fields` để nhìn thấy rõ manager `flux-kustomize-controller` vs `kube-controller-manager`.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một bản triển khai đã được Argo CD đồng bộ thành công trên production nhưng sau đó xuất hiện lỗi tương thích với schema cơ sở dữ liệu vừa được migration; trưởng nhóm yêu cầu revert commit GitOps để quay về image của bản phát hành trước. Cơ sở dữ liệu đã có cột mới và một số bản ghi được lưu theo định dạng mà ứng dụng cũ không đọc được; đồng thời job migration được kích hoạt bằng cơ chế triển khai riêng và không nằm trong lịch sử đồng bộ manifest. Nhóm cần đánh giá giới hạn của rollback bằng Git, mối liên hệ giữa trạng thái ứng dụng và dữ liệu, cùng bằng chứng để xác định khả năng khôi phục an toàn."
         resolve: "Ngăn việc `git revert` mù quáng vì quay về image cũ không tự động hoàn tác được schema và dữ liệu đã ghi theo định dạng mới, thậm chí có thể làm dịch vụ lỗi nặng hơn. Trước hết kiểm chứng mức độ tương thích ngược của dữ liệu thực tế đang lưu trong cơ sở dữ liệu: nếu bản ghi mới không đọc được ở mã cũ, cần chọn hướng vá lỗi tiến tới (roll-forward bản sửa tương thích dữ liệu mới) hoặc khôi phục đồng bộ cả database về snapshot trước migration (nếu chấp nhận mất dữ liệu phát sinh) rồi mới revert commit GitOps. Về quy trình dài hạn, đưa job migration vào chung luồng đồng bộ GitOps (như PreSync hook) và áp dụng chiến lược di trú tương thích hai chiều (expand-and-contract) để bảo đảm `git revert` luôn khả thi."
         knowledge: "Thao tác `git revert` trong GitOps chỉ có tác dụng khôi phục trạng thái khai báo phi trạng thái (stateless resources như Deployment, image, ConfigMap), hoàn toàn không đảo ngược được thay đổi đã thực thi trên dữ liệu bền vững (stateful database schema and records). Khi migration dữ liệu chạy tách rời khỏi lịch sử GitOps và phá vỡ tương thích ngược, ứng dụng và dữ liệu bị lệch pha phiên bản trong tình huống sự cố. Do đó điều kiện tiên quyết để rollback bằng Git an toàn là đồng bộ hóa quy trình migration với lịch sử phát hành và thiết kế lược đồ tương thích tiến-lùi trong giai đoạn chuyển tiếp."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ (Before — `git revert` mù quáng khi Schema DB đã thay đổi phá vỡ tương thích ngược)
+
+          `git revert` trong GitOps chỉ hoàn tác trạng thái stateless của Pod (`Deployment`, `image`), hoàn toàn **không hoàn tác được DDL/DML đã chạy trên Database**. Trong tình huống này:
+          1. **Phản ứng sai nếu chạy `git revert` ngay:** Phiên bản code cũ `v1` không hiểu cột mới hoặc định dạng JSON/Enum mới mà các bản ghi vừa phát sinh đã ghi vào DB → sau khi revert image về `v1`, dịch vụ tiếp tục crash hoặc làm hỏng dữ liệu khi đọc bản ghi mới!
+          2. **Migration nằm ngoài lịch sử GitOps:** Job migration chạy tách riêng nên trong Git history không thấy phiên bản schema nào đi cặp với bản ứng dụng nào.
+
+          **Before (Migration phá vỡ tương thích ngay trong 1 bước & nằm ngoài Argo CD PreSync):**
+          ```sql
+          -- SAI: Đổi tên/xóa cột cũ hoặc đổi kiểu dữ liệu ngay -> ứng dụng v1 trước đó chết ngay nếu git revert!
+          ALTER TABLE orders RENAME COLUMN status_code TO status_payload_v2;
+          ALTER TABLE orders DROP COLUMN legacy_amount;
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After — Incident Triage Matrix + Expand-and-Contract + Argo CD `PreSync` Hook)
+
+          Chia giải pháp thành **2 phần**: (1) **Quy trình quyết định khôi phục ngay lúc sự cố** (kiểm chứng tương thích dữ liệu trước khi chọn Roll-Forward hay PITR Restore), và (2) **Thiết kế dài hạn Expand-and-Contract gắn trong Argo CD `PreSync` Hook**.
+
+          **1) Bảng quyết định & Kiểm chứng dữ liệu trước khi Rollback (`db-rollback-check.sql`):**
+          ```sql
+          -- Bước 1: Kiểm chứng xem đã có bao nhiêu bản ghi mới ghi theo định dạng mới sau mốc migration
+          SELECT COUNT(*) AS incompatible_rows_written
+          FROM orders
+          WHERE updated_at >= '2026-11-30T10:00:00Z'
+            AND status_payload_v2 IS NOT NULL;
+          -- Nếu incompatible_rows_written > 0 và app cũ không đọc được:
+          --   => CẤM git revert đơn lẻ! Chọn:
+          --      (A) ROLL-FORWARD: vá code mới tương thích cả dữ liệu cũ & mới (giữ 100% đơn mới).
+          --      (B) PITR RESTORE + GIT REVERT: chỉ dùng nếu RPO cho phép mất giao dịch sau mốc migration.
+          ```
+
+          **2) Đồng bộ Migration vào GitOps qua Argo CD `PreSync` Hook + `Expand-and-Contract` (`db-migrate-presync.yaml`):**
+          ```yaml
+          # apps/orders/base/db-migrate-presync.yaml
+          apiVersion: batch/v1
+          kind: Job
+          metadata:
+            name: orders-db-migrate-expand
+            annotations:
+              # Chạy tự động TRƯỚC khi Argo CD cập nhật Deployment mới, gắn chặt version migration vào cùng Git commit!
+              argocd.argoproj.io/hook: PreSync
+              argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+          spec:
+            backoffLimit: 1
+            template:
+              spec:
+                restartPolicy: Never
+                containers:
+                  - name: flyway-migrate
+                    image: registry.internal/apps/orders-migrations:v4.8.0@sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+                    args: ["migrate"]
+          ```
+          ```sql
+          -- Pha 1 (EXPAND — Tương thích cả v1 cũ lẫn v2 mới -> git revert 100% AN TOÀN!):
+          ALTER TABLE orders ADD COLUMN IF NOT EXISTS status_payload_v2 JSONB NULL;
+          -- App v2 ghi song song CẢ cột cũ và cột mới (dual-write);
+          -- nếu v2 lỗi và git revert về v1, v1 vẫn đọc/ghi cột cũ bình thường!
+
+          -- Pha 2 (CONTRACT — Chỉ chạy ở bản release kế tiếp sau khi v2 đã ổn định 100%, không còn nhu cầu revert):
+          -- ALTER TABLE orders DROP COLUMN legacy_status_code;
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Validate tĩnh Argo CD `PreSync` Hook manifest:**
+            ```bash
+            kubectl apply --dry-run=client -f db-migrate-presync.yaml
+            ```
+          - **Diễn tập kiểm tra tính tương thích `N` và `N-1` (N-1 Compatibility Test) trong CI:**
+            Mỗi PR có file SQL migration mới bắt buộc chạy test tích hợp theo trình tự:
+            1. Chạy migration `V_new` lên DB mẫu.
+            2. Chạy bộ integration test của **cả mã nguồn hiện tại (`V_new`) lẫn tag phát hành trước (`V_old`)** trên chính schema vừa migrate đó — nếu `V_old` fail, CI từ chối PR vì migration đã phá vỡ khả năng `git revert`!
+          - **Case biên tự thực hành:**
+            1. Trường hợp migration mất > 5 phút (tạo index lớn `CREATE INDEX CONCURRENTLY` hoặc backfill hàng chục triệu dòng): không chạy backfill nặng trong `PreSync` hook (dễ timeout sync); thay bằng job tách pha trước đó hoặc đặt `CONCURRENTLY` không khóa bảng để app v1 vẫn phục vụ bình thường.
+            2. Lưu ý hành vi `BeforeHookCreation` vs `HookSucceeded` trên Argo CD: giữ lại Pod log của Job migration thành công gần nhất (dùng `BeforeHookCreation` thay vì xóa ngay bằng `HookSucceeded`) để đội trực có ngay bằng chứng kiểm tra khi sự cố xảy ra.
         readmeRelated:
           anchorList: []
   - groupID: 5
@@ -74,13 +838,233 @@ caseStudy:
         situation: "Một tổ chức vận hành nhiều cụm Kubernetes thông qua Flux, sử dụng branch production của repository GitOps làm nguồn trạng thái mong muốn; trong lúc dịch vụ Git trung tâm gián đoạn, các cụm tiếp tục chạy phiên bản cũ nhưng yêu cầu triển khai bản vá khẩn cấp không được đối soát. Sau khi kết nối phục hồi, repository đã bị force-push sang một commit khác với bản đã được phê duyệt và một số cụm báo revision áp dụng khác nhau do thời điểm fetch. Nhóm cần phân tích tính sẵn sàng của nguồn Git, tính toàn vẹn lịch sử thay đổi, khả năng chứng minh revision đang chạy và phạm vi tin cậy khi controller kết nối lại."
         resolve: "Củng cố tính toàn vẹn và tính sẵn sàng cho nguồn trạng thái GitOps đa cụm: (1) thiết lập bảo vệ nhánh nghiêm ngặt trên `production` (cấm tuyệt đối `force-push`, bắt buộc Pull Request review) và kích hoạt ký xác thực commit GPG/SSH kèm cấu hình kiểm tra chữ ký (`verify`) trong Flux để controller từ chối mọi lịch sử chưa được ký duyệt khi kết nối lại; (2) để không phụ thuộc đơn lẻ vào một máy chủ Git trung tâm khi cần vá khẩn cấp, xuất bản trạng thái mong muốn dưới dạng OCI artifacts lưu trên registry phân tán đa vùng (hoặc dựng Git mirror dự phòng); (3) chuẩn hóa báo cáo trạng thái theo mã commit SHA/digest thực tế đã đối soát trên từng cụm nhằm kiểm chứng toàn bộ cụm hội tụ về cùng một revision được phê duyệt."
         knowledge: "Mô hình kéo (pull-based) của GitOps giúp các cụm tiếp tục vận hành ổn định phiên bản hiện có khi mất kết nối tới kho Git trung tâm, nhưng việc cập nhật mới sẽ bị đình trệ cho tới khi nguồn trạng thái khả dụng trở lại. Vì controller coi lịch sử nhánh nguồn là mệnh lệnh triển khai tuyệt đối, bất kỳ thao tác `force-push` hay giả mạo lịch sử nào đều tạo ra rủi ro toàn vẹn chuỗi cung ứng nghiêm trọng. Bảo vệ nhánh bất biến, xác minh mật mã chữ ký commit/OCI artifact (cryptographic verification) và nhân bản nguồn phân phối là yêu cầu cốt lõi cho hạ tầng GitOps đa cụm."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ (Before — Single Git SPOF, Force-Push & Unverified Source)
+
+          Kiến trúc Flux đa cụm hiện tại có 3 lỗ hổng chí mạng về tính toàn vẹn và tính sẵn sàng:
+          1. **Single Point of Failure (SPOF):** Toàn bộ các cụm K8s chỉ trỏ vào 1 Git server trung tâm; khi Git sập, cụm vẫn chạy bản cũ an toàn nhưng không thể đẩy bản vá khẩn cấp.
+          2. **Chấp nhận `force-push` không xác minh chữ ký:** Nhánh `production` không khóa `force-push` và `GitRepository` trong Flux không bật `.spec.verify` (GPG) → khi Git hồi phục, các cụm kéo nhầm lịch sử bị viết lại trái phép và thực thi mã chưa được phê duyệt!
+          3. **Lệch pha `revision` giữa các cụm:** Vì chu kỳ `interval` khác nhau và không có bảng tổng hợp kiểm chứng `appliedRevision`, cụm A chạy commit mới còn cụm B chạy commit cũ.
+
+          **Before (`GitRepository` không xác minh chữ ký GPG & nhánh `production` cho phép `force-push`):**
+          ```yaml
+          # SAI: Không có .spec.verify -> mù quáng tin mọi commit kể cả khi repo bị force-push giả mạo!
+          apiVersion: source.toolkit.fluxcd.io/v1
+          kind: GitRepository
+          metadata:
+            name: prod-manifests
+            namespace: flux-system
+          spec:
+            interval: 5m
+            url: https://git-central.internal/platform/gitops.git
+            ref:
+              branch: production
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After — Signed Git/OCI Source + Multi-Region HA + Convergence Audit)
+
+          Áp dụng kiến trúc **Cryptographically Verified & HA GitOps Source**:
+          1. **Khóa bảo vệ nhánh `production`** (cấm `force-push`, bắt buộc signed commits & 2 PR approvals).
+          2. **Xuất bản trạng thái GitOps thành `OCIRepository` ký số Cosign** trên Container Registry đa vùng (hoặc bật GPG `.spec.verify` trên `GitRepository`) để Flux từ chối mọi artifact/commit chưa được ký tin cậy, đồng thời không phụ thuộc đơn lẻ vào một Git server khi triển khai khẩn cấp.
+          3. **Kiểm chứng hội tụ revision đa cụm** qua `flux get` / PromQL metric `gotk_reconcile_condition`.
+
+          **1) `GitRepository` bật xác minh chữ ký GPG & `OCIRepository` đa vùng ký số Cosign (`flux-verified-source.yaml`):**
+          ```yaml
+          # Cách A: GitRepository bắt buộc xác minh chữ ký GPG trước khi áp dụng mọi commit
+          apiVersion: source.toolkit.fluxcd.io/v1
+          kind: GitRepository
+          metadata:
+            name: prod-manifests-git
+            namespace: flux-system
+          spec:
+            interval: 2m
+            url: https://git-central.internal/platform/gitops.git
+            ref:
+              branch: production
+            verify:
+              mode: HEAD
+              secretRef:
+                name: trusted-gpg-public-keys # Chứa chỉ public key của Release/Platform maintainers!
+          ---
+          # Cách B (Khuyến nghị HA đa cụm): Đóng gói manifest từ Git đã duyệt thành OCI Artifact ký Cosign & nhân bản đa vùng
+          apiVersion: source.toolkit.fluxcd.io/v1beta2
+          kind: OCIRepository
+          metadata:
+            name: prod-manifests-oci
+            namespace: flux-system
+          spec:
+            interval: 2m
+            url: oci://registry-ha.internal/gitops/prod-manifests
+            ref:
+              semver: ">=1.0.0"
+            verify:
+              provider: cosign
+              secretRef:
+                name: cosign-gitops-pub # Flux từ chối ngay nếu manifest bị sửa hoặc chưa được CI ký hợp lệ!
+          ```
+
+          **2) Script kiểm chứng hội tụ Revision & tính toàn vẹn trên toàn bộ các cụm (`check-multicluster-revision.sh`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          EXPECTED_REV="${1:?Usage: $0 <approved-commit-sha-or-digest>}"
+
+          for ctx in prod-north prod-south prod-west; do
+            APPLIED=$(kubectl --context="$ctx" -n flux-system get kustomization prod-apps \
+              -o jsonpath='{.status.lastAppliedRevision}{"\t"}{.status.conditions[?(@.type=="Ready")].status}')
+            echo "Cluster=${ctx} -> ${APPLIED}"
+            echo "$APPLIED" | grep -q "${EXPECTED_REV}" || {
+              echo "WARNING: Cluster ${ctx} has NOT converged to approved revision ${EXPECTED_REV}!" >&2
+              exit 1
+            }
+          done
+          echo "PASS: All clusters verified and converged at ${EXPECTED_REV}."
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Validate tĩnh manifests Flux & quy trình xuất bản OCI Artifact có ký Cosign:**
+            ```bash
+            kubectl apply --dry-run=client -f flux-verified-source.yaml
+            bash -n check-multicluster-revision.sh
+            # Đẩy và ký OCI GitOps bundle từ CI sau khi PR được duyệt:
+            # flux push artifact oci://registry-ha.internal/gitops/prod-manifests:1.4.2 --path=./clusters/prod --source=... --revision=...
+            # cosign sign --key env://COSIGN_PRIVATE_KEY oci://registry-ha.internal/gitops/prod-manifests@sha256:<DIGEST>
+            ```
+          - **Kiểm chứng chống `force-push` giả mạo:** Thử `force-push` một commit không ký (hoặc ký bằng khóa lạ không nằm trong `trusted-gpg-public-keys`) lên môi trường lab — Flux `source-controller` báo `VerificationFailed: no valid signature found` và **giữ nguyên bản cũ đang chạy ổn định**, tuyệt đối không áp dụng mã lạ.
+          - **Case biên tự thực hành:**
+            1. Thiết lập **GitHub/GitLab Branch Protection Ruleset** (bắt buộc `require_signed_commits: true`, `allow_force_pushes: false`, `allow_deletions: false`) kết hợp thông báo Alertmanager ngay khi metric `gotk_reconcile_condition{type="Ready", status="False"}` kích hoạt để phát hiện tức thì nếu nguồn bị lỗi xác minh chữ ký.
+            2. Khi dịch vụ Git trung tâm sập giữa đợt vá khẩn cấp: nếu dùng `OCIRepository` trên registry HA đa vùng + mirror dự phòng, pipeline dự phòng vẫn build/ký OCI bundle và đẩy lên registry để các cụm kéo về bình thường mà không cần Git server trung tâm.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Ban quản lý nhận thấy hầu hết Application trên Argo CD hiển thị Synced, nhưng khách hàng vẫn gặp lỗi vì rollout của API không đủ pod sẵn sàng và một phiên bản ConfigMap mới khiến kết nối tới dịch vụ đối tác thất bại. Pipeline chỉ kiểm tra việc commit manifest và trạng thái đồng bộ, trong khi health status, metrics nghiệp vụ, cảnh báo và image digest không được liên kết với lần phát hành cụ thể; có ứng dụng còn tắt tự đồng bộ nên vẫn chạy revision cũ. Đội nền tảng cần đánh giá các tín hiệu phản ánh đúng kết quả triển khai GitOps và cách phân biệt cấu hình đã đối soát với dịch vụ thực sự hoạt động an toàn."
         resolve: "Nâng cấp tiêu chí nghiệm thu phát hành từ mức chỉ kiểm tra `Synced` sang bộ tín hiệu xác minh đầu-cuối: (1) yêu cầu cổng kiểm tra pipeline xác nhận đồng thời cả trạng thái `Synced` (đúng revision/image digest mục tiêu) và `Healthy` (Rollout/Deployment đủ số pod sẵn sàng qua readiness probe) thay vì dừng ngay sau khi gửi manifest; (2) kết hợp triển khai lũy tiến (như Argo Rollouts gắn phân tích metric lỗi HTTP/kết nối đối tác và cảnh báo nghiệp vụ) để tự động phát hiện và hoàn nguyên nếu ConfigMap mới gây lỗi thực tế dù đã sync xong; (3) thiết lập giám sát phát hiện các Application đang tắt `auto-sync` kéo dài hoặc lệch revision so với nhánh chuẩn nhằm loại bỏ điểm mù phiên bản cũ."
         knowledge: "Trong GitOps, trạng thái `Synced` chỉ xác nhận controller đã áp dụng thành công manifest từ Git lên Kubernetes API Server, hoàn toàn không bảo đảm ứng dụng khởi động thành công (`Healthy`) hay hoạt động đúng về mặt nghiệp vụ. Một ConfigMap cấu hình sai địa chỉ đối tác vẫn cho trạng thái `Synced`, và một ứng dụng tắt `auto-sync` có thể âm thầm chạy mã cũ trong nhiều tuần. Kết quả triển khai an toàn chỉ được chứng minh khi liên kết chặt chẽ chuỗi tín hiệu: Git revision/image digest → trạng thái Sync & Health của controller → chỉ số quan sát thực tế (observability và business metrics)."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ (Before — Đánh đồng `Synced` với Deploy Thành công)
+
+          Hệ thống giám sát hiện tại chỉ nhìn vào trạng thái `Synced` của Argo CD (nghĩa là `kubectl apply` xong không lỗi YAML), dẫn đến 3 điểm mù nghiêm trọng:
+          1. **`Synced` nhưng `Degraded` / `Progressing`:** `Deployment` hoặc `Rollout` mới thiếu pod sẵn sàng do `CrashLoopBackOff` / sai readiness probe, nhưng trạng thái sync vẫn báo `Synced`.
+          2. **`Synced` + `Healthy` giả tạo khi đổi ConfigMap:** Pod mới khởi động được (`readinessProbe` chỉ check `/health` nội bộ trả `200`) nhưng cấu hình URL đối tác trong `ConfigMap` mới bị sai → toàn bộ giao dịch khách hàng lỗi `502`/`504` mà Argo CD vẫn báo xanh!
+          3. **Tắt `auto-sync` âm thầm chạy revision cũ:** Ứng dụng có trạng thái `OutOfSync` hoặc chạy `revision` cách đây vài tuần mà không có cảnh báo.
+
+          **Before (pipeline chỉ chờ `git push` hoặc dừng ngay khi thấy `Synced`):**
+          ```bash
+          # SAI: Không chờ Healthy, không kiểm tra image digest thực tế, không kiểm tra metric lỗi đối tác!
+          argocd app sync orders-api-prod
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After — Sync+Health Wait + Argo Rollouts Analysis + Observability Alerts)
+
+          Kết hợp 3 lớp xác minh phát hành đầu-cuối:
+          1. **Pipeline Gate kiểm tra đủ 3 điều kiện (`Synced` + `Healthy` + khớp `TargetRevision`/`ImageDigest`)** bằng `argocd app wait --sync --health`.
+          2. **Progressive Delivery (`Argo Rollouts` + `AnalysisTemplate`)** tự động đo tỷ lệ lỗi kết nối đối tác & HTTP 5xx từ Prometheus sau khi đổi `ConfigMap`/image và **tự động abort + rollback** nếu vượt ngưỡng.
+          3. **Prometheus Alert phát hiện `OutOfSync` kéo dài hoặc tắt `auto-sync`**.
+
+          **1) Argo Rollout + Prometheus `AnalysisTemplate` tự động kiểm chứng lỗi kết nối đối tác (`rollout-with-analysis.yaml`):**
+          ```yaml
+          apiVersion: argoproj.io/v1alpha1
+          kind: AnalysisTemplate
+          metadata:
+            name: partner-connectivity-and-error-gate
+            namespace: prod-orders
+          spec:
+            metrics:
+              - name: partner-call-error-rate
+                interval: 30s
+                count: 5
+                # Dừng rollout nếu tỷ lệ lỗi gọi đối tác > 1% dù pod vẫn báo Healthy!
+                successCondition: "result[0] <= 0.01"
+                failureLimit: 2
+                provider:
+                  prometheus:
+                    address: http://prometheus-operated.monitoring.svc.cluster.local:9090
+                    query: |
+                      sum(rate(partner_client_requests_total{service="orders-api",outcome="ERROR"}[1m]))
+                        / clamp_min(sum(rate(partner_client_requests_total{service="orders-api"}[1m])), 1)
+          ---
+          apiVersion: argoproj.io/v1alpha1
+          kind: Rollout
+          metadata:
+            name: orders-api
+            namespace: prod-orders
+          spec:
+            replicas: 4
+            selector:
+              matchLabels:
+                app: orders-api
+            strategy:
+              canary:
+                steps:
+                  - setWeight: 20
+                  - pause: { duration: 2m }
+                  - analysis:
+                      templates:
+                        - templateName: partner-connectivity-and-error-gate
+                  - setWeight: 100
+            template:
+              metadata:
+                labels:
+                  app: orders-api
+              spec:
+                containers:
+                  - name: orders-api
+                    image: registry.internal/apps/orders:v5.1.0@sha256:4b227777d4dd1fc61c6f884f48641d02b4d121d3fd328cb08b5531fcacdabf8a
+                    envFrom:
+                      - configMapRef:
+                          name: orders-partner-config
+          ```
+
+          **2) Cổng xác minh trong Pipeline + Alert phát hiện tắt `auto-sync` / lệch revision (`verify-gitops-release.sh` + `argocd-alerts.yaml`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          APP="${1:-orders-api-prod}"
+          EXPECTED_SHA="${2:?Usage: $0 <app> <git_commit_sha>}"
+
+          # 1. Chờ đồng thời ĐÚNG revision, Synced VÀ Healthy (bao gồm Rollout Analysis!)
+          argocd app wait "$APP" --sync --health --operation --timeout 300
+
+          # 2. Xác nhận revision đang sync khớp chính xác Git commit SHA vừa merge
+          LIVE_REV=$(argocd app get "$APP" -o json | jq -r '.status.sync.revision')
+          [[ "$LIVE_REV" == "$EXPECTED_SHA" ]] || {
+            echo "ERROR: Expected revision $EXPECTED_SHA, but live app is at $LIVE_REV (check if auto-sync is disabled!)" >&2
+            exit 1
+          }
+          echo "PASS: App=${APP} Synced + Healthy + Verified at revision=${LIVE_REV}"
+          ```
+          ```yaml
+          # argocd-alerts.yaml — Cảnh báo ngay ứng dụng tắt auto-sync hoặc OutOfSync/Degraded kéo dài
+          groups:
+            - name: gitops-release-health
+              rules:
+                - alert: ArgoAppAutoSyncDisabled
+                  expr: argocd_app_info{project="production", autosync_enabled="false"} == 1
+                  for: 15m
+                  labels: { severity: warning }
+                  annotations:
+                    summary: "Production app {{ $labels.name }} has auto-sync disabled (risk of stale revision)"
+                - alert: ArgoAppSyncedButNotHealthy
+                  expr: argocd_app_info{project="production", sync_status="Synced", health_status!="Healthy"} == 1
+                  for: 5m
+                  labels: { severity: critical }
+                  annotations:
+                    summary: "App {{ $labels.name }} is Synced but health_status={{ $labels.health_status }}"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Validate tĩnh manifests Argo Rollouts, Alert rules và script kiểm chứng:**
+            ```bash
+            kubectl apply --dry-run=client -f rollout-with-analysis.yaml
+            python3 -c "import yaml; yaml.safe_load(open('argocd-alerts.yaml'))"
+            bash -n verify-gitops-release.sh
+            ```
+          - **Lưu ý bẫy đổi `ConfigMap` không tự restart Pod:**
+            Khi thay đổi `ConfigMap` tham chiếu qua `envFrom`/`volume`, nếu tên `ConfigMap` không đổi thì Kubernetes **không** tự restart Pod của `Deployment`/`Rollout` (nên Argo CD báo `Synced` + `Healthy` trong khi Pod vẫn chạy config cũ!). Giải pháp chuẩn là dùng Kustomize **`configMapGenerator`** (tự gắn hash suffix `orders-partner-config-9f4k2m` làm Pod tự rolling update sạch sẽ mỗi khi sửa ConfigMap!).
+          - **Case biên tự thực hành:**
+            1. Thử sửa sai URL đối tác trong `configMapGenerator` ở môi trường staging: quan sát `configMapGenerator` sinh hash mới → `Rollout` tạo canary 20% → `AnalysisTemplate` thấy `partner_client_requests_total{outcome="ERROR"}` tăng vượt `1%` và **tự động abort canary** giữ 100% traffic ở bản ổn định!
+            2. Gắn label `release_revision` và `image_digest` vào metrics/logs ứng dụng (ví dụ qua Downward API đọc annotation của Pod) để dashboard Grafana hiển thị trực tiếp mốc thay đổi trên đồ thị lỗi khách hàng.
         readmeRelated:
           anchorList: []

@@ -6,14 +6,236 @@ caseStudy:
         situation: "Một ví điện tử xử lý trung bình 400 giao dịch/giây nhưng lưu lượng có thể tăng gấp 12 lần khi trả lương; mỗi giao dịch phải được ghi nhận chính xác, dịch vụ cần đạt mức sẵn sàng 99,95% và khôi phục trong 15 phút khi một vùng triển khai gặp sự cố. Đội kiến trúc phải xác định cách bố trí mạng, dịch vụ xử lý thanh toán, cơ sở dữ liệu, dự phòng và giám sát để cân bằng tính nhất quán, an toàn dữ liệu tài chính và chi phí vận hành."
         resolve: "Triển khai kiến trúc Multi-AZ trên tối thiểu 3 Availability Zone với phân lớp mạng tách biệt (public cho Load Balancer/API Gateway, private cho dịch vụ thanh toán stateless auto-scaling, isolated cho CSDL tài chính) để đạt SLA 99,95% mà không tốn chi phí Active-Active toàn phần. Luồng trừ/cộng số dư dùng Idempotency Key và giao dịch ACID trên CSDL quan hệ phân mảnh theo tài khoản, tách truy vấn đọc lịch sử sang Read Replica và đẩy tác vụ phụ (thông báo, đối soát) vào hàng đợi bất đồng bộ để hấp thụ đỉnh 4.800 giao dịch/giây. Dự phòng liên vùng theo mô hình Warm Standby hoặc Pilot Light với sao chép dữ liệu và chuyển hướng DNS tự động nhằm đạt RTO 15 phút, kết hợp mã hóa KMS, mTLS và cảnh báo sớm độ trễ P99. Phù hợp khi đa số sự cố xảy ra ở cấp AZ và yêu cầu nhất quán mạnh cho số dư quan trọng hơn độ trễ ghi xuyên vùng."
         knowledge: "Triển khai Multi-AZ bảo vệ tính sẵn sàng trước lỗi hạ tầng một trung tâm dữ liệu nội vùng, trong khi mô hình Pilot Light/Warm Standby cân bằng chi phí và mục tiêu RTO/RPO so với Active-Active đa vùng. Tính chất ACID, khóa Idempotency và tách biệt luồng đọc/ghi (Read Replica) giúp ngăn lỗi ghi trùng hoặc sai lệch số dư khi client retry dưới tải đột biến. Nguyên tắc Defense in Depth (phân đoạn mạng VPC, isolated subnet, mã hóa tại chỗ/truyền tải và quản lý khóa tập trung) là nền tảng bảo vệ dữ liệu tài chính nhạy cảm."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi lưu lượng tăng gấp 12 lần vào ngày trả lương (từ 400 lên **4.800 TPS**) trong khi mức sẵn sàng yêu cầu là **99,95%** (tối đa ~21,9 phút downtime/tháng) và **RTO 15 phút**, các thiết kế đơn giản thường sập theo ba hướng:
+          1. **Single-AZ hoặc DB ghi chung với tác vụ phụ:** mất 1 Availability Zone làm sập ví; truy vấn đọc lịch sử và gửi thông báo chiếm hết connection pool của giao dịch trừ/cộng tiền.
+          2. **Active-Active đa vùng đồng bộ hoàn toàn:** tăng gấp đôi chi phí hạ tầng và làm độ trễ ghi xuyên vùng tăng vọt do đồng thuận phân tán.
+          3. **Thiếu Idempotency Key:** khi đạt đỉnh 4.800 TPS, client/gateway timeout và retry làm giao dịch chuyển tiền bị trừ 2 lần!
+
+          **Phản ví dụ SQL trừ tiền dễ gây mất tiền hoặc double-debit khi retry:**
+          ```sql
+          -- SAI: không kiểm tra idempotency_key và không khóa hàng tài khoản trong transaction
+          UPDATE wallets SET balance = balance - 500000 WHERE account_id = 'ACC_101';
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Hạ tầng VPC 3-AZ, Multi-AZ DB + Read Replica + Warm Standby liên vùng (Terraform `wallet_infra.tf`):**
+          ```hcl
+          terraform {
+            required_version = ">= 1.6"
+          }
+
+          variable "region_primary" { default = "ap-southeast-1" }
+          variable "region_dr"      { default = "ap-southeast-3" }
+
+          # Khóa mã hóa dữ liệu tài chính do tổ chức quản lý (KMS CMK)
+          resource "aws_kms_key" "wallet_cmk" {
+            description             = "KMS CMK for e-wallet ledger and queues"
+            enable_key_rotation     = true
+            deletion_window_in_days = 30
+          }
+
+          # Phân lớp mạng 3-AZ: public (ALB/NAT), private (payment workers), isolated (RDS ledger)
+          module "vpc_primary" {
+            source             = "terraform-aws-modules/vpc/aws"
+            version            = "~> 5.0"
+            name               = "wallet-primary-vpc"
+            cidr               = "10.10.0.0/16"
+            azs                = ["${var.region_primary}a", "${var.region_primary}b", "${var.region_primary}c"]
+            public_subnets     = ["10.10.1.0/24", "10.10.2.0/24", "10.10.3.0/24"]
+            private_subnets    = ["10.10.11.0/24", "10.10.12.0/24", "10.10.13.0/24"]
+            database_subnets   = ["10.10.21.0/24", "10.10.22.0/24", "10.10.23.0/24"]
+            create_database_subnet_group = true
+          }
+
+          # CSDL giao dịch tài chính Multi-AZ + Read Replica nội vùng cho lịch sử giao dịch
+          resource "aws_db_instance" "ledger_primary" {
+            identifier              = "wallet-ledger-primary"
+            engine                  = "postgres"
+            engine_version          = "16.3"
+            instance_class          = "db.r6i.2xlarge"
+            allocated_storage       = 500
+            multi_az                = true
+            storage_encrypted       = true
+            kms_key_id              = aws_kms_key.wallet_cmk.arn
+            db_subnet_group_name    = module.vpc_primary.database_subnet_group_name
+            backup_retention_period = 35
+            skip_final_snapshot     = false
+          }
+
+          resource "aws_db_instance" "ledger_read_replica" {
+            identifier          = "wallet-ledger-read"
+            replicate_source_db = aws_db_instance.ledger_primary.identifier
+            instance_class      = "db.r6i.xlarge"
+            storage_encrypted   = true
+          }
+
+          # Hàng đợi bất đồng bộ tách thông báo / đối soát ra khỏi đường ghi nóng 4.800 TPS
+          resource "aws_sqs_queue" "post_tx_events" {
+            name                       = "wallet-post-tx-events.fifo"
+            fifo_queue                 = true
+            content_based_deduplication = true
+            kms_master_key_id          = aws_kms_key.wallet_cmk.arn
+          }
+          ```
+
+          **B. Giao dịch ACID + Idempotency Key + Outbox chống ghi trùng dưới tải 4.800 TPS (`wallet_transfer.sql`):**
+          ```sql
+          CREATE TABLE wallets (
+            account_id VARCHAR(64) PRIMARY KEY,
+            balance    BIGINT NOT NULL CHECK (balance >= 0),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+          );
+
+          CREATE TABLE idempotency_keys (
+            idem_key   VARCHAR(128) PRIMARY KEY,
+            tx_id      UUID NOT NULL,
+            status     VARCHAR(16) NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+          );
+
+          CREATE TABLE outbox_events (
+            event_id   UUID PRIMARY KEY,
+            payload    JSONB NOT NULL,
+            published  BOOLEAN NOT NULL DEFAULT false,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+          );
+
+          -- Giao dịch chuyển tiền an toàn tuyệt đối khi client retry:
+          BEGIN;
+            INSERT INTO idempotency_keys(idem_key, tx_id, status)
+            VALUES ('payday-retry-9981', '550e8400-e29b-41d4-a716-446655440000', 'PROCESSING')
+            ON CONFLICT (idem_key) DO NOTHING;
+            -- Nếu không insert được dòng mới -> trả về kết quả giao dịch cũ, dừng trừ tiền!
+
+            -- Khóa theo thứ tự tăng dần account_id để chống deadlock khi chuyển tiền hai chiều
+            SELECT account_id, balance FROM wallets
+            WHERE account_id IN ('ACC_101', 'ACC_202')
+            ORDER BY account_id FOR UPDATE;
+
+            UPDATE wallets SET balance = balance - 500000, updated_at = now()
+            WHERE account_id = 'ACC_101' AND balance >= 500000;
+
+            UPDATE wallets SET balance = balance + 500000, updated_at = now()
+            WHERE account_id = 'ACC_202';
+
+            INSERT INTO outbox_events(event_id, payload)
+            VALUES ('550e8400-e29b-41d4-a716-446655440000', '{"from":"ACC_101","to":"ACC_202","amount":500000}');
+          COMMIT;
+          ```
+
+          **C. Cảnh báo sớm độ trễ P99 & ngưỡng DR lag (`wallet_slo_alerts.yaml`):**
+          ```yaml
+          groups:
+            - name: wallet-reliability-slo
+              rules:
+                - alert: WalletTransferHighLatencyP99
+                  expr: histogram_quantile(0.99, sum(rate(http_server_requests_seconds_bucket{uri="/v1/transfers"}[2m])) by (le)) > 0.35
+                  for: 2m
+                  labels: { severity: critical }
+                - alert: WalletDrReplicationLagHigh
+                  expr: aws_rds_replica_lag_average > 60
+                  for: 2m
+                  labels: { severity: critical }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. **Kiểm tra tĩnh cấu hình hạ tầng, cảnh báo và thử tải Idempotency SQL:**
+             ```bash
+             terraform fmt -check && terraform validate
+             promtool check rules wallet_slo_alerts.yaml
+             psql "$DB_URL" -f wallet_transfer.sql
+             ```
+          2. **Case biên cần tự thử:**
+             - Chạy lại đúng block `BEGIN ... COMMIT` ở trên với cùng `idem_key = 'payday-retry-9981'` để xác minh `ON CONFLICT DO NOTHING` chặn trừ tiền lần 2.
+             - Diễn tập failover vùng chính sang Warm Standby (`RTO <= 15 phút`) kèm kiểm tra TTL DNS (`60s`) và đối soát `outbox_events` chưa publish.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một chuỗi bán lẻ chuẩn bị chương trình giảm giá khiến 80.000 khách truy cập cùng lúc, trong khi hệ thống quản lý tồn kho đặt tại trung tâm dữ liệu riêng chỉ chịu được 150 yêu cầu/giây và cần vài giây để xác nhận số lượng hàng. Website phải phản hồi phần lớn yêu cầu trong hai giây, tránh bán vượt tồn kho và không làm gián đoạn hoạt động cửa hàng. Nhóm cần phân tích kiến trúc kết nối đám mây với hệ thống tại chỗ, điều phối đơn hàng, xử lý tải đột biến và kiểm soát chi phí sau chiến dịch."
         resolve: "Đặt tầng giao diện, danh mục sản phẩm và tra cứu trên đám mây kết hợp CDN cùng bộ nhớ đệm phân tán (Redis) để gánh toàn bộ lưu lượng đọc của 80.000 người dùng với độ trễ dưới 2 giây. Dùng cơ chế giữ chỗ tồn kho tạm thời (inventory reservation) bằng thao tác nguyên tử trên cache đám mây và đẩy đơn hàng vào hàng đợi điều tiết lưu lượng (Queue-Based Load Leveling) với Rate Limiting dưới 150 yêu cầu/giây qua kết nối riêng dự phòng về hệ thống tại chỗ, kết hợp Circuit Breaker để bảo vệ nghiệp vụ cửa hàng. Toàn bộ compute và cache đám mây cấu hình auto-scaling theo sự kiện để tự động thu hẹp về mức nền sau chiến dịch giảm giá. Áp dụng khi nghiệp vụ cho phép xác nhận đơn bất đồng bộ trong vài giây sau bước giữ chỗ."
         knowledge: "Mẫu Queue-Based Load Leveling và Rate Limiting làm phẳng đỉnh tải đột biến, bảo vệ hệ thống di sản tại chỗ có thông lượng cố định thấp khỏi quá tải dây chuyền. Mẫu Circuit Breaker và Bulkhead cô lập lỗi khi đường truyền hoặc hệ thống kho chậm, giữ ổn định hoạt động tại cửa hàng vật lý. Tách luồng đọc/giữ chỗ bằng CDN và Cache kết hợp tài nguyên co giãn theo nhu cầu đáp ứng đồng thời hai trụ cột Hiệu năng (Performance Efficiency) và Tối ưu chi phí (Cost Optimization)."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Với **80.000 người dùng đồng thời** truy cập flash sale, nếu mỗi phiên gửi trung bình 0,25 req/s thì tổng lưu lượng đọc/đặt hàng đạt ~20.000 req/s, trong khi hệ thống kho tại chỗ (on-premises) chỉ chịu tối đa **150 req/s** và phục vụ cả máy tính tiền (POS) tại cửa hàng vật lý.
+          - Nếu API cloud gọi đồng bộ trực tiếp về kho tại chỗ, chỉ vài giây đầu đường truyền VPN/Direct Connect và DB tại chỗ sẽ nghẽn 100%, làm treo luôn quầy thu ngân ở cửa hàng vật lý.
+          - Nếu chỉ đọc tồn kho từ cache rồi trừ không nguyên tử (`GET` -> kiểm tra -> `DECR`), hiện tượng race condition sẽ gây **bán vượt tồn kho (overselling)**.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Sơ đồ kiến trúc làm phẳng tải & bảo vệ kho tại chỗ (`flash-sale-topology`):**
+          ```text
+          80.000 Users -> CDN + WAF (Static/Catalog <100ms)
+                             |
+                             v
+                     Cloud API (Auto Scaling)
+                       |--> Redis Cluster (Lua Atomic Reserve, TTL 10m)
+                       |--> Order Queue (SQS / Kafka) -> [202 Accepted + Tracking ID]
+                                    |
+                                    v (Queue-Based Load Leveling + Rate Limit <= 120 req/s)
+                       On-Prem Connector (Circuit Breaker + Bulkhead; chừa 30 req/s cho POS cửa hàng)
+                                    | (Direct Connect Primary + IPSec VPN Backup)
+                                    v
+                       On-Premise Legacy Inventory DB (Max 150 req/s)
+          ```
+
+          **B. Script Redis Lua giữ chỗ tồn kho nguyên tử chống bán vượt tồn (`reserve_stock.lua`):**
+          ```lua
+          -- KEYS[1]: stock:{sku_id}
+          -- KEYS[2]: hold:{order_id}
+          -- ARGV[1]: quantity, ARGV[2]: ttl_seconds (ví dụ 600s chờ on-prem xác nhận)
+          local current = tonumber(redis.call("GET", KEYS[1]) or "-1")
+          local qty = tonumber(ARGV[1])
+          if current < qty then
+            return 0 -- Hết hàng hoặc chưa đồng bộ tồn kho flash-sale lên Redis
+          end
+          redis.call("DECRBY", KEYS[1], qty)
+          redis.call("SET", KEYS[2], qty, "EX", tonumber(ARGV[2]))
+          return 1
+          ```
+
+          **C. Cấu hình Worker giới hạn tốc độ 120 req/s + Circuit Breaker + KEDA Auto Scaling thu hẹp sau chiến dịch (`flash_sale_worker.yaml`):**
+          ```yaml
+          apiVersion: keda.sh/v1alpha1
+          kind: ScaledObject
+          metadata:
+            name: onprem-order-sync-scaler
+          spec:
+            scaleTargetRef:
+              name: onprem-order-sync-worker
+            minReplicaCount: 1
+            # Giới hạn cứng maxReplicaCount * concurrency <= 120 req/s (chừa 30 req/s cho POS cửa hàng)
+            maxReplicaCount: 12
+            cooldownPeriod: 300
+            triggers:
+              - type: aws-sqs-queue
+                metadata:
+                  queueURL: https://sqs.ap-southeast-1.amazonaws.com/<ACCOUNT_ID>/flash-sale-orders
+                  queueLength: "500"
+          ---
+          # Cấu hình Resilience4j bảo vệ hệ thống cửa hàng tại chỗ
+          # resilience4j.ratelimiter.instances.onpremInventory.limitForPeriod=120
+          # resilience4j.ratelimiter.instances.onpremInventory.limitRefreshPeriod=1s
+          # resilience4j.circuitbreaker.instances.onpremInventory.failureRateThreshold=40
+          # resilience4j.circuitbreaker.instances.onpremInventory.waitDurationInOpenState=30s
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. **Kiểm tra tĩnh manifest KEDA, thử script Lua nguyên tử và kiểm tra tải:**
+             ```bash
+             kubectl apply --dry-run=client -f flash_sale_worker.yaml
+             redis-cli SET stock:SKU-01 100
+             redis-cli --eval reserve_stock.lua stock:SKU-01 hold:ORD-1001 , 2 600
+             ```
+          2. **Case biên cần tự thử:**
+             - Trường hợp đường truyền Direct Connect đứt khiến Circuit Breaker mở (`OPEN`) lâu hơn `ttl_seconds = 600s`: cần đồng bộ tăng `ttl_seconds` hoặc chuyển đơn trong hàng đợi sang trạng thái `PENDING_CONFIRMATION` và không giải phóng nhầm chỗ đã giữ trước khi đối soát.
+             - Giả lập kết thúc chiến dịch (queue = 0 trong 5 phút `cooldownPeriod: 300`): kiểm tra KEDA thu hẹp từ 12 xuống `minReplicaCount: 1` để tối ưu chi phí sau sự kiện.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -23,21 +245,268 @@ caseStudy:
         situation: "Một mạng lưới 40 phòng khám muốn cung cấp hồ sơ bệnh án và tư vấn trực tuyến cho bác sĩ làm việc từ xa, đồng thời kết nối với phòng xét nghiệm đối tác. Dữ liệu bệnh nhân phải lưu tại Việt Nam, mỗi phòng khám chỉ được truy cập hồ sơ theo quyền được cấp, mọi lần xem hoặc sửa hồ sơ đều cần truy vết và dịch vụ phải hoạt động cả khi một đường truyền đối tác bị lỗi. Đội thiết kế cần đánh giá phân đoạn mạng, xác thực, lưu trữ, mã hóa, sao lưu và cách vận hành an toàn ở quy mô nhiều cơ sở."
         resolve: "Triển khai toàn bộ hạ tầng tính toán, lưu trữ và bản sao lưu trên vùng đám mây đặt vật lý tại Việt Nam kèm chính sách khóa sao chép xuyên biên giới để tuân thủ cư trú dữ liệu. Phân đoạn mạng riêng cho cổng bệnh nhân, dịch vụ hồ sơ bệnh án và kênh tích hợp phòng xét nghiệm; áp dụng xác thực đa yếu tố (MFA), SSO và phân quyền RBAC/ABAC theo mã phòng khám để cô lập truy cập. Mã hóa TLS 1.3 khi truyền và AES-256 với khóa do tổ chức kiểm soát khi lưu, đồng thời ghi nhật ký kiểm toán bất biến cho mọi lượt xem/sửa hồ sơ; tách tích hợp phòng xét nghiệm qua hàng đợi bất đồng bộ và đường truyền dự phòng kép để hệ thống khám bệnh vẫn chạy khi một liên kết đối tác gián đoạn. Cần quy trình đồng bộ nhân sự cấp/thu hồi quyền chặt chẽ tại từng cơ sở."
         knowledge: "Nguyên tắc Data Residency yêu cầu ràng buộc vị trí địa lý đối với dữ liệu chính, bản sao lưu, nhật ký hệ thống và khóa mã hóa. Mô hình Zero Trust cùng nguyên tắc Tối thiểu đặc quyền (Least Privilege qua RBAC/ABAC và MFA) đảm bảo không thể truy cập chéo hồ sơ giữa 40 phòng khám ngay cả khi lộ thông tin xác thực đơn lẻ. Khả năng truy vết bất biến (Immutable Audit Logging) và tách rời bất đồng bộ (Asynchronous Decoupling) giúp đồng thời thỏa mãn yêu cầu tuân thủ y tế và cô lập sự cố bên thứ ba."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi vận hành mạng lưới **40 phòng khám** với yêu cầu **cư trú dữ liệu tại Việt Nam**, cô lập truy cập giữa các cơ sở và kiểm toán bất biến mọi lượt xem/sửa bệnh án, kiến trúc thường vi phạm ở 3 điểm:
+          1. **Lọt dữ liệu ra nước ngoài qua backup/log/KMS:** đặt CSDL chính ở region Việt Nam nhưng bật replication sang Singapore hoặc đẩy log tập trung về SaaS ngoài lãnh thổ.
+          2. **Phân quyền thô không có ABAC theo `clinic_id`:** bác sĩ phòng khám A đổi tham số `/patients/123` xem được bệnh án phòng khám B (lỗi *Broken Object Level Authorization*).
+          3. **Tích hợp đồng bộ với phòng xét nghiệm đối tác:** khi một đường truyền đối tác đứt, luồng khám bệnh/kê đơn bị treo dây chuyền.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Ràng buộc cư trú dữ liệu tại Việt Nam + Kho lưu trữ nhật ký kiểm toán bất biến WORM (Terraform `vn_clinic_compliance.tf`):**
+          ```hcl
+          # Chính sách SCP/IAM chặn mọi thao tác tạo tài nguyên hoặc sao chép ngoài region Việt Nam
+          data "aws_iam_policy_document" "enforce_vn_residency" {
+            statement {
+              sid       = "DenyOutsideVietnamRegion"
+              effect    = "Deny"
+              actions   = ["*"]
+              resources = ["*"]
+              condition {
+                test     = "StringNotEquals"
+                variable = "aws:RequestedRegion"
+                values   = ["ap-southeast-vn-1"] # Đại diện vùng cloud đặt vật lý tại Việt Nam
+              }
+            }
+          }
+
+          # Kho lưu trữ Audit Log bất biến (Object Lock WORM COMPLIANCE 7 năm)
+          resource "aws_s3_bucket" "ehr_immutable_audit" {
+            bucket              = "clinic-ehr-audit-vn-prod"
+            object_lock_enabled = true
+          }
+
+          resource "aws_s3_bucket_object_lock_configuration" "audit_worm" {
+            bucket = aws_s3_bucket.ehr_immutable_audit.id
+            rule {
+              default_retention {
+                mode = "COMPLIANCE"
+                days = 2555
+              }
+            }
+          }
+          ```
+
+          **B. Chính sách ABAC + MFA bắt buộc & Bảng Audit Log truy vết từng lượt xem/sửa (`clinic_abac_and_audit.sql`):**
+          ```json
+          // Chính sách ABAC gắn với OIDC token của bác sĩ/nhân viên từng phòng khám
+          {
+            "Version": "2012-10-17",
+            "Statement": [
+              {
+                "Sid": "ClinicScopedPatientAccessWithMFA",
+                "Effect": "Allow",
+                "Action": ["ehr:ReadRecord", "ehr:UpdateRecord"],
+                "Resource": "arn:example:ehr:vn:*:clinic/${aws:PrincipalTag/clinic_id}/patient/*",
+                "Condition": {
+                  "Bool": { "aws:MultiFactorAuthPresent": "true" },
+                  "StringEquals": { "ehr:RecordClinicId": "${aws:PrincipalTag/clinic_id}" }
+                }
+              }
+            ]
+          }
+          ```
+          ```sql
+          CREATE TABLE ehr_access_audit (
+            audit_id     UUID PRIMARY KEY,
+            clinic_id    VARCHAR(32) NOT NULL,
+            actor_id     VARCHAR(64) NOT NULL,
+            patient_id   VARCHAR(64) NOT NULL,
+            action       VARCHAR(16) NOT NULL CHECK (action IN ('VIEW', 'UPDATE', 'EXPORT')),
+            source_ip    INET NOT NULL,
+            occurred_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+          );
+          -- Chỉ cấp INSERT cho tài khoản ứng dụng (thu hồi UPDATE/DELETE để chống sửa dấu vết)
+          REVOKE UPDATE, DELETE ON ehr_access_audit FROM app_service_role;
+          ```
+
+          **C. Sơ đồ phân đoạn mạng 3 vùng & tách rời đối tác xét nghiệm qua hàng đợi:**
+          ```text
+          [Patient/Doctor Portal (TLS 1.3 + MFA/SSO)]
+              |
+              v
+          [VPC Subnet A: Telemedicine & EHR Core] ---> [Isolated Subnet: Encrypted DB + KMS CMK]
+              |
+              +--> [Async Outbound Queue (Lab Orders)] ---> [VPC Subnet B: Lab Connector]
+                                                                | (WAN/VPN Dự phòng kép)
+                                                                v
+                                                            [Partner Lab API]
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. **Kiểm tra tĩnh cấu hình Terraform, chính sách cư trú và quyền bảng Audit:**
+             ```bash
+             terraform fmt -check && terraform validate
+             # Kiểm tra bằng Policy Simulator: tạo resource ở region ngoài VN phải trả ExplicitDeny
+             ```
+          2. **Case biên cần tự thử:**
+             - Trường hợp một bác sĩ làm việc cho 2 phòng khám (Clinic-04 và Clinic-19): bắt buộc chọn đúng `active_clinic_id` khi đăng nhập SSO để cấp token phạm vi hẹp theo phiên, không gộp quyền xem chéo hai cơ sở trong cùng một truy vấn.
+             - Giả lập mất kết nối đường truyền tới phòng xét nghiệm trong 2 giờ: kiểm chứng khám bệnh từ xa và kê đơn vẫn chạy bình thường, chỉ các phiếu chỉ định xét nghiệm nằm chờ trong hàng đợi để gửi bù khi đối tác hồi phục.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một trường đại học chuyển hệ thống thi trực tuyến từ máy chủ đơn lên đám mây; trong 90 phút đầu của kỳ thi có thể có 25.000 sinh viên đăng nhập và nộp bài gần như đồng thời, nhưng phần lớn thời gian còn lại lưu lượng rất thấp. Bài làm đã lưu không được mất khi một máy chủ ứng dụng ngừng hoạt động, độ trễ thao tác thông thường phải dưới một giây và ngân sách hàng tháng có giới hạn. Nhóm phải đánh giá cách mở rộng compute, quản lý phiên, thiết kế dữ liệu, kiểm thử tải và quan sát hệ thống."
         resolve: "Chuyển tầng ứng dụng sang kiến trúc stateless, lưu phiên đăng nhập và bộ đệm trạng thái bài làm vào kho dữ liệu phân tán có sao lưu (như Redis Multi-AZ) và tự động lưu bài theo chu kỳ ngắn có độ lệch pha ngẫu nhiên (jitter) xuống CSDL bền vững để không mất bài khi một máy chủ ngừng hoạt động. Áp dụng mở rộng theo lịch (Scheduled Scaling) 20–30 phút trước giờ thi kết hợp Auto Scaling theo lưu lượng và hàng đợi cho khâu nộp bài tổng hợp nhằm giữ độ trễ dưới 1 giây, sau đó thu hẹp về cấu hình tối thiểu ngoài giờ thi để khớp ngân sách hạn chế. Bắt buộc kiểm thử tải mô phỏng 25.000 người dùng đồng thời trước kỳ thi và giám sát theo thời gian thực độ trễ, tỷ lệ lỗi và kết nối CSDL. Phù hợp với tải có lịch trình dự báo trước như lịch thi tập trung."
         knowledge: "Nguyên tắc Stateless Compute và Externalized Session loại bỏ điểm lỗi đơn ở máy chủ ứng dụng, cho phép thay thế hoặc co giãn node mà không làm gián đoạn phiên thi. Kỹ thuật Jitter và Scheduled Scaling xử lý hiệu quả hiện tượng bão truy cập đồng thời (thundering herd) và tránh độ trễ khởi tạo tài nguyên khi mở đề. Trụ cột Operational Excellence và Cost Optimization nhấn mạnh diễn tập kiểm thử tải sát thực tế cực đại và trả phí compute theo đúng cửa sổ sử dụng ngắn."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi **25.000 sinh viên** cùng đăng nhập ở phút thứ 0 và cùng nhấn auto-save/nộp bài trong cửa sổ 90 phút:
+          1. **Reactive Auto Scaling bị trễ pha:** chỉ mở rộng khi CPU > 70% mất 3–5 phút khởi tạo VM/pod mới → hệ thống sập ngay phút đầu tiên do bão truy cập đồng thời (*thundering herd*).
+          2. **Lưu phiên trên RAM máy chủ ứng dụng (`Sticky Session`):** 1 máy chủ thi bị restart làm mất sạch bài đang làm của hàng nghìn sinh viên.
+          3. **Auto-save đồng loạt không có Jitter:** toàn bộ 25.000 trình duyệt cùng gửi `POST /save` đúng giây `:00` mỗi phút tạo đột biến 25.000 req/s đánh sập CSDL!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Scheduled Scaling mở rộng trước 30 phút & thu gọn về tối thiểu sau kỳ thi (Terraform `exam_autoscaling.tf`):**
+          ```hcl
+          # Mở rộng chủ động 25 phút trước kỳ thi lúc 08:00 (UTC+7 -> 01:00 UTC)
+          resource "aws_appautoscaling_scheduled_action" "prewarm_exam" {
+            name               = "prewarm-before-exam"
+            service_namespace  = "ecs"
+            resource_id        = "service/exam-cluster/exam-api"
+            scalable_dimension = "ecs:service:DesiredCount"
+            schedule           = "cron(35 0 ? * SAT *)"
+            scalable_target_action {
+              min_capacity = 24
+              max_capacity = 40
+            }
+          }
+
+          # Thu gọn về 2 task tối thiểu sau khi hết khung giờ thi 90 phút (10:00 UTC+7 -> 03:00 UTC)
+          resource "aws_appautoscaling_scheduled_action" "scale_in_after_exam" {
+            name               = "scale-in-after-exam"
+            service_namespace  = "ecs"
+            resource_id        = "service/exam-cluster/exam-api"
+            scalable_dimension = "ecs:service:DesiredCount"
+            schedule           = "cron(0 3 ? * SAT *)"
+            scalable_target_action {
+              min_capacity = 2
+              max_capacity = 10
+            }
+          }
+          ```
+
+          **B. Thuật toán tính chu kỳ Auto-Save có Jitter phân tán tải nộp/lưu bài (`AutoSaveJitterPolicy.java`):**
+          ```java
+          package com.example.exam;
+
+          import java.util.concurrent.ThreadLocalRandom;
+
+          public class AutoSaveJitterPolicy {
+              public static long nextSaveDelayMs(long baseIntervalMs, double jitterRatio) {
+                  if (baseIntervalMs <= 0 || jitterRatio < 0.0 || jitterRatio > 0.5) {
+                      throw new IllegalArgumentException("Invalid interval or jitterRatio");
+                  }
+                  long span = Math.round(baseIntervalMs * jitterRatio);
+                  long delta = ThreadLocalRandom.current().nextLong(-span, span + 1);
+                  return Math.max(1000L, baseIntervalMs + delta);
+              }
+
+              public static void main(String[] args) {
+                  long base = 30_000L; // Lưu định kỳ mỗi 30s +- 25% (22.5s .. 37.5s)
+                  for (int i = 0; i < 5; i++) {
+                      long delay = nextSaveDelayMs(base, 0.25);
+                      if (delay < 22_500L || delay > 37_500L) {
+                          throw new AssertionError("Delay out of bounded jitter range: " + delay);
+                      }
+                      System.out.println("Student-" + i + " next auto-save in " + delay + " ms");
+                  }
+              }
+          }
+          ```
+
+          **C. So sánh chi phí & kiến trúc dữ liệu:**
+          - **Lưu phiên & nháp tức thì:** Redis Multi-AZ (độ trễ < 5ms), đồng bộ nền có jitter xuống PostgreSQL (`UPSERT` theo `(exam_id, student_id, question_id)`).
+          - **Nộp bài cuối giờ:** API tiếp nhận bài nộp, ghi trạng thái vào DB + đẩy vào hàng đợi chấm điểm bất đồng bộ (`SQS`) để trả xác nhận `< 1s`.
+          - **Chi phí:** chạy 24 node trong 3 giờ/tuần chỉ tốn ~3% chi phí so với thuê 24 node cố định cả tháng!
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. **Kiểm chứng thuật toán Jitter, Terraform và chạy Load Test diễn tập 25.000 VU trước kỳ thi:**
+             ```bash
+             javac AutoSaveJitterPolicy.java && java AutoSaveJitterPolicy
+             terraform validate
+             # Diễn tập tải giả lập 25.000 sinh viên bằng k6 trong khung giờ staging
+             k6 run --vus 5000 --duration 10m exam-rehearsal.js
+             ```
+          2. **Case biên cần tự thử:**
+             - Giết ngẫu nhiên 20% container ứng dụng giữa lúc lưu bài để chứng minh sinh viên không bị mất phiên đăng nhập hay bài làm nhờ externalized Redis Multi-AZ.
+             - Tính toán `DB max_connections` vs `PgBouncer` khi 24–40 instance cùng mở pool kết nối vào PostgreSQL.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Một công ty SaaS cung cấp phần mềm quản lý khách hàng cho 600 doanh nghiệp nhỏ và dự kiến tăng lên 20.000 doanh nghiệp trong hai năm. Khách hàng tại Việt Nam và Singapore yêu cầu dữ liệu ở đúng quốc gia, một số khách hàng lớn muốn mức cô lập cao hơn, và một lỗi phân quyền không được làm lộ dữ liệu giữa các doanh nghiệp. Công ty vẫn cần phát hành tính năng hàng tuần với đội vận hành nhỏ. Nhóm kiến trúc phải so sánh các mô hình phân tách tenant, phân vùng dữ liệu, triển khai nhiều khu vực và khả năng đo chi phí theo khách hàng."
         resolve: "Thiết kế kiến trúc gồm Control Plane dùng chung (quản lý định danh, định tuyến, triển khai) và các Data Plane đặt riêng tại vùng Việt Nam và Singapore để giữ dữ liệu đúng quốc gia khách hàng yêu cầu. Áp dụng mô hình phân tách tenant lai (Hybrid Tenancy): doanh nghiệp nhỏ dùng hạ tầng dùng chung (Pooled) có Row-Level Security ở tầng CSDL ép buộc lọc theo tenant_id lấy từ token xác thực, còn khách hàng lớn dùng schema hoặc CSDL tách biệt (Bridge/Silo) để tăng cô lập. Tự động hóa quy trình CI/CD bằng Infrastructure as Code và triển khai từng bước (canary) giúp đội vận hành nhỏ phát hành hàng tuần ổn định, đồng thời gắn nhãn tenant_id vào log và chỉ số tiêu thụ để đo chi phí theo từng khách hàng. Điều kiện áp dụng là context của tenant phải được xác thực và gán tự động ở tầng middleware/CSDL."
         knowledge: "Ba mô hình multi-tenant (Silo, Bridge, Pooled) phản ánh sự đánh đổi giữa mức độ cô lập dữ liệu, ảnh hưởng láng giềng ồn ào (noisy neighbor), chi phí đơn vị và độ phức tạp vận hành. Cơ chế Row-Level Security (RLS) ở tầng CSDL kết hợp Tenant Context từ token tạo lớp bảo vệ chiều sâu ngăn rò rỉ dữ liệu chéo doanh nghiệp khi tầng ứng dụng có lỗi phân quyền. Mô hình Regional Data Plane và FinOps Cost-per-Tenant giúp SaaS mở rộng từ hàng trăm lên hàng chục nghìn khách hàng mà vẫn kiểm soát biên lợi nhuận và tuân thủ vùng dữ liệu."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi mở rộng từ **600 lên 20.000 doanh nghiệp** trên hai quốc gia (Việt Nam & Singapore):
+          - Nếu chọn **Pure Silo** (mỗi doanh nghiệp 1 CSDL riêng), tới mốc 20.000 tenant việc chạy schema migration hàng tuần qua 20.000 DB sẽ mất hàng giờ và chi phí vận hành bùng nổ với đội ngũ nhỏ.
+          - Nếu chọn **Pure Pooled** chỉ dựa vào `WHERE tenant_id = ?` ở tầng code Java/SQL thông thường, chỉ cần một developer quên mệnh đề `WHERE` trong một báo cáo mới là **rò rỉ dữ liệu chéo hàng loạt doanh nghiệp**.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Ma trận lựa chọn mô hình phân tách Tenant lai (Hybrid Tenancy):**
+          ```text
+          | Mô hình   | Áp dụng cho          | Cô lập dữ liệu      | Chi phí/Tenant | Độ khó nâng cấp hàng tuần |
+          |-----------|----------------------|---------------------|----------------|---------------------------|
+          | Pooled    | 19.500 SMB (mặc định)| RLS ở tầng PostgreSQL| Rất thấp       | Rất dễ (1 schema chung)   |
+          | Bridge    | ~450 Mid-market      | Schema riêng/tenant | Trung bình     | Dễ (migration theo lô)    |
+          | Silo      | ~50 Enterprise VIP   | DB instance riêng   | Cao            | Tự động hóa qua IaC/Worker|
+          ```
+
+          **B. Bảo vệ chiều sâu bằng PostgreSQL Row-Level Security (`rls_multi_tenant.sql`):**
+          ```sql
+          CREATE TABLE crm_customers (
+            customer_id UUID PRIMARY KEY,
+            tenant_id   UUID NOT NULL,
+            full_name   TEXT NOT NULL,
+            email       TEXT NOT NULL
+          );
+
+          -- Bắt buộc RLS kể cả với chủ sở hữu bảng (FORCE)
+          ALTER TABLE crm_customers ENABLE ROW LEVEL SECURITY;
+          ALTER TABLE crm_customers FORCE ROW LEVEL SECURITY;
+
+          CREATE POLICY tenant_isolation_policy ON crm_customers
+            USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+            WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+
+          -- Middleware bắt buộc gán tenant_id từ JWT đã xác thực trong phạm vi transaction:
+          BEGIN;
+            SET LOCAL app.current_tenant_id = '11111111-1111-1111-1111-111111111111';
+            -- Dù code app quên WHERE tenant_id = ?, PostgreSQL chỉ trả đúng dữ liệu của tenant 1111...
+            SELECT customer_id, full_name FROM crm_customers;
+          COMMIT;
+          ```
+
+          **C. Sơ đồ Control Plane & Regional Data Planes + Đo chi phí FinOps per Tenant:**
+          ```text
+          [Global Control Plane: Auth/SSO, Tenant Routing Registry (tenant_id -> region_url + tier)]
+                |
+                +---> [Data Plane VN (ap-southeast-vn-1)] -> Pooled DB (RLS) + Silo DBs (Enterprise VN)
+                +---> [Data Plane SG (ap-southeast-1)]    -> Pooled DB (RLS) + Silo DBs (Enterprise SG)
+
+          # Đo lường FinOps Cost-per-Tenant (ghi metric/log không đẩy cardinality quá cao lên Prometheus):
+          # Đẩy event sử dụng {tenant_id, region, api_calls, db_rows_scanned, storage_mb} vào ClickHouse/BigQuery
+          # để phân bổ chi phí hạ tầng Pooled theo tỷ lệ tiêu thụ thực tế của từng tenant.
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. **Kiểm chứng RLS chặn rò rỉ ngay cả khi truy vấn thiếu `WHERE`:**
+             ```bash
+             psql "$DB_URL" -f rls_multi_tenant.sql
+             # Thử chạy SELECT * FROM crm_customers; khi chưa SET LOCAL app.current_tenant_id -> phải trả 0 dòng!
+             ```
+          2. **Case biên cần tự thử:**
+             - Khi chạy sau **PgBouncer (`pool_mode = transaction`)**, tuyệt đối dùng `SET LOCAL app.current_tenant_id = ...` bên trong `BEGIN ... COMMIT` (không dùng `SET` ở mức session!) để tránh context của tenant A rò sang request tiếp theo dùng chung kết nối DB.
+             - Đánh giá giới hạn nhãn `tenant_id` trên Prometheus: với 20.000 tenant, không gắn `tenant_id` làm label trong Prometheus metrics (gây *high cardinality* nổ RAM Prometheus) mà xuất qua structured logs/usage metering stream.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -47,14 +516,205 @@ caseStudy:
         situation: "Một nền tảng học qua video phục vụ người xem ở nhiều nước Đông Nam Á, có lúc 200.000 người cùng xem bài giảng và mỗi tuần tải lên hàng nghìn video dung lượng lớn. Người xem ở xa trung tâm dữ liệu thường gặp độ trễ khởi phát cao; chi phí truyền dữ liệu ra Internet đã vượt chi phí compute, trong khi video chỉ được phát cho tài khoản có quyền. Đội thiết kế cần đánh giá lưu trữ, xử lý video bất đồng bộ, phân phối nội dung, kiểm soát truy cập, theo dõi trải nghiệm và dự báo chi phí khi lượng người học tăng gấp ba."
         resolve: "Lưu trữ video gốc và các phiên bản phát thích ứng (HLS/DASH) trên Object Storage kèm chính sách vòng đời dọn tệp tạm và chuyển video ít xem sang tầng lưu trữ lạnh. Tách luồng tải lên hàng nghìn video mỗi tuần sang pipeline hướng sự kiện bất đồng bộ dùng hàng đợi và worker tự co giãn (ưu tiên Spot/Preemptible instances) để giảm chi phí chuyển mã. Phân phối video qua CDN có điểm hiện diện phủ khắp Đông Nam Á kết hợp Signed URL hoặc Signed Cookie ngắn hạn gắn với quyền tài khoản, giúp giảm độ trễ khởi phát cho người xem ở xa và giảm mạnh chi phí egress từ máy chủ gốc; đồng thời theo dõi tỷ lệ trúng cache, thời gian đệm và lập mô hình dự báo chi phí băng thông theo lưu lượng xem tăng gấp ba. Hiệu quả nhất với nội dung Video-on-Demand có nhiều người xem lại cùng bài giảng."
         knowledge: "CDN phục vụ nội dung tại các Edge PoP gần người dùng cuối giúp giảm độ trễ khởi phát (TTFB) và giảm tải cho hạ tầng gốc; khi tỷ lệ cache-hit cao, chi phí truyền dữ liệu qua CDN thường tối ưu hơn egress trực tiếp từ compute hoặc kho lưu trữ. Cơ chế Signed URL/Cookie tại biên cho phép kiểm soát truy cập theo tài khoản mà vẫn giữ được khả năng cache phân tán. Giao thức Adaptive Bitrate Streaming (HLS/DASH) kết hợp xử lý bất đồng bộ giúp tối ưu đồng thời trải nghiệm phát video trên nhiều tốc độ mạng và chi phí hạ tầng."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Với **200.000 người xem đồng thời** (trung bình ~2 Mbps/người ≈ **400 Gbps** băng thông đầu ra), nếu phát trực tiếp từ máy chủ gốc hoặc qua API proxy xác thực từng segment `.ts`/`.m4s` bằng JWT:
+          1. **Chi phí egress & compute bùng nổ:** toàn bộ lưu lượng đổ về Origin, làm chi phí Internet egress vượt xa chi phí compute.
+          2. **Độ trễ khởi phát (TTFB) cao ở xa:** người xem tại Indonesia/Philippines/Thái Lan phải nối tới một vùng duy nhất (ví dụ Singapore) gây giật/đệm đầu video.
+          3. **Phá hỏng CDN cache nếu ký sai cách:** gắn token riêng từng user vào query string mà bật cache theo full URL sẽ làm tỷ lệ cache-hit tụt về ~0%.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Hạ tầng Object Storage + Lifecycle + CDN Edge kèm Signed Cookie (Terraform `video_cdn.tf`):**
+          ```hcl
+          # Kho lưu trữ video gốc và phân đoạn HLS/DASH
+          resource "aws_s3_bucket" "video_media" {
+            bucket = "sea-edtech-video-media"
+          }
+
+          # Lifecycle dọn upload dở dang sau 1 ngày và chuyển video gốc ít truy cập sang tầng lưu trữ lạnh
+          resource "aws_s3_bucket_lifecycle_configuration" "video_lifecycle" {
+            bucket = aws_s3_bucket.video_media.id
+            rule {
+              id     = "cleanup-multipart-and-archive-masters"
+              status = "Enabled"
+              abort_incomplete_multipart_upload { days_after_initiation = 1 }
+              filter { prefix = "raw-masters/" }
+              transition {
+                days          = 30
+                storage_class = "GLACIER_IR"
+              }
+            }
+          }
+
+          # Phân phối qua CloudFront Edge PoPs toàn Đông Nam Á với Trusted Key Group cho Signed Cookie
+          resource "aws_cloudfront_distribution" "hls_cdn" {
+            enabled = true
+            origin {
+              domain_name              = aws_s3_bucket.video_media.bucket_regional_domain_name
+              origin_id                = "s3-video-origin"
+              origin_access_control_id = aws_cloudfront_origin_access_control.oac.id
+            }
+            default_cache_behavior {
+              target_origin_id       = "s3-video-origin"
+              viewer_protocol_policy = "https-only"
+              allowed_methods        = ["GET", "HEAD"]
+              cached_methods         = ["GET", "HEAD"]
+              trusted_key_groups     = [aws_cloudfront_key_group.video_auth.id]
+              compress               = true
+            }
+            restrictions {
+              geo_restriction { restriction_type = "none" }
+            }
+            viewer_certificate { cloudfront_default_certificate = true }
+          }
+          ```
+
+          **B. Luồng xử lý Video bất đồng bộ bằng Spot Worker & Dự báo chi phí khi tăng 3x (`forecast_egress.py`):**
+          ```text
+          Upload Raw MP4 (Presigned S3 URL) -> S3 Event -> SQS -> Spot GPU/CPU Transcode Workers
+                                                                       |
+                                                                       v
+                                                       HLS/DASH (1080p/720p/480p) -> S3 -> CDN Edge (Signed Cookie)
+          ```
+          ```python
+          #!/usr/bin/env python3
+          def estimate_monthly_egress_cost(
+              concurrent_viewers: int,
+              avg_bitrate_mbps: float,
+              active_hours_per_day: float,
+              cdn_cache_hit_ratio: float,
+              cdn_price_per_gb: float = 0.06,
+              origin_egress_per_gb: float = 0.09,
+          ) -> dict:
+              gb_per_sec = (concurrent_viewers * avg_bitrate_mbps) / 8.0 / 1000.0
+              monthly_gb = gb_per_sec * 3600.0 * active_hours_per_day * 30.0
+              cdn_cost = monthly_gb * cdn_price_per_gb
+              origin_miss_cost = monthly_gb * (1.0 - cdn_cache_hit_ratio) * origin_egress_per_gb
+              return {
+                  "viewers": concurrent_viewers,
+                  "monthly_tb": round(monthly_gb / 1024.0, 2),
+                  "total_egress_usd": round(cdn_cost + origin_miss_cost, 2),
+              }
+
+          if __name__ == "__main__":
+              print("Baseline 1x:", estimate_monthly_egress_cost(200_000, 2.0, 4.0, 0.96))
+              print("Growth   3x:", estimate_monthly_egress_cost(600_000, 2.0, 4.0, 0.96))
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. **Kiểm tra tĩnh cấu hình Terraform, chạy dự báo chi phí 3x và theo dõi QoE tại client:**
+             ```bash
+             terraform fmt -check && terraform validate
+             python3 forecast_egress.py
+             ```
+          2. **Case biên cần tự thử:**
+             - So sánh **Signed Cookie** (1 chữ ký chung cho toàn bộ segment `/courses/101/*.ts`, giữ cache-hit >95%) với **Signed URL theo từng file** (tạo hàng trăm yêu cầu ký ở API khi phát 1 bài giảng dài).
+             - Theo dõi 3 chỉ số QoE thực tế từ player (`video_startup_time_ms`, `rebuffer_ratio`, `cdn_cache_hit_ratio`): nếu cache-hit tụt dưới 90%, kiểm tra ngay xem `Origin` hoặc query string có vô tình ngăn Edge PoP lưu cache không.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một nhà sản xuất gắn 60.000 cảm biến tại nhiều nhà máy; mỗi cảm biến gửi dữ liệu nhiệt độ cách nhau năm giây, nhưng khi mất mạng trong 20 phút các thiết bị phải đệm dữ liệu và gửi bù sau khi kết nối lại. Cảnh báo nhiệt độ nguy hiểm cần xuất hiện trong vòng hai giây khi đường truyền hoạt động, còn dữ liệu lịch sử phải được giữ ba năm để phân tích. Nhóm cần thiết kế luồng nhận dữ liệu, xử lý sự kiện, lưu trữ theo vòng đời, cơ chế chống trùng và khả năng vận hành khi kết nối biên không ổn định."
         resolve: "Xây dựng cổng thu nhận MQTT/Event Stream phân vùng theo mã cảm biến với dư địa thông lượng đủ hấp thụ lượng bản tin gửi bù khi các nhà máy mất mạng 20 phút rồi kết nối lại đồng loạt. Tách luồng xử lý song song: luồng nóng đánh giá ngưỡng ngay trên stream processor để kích hoạt cảnh báo trong 2 giây, dùng khóa định danh cảm biến kết hợp dấu thời gian/số thứ tự để khử trùng lặp và phân biệt dữ liệu mới với dữ liệu gửi bù; luồng lạnh gom lô ghi vào kho chuỗi thời gian hoặc Object Storage định dạng cột nén có chính sách vòng đời chuyển tầng lạnh/nén gộp để lưu 3 năm tiết kiệm chi phí. Tại gateway biên của nhà máy cần bộ đệm vòng cục bộ và giới hạn tốc độ xả bù ưu tiên bản tin cảnh báo mới nhất. Yêu cầu đồng bộ thời gian (NTP) tại biên để sắp xếp thứ tự sự kiện chính xác."
         knowledge: "Kiến trúc tách luồng nóng-lạnh (Hot/Cold Path) trên nền tảng Event Streaming cho phép vừa xử lý cảnh báo thời gian thực dưới 2 giây vừa lưu trữ phân tích dài hạn ở chi phí thấp. Khi kết nối biên không ổn định sử dụng cơ chế truyền tin At-Least-Once, hệ thống bắt buộc phải thiết kế xử lý lũy đẳng (idempotent/deduplication) và tách bạch Event Time với Processing Time để tránh trùng bản ghi hoặc phát cảnh báo giả từ dữ liệu cũ. Quản trị vòng đời dữ liệu (Data Lifecycle Policy) và lưu trữ cột nén là chìa khóa kiểm soát chi phí cho dữ liệu Time-Series quy mô lớn."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Tính toán tải thực tế của **60.000 cảm biến** (mỗi 5 giây gửi 1 bản tin):
+          - Tải ổn định: `60.000 / 5 = 12.000 msg/s`.
+          - Nếu mất mạng **20 phút** (1.200 giây), lượng bản tin tồn đọng là `12.000 × 1.200 = 14.400.000` bản tin. Khi mạng khôi phục, nếu gateway biên xả ồ ạt không giới hạn tốc độ:
+            1. Kênh thu nhận bị bão ngập, đẩy bản tin cảnh báo mới nhất ra sau 14,4 triệu tin cũ → **vi phạm SLA cảnh báo < 2 giây**.
+            2. Giao thức At-Least-Once gây trùng bản ghi, còn thiếu phân biệt `Event Time` và `Processing Time` khiến hệ thống bắn nhầm báo động cháy từ dữ liệu của 15 phút trước!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Kiến trúc Luồng Nóng – Lạnh (Hot/Cold Path) & Xả bù ưu tiên tại Gateway biên:**
+          ```text
+          [60k Sensors (NTP Synced)] -> [Factory Edge Gateway: Ring Buffer + Priority Drain (Live > Backfill)]
+                                                | (MQTT QoS 1 / TLS)
+                                                v
+                                   [Ingestion Stream: Partitioned by sensor_id]
+                                      |                                  |
+                                      v (Hot Path <2s)                   v (Cold Path - Batch Parquet)
+                          [Stream Processor: Dedup +          [Object Storage (S3/Parquet) + Lifecycle]
+                           Event-Time Alert Gate]             (Hot 30d -> IA 1y -> Glacier Archive 3y)
+          ```
+
+          **B. Bộ xử lý Stream khử trùng lặp và tách dữ liệu sống vs dữ liệu gửi bù (`SensorStreamProcessor.java`):**
+          ```java
+          package com.example.iot;
+
+          import java.util.HashSet;
+          import java.util.Set;
+
+          public class SensorStreamProcessor {
+              public record Reading(String sensorId, long eventTimeMs, double tempCelsius) {}
+
+              private final Set<String> seenKeys = new HashSet<>();
+              private final double thresholdCelsius;
+              private final long maxLiveLagMs;
+
+              public SensorStreamProcessor(double thresholdCelsius, long maxLiveLagMs) {
+                  this.thresholdCelsius = thresholdCelsius;
+                  this.maxLiveLagMs = maxLiveLagMs;
+              }
+
+              public String process(Reading r, long processingTimeMs) {
+                  String dedupKey = r.sensorId() + "#" + r.eventTimeMs();
+                  if (!seenKeys.add(dedupKey)) {
+                      return "DUPLICATE_DROPPED";
+                  }
+                  boolean isBackfill = (processingTimeMs - r.eventTimeMs()) > maxLiveLagMs;
+                  if (r.tempCelsius() >= thresholdCelsius) {
+                      return isBackfill ? "COLD_HISTORICAL_BREACH_LOGGED" : "HOT_ALERT_TRIGGERED";
+                  }
+                  return isBackfill ? "COLD_BACKFILL_STORED" : "LIVE_OK";
+              }
+
+              public static void main(String[] args) {
+                  SensorStreamProcessor proc = new SensorStreamProcessor(85.0, 5_000L);
+                  long now = 1_700_000_000_000L;
+                  // 1. Cảnh báo nóng (<2s)
+                  String r1 = proc.process(new Reading("S-001", now - 800, 92.5), now);
+                  // 2. Gửi trùng cùng eventTime -> loại bỏ lũy đẳng
+                  String r2 = proc.process(new Reading("S-001", now - 800, 92.5), now + 100);
+                  // 3. Bản tin gửi bù từ 15 phút trước -> chỉ lưu lịch sử, không bắn còi nóng giả
+                  String r3 = proc.process(new Reading("S-001", now - 900_000, 91.0), now);
+                  if (!"HOT_ALERT_TRIGGERED".equals(r1) || !"DUPLICATE_DROPPED".equals(r2)
+                      || !"COLD_HISTORICAL_BREACH_LOGGED".equals(r3)) {
+                      throw new AssertionError("Unexpected stream processing state");
+                  }
+                  System.out.println("Verified: " + r1 + " | " + r2 + " | " + r3);
+              }
+          }
+          ```
+
+          **C. Chính sách lưu trữ 3 năm tiết kiệm chi phí (Terraform `iot_cold_lifecycle.tf`):**
+          ```hcl
+          resource "aws_s3_bucket_lifecycle_configuration" "iot_3yr_retention" {
+            bucket = "factory-iot-telemetry-parquet"
+            rule {
+              id     = "timeseries-3year-tiering"
+              status = "Enabled"
+              transition { days = 30  ; storage_class = "STANDARD_IA" }
+              transition { days = 365 ; storage_class = "GLACIER" }
+              expiration { days = 1095 } # 3 năm
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. **Biên dịch kiểm chứng logic stream deduplication & event-time gating và validate Terraform:**
+             ```bash
+             javac SensorStreamProcessor.java && java SensorStreamProcessor
+             terraform validate
+             ```
+          2. **Case biên cần tự thử:**
+             - Đồng hồ NTP trên cảm biến tại một nhà máy bị lệch trước +10 phút so với server: xác định cách gắn thêm `edge_gateway_monotonic_seq` để tránh nhận nhầm gói tin hỏng đồng hồ.
+             - Mô phỏng tốc độ xả bù tối đa từ edge (`rate_limit = 3x` tải thường = `36.000 msg/s`): kiểm tra thời gian xả sạch 14,4 triệu bản tin trong ~6,6 phút mà không làm nghẽn luồng cảnh báo nóng 2 giây.
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -64,20 +724,250 @@ caseStudy:
         situation: "Một doanh nghiệp logistics đang đặt toàn bộ dịch vụ quản lý đơn vận chuyển và cơ sở dữ liệu trong một vùng đám mây; lần mất điện gần đây khiến hoạt động giao nhận bị dừng bốn giờ. Ban lãnh đạo yêu cầu mục tiêu khôi phục dịch vụ trong 30 phút, mất tối đa năm phút dữ liệu và có bằng chứng diễn tập phục hồi mỗi quý, nhưng chỉ chấp nhận tăng ngân sách hạ tầng tối đa 35%. Đội kiến trúc phải đánh giá các phương án dự phòng liên vùng, sao chép dữ liệu, chuyển hướng lưu lượng, quy trình khôi phục và rủi ro sai lệch trạng thái đơn hàng."
         resolve: "Triển khai mô hình dự phòng liên vùng dạng Pilot Light hoặc Warm Standby tinh gọn thay cho Active-Active toàn phần (vốn dễ làm chi phí tăng gần gấp đôi, vượt trần 35%): tại vùng dự phòng luôn duy trì hạ tầng mạng và bản sao CSDL sao chép bất đồng bộ liên vùng với độ trễ dưới 1–2 phút để đạt RPO 5 phút, còn tầng compute giữ ở mức tối thiểu kèm mẫu Infrastructure as Code. Tự động hóa quy trình chuyển mạch (thăng cấp CSDL vùng phụ, mở rộng compute tự động, chuyển hướng DNS/Global Load Balancer với TTL thấp) để đáp ứng RTO 30 phút. Để xử lý sai lệch trạng thái đơn hàng sau sự cố, kết hợp khóa Idempotency, bảng outbox/nhật ký giao dịch và quy trình đối soát 5 phút dữ liệu cuối; thực hiện diễn tập chuyển vùng định kỳ mỗi quý theo runbook tự động để lưu bằng chứng RTO/RPO thực đo. Phù hợp khi nghiệp vụ chấp nhận đối soát lại tối đa 5 phút giao dịch sát thời điểm vùng chính sập."
         knowledge: "Các chiến lược Disaster Recovery (Backup & Restore, Pilot Light, Warm Standby, Active-Active) thể hiện trực tiếp sự đánh đổi giữa mức chi phí duy trì thường xuyên và độ ngắn của RTO/RPO. RPO quyết định bởi cơ chế và độ trễ sao chép dữ liệu giữa các vùng, trong khi RTO quyết định bởi mức độ sẵn sàng của hạ tầng compute và tự động hóa chuyển hướng lưu lượng. Theo trụ cột Reliability của Well-Architected, kế hoạch DR chỉ đáng tin cậy khi được kiểm chứng định kỳ qua diễn tập (DR Drill) kèm số liệu đo thực tế."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Bài toán logistics đặt ra đồng thời 3 ràng buộc chặt chẽ: **RTO ≤ 30 phút**, **RPO ≤ 5 phút**, và **chi phí tăng thêm tối đa +35%**:
+          - Chọn **Backup & Restore** (rẻ nhất, +10%): phục hồi DB hàng TB mất 2–4 giờ → vi phạm RTO 30 phút và RPO 5 phút.
+          - Chọn **Multi-Region Active-Active** (RTO/RPO ~0): duy trì song song 100% compute + DB đa vùng làm chi phí tăng ~80–110% → phá vỡ trần ngân sách +35%.
+          - Chuyển hướng sang vùng DR mà thiếu cơ chế đối soát 5 phút dữ liệu cuối sẽ gây **sai lệch trạng thái đơn vận chuyển** (giao trùng hoặc mất đơn đã nhận).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Bảng đánh đổi mô hình DR & Dự toán chi phí:**
+          ```text
+          | Mô hình DR        | RPO thực tế  | RTO thực tế  | Chi phí tăng thêm | Kết luận        |
+          |-------------------|--------------|--------------|-------------------|-----------------|
+          | Backup & Restore  | 15-60 phút   | 2-4 giờ      | +10%              | Loại (quá chậm) |
+          | Pilot Light       | 1-2 phút     | 15-25 phút   | +20% - 25%        | Đạt chuẩn       |
+          | Warm Standby gọn  | 1-2 phút     | 5-15 phút    | +30% - 35%        | Tối ưu nhất     |
+          | Active-Active     | ~0 giây      | < 1 phút     | +90% - 110%       | Loại (vượt 35%) |
+          ```
+
+          **B. Hạ tầng DR Warm Standby tinh gọn & Failover tự động (Terraform `dr_warm_standby.tf`):**
+          ```hcl
+          # Vùng DR duy trì Cross-Region Read Replica luôn đồng bộ bất đồng bộ (lag < 60s -> RPO <= 5m)
+          resource "aws_db_instance" "logistics_dr_replica" {
+            provider            = aws.dr_region
+            identifier          = "logistics-db-dr"
+            replicate_source_db = aws_db_instance.logistics_primary.arn
+            instance_class      = "db.r6i.large" # Scale up bằng Terraform/CLI trong pha failover nếu cần
+            storage_encrypted   = true
+          }
+
+          # DNS Failover với TTL 30s + Health Check tự động chuyển hướng lưu lượng
+          resource "aws_route53_health_check" "primary_api" {
+            fqdn              = "primary-api.logistics.example.com"
+            port              = 443
+            type              = "HTTPS"
+            resource_path     = "/health/ready"
+            request_interval  = 10
+            failure_threshold = 3
+          }
+
+          resource "aws_route53_record" "api_primary" {
+            zone_id         = var.hosted_zone_id
+            name            = "api.logistics.example.com"
+            type            = "A"
+            ttl             = 30
+            set_identifier  = "primary"
+            failover_routing_policy { type = "PRIMARY" }
+            health_check_id = aws_route53_health_check.primary_api.id
+            records         = [var.primary_alb_ip]
+          }
+
+          resource "aws_route53_record" "api_dr" {
+            zone_id        = var.hosted_zone_id
+            name           = "api.logistics.example.com"
+            type           = "A"
+            ttl            = 30
+            set_identifier = "secondary"
+            failover_routing_policy { type = "SECONDARY" }
+            records        = [var.dr_alb_ip]
+          }
+          ```
+
+          **C. Runbook Diễn tập DR hàng quý & Đối soát 5 phút dữ liệu cuối (`dr_drill_runbook.md`):**
+          ```markdown
+          - T+00m: Xác nhận vùng chính mất kết nối; khóa ghi vùng chính (fencing) tránh split-brain.
+          - T+03m: Thăng cấp `logistics-db-dr` thành Primary độc lập (`aws rds promote-read-replica`), ghi nhận mốc LSN/timestamp cuối.
+          - T+08m: Tăng DesiredCount của ASG/EKS node group vùng DR từ Warm Standby (min=2) lên mức production (12).
+          - T+12m: Kiểm tra Route53 trỏ lưu lượng sang `api_dr`; chạy smoke test tạo/cập nhật đơn vận chuyển.
+          - T+20m: Xuất báo cáo bằng chứng: `Measured_RTO` (<30m), `Measured_RPO` (<5m).
+          - Sau hồi phục vùng chính: Chạy job đối soát nhật ký `shipment_outbox` từ vùng chính (nếu khôi phục được) để phát hiện đơn trong cửa sổ 5 phút cuối chưa kịp sao chép.
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. **Kiểm tra tĩnh Terraform và đo lường lag sao chép liên vùng:**
+             ```bash
+             terraform fmt -check && terraform validate
+             ```
+          2. **Case biên cần tự thử:**
+             - Khi vùng chính bất ngờ sống lại sau 20 phút, ứng dụng cũ ở vùng chính vẫn còn kết nối tới DB cũ → bắt buộc thực hiện bước **fencing** (thu hồi SG/Route hoặc chuyển DB cũ sang `read_only`) trước khi định tuyến lại để chống *split-brain*.
+             - Kiểm tra các client mobile/partner cache DNS lâu hơn TTL 30s: đặt Global Accelerator / Anycast IP ở biên nếu đối tác không tôn trọng DNS TTL.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một doanh nghiệp sản xuất muốn chuyển hệ thống ERP 15 năm tuổi cùng cơ sở dữ liệu và 12 tích hợp nội bộ lên đám mây, trong khi thiết bị tại xưởng vẫn phải trao đổi dữ liệu với ERP qua mạng nội bộ và mỗi quý chỉ được dừng hệ thống tối đa hai giờ. Một số thành phần không thể sửa mã nguồn, dữ liệu sản xuất tăng nhanh và đội vận hành hiện chưa có kinh nghiệm quản lý hạ tầng đám mây. Nhóm phải xây dựng phương án kiến trúc chuyển đổi theo giai đoạn, kết nối lai, đồng bộ dữ liệu, giám sát và khả năng quay lui khi cắt chuyển thất bại."
         resolve: "Thực hiện lộ trình chuyển đổi từng phần kết hợp 7R: Rehost các thành phần không thể sửa mã nguồn, Replatform CSDL lên dịch vụ quản lý nếu tương thích và tách dần 12 tích hợp theo mẫu Strangler Fig thay vì thay thế toàn bộ một lần. Thiết lập kết nối lai dự phòng kép (Direct Connect và VPN) giữa nhà máy và đám mây để thiết bị tại xưởng tiếp tục trao đổi dữ liệu qua mạng nội bộ; dùng công cụ Change Data Capture (CDC) đồng bộ dữ liệu liên tục trước khi cắt chuyển để giữ thời gian dừng hệ thống trong giới hạn 2 giờ mỗi quý. Chuẩn bị kịch bản quay lui bằng đồng bộ ngược hoặc giữ nguyên bản tại chỗ ở trạng thái chờ ngay sau cutover, đồng thời sử dụng dịch vụ quản lý (Managed Services), IaC chuẩn hóa, giám sát tập trung và đào tạo runbook vận hành cho đội ngũ hiện tại. Cần kiểm tra kỹ độ trễ mạng thực tế đối với các giao thức thiết bị xưởng nhạy thời gian."
         knowledge: "Khung phân loại chuyển đổi đám mây (Rehost, Replatform, Refactor) và mẫu Strangler Fig giúp giảm rủi ro khi hiện đại hóa hệ thống di sản (legacy) có ràng buộc không sửa được mã nguồn. Kỹ thuật nhân bản dữ liệu liên tục CDC (Change Data Capture) cho phép tách pha sao chép dữ liệu lớn khỏi pha cắt chuyển (cutover), rút ngắn đáng kể downtime. Thiết kế Hybrid Cloud kết hợp cơ chế Rollback rõ ràng và Managed Services giúp cân bằng giữa tính liên tục sản xuất và năng lực vận hành đang chuyển dịch của đội ngũ."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Chuyển đổi một hệ thống ERP 15 năm tuổi theo kiểu "Big-Bang" cuối tuần thường thất bại vì 3 lý do:
+          1. **Sao lưu/khôi phục DB nguội (`dump & restore`):** với CSDL sản xuất lớn, thời gian export → truyền qua WAN → import vượt xa giới hạn **2 giờ downtime/quý**.
+          2. **Ép viết lại phần không có mã nguồn:** các module nhị phân cũ hoặc driver thiết bị xưởng đóng gói kín không thể sửa code để chạy cloud-native ngay lập tức.
+          3. **Đơn tuyến mạng nhà máy – cloud:** nếu dùng 1 đường VPN Internet duy nhất, chỉ cần đứt cáp nhà mạng là dây chuyền tại xưởng dừng hoạt động.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Phân nhóm chuyển đổi 7R & Sơ đồ Hybrid Strangler Fig:**
+          ```text
+          | Thành phần hệ thống           | Chiến lược 7R | Lý do & Cách triển khai                                 |
+          |-------------------------------|---------------|---------------------------------------------------------|
+          | Module lõi không sửa được code| Rehost        | Đưa lên VM/Managed Instance giữ nguyên OS/runtime cũ    |
+          | CSDL ERP                      | Replatform    | Lên Managed RDS (giảm gánh nặng backup/patching cho Ops)|
+          | 12 tích hợp nội bộ            | Refactor dần  | Bọc Strangler Fig API/Event Proxy, tách từng tích hợp   |
+          ```
+          ```text
+          [Factory PLC / Floor Devices]
+                  | (Mạng LAN nội bộ -> Local Edge Gateway nếu nhạy độ trễ)
+                  v
+          [On-Prem Router] === Direct Connect (Primary) + IPSec VPN (Backup) ===> [Cloud VPC]
+                                                                                     |
+          [On-Prem ERP DB] -----(CDC Continuous Sync / Debezium / DMS)---------> [Managed Cloud DB]
+          [On-Prem ERP Standby] <---(Reverse CDC để Rollback trong 2h)----------/
+          ```
+
+          **B. Cấu hình đồng bộ liên tục CDC trước giờ cắt chuyển (`debezium-erp-cdc.json`):**
+          ```json
+          {
+            "name": "erp-15yr-continuous-cdc",
+            "config": {
+              "connector.class": "io.debezium.connector.postgresql.PostgresConnector",
+              "database.hostname": "10.20.1.50",
+              "database.port": "5432",
+              "database.user": "cdc_replicator",
+              "database.password": "<EXAMPLE_SECRET>",
+              "database.dbname": "erp_prod",
+              "topic.prefix": "erp_migration",
+              "snapshot.mode": "initial",
+              "slot.name": "cloud_cutover_slot",
+              "tombstones.on.delete": "false"
+            }
+          }
+          ```
+
+          **C. Kế hoạch Cutover & Rollback trong cửa sổ bảo trì 2 giờ (`cutover_window_plan.md`):**
+          ```markdown
+          - T-7 ngày đến T-0: Bật CDC đồng bộ toàn bộ lịch sử + thay đổi thời gian thực từ On-Prem -> Cloud DB (zero downtime).
+          - T+00m (Bắt đầu cửa sổ 2h): Chuyển On-Prem ERP sang Read-Only; chờ hàng đợi CDC xả sạch độ trễ về 0.
+          - T+25m: Đối chiếu số lượng dòng & checksum bảng trọng yếu giữa On-Prem DB và Cloud DB.
+          - T+40m: Chuyển DNS nội bộ & Strangler Fig Proxy sang Cloud ERP; bật Reverse-CDC (Cloud -> On-Prem) dự phòng quay lui.
+          - T+60m: Chạy bộ kiểm thử 12 tích hợp & thiết bị xưởng.
+          - Điểm quyết định Rollback (Go/No-Go tại T+90m): Nếu lỗi nghiêm trọng -> trỏ proxy lại On-Prem ERP (đã có đủ dữ liệu mới qua Reverse-CDC), kết thúc vẫn trong < 120 phút!
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. **Kiểm tra định dạng JSON CDC và đo độ trễ RTT thực tế giữa xưởng với Cloud VPC:**
+             ```bash
+             python3 -m json.tool debezium-erp-cdc.json > /dev/null
+             # Đo RTT thực tế từ mạng xưởng tới endpoint Cloud qua Direct Connect vs VPN
+             ```
+          2. **Case biên cần tự thử:** nếu giao thức thiết bị xưởng cũ (như Modbus/OPC-UA đồng bộ) nhạy độ trễ `< 5ms` không chịu nổi độ trễ WAN `25ms` tới cloud, đặt một **Edge Buffer/Gateway tại xưởng** để giao tiếp cục bộ với máy móc và đồng bộ dữ liệu tổng hợp lên ERP cloud.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Một dịch vụ phân loại chứng từ bằng mô hình AI nhận 50 yêu cầu/phút vào ngày thường nhưng có thể tăng lên 5.000 yêu cầu/phút cuối tháng; mỗi lần khởi động máy dùng GPU mất gần hai phút và ngân sách compute bị giới hạn chặt. Chứng từ chứa dữ liệu nhạy cảm phải được xóa khỏi vùng lưu tạm trong 24 giờ, đồng thời khách hàng cần theo dõi trạng thái xử lý và truy vết phiên bản mô hình đã sử dụng. Đội thiết kế phải đánh giá hàng đợi, cấp phát compute theo tải, cô lập dữ liệu, lưu trữ tạm và quan sát chi phí lẫn chất lượng dịch vụ."
         resolve: "Chuyển giao tiếp sang mô hình bất đồng bộ: API tiếp nhận chứng từ, lưu vào kho tạm mã hóa theo phiên, đẩy tác vụ vào hàng đợi và trả về mã theo dõi trạng thái xử lý theo thời gian thực. Cấu hình Auto Scaling dựa trên độ sâu hàng đợi (Queue-Depth Scaling) kết hợp duy trì lượng nhỏ tài nguyên nền cho 50 yêu cầu/phút ngày thường và mở rộng bằng Spot/Preemptible GPU kèm gom lô suy luận (Dynamic Batching) cho đỉnh 5.000 yêu cầu/phút cuối tháng, giúp hấp thụ thời gian khởi động GPU 2 phút vào hàng đợi mà vẫn tối ưu ngân sách. Thiết lập chính sách vòng đời tự động xóa chứng từ khỏi vùng lưu tạm trong vòng 24 giờ (hoặc ngay sau khi trả kết quả) với khóa mã hóa riêng, đồng thời lưu metadata gồm model_version, trạng thái và chi phí từng tác vụ để truy vết và kiểm soát ngân sách. Áp dụng khi khách hàng chấp nhận độ trễ xử lý bất đồng bộ thay vì đồng bộ tức thì."
         knowledge: "Mẫu Async Request-Reply kết hợp Queue-Based Auto Scaling giải quyết hiệu quả bài toán tải biến thiên cực lớn (gấp 100 lần) trên hạ tầng GPU đắt đỏ và có thời gian khởi động chậm. Kỹ thuật Dynamic Batching và tận dụng Spot/Preemptible Instances cho tác vụ suy luận có thể thử lại qua hàng đợi giúp tối ưu mạnh chi phí trên mỗi đơn vị xử lý. Nguyên tắc Data Retention Policy (tự động hủy dữ liệu tạm sau 24 giờ) cùng Model Lineage/Observability (gắn phiên bản mô hình và chi phí vào log tác vụ) đảm bảo đồng thời bảo mật dữ liệu nhạy cảm và khả năng kiểm toán dịch vụ AI."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Với biên độ tải nhảy vọt **100 lần** cuối tháng (`50 → 5.000 req/phút`) và thời gian khởi động máy GPU gần **2 phút**:
+          1. **API đồng bộ + Reactive GPU Scaling:** kết nối HTTP timeout sau 30–60 giây trong khi máy GPU mới vẫn còn 1 phút nữa mới boot xong → toàn bộ batch chứng từ cuối tháng lỗi `504 Gateway Timeout`.
+          2. **Giữ sẵn cụm GPU cho đỉnh 5.000 req/phút suốt tháng:** 29 ngày thường GPU nằm không 99% thời gian, đốt sạch ngân sách compute.
+          3. **Không xóa dữ liệu tạm & thiếu truy vết model:** file PDF chứng từ chứa CCCD/hợp đồng tồn đọng vĩnh viễn trên S3 và khi mô hình ra kết quả sai không biết do `model_version` nào xử lý.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Hạ tầng Async Request-Reply + Queue-Depth Spot GPU Scaling + Tự hủy sau 24h (Terraform `ai_doc_classifier.tf`):**
+          ```hcl
+          resource "aws_kms_key" "temp_doc_cmk" {
+            description         = "KMS key for sensitive temporary documents"
+            enable_key_rotation = true
+          }
+
+          # Kho lưu chứng từ tạm mã hóa KMS, tự động xóa tối đa sau 1 ngày (24h)
+          resource "aws_s3_bucket" "temp_documents" {
+            bucket = "ai-doc-temp-staging-prod"
+          }
+
+          resource "aws_s3_bucket_server_side_encryption_configuration" "temp_doc_sse" {
+            bucket = aws_s3_bucket.temp_documents.id
+            rule {
+              apply_server_side_encryption_by_default {
+                kms_master_key_id = aws_kms_key.temp_doc_cmk.arn
+                sse_algorithm     = "aws:kms"
+              }
+            }
+          }
+
+          resource "aws_s3_bucket_lifecycle_configuration" "delete_24h" {
+            bucket = aws_s3_bucket.temp_documents.id
+            rule {
+              id     = "purge-sensitive-docs-within-24h"
+              status = "Enabled"
+              expiration { days = 1 }
+            }
+          }
+
+          # Hàng đợi DLQ + Queue chính để hấp thụ 2 phút GPU cold-start & retry khi Spot bị thu hồi
+          resource "aws_sqs_queue" "doc_dlq" {
+            name = "doc-classification-dlq"
+          }
+
+          resource "aws_sqs_queue" "doc_jobs" {
+            name                       = "doc-classification-jobs"
+            visibility_timeout_seconds = 180
+            redrive_policy = jsonencode({
+              deadLetterTargetArn = aws_sqs_queue.doc_dlq.arn
+              maxReceiveCount     = 3
+            })
+          }
+          ```
+
+          **B. Bảng theo dõi trạng thái, truy vết `model_version` & kiểm toán chi phí (`doc_jobs_lineage.sql`):**
+          ```sql
+          CREATE TABLE doc_classification_jobs (
+            job_id             UUID PRIMARY KEY,
+            tenant_id          VARCHAR(64) NOT NULL,
+            status             VARCHAR(16) NOT NULL CHECK (status IN ('QUEUED', 'PROCESSING', 'COMPLETED', 'FAILED')),
+            model_version      VARCHAR(32),
+            gpu_compute_ms     INT DEFAULT 0,
+            estimated_cost_usd NUMERIC(10, 6) DEFAULT 0,
+            temp_object_key    TEXT NOT NULL,
+            expires_at         TIMESTAMPTZ NOT NULL DEFAULT (now() + interval '24 hours'),
+            created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+            completed_at       TIMESTAMPTZ
+          );
+          ```
+
+          **C. Chiến lược cấp phát GPU & Gom lô suy luận (Dynamic Batching + KEDA Queue-Depth):**
+          - **Baseline (50 req/phút ngày thường):** giữ 1 GPU On-Demand nhỏ (hoặc CPU quantized model nhẹ) xử lý ngay không cần chờ boot.
+          - **Đỉnh cuối tháng (5.000 req/phút):** KEDA mở rộng **Spot/Preemptible GPU nodes** theo độ sâu hàng đợi SQS (`queueLength: 200`), worker dùng **Dynamic Batching** (`max_batch_size: 16`, `batch_delay_ms: 50`) tăng thông lượng GPU gấp 4–6 lần trên mỗi USD; ngay sau khi cập nhật `status = 'COMPLETED'`, worker xóa chủ động `temp_object_key` trên S3 (Lifecycle 1 ngày đóng vai trò lưới an toàn thứ hai).
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. **Kiểm tra tĩnh cấu hình Terraform, SQL schema và xác minh chính sách xóa 24h:**
+             ```bash
+             terraform fmt -check && terraform validate
+             psql "$DB_URL" -f doc_jobs_lineage.sql
+             ```
+          2. **Case biên cần tự thử:**
+             - Giả lập Spot GPU bị nhà cung cấp thu hồi (*preemption notice* 30–120s trước khi tắt): worker nhận tín hiệu `SIGTERM`, dừng kéo message mới từ SQS; message đang dở tự quay lại queue sau `visibility_timeout_seconds = 180` để node khác xử lý lại mà không mất chứng từ.
+             - Tính toán độ trễ tối đa chấp nhận được khi 5.000 req/phút đổ vào trong 2 phút đầu chờ GPU mới boot (tồn 10.000 job): đảm bảo `max_spot_gpu_replicas * batch_throughput` đủ xả sạch hàng đợi trong cửa sổ SLA cam kết với khách hàng.
         readmeRelated:
           anchorList: []

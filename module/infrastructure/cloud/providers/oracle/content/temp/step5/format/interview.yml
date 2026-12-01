@@ -5,13 +5,68 @@ interviewQuestion:
       - index: 0
         question: "Khi một doanh nghiệp triển khai nhiều sản phẩm và môi trường trên Oracle Cloud Infrastructure, bạn sẽ tổ chức tenancy, cây compartment và chính sách quản trị như thế nào để phân tách quyền sở hữu tài nguyên và chi phí?"
         knowledge: "Mô hình phân cấp quản trị trong OCI: phân biệt ranh giới cao nhất của Tenancy (root compartment) với cây Compartment đa tầng (hỗ trợ lồng nhau, phân tách logic tài nguyên bất kể Region); nguyên tắc kế thừa quyền IAM Policy từ compartment cha xuống con, gắn kết cấu trúc compartment với Compartment Quotas, Cost Analysis và Tag Defaults để cô lập quyền quản trị và theo dõi chi phí theo sản phẩm/môi trường."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Trong OCI, bạn tổ chức một **Tenancy** duy nhất làm ranh giới gốc (root compartment), sau đó thiết kế cây **Compartment đa tầng** (lồng tối đa 6 cấp) phân tách theo năng lực dùng chung (`Shared-Network`, `Shared-Security`) và từng **Sản phẩm → Môi trường** (`Prod`, `Staging`, `Dev`), kết hợp IAM Policy kế thừa, Compartment Quotas và Tag Defaults.
+
+          **2. Cơ chế tổ chức phân cấp & quản trị chi phí**
+          - **Cây Compartment logic (Cross-Region):** Khác với khái niệm tài khoản tách biệt, một Compartment trên OCI tồn tại xuyên suốt mọi Region, giúp nhóm tài nguyên cùng sản phẩm ở nhiều vùng vào một ranh giới quản trị chung.
+          - **Kế thừa quyền IAM Policy (Top-down):** Policy viết ở `root` hoặc compartment cha tự động áp dụng xuống toàn bộ compartment con. Do đó, giữ tối thiểu quyền ở `root`, chỉ gắn `Allow group <team>-admins to manage all-resources in compartment <product>-dev` tại đúng cấp lá.
+          - **Kiểm soát chi phí và hạn mức:**
+            - **Compartment Quotas:** Giới hạn cứng số lượng OCPU/VM/DB được phép tạo ở `Dev`/`Staging` (ngăn dev tạo Exadata ngoài ý muốn).
+            - **Tag Defaults + Cost Analysis:** Tự động gắn tag `Environment` / `CostCenter` ngay khi tạo tài nguyên trong compartment để lọc hóa đơn chính xác.
+
+          **3. Ví dụ minh họa**
+          Cây Compartment và Quota mẫu cho 2 sản phẩm:
+          ```text
+          root (Tenancy - chỉ Platform Security Admin)
+          ├── shared-infra (VCN trung tâm, DRG, Vault, Logging)
+          ├── product-payments
+          │   ├── payments-prod    (Chỉ CI/CD & SRE Prod có quyền manage)
+          │   └── payments-nonprod (Dev team manage + Quota giới hạn 20 OCPU)
+          └── product-retail
+              ├── retail-prod
+              └── retail-nonprod
+          ```
+          ```text
+          # Compartment Quota đặt ở payments-nonprod:
+          set compute-core quota vm-standard-e4-core-count to 20 in compartment payments-nonprod
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - **Bẫy đặt tên trùng hoặc lạm dụng `root`:** Không bao giờ triển khai workload sản xuất trực tiếp vào `root compartment` — bất kỳ policy rộng nào ở `root` sẽ phơi bày toàn bộ tenancy.
+          - Khác với tài khoản AWS riêng lẻ, Compartment không phải là ranh giới billing cứng 100% cho mọi loại phí chia sẻ (như FastConnect hay DNS toàn tenancy), nên luôn phải kết hợp **Tag Defaults (`cost-tracking`)** để phân bổ chi phí chung.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Bạn sẽ phân biệt cách cấp quyền cho người dùng, nhóm và workload bằng OCI IAM policy, dynamic group và instance principal như thế nào để tuân thủ quyền tối thiểu mà không phải lưu khóa API trong ứng dụng?"
         knowledge: "Cơ chế ủy quyền và xác thực trong OCI IAM: phân biệt Identity Domain/Group cho người dùng với Dynamic Group dựa trên matching rules (theo compartment ID, instance ID, tag) cho tài nguyên tính toán; cơ chế Instance Principal/Resource Principal cấp token ngắn hạn cho ứng dụng chạy trên OCI thay thế API signing key tĩnh; và cú pháp Policy OCI (Allow <group/dynamic-group> to <verb> <resource-type> in <compartment> where <condition>) để kiểm soát quyền theo nguyên tắc least privilege."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Với con người dùng **Group** (trong Identity Domain) kết hợp Federation/SSO, còn với workload chạy trên OCI dùng **Dynamic Group** (chọn tài nguyên qua matching rule) kết hợp **Instance Principal** (cho VM) hoặc **Resource Principal** (cho Functions/Container Instances) để lấy token X.509 ngắn hạn thay thế hoàn toàn API signing key tĩnh.
+
+          **2. Phân biệt Group vs Dynamic Group & Cú pháp Least-Privilege Policy**
+          | Đối tượng | Cơ chế định danh | Cách xác thực |
+          |---|---|---|
+          | **Người dùng / Ops** | `Group` trong OCI Identity Domain | SSO/MFA sinh phiên đăng nhập (không dùng API key tĩnh dài hạn nếu không cần) |
+          | **Compute VM / OKE Node** | `Dynamic Group` khớp `instance.compartment.id` hoặc tag | **Instance Principal** (Instance Metadata Service tự xoay chứng chỉ X.509 ngắn hạn) |
+          | **Serverless / Container** | `Dynamic Group` khớp `resource.type` / `resource.id` | **Resource Principal** (môi trường tự cấp token ngắn hạn) |
+
+          - **Cú pháp Policy chuẩn mực OCI (`4 mức Verb`):** `inspect` (liệt kê metadata) < `read` (đọc tài nguyên) < `use` (sử dụng không xóa/tạo mới) < `manage` (toàn quyền). Kết hợp mệnh đề `where` để thu hẹp tối đa (vd chỉ đọc một bucket cụ thể).
+
+          **3. Ví dụ minh họa**
+          ```text
+          # Matching Rule của Dynamic Group `payments-app-vms`:
+          ALL {instance.compartment.id = 'ocid1.compartment.oc1..xxxx', tag.app.value = 'payments'}
+
+          # Policy cấp quyền tối thiểu (không lưu bất kỳ khóa API nào trong VM):
+          Allow dynamic-group payments-app-vms to read secret-family in compartment shared-secrets where target.vault.id = 'ocid1.vault.oc1..yyyy'
+          Allow dynamic-group payments-app-vms to manage objects in compartment payments-prod where target.bucket.name = 'payments-invoices'
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - **Bẫy mở rộng quá mức trong `Dynamic Group`:** Viết `ANY {instance.compartment.id = '...'}` cho cả compartment `dev` nghĩa là **bất kỳ VM nào** mới tạo trong `dev` đều tự động kế thừa quyền của Dynamic Group đó! Luôn kết hợp `ALL { ... }` với `tag` hoặc tách riêng compartment cho từng dịch vụ nhạy cảm.
+          - Trong OCI IAM, mặc định là **Deny all** (từ chối hết nếu không có câu lệnh `Allow`), và không có câu lệnh `Deny` tường minh như AWS — nên tách nhỏ compartment và dùng `where` condition chính là cách kiểm soát biên chặt nhất.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -20,19 +75,97 @@ interviewQuestion:
       - index: 0
         question: "Nếu triển khai dịch vụ yêu cầu độ sẵn sàng cao tại một OCI Region chỉ có một Availability Domain, bạn sẽ tận dụng Fault Domain và Load Balancer như thế nào, và thiết kế sẽ thay đổi ra sao nếu Region có nhiều Availability Domain?"
         knowledge: "Phân tầng cô lập lỗi hạ tầng OCI: phân biệt Availability Domain (trung tâm dữ liệu vật lý độc lập trong Region) và Fault Domain (3 phân vùng phần cứng/nguồn/mạng độc lập trong mỗi AD); nguyên lý rải node qua nhiều Fault Domain kết hợp Regional Subnet và Flexible Load Balancer ở Region có 1 AD; và mở rộng sang phân tán đa AD cho cả tầng ứng dụng lẫn lưu trữ/DB ở Region có nhiều AD để chịu được sự cố cấp độ toàn AD."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Ở Region chỉ có **1 Availability Domain (AD)**, bạn đạt tính sẵn sàng cao bằng cách rải đều các node qua **3 Fault Domain (FD)** độc lập kết hợp **Regional Subnet** và **Regional Flexible Load Balancer**; khi chuyển sang Region có **3 AD**, bạn mở rộng phân tán cả lớp tính toán, Load Balancer và dữ liệu (DB/Storage) xuyên suốt nhiều AD để chịu được sự cố mất nguyên một trung tâm dữ liệu vật lý.
+
+          **2. So sánh thiết kế 1 AD vs Nhiều AD trên OCI**
+          | Yếu tố thiết kế | Region 1 AD (vd Singapore, Osaka...) | Region 3 AD (vd Ashburn, Frankfurt, Tokyo...) |
+          |---|---|---|
+          | **Cô lập lỗi phần cứng/nguồn/rack** | Rải đều trên **3 Fault Domain** (`FD-1`, `FD-2`, `FD-3`) bên trong AD duy nhất đó | Rải đều cả **3 AD** và bên trong mỗi AD vẫn rải qua các Fault Domain |
+          | **Subnet & Load Balancer** | Dùng **Regional Subnet** (mặc định khuyến nghị) + **Flexible Load Balancer** (tự có bản dự phòng) | Dùng **Regional Subnet** bao phủ cả 3 AD -> 1 Flexible LB tự đặt Active/Standby ở **2 AD khác nhau** |
+          | **Tầng Dữ liệu / Database** | DB đặt tách FD với App; sao lưu cross-region tới DR Region để chống mất AD duy nhất | Đặt Primary & Standby DB (Data Guard) ở **2 AD khác nhau** (Zero-RPO synchronous/fast failover nội vùng) |
+
+          **3. Ví dụ minh họa**
+          ```hcl
+          # Instance Pool / Compute rải đều qua 3 Fault Domain trong Region 1-AD (hoặc đa AD):
+          resource "oci_core_instance_pool" "web_pool" {
+            size = 6 # Tự phân bổ 2 VM vào mỗi Fault Domain (FD-1, FD-2, FD-3)
+            placement_configurations {
+              availability_domain = data.oci_identity_availability_domains.ads.availability_domains[0].name
+              fault_domains       = ["FAULT-DOMAIN-1", "FAULT-DOMAIN-2", "FAULT-DOMAIN-3"]
+              primary_subnet_id   = oci_core_subnet.app_regional_private.id
+            }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - **Lưu ý Block Volume & Regional HA:** Trên OCI, một Block Volume gắn liền với **1 AD cụ thể** (không gắn ngang qua AD khác!). Do đó ở Region 3-AD, nếu ứng dụng cần failover sang AD khác mà vẫn giữ dữ liệu, phải dùng lưu trữ chia sẻ cấp dịch vụ (Object Storage, Autonomous DB/Data Guard hoặc Cross-AD volume replication) chứ không thể unmount/mount cùng 1 Block Volume xuyên AD.
+          - Trong Region 1-AD, luôn thiết kế **DR sang một Region thứ 2** nếu SLA đòi hỏi chống thảm họa mức toàn trung tâm dữ liệu (vì 1 AD = 1 data center vật lý).
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Với ứng dụng ba tầng có cơ sở dữ liệu không được truy cập trực tiếp từ Internet, bạn sẽ thiết kế VCN, subnet, route table, network security group, Internet Gateway, NAT Gateway và Service Gateway như thế nào để kiểm soát đường đi của lưu lượng?"
         knowledge: "Kiến trúc mạng Virtual Cloud Network (VCN) trên OCI: phân vùng Regional Public và Private Subnet với Route Table riêng; vai trò của Internet Gateway (truy cập hai chiều cho biên công khai), NAT Gateway (kết nối ra ngoài cho private subnet) và Service Gateway (truy cập các dịch vụ công cộng của OCI như Object Storage qua mạng xương sống nội bộ Oracle); cùng đánh đổi giữa Network Security Group (NSG gắn trực tiếp VNIC, linh hoạt cho micro-segmentation) và Security List (áp dụng mức subnet)."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Với ứng dụng 3 tầng trên OCI VCN, bạn tách thành **3 Regional Subnet** (`Public` cho Load Balancer, `Private-App` cho ứng dụng, `Private-DB` cho cơ sở dữ liệu) đi kèm Route Table riêng định tuyến đúng qua 3 loại Gateway, và dùng **Network Security Group (NSG)** để thực hiện micro-segmentation chính xác giữa các tầng.
+
+          **2. Vai trò từng Gateway, Subnet & NSG vs Security List**
+          - **Phân tầng Subnet & Route Table:**
+            1. **Public Subnet (Load Balancer / Bastion):** Route `0.0.0.0/0` → **Internet Gateway (IGW)** (cho phép inbound/outbound hai chiều từ Internet).
+            2. **Private App Subnet (Web/API Servers):** Không có Public IP; Route `0.0.0.0/0` → **NAT Gateway** (chỉ cho phép gọi ra ngoài tải bản vá/API đối tác, chặn mọi inbound từ Internet) + Route `All <region> Services In Oracle Services Network` → **Service Gateway** (gọi Object Storage, Autonomous DB, Container Registry hoàn toàn trên mạng xương sống nội bộ Oracle, miễn phí egress và không đi ra Internet!).
+            3. **Private DB Subnet (Database):** Không gắn IGW hay NAT Gateway (hoặc chỉ có Service Gateway cho backup tới Object Storage), cô lập hoàn toàn khỏi Internet.
+          - **NSG vs Security List:**
+            - `Security List`: áp dụng cho **toàn bộ VNIC trong một Subnet**.
+            - `NSG`: gắn **trực tiếp vào từng VNIC** và cho phép tham chiếu nguồn/đích là **một NSG khác** (`source = nsg-app`), rất sạch cho kiến trúc 3 tầng mà không cần gõ cứng dải IP từng máy!
+
+          **3. Ví dụ minh họa**
+          ```hcl
+          # NSG cho tầng DB: CHỈ cho phép cổng 1521/5432 đến từ chính NSG của tầng App!
+          resource "oci_core_network_security_group_security_rule" "db_from_app" {
+            network_security_group_id = oci_core_network_security_group.db_nsg.id
+            direction                 = "INGRESS"
+            protocol                  = "6" # TCP
+            source_type               = "NETWORK_SECURITY_GROUP"
+            source                    = oci_core_network_security_group.app_nsg.id
+            tcp_options { destination_port_range { min = 5432; max = 5432 } }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - **Bẫy quên rule trên Security List mặc định:** Khi tạo VCN/Subnet mới, nếu bạn gắn `Default Security List`, nó có sẵn một số rule mở rộng (như SSH `22` hoặc ICMP) và quy tắc OCI sẽ **cộng gộp (union)** cả Security List lẫn NSG! Do đó khi dùng NSG để siết chặt, phải gắn một Security List rỗng cho Subnet hoặc xóa hết rule thừa trong Security List.
+          - Khi tạo VCN luôn chọn CIDR đủ lớn không trùng lặp với on-premises hay các VCN khác (vd `10.10.0.0/16`) để không bị kẹt lúc kết nối VPN/FastConnect sau này.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Khi cần kết nối hệ thống tại trung tâm dữ liệu với nhiều VCN trên OCI, bạn sẽ đánh giá Site-to-Site VPN, FastConnect và Dynamic Routing Gateway dựa trên yêu cầu băng thông, định tuyến, bảo mật và dự phòng ra sao?"
         knowledge: "Giải pháp kết nối lai và liên mạng trên OCI: vai trò trung tâm định tuyến của Dynamic Routing Gateway (DRG v2) khi kết nối on-premises với nhiều VCN (Local/Remote VCN Peering và transit routing); so sánh Site-to-Site VPN (mã hóa IPSec qua Internet công cộng, chi phí thấp, băng thông phụ thuộc đường truyền) với OCI FastConnect (đường truyền riêng băng thông ổn định, độ trễ thấp, tùy chọn mã hóa MACsec/VPN chồng lớp và cặp kết nối dự phòng đa thiết bị)."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để kết nối trung tâm dữ liệu on-premises tới nhiều VCN trên OCI, bạn dùng **Dynamic Routing Gateway (DRG v2)** làm bộ định tuyến hub trung tâm (gắn tất cả VCN + đường kết nối lai qua DRG attachments), đồng thời chọn **Site-to-Site VPN** cho kết nối nhanh/chi phí thấp hoặc dự phòng, và **OCI FastConnect** cho tải lớn cần băng thông ổn định và độ trễ thấp.
+
+          **2. Đánh giá DRG v2 và so sánh Site-to-Site VPN vs FastConnect**
+          - **Vai trò của DRG v2 (Hub-and-Spoke Transit Routing):** Một DRG v2 duy nhất cho phép gắn trực tiếp nhiều VCN (Local/Remote VCN Peering), gắn IPSec VPN và gắn FastConnect Virtual Circuit. Nhờ bảng định tuyến độc lập trên mỗi DRG Attachment, bạn có thể cho on-premises đi tới nhiều VCN mà vẫn kiểm soát (chặn hoặc cho đi qua Firewall/NVA) lưu lượng giữa các VCN với nhau.
+          - **So sánh kết nối biên:**
+            | Tiêu chí | OCI Site-to-Site VPN | OCI FastConnect |
+            |---|---|---|
+            | **Đường truyền & Băng thông** | Qua Internet công cộng (~500 Mbps–1.5 Gbps/tunnel tùy path), jitter không ổn định | Đường truyền riêng chuyên dụng (1 Gbps – 100 Gbps), độ trễ thấp & SLA cam kết |
+            | **Bảo mật mã hóa** | **Mã hóa sẵn** bằng IPSec | Mặc định không mã hóa lớp L2/L3 (trừ khi bật **MACsec** hoặc chạy IPSec VPN chồng lên FastConnect) |
+            | **Chi phí & Thời gian triển khai** | Miễn phí dịch vụ cổng VPN trên OCI, triển khai trong vài phút | Trả phí theo cổng + phí đối tác/nhà mạng, mất vài ngày–tuần kéo đường truyền |
+
+          **3. Ví dụ minh họa**
+          Kiến trúc dự phòng chuẩn Enterprise:
+          ```text
+          On-Premises Core Routers (2 thiết bị vật lý độc lập)
+             ├── FastConnect Circuit #1 (10 Gbps, BGP Active) ──┐
+             ├── FastConnect Circuit #2 (10 Gbps, BGP Active) ──┼──> [OCI DRG v2] ──┬── VCN-App (10.10.0.0/16)
+             └── Site-to-Site IPSec VPN (Backup BGP LocalPref) ─┘                   └── VCN-DB  (10.20.0.0/16)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - **Bẫy bảo mật trên FastConnect:** Nhiều ứng viên nghĩ FastConnect là "đường riêng nên mặc nhiên mã hóa"! Thực tế FastConnect chỉ là kết nối riêng qua hạ tầng đối tác telecom; nếu dữ liệu yêu cầu mã hóa trên đường truyền (PCI-DSS/HIPAA), bắt buộc phải bật **MACsec** (mã hóa L2 tốc độ dây), chạy **IPSec VPN over FastConnect**, hoặc ép **TLS** ở tầng ứng dụng.
+          - Luôn cấu hình tối thiểu **2 kết nối BGP dự phòng** (2 FastConnect ở 2 POP/thiết bị khác nhau, hoặc 1 FastConnect + 1 Site-to-Site VPN dự phòng) kèm kiểm tra không trùng dải CIDR giữa các VCN và on-premises.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -41,19 +174,100 @@ interviewQuestion:
       - index: 0
         question: "Đối với dịch vụ có nhu cầu tính toán tăng giảm theo giờ, bạn sẽ lựa chọn OCI Compute VM, bare metal hoặc flexible shape và thiết kế instance pool cùng autoscaling thế nào để cân bằng hiệu năng, khả năng phục hồi và chi phí?"
         knowledge: "Đặc tính Compute trên OCI: phân biệt Bare Metal (hiệu năng phần cứng chuyên dụng, không lớp ảo hóa) với VM và Flexible Shapes (tùy chỉnh độc lập số OCPU và RAM theo tỷ lệ tải thực tế, kể cả Burstable hoặc Preemptible VM); cơ chế Instance Configuration, Instance Pool rải đều qua Fault Domain/AD và chính sách Autoscaling theo metric (CPU/RAM) hoặc theo lịch trình để co giãn hợp lý về chi phí và khả năng phục hồi."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Với tải tăng giảm theo giờ, bạn nên chọn **OCI Flexible VM Shape** (như `VM.Standard.E4.Flex` hoặc `E5.Flex` chỉnh độc lập OCPU và RAM vừa khít tải) kết hợp **Instance Configuration + Instance Pool** rải đều qua các Fault Domain/AD và **Autoscaling** theo metric (hoặc kết hợp theo lịch giờ cao điểm) để tối ưu cả chi phí lẫn độ sẵn sàng.
+
+          **2. Lựa chọn Shape & Cơ chế Co giãn trên OCI**
+          - **So sánh Bare Metal vs VM vs Flexible Shape:**
+            - `Bare Metal`: Máy vật lý chuyên dụng không hypervisor -> chỉ dùng cho HPC, DB cực lớn hoặc bài toán yêu cầu cô lập phần cứng tuyệt đối (không phù hợp co giãn nhanh theo giờ).
+            - `Flexible VM Shape`: Tùy chỉnh độc lập OCPU (vd 2 OCPU) và RAM (vd 16 GB) theo tỷ lệ từ 1:1 tới 1:64 -> tránh trả tiền thừa cho RAM/CPU không dùng; có thêm **Burstable VM** cho tải nền thấp thỉnh thoảng burst, và **Preemptible VM** (giảm ~50% giá) cho worker batch chịu được thu hồi.
+          - **Thiết kế Instance Pool + Autoscaling:**
+            - Tạo `Instance Configuration` gắn với Golden Image (đã cài sẵn app/cloud-init) -> `Instance Pool` phân bổ đều qua 3 Fault Domain/AD và tự động gắn vào Backend Set của Load Balancer.
+            - Kết hợp **Metric-based Autoscaling** (scale out khi `CpuUtilization > 70%` trong 5 phút, có cooldown tránh dao động) và **Schedule-based Autoscaling** (scale sẵn trước giờ cao điểm đã biết để không bị trễ thời gian boot VM).
+
+          **3. Ví dụ minh họa**
+          ```hcl
+          resource "oci_autoscaling_auto_scaling_configuration" "api_autoscale" {
+            display_name       = "api-pool-autoscale"
+            is_enabled         = true
+            cool_down_in_seconds = 300
+            auto_scaling_resources { id = oci_core_instance_pool.api_pool.id; type = "instancePool" }
+            policies {
+              capacity { initial = 2; min = 2; max = 12 }
+              policy_type = "threshold"
+              rules {
+                action { type = "CHANGE_COUNT_BY"; value = 2 }
+                metric {
+                  metric_type = "CPU_UTILIZATION"
+                  threshold { operator = "GT"; value = 75 }
+                }
+              }
+            }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - **Lưu ý khái niệm OCPU vs vCPU:** Trên OCI x86, **1 OCPU tương đương 2 vCPU** (1 nhân vật lý hỗ trợ 2 luồng hyper-threading), nên khi chuyển sizing từ AWS/GCP sang OCI không được nhầm 4 vCPU thành 4 OCPU kẻo cấp gấp đôi công suất và gấp đôi chi phí!
+          - Với tác vụ tăng tải đột ngột trong vài giây (spike rất gắt), thời gian khởi tạo thêm một VM mới trong Instance Pool (~1–2 phút) có thể hơi chậm -> cần bật **Scheduled Autoscaling** trước giờ cao điểm hoặc giữ đệm headroom (vd `min = 3` ở ngưỡng thấp hơn 70%).
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Một hệ thống cần lưu ảnh người dùng, ổ đĩa cơ sở dữ liệu và thư mục chia sẻ giữa nhiều máy chủ; bạn sẽ chọn OCI Object Storage, Block Volume và File Storage dựa trên mô hình truy cập, độ bền, sao lưu và vòng đời dữ liệu như thế nào?"
         knowledge: "Phân biệt ba dịch vụ lưu trữ cốt lõi của OCI: Object Storage (lưu trữ đối tượng phi cấu trúc qua HTTP/S3-compatible API, hỗ trợ Standard/Infrequent Access/Archive và Object Lifecycle Management); Block Volume (lưu trữ khối hiệu năng cao gắn iSCSI/paravirtualized cho boot/DB, điều chỉnh VPU động, sao lưu Volume Backup và nhân bản cross-region); và File Storage (NFSv3 quản lý chia sẻ đa máy chủ hỗ trợ snapshot và mã hóa)."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Với ba nhu cầu trên, bạn ánh xạ tương ứng từng loại lưu trữ chuyên biệt của OCI: **Object Storage** cho ảnh người dùng (truy cập HTTP/S3 phân tán không giới hạn), **Block Volume** cho ổ đĩa cơ sở dữ liệu (IOPS cao, độ trễ thấp gắn vào 1 VM/DB), và **File Storage (FSS)** cho thư mục chia sẻ POSIX/NFSv3 đồng thời giữa nhiều máy chủ.
+
+          **2. Bảng so sánh 3 dịch vụ lưu trữ cốt lõi của OCI**
+          | Tiêu chí | OCI Object Storage | OCI Block Volume | OCI File Storage (FSS) |
+          |---|---|---|---|
+          | **Bài toán dùng** | Ảnh, video, static assets, backup dump | Boot disk & dữ liệu Database / WAL | Thư mục chia sẻ nhiều VM/Pod (`ReadWriteMany`) |
+          | **Giao thức truy cập** | REST HTTP / S3-compatible API / PAR | iSCSI hoặc Paravirtualized gắn trực tiếp vào instance | **NFSv3** (Mount Target trong VCN) |
+          | **Phạm vi & Độ bền** | **Regional** (tự nhân bản đa AD/FD, 11 số 9 độ bền) | Gắn theo **1 AD cụ thể** | **Mount Target theo AD** (hỗ trợ replication sang region khác) |
+          | **Hiệu năng & Vòng đời** | 3 tier: `Standard` → `Infrequent Access` → `Archive` qua Lifecycle Policy | Chỉnh VPU động (`0` Low Cost đến `120` Ultra High Performance) | Băng thông mở rộng tự động, hỗ trợ Snapshot tức thì tại `.snapshot/` |
+
+          **3. Ví dụ minh họa**
+          Object Lifecycle Management tự động chuyển ảnh cũ sau 30 ngày sang tầng tiết kiệm chi phí:
+          ```json
+          {
+            "items": [{
+              "name": "move-old-images-to-ia",
+              "action": "INFREQUENT_ACCESS",
+              "timeAmount": 30,
+              "timeUnit": "DAYS",
+              "isEnabled": true
+            }]
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - **Lưu ý chọn Tier của Object Storage:** `Infrequent Access` có phí lưu trữ rẻ nhưng tính phí **retrieval** mỗi GB đọc và yêu cầu lưu tối thiểu 31 ngày; `Archive` siêu rẻ nhưng mất ~1 giờ để `Restore` trước khi đọc được — tuyệt đối không đẩy ảnh đại diện hay file hay đọc vào `Archive`!
+          - Với **Block Volume**, mặc dù hỗ trợ gắn nhiều VM kiểu `Multi-Attach` (chia sẻ block raw), hệ điều hành thông thường (`ext4`/`xfs`) không hỗ trợ nhiều node cùng mount ghi -> nếu nhiều máy chủ cần đọc/ghi file cùng lúc, luôn dùng **File Storage (NFS)** hoặc **Object Storage**.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Khi triển khai ứng dụng nghiệp vụ sử dụng Oracle Database, bạn sẽ so sánh Autonomous Database với OCI Base Database Service dựa trên mức độ kiểm soát, tự động hóa vận hành, mở rộng, sao lưu và chi phí ra sao?"
         knowledge: "Đánh đổi giữa hai mô hình Oracle Database trên OCI: Autonomous Database (ATP/ADW serverless hoặc dedicated) tự động hóa toàn diện việc vá lỗi, tinh chỉnh hiệu năng, sao lưu và auto-scaling ECPU/storage nhưng giới hạn quyền truy cập OS/SYSDBA; so với OCI Base Database Service (VM/Exadata) cho phép kiểm soát sâu hệ điều hành, tham số CDB/PDB và kiến trúc tùy biến nhưng đòi hỏi đội ngũ DBA tự quản trị phần lớn vận hành."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          **Autonomous Database (ADB)** là dịch vụ Oracle DB tự vận hành hoàn toàn (tự động vá lỗi, tuning index, backup và auto-scaling ECPU) giúp giảm tối đa gánh nặng DBA nhưng không có quyền SSH OS/SYSDBA; còn **OCI Base Database Service** cung cấp toàn quyền kiểm soát OS, kernel, tham số CDB/PDB cho các hệ thống legacy hoặc cần tùy biến sâu nhưng đội ngũ phải tự đảm nhận phần lớn vận hành.
+
+          **2. Bảng so sánh Autonomous Database vs Base Database Service**
+          | Tiêu chí | Autonomous Database (ATP / ADW Serverless) | OCI Base Database Service (VM DB Systems) |
+          |---|---|---|
+          | **Tự động hóa vận hành** | **Toàn diện:** Tự vá lỗi zero-downtime, tự tạo index/SQL tuning, tự backup | Tự động cấp phát & hỗ trợ tooling, nhưng DBA tự lập lịch vá/tuning/quản lý |
+          | **Quyền kiểm soát OS & `SYSDBA`** | **Không** (chỉ cung cấp role `ADMIN` quản trị schema/user) | **Toàn quyền** SSH vào node OS, sửa `init.ora`, `SYSDBA`, cài agent ngoài |
+          | **Khả năng mở rộng (Scaling)** | **Auto-scaling độc lập ECPU & Storage tức thì** (tối đa 3x ECPU theo tải, trả tiền theo giây thực dùng) | Scale theo shape VM/storage thủ công (có thể cần downtime hoặc thao tác phức tạp hơn) |
+          | **Mô hình chi phí** | Trả theo ECPU thực chạy + Auto-scale linh hoạt, cực tối ưu cho tải biến động | Trả cố định theo số OCPU/License cấp phát chạy 24/7 |
+
+          **3. Ví dụ minh họa**
+          - **Chọn `Autonomous Transaction Processing (ATP)`:** Ứng dụng microservices mới, SaaS hoặc phân tích dữ liệu (ADW) muốn giảm chi phí nhân sự DBA và tận dụng `auto-scale` từ 2 ECPU lên 6 ECPU trong giờ cao điểm rồi tự thu nhỏ lại ngay sau đó.
+          - **Chọn `Base Database Service`:** Hệ thống ERP/Core cũ bắt buộc cài agent giám sát/backup đặc thù trên OS, dùng `UTL_FILE` đọc đĩa cục bộ, hoặc yêu cầu phiên bản patchset cố định theo chứng chỉ phần mềm bên thứ ba.
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - **Bẫy kết nối mạng & Wallet trên ADB:** Mặc định Autonomous Database Serverless yêu cầu kết nối bằng **mTLS Wallet** (`tnsnames.ora` + chứng chỉ); nếu muốn kết nối đơn giản qua TLS không cần wallet (giống DB truyền thống trong VCN), phải cấu hình **Private Endpoint** trong VCN kết hợp bật tùy chọn *TLS (one-way)* và hạn chế truy cập bằng NSG.
+          - Đừng quên chọn đúng biến thể: **ATP** cho OLTP/ứng dụng giao dịch và **ADW** cho phân tích dữ liệu cột (Data Warehouse).
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -62,13 +276,58 @@ interviewQuestion:
       - index: 0
         question: "Bạn sẽ tổ chức triển khai hạ tầng OCI bằng Terraform và OCI Resource Manager như thế nào để tách môi trường, quản lý thay đổi, bảo vệ state và phát hiện sai lệch cấu hình sau khi triển khai?"
         knowledge: "Quản trị Infrastructure as Code trên OCI với Terraform và OCI Resource Manager: tổ chức Stack riêng biệt theo từng môi trường/compartment nhằm cô lập blast radius; tận dụng cơ chế lưu trữ và khóa state tự động (managed state locking) cùng kiểm soát truy cập IAM trên Resource Manager; quy trình chạy Plan trước khi Apply để kiểm duyệt diff, tích hợp Drift Detection phát hiện thay đổi thủ công ngoài IaC và đối soát đồng bộ."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Trên OCI, bạn tổ chức các **Stack độc lập trong OCI Resource Manager** theo từng lớp và từng môi trường/compartment (chỉ dùng chung Terraform modules từ Git), tận dụng cơ chế **managed state + locking** tích hợp sẵn của Resource Manager, luôn chạy **`Plan` trước `Apply`**, và bật **Drift Detection** định kỳ để phát hiện mọi thay đổi thủ công ngoài IaC.
+
+          **2. Cơ chế quản trị IaC chuẩn với Terraform & Resource Manager**
+          - **Tách Stack cô lập Blast Radius:** Chia repo thành các module tái sử dụng (`modules/vcn`, `modules/oke`, `modules/adb`) và tạo Stack riêng cho `shared-network`, `payments-dev`, `payments-prod`. Lỗi khi chạy `Apply` ở `dev` hoàn toàn không chạm tới file state của `prod`.
+          - **Bảo vệ & Khóa State:** OCI Resource Manager tự động lưu file `terraform.tfstate` được mã hóa trên dịch vụ quản lý của Oracle và khóa đồng thời (state locking) để hai job không bao giờ ghi đè state của nhau; kiểm soát ai được chạy `Plan`/`Apply` qua IAM Policy (`manage orm-stacks` chỉ cấp cho CI/CD hoặc trưởng nhóm).
+          - **Quản lý thay đổi & Drift Detection:** Liên kết Stack với Git Source Code Provider (GitHub/GitLab/OCI DevOps), chạy `Plan` tự động khi mở PR; sau triển khai, chạy định kỳ `Drift Detection` của Resource Manager (hoặc `terraform plan -refresh-only`) để báo động nếu có ai sửa tay NSG/Route trên Console.
+
+          **3. Ví dụ minh họa**
+          ```bash
+          # Kiểm tra drift và thực thi quy trình Plan -> Review -> Apply bằng OCI CLI cho Resource Manager Stack:
+          oci resource-manager stack detect-drift --stack-id ocid1.ormstack.oc1..xxxx
+          oci resource-manager job create-plan-job --stack-id ocid1.ormstack.oc1..xxxx
+          # Chỉ chạy Apply dựa trên chính Plan Job ID đã được duyệt (tránh sai lệch giữa lúc plan và lúc apply):
+          oci resource-manager job create-apply-job --stack-id ocid1.ormstack.oc1..xxxx \
+            --execution-plan-strategy FROM_PLAN_JOB_ID --execution-plan-job-id ocid1.ormjob.oc1..yyyy
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - **Bẫy chỉnh tay rồi chạy lại Terraform:** Nếu có sự cố khẩn cấp khiến kỹ sư sửa NSG trực tiếp trên OCI Console, `Drift Detection` sẽ báo lệch nhưng **không tự sửa ngược về code**! Bạn phải quyết định rõ: hoặc cập nhật lại code Terraform cho khớp thực tế, hoặc chạy `Apply` lại để đưa hạ tầng về đúng chuẩn code.
+          - Nếu tự host Terraform CI (GitHub Actions thay cho Resource Manager), lưu state vào **OCI Object Storage** qua S3-compatible backend hoặc **OCI Pre-Authenticated Request (PAR) / native state backend** kết hợp bật **Object Versioning** và tránh nhúng mật khẩu DB/API key dạng plaintext vào state (hoặc giới hạn chặt IAM đọc bucket state).
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Sau khi phát hành phiên bản mới, độ trễ và tỷ lệ lỗi của API tăng đột biến; bạn sẽ kết hợp OCI Monitoring, Logging, Audit và Notifications như thế nào để phân biệt lỗi ứng dụng với thay đổi hạ tầng và điều phối xử lý sự cố?"
         knowledge: "Hệ thống quan sát và phản hồi sự cố trên OCI: dùng OCI Monitoring (metrics từ Load Balancer, Compute, API Gateway và Alarms với MQL) để nhận diện điểm bùng phát lỗi/độ trễ; phân tích tập trung Service Logs và Custom Logs qua OCI Logging/Logging Analytics để chẩn đoán lỗi ứng dụng; đối chiếu OCI Audit logs nhằm phát hiện các thao tác API thay đổi cấu hình hạ tầng/IAM/mạng gần thời điểm phát hành; và định tuyến cảnh báo qua OCI Notifications tới kênh trực sự cố."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Khi độ trễ và lỗi API tăng vọt sau phát hành, bạn dùng **OCI Monitoring (MQL Alarms)** phát hiện điểm bùng phát và gửi cảnh báo qua **OCI Notifications**, đối chiếu **OCI Logging** (tìm stack trace/timeout ở tầng app/LB) với **OCI Audit** (truy vết các lệnh gọi API sửa đổi cấu hình mạng/IAM/Compute gần thời điểm đó) để phân tách rạch ròi lỗi do code mới hay do thay đổi hạ tầng.
+
+          **2. Vai trò từng công cụ trong luồng điều tra sự cố**
+          - **OCI Monitoring & Alarms (MQL):** Thu thập metrics theo thời gian thực từ Load Balancer (`HttpResponses_5xx`, `BackendConnectTime`, `UnhealthyBackendCount`), API Gateway và Compute; viết Alarm bằng ngôn ngữ **MQL** để kích hoạt tức thì qua **OCI Notifications** (gửi PagerDuty, Slack webhook, Email, hoặc kích hoạt OCI Functions tự ứng phó).
+          - **OCI Logging (Service Logs + Custom Logs):** Gom log truy cập Load Balancer/VCN Flow Logs (Service Logs) và log stdout ứng dụng qua Unified Monitoring Agent (Custom Logs) vào một Log Group tập trung để kiểm tra xem lỗi phát sinh tại Gateway (`502/504`) hay lỗi exception bên trong ứng dụng.
+          - **OCI Audit:** Ghi tự động bất biến mọi lời gọi Control Plane API (kể cả thay đổi NSG, Route Table, IAM Policy, DB parameter hoặc sửa Compute shape) kèm danh tính người gọi và thời điểm chính xác — giúp trả lời ngay *"Có ai vừa thay đổi hạ tầng ngay trước khi lỗi nổ ra không?"*.
+
+          **3. Ví dụ minh họa**
+          Truy vấn MQL trong OCI Monitoring Alarm phát hiện tỷ lệ 5xx trên Load Balancer vượt ngưỡng 5%:
+          ```text
+          (HttpResponses_5xx[1m]{resourceId = "ocid1.loadbalancer..."}.sum()
+           / HttpRequests[1m]{resourceId = "ocid1.loadbalancer..."}.sum()) * 100 > 5
+          ```
+          Tra cứu nhanh thay đổi hạ tầng trong OCI Audit 30 phút gần nhất qua CLI:
+          ```bash
+          oci audit event list --compartment-id <COMPARTMENT_OCID> \
+            --start-time "2026-11-30T13:00:00Z" --end-time "2026-11-30T13:30:00Z" \
+            --query "data[?contains(\"event-type\", 'Update') || contains(\"event-type\", 'Delete')]"
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - **Phân biệt nhanh lỗi Hạ tầng vs Lỗi Ứng dụng:** Nếu Load Balancer báo `UnhealthyBackendCount` tăng đồng thời với `OCI Audit` vừa có `UpdateSecurityRules` / `UpdateRouteTable`, nguyên nhân là hạ tầng mạng; ngược lại nếu hạ tầng không có Audit event và `BackendConnectTime` thấp nhưng `HttpResponses_500` tăng kèm exception trong Custom Logs, lỗi nằm ở bản phát hành ứng dụng mới (cần rollback app ngay!).
+          - Sử dụng **OCI Service Connector Hub** để tự động chuyển tiếp log/metrics dài hạn sang Object Storage (tiết kiệm chi phí) hoặc SIEM/OpenSearch bên ngoài.
         readmeRelated:
           anchorList: []
   - groupID: 5
@@ -77,12 +336,74 @@ interviewQuestion:
       - index: 0
         question: "Nếu một Availability Domain hoặc cả Region gặp sự cố, bạn sẽ xác định RPO/RTO và thiết kế kiểm thử khôi phục cho Compute, Object Storage và Oracle Database như thế nào, bao gồm cả phương án sao chép hoặc cơ sở dữ liệu dự phòng khi phù hợp?"
         knowledge: "Thiết kế Disaster Recovery trên OCI theo ngưỡng RPO/RTO: phối hợp OCI Full Stack Disaster Recovery (orchestration chuyển đổi tự động), Cross-Region Replication cho Object Storage và Block Volume Backup/Cross-Region Replica, tạo Custom Image/Instance Pool sẵn sàng tại DR Region cho Compute, và kích hoạt Oracle Data Guard / Autonomous Data Guard cho lớp dữ liệu; kết hợp OCI DNS Traffic Management Steering Policies chuyển hướng lưu lượng và diễn tập DR định kỳ."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Thiết kế DR trên OCI bắt đầu từ việc chốt RPO/RTO cho từng lớp, sau đó ghép đúng cơ chế dự phòng đa tầng: **Multi-AD** (hoặc **Cross-Region Replica**) cho Block Volume, **Cross-Region Replication** cho Object Storage, **Oracle Data Guard / Autonomous Data Guard** cho lớp DB, **Custom Image + Instance Pool** tại vùng DR cho Compute, điều phối tự động qua **OCI Full Stack DR** và định tuyến lưu lượng bằng **OCI DNS Traffic Management**.
+
+          **2. Chiến lược DR theo từng dịch vụ & kịch bản (Mất AD vs Mất Region)**
+          | Lớp dịch vụ | Chống mất 1 AD (trong Region nhiều AD) | Chống mất cả Region (Cross-Region DR) | RPO / RTO điển hình |
+          |---|---|---|---|
+          | **Oracle Database** | **Oracle Data Guard** (Sync/Maximum Availability) giữa 2 AD | **Cross-Region Data Guard / Autonomous Data Guard** (bất đồng bộ) | Mất AD: RPO ~0 / RTO < 2p<br>Mất Region: RPO vài giây–phút / RTO < 15p |
+          | **Object Storage** | Tự nhân bản bền vững đa AD nội vùng | Bật **Cross-Region Replication Policy** sang DR Bucket | RPO phút / RTO tức thì (truy cập thẳng DR Bucket) |
+          | **Compute & Block Volume** | Instance Pool rải đa AD + Volume Backup | **Block Volume Cross-Region Replication** + đồng bộ **Custom Image** + Instance Pool tối thiểu (Pilot Light/Warm Standby) | RTO 5–30 phút tùy Pilot Light hay Warm Standby |
+          | **Điều phối & DNS** | Regional Flexible LB tự chuyển hướng | **OCI Full Stack DR** (chạy Plan Switchover/Failover tự động) + **OCI DNS Steering Policy** (Failover + Health Check) | Cắt giảm thao tác thủ công và lỗi con người khi hoảng loạn |
+
+          **3. Ví dụ minh họa**
+          Thiết lập chính sách nhân bản liên vùng cho Object Storage và diễn tập DR Drill không làm gián đoạn Production bằng OCI Full Stack DR:
+          ```bash
+          # 1. Tạo Cross-Region Replication Policy cho Object Storage bucket sang vùng DR (vd ap-osaka-1):
+          oci os replication create-replication-policy --bucket-name prod-assets \
+            --name replicate-to-osaka --destination-region ap-osaka-1 --destination-bucket prod-assets-dr
+
+          # 2. Kiểm thử DR Plan ở chế độ Precheck / Drill trên OCI Full Stack Disaster Recovery:
+          oci disaster-recovery dr-plan-execution create --plan-id <DR_FAILOVER_PLAN_OCID> \
+            --execution-options '{"planExecutionType": "FAILOVER_PRECHECK"}'
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - **Bẫy RPO/RTO không đồng bộ giữa DB và Storage:** Nếu Oracle Data Guard đạt RPO 5 giây nhưng Object Storage backup/replication chạy theo job 6 giờ một lần, dữ liệu bệnh án/hóa đơn lưu ở 2 nơi sẽ lệch pha khi failover! Mọi thành phần tham gia cùng một giao dịch nghiệp vụ phải thiết kế chung ngưỡng RPO.
+          - **Lưu ý diễn tập định kỳ:** Nhiều đội chỉ cấu hình Replication chứ không chạy thử bước khởi động Compute/DB ở vùng DR — dễ bỏ sót lỗi thiếu **Service Limits (quota)** tại DR Region hoặc quên cập nhật **Dynamic Group / VCN / NSG** ở vùng DR. Hãy dùng **OCI Full Stack DR Precheck + DR Drill** hàng quý để đo RTO thực tế.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Khi hóa đơn OCI tăng nhanh nhưng lưu lượng người dùng gần như không đổi, bạn sẽ dùng cost-tracking tags, Cost Analysis, Budgets và thông tin mức sử dụng tài nguyên như thế nào để xác định nguyên nhân và ưu tiên các biện pháp tối ưu mà không vi phạm mục tiêu độ tin cậy?"
         knowledge: "Thực hành FinOps trên OCI: chuẩn hóa Defined Tags có bật cờ cost-tracking để phân bổ chi phí theo compartment, dịch vụ và SKU trong Cost Analysis; thiết lập OCI Budgets theo dõi mức chi thực tế lẫn dự báo (forecasted) kèm cảnh báo sớm; kết hợp dữ liệu sử dụng Compute/Block Volume/Egress và Cloud Advisor để phát hiện tài nguyên thừa hoặc cấu hình quá mức, ưu tiên tối ưu theo thứ tự ít rủi ro (xóa tài nguyên mồ côi, rightsize OCPU/RAM flexible shape, điều chỉnh VPU/storage tier) trước khi chạm vào dự phòng HA/DR."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Khi hóa đơn OCI tăng vọt dù traffic không đổi, bạn dùng **Cost Analysis** lọc theo **Compartment**, **SKU** và **Cost-Tracking Defined Tags** để khoanh vùng đúng dịch vụ/nhóm gây tăng chi, đặt **OCI Budgets** cảnh báo theo mức dự báo (forecasted), rồi đối chiếu **Cloud Advisor / Monitoring** để tối ưu theo thứ tự **an toàn trước – rủi ro sau** (dọn tài nguyên mồ côi → rightsize shape/VPU/storage tier) mà tuyệt đối không cắt giảm lớp dự phòng HA/DR.
+
+          **2. Quy trình điều tra & Thứ tự ưu tiên FinOps an toàn**
+          1. **Khoanh vùng thủ phạm qua Cost Analysis + Cost-Tracking Tags:**
+             - Bật thuộc tính **Cost-Tracking** trên **Defined Tags** (`Operations.CostCenter`, `Operations.Env`) và ép buộc qua Tag Defaults.
+             - Trong Cost Analysis, nhóm theo `Service` và `SKU` so sánh tuần này với tuần trước: thường lộ ra các nguồn đốt tiền ẩn như **Unattached Block Volumes / Old Backups**, **Outbound Data Transfer (Egress)** (OCI miễn phí 10 TB egress/tháng đầu, vượt ngưỡng mới tính phí hoặc do đi nhầm qua Internet thay vì Service Gateway!), **High-VPU Block Volume**, hoặc **Dev VM/DB quên tắt**.
+          2. **Thiết lập Guardrails với OCI Budgets:** Tạo Budget theo Compartment kèm cảnh báo **Forecasted Spend > 100%** (báo ngay từ giữa tháng thay vì đợi cuối tháng nhận hóa đơn).
+          3. **Thứ tự tối ưu không làm giảm độ tin cậy (Risk-Ordered Optimization):**
+             - *Ưu tiên 1 (0 rủi ro):* Xóa Volume không gắn VM (`unattached`), Volume Backup/Snapshot quá hạn, Load Balancer không có backend, Public IP nhàn rỗi.
+             - *Ưu tiên 2 (Rủi ro thấp):* Hạ VPU Block Volume từ `20–120` về mức thực dùng; chuyển Object Storage dữ liệu cũ sang `Infrequent Access`/`Archive`; bật lịch tắt/bật môi trường Dev/Test ngoài giờ làm việc.
+             - *Ưu tiên 3 (Có kiểm chứng):* **Rightsize** OCPU/RAM trên Flexible Shape dựa trên p95 `CpuUtilization`/`MemoryUtilization` của Cloud Advisor; tránh cắt bỏ node đa AD/FD hay Data Guard vốn đang bảo vệ SLA!
+
+          **3. Ví dụ minh họa**
+          Thiết lập OCI Budget cảnh báo khi chi phí dự báo vượt ngưỡng và gắn Defined Tag cost-tracking trong Terraform:
+          ```hcl
+          resource "oci_budget_budget" "payments_monthly" {
+            compartment_id = var.tenancy_ocid
+            target_type    = "COMPARTMENT"
+            targets        = [oci_identity_compartment.payments_prod.id]
+            amount         = 5000
+            reset_period   = "MONTHLY"
+          }
+
+          resource "oci_budget_alert_rule" "forecast_warning" {
+            budget_id      = oci_budget_budget.payments_monthly.id
+            type           = "FORECAST" # Cảnh báo sớm trước khi thực sự tiêu vượt!
+            threshold      = 90
+            threshold_type = "PERCENTAGE"
+            recipients     = "finops-payments@company.internal"
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - **Bẫy tối ưu hóa ngược gây tăng chi phí:** Chuyển hàng loạt dữ liệu hay truy cập sang `Object Storage Infrequent Access` để giảm giá lưu trữ/GB, nhưng thực tế ứng dụng đọc lại liên tục khiến phí **Data Retrieval** tăng cao hơn cả dùng `Standard`! Luôn kiểm tra tần suất `GetObject` trước khi đổi tier.
+          - Kiểm tra thêm **OCI Cloud Advisor**: công cụ tích hợp sẵn tự động quét và liệt kê danh sách VM thừa OCPU, Volume mồ côi và ước tính sẵn số tiền tiết kiệm được hàng tháng mà không cần cài thêm tool ngoài.
         readmeRelated:
           anchorList: []

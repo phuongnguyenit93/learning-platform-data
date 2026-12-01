@@ -6,19 +6,317 @@ caseStudy:
         situation: "Một đội vận hành dùng Ansible quản lý 80 máy chủ web thuộc cả nhóm `web` và các nhóm môi trường `staging`, `production`. Sau khi chuyển biến cấu hình cổng dịch vụ từ inventory sang `group_vars`, một số máy production nhận giá trị vốn dành cho staging, dù playbook và tệp template không thay đổi. Nhóm cần điều tra quan hệ nhóm, vị trí khai báo biến và cách xác định chính xác tập máy chịu tác động trước đợt chạy cấu hình kế tiếp."
         resolve: "Kiểm tra danh sách biến đã hợp nhất cho từng host bị ảnh hưởng bằng `ansible-inventory --host <hostname>` và đồ thị nhóm qua `ansible-inventory --graph` để xác định biến cổng đang được đọc từ nhóm nào và vì sao nhóm `staging` ghi đè `production`. Rà soát lại tên tệp trong `group_vars/` (như `group_vars/staging`, `group_vars/production`, `group_vars/web`), loại bỏ việc đặt cùng một host vào nhiều nhóm môi trường xung đột hoặc tách inventory riêng biệt giữa staging và production. Với trường hợp bắt buộc dùng chung inventory hoặc có phân cấp nhóm cha-con, cần thiết lập thứ tự ưu tiên rõ ràng bằng biến `ansible_group_priority` hoặc chuyển giá trị đặc thù môi trường xuống cấp nhóm lá riêng rẽ, đồng thời chạy `ansible-playbook --check --diff --limit production` kết hợp tác vụ `assert` giá trị biến trước khi áp dụng thật."
         knowledge: "Trong Ansible, khi một host thuộc nhiều nhóm ngang hàng (sibling groups) không có quan hệ cha-con trực tiếp và cùng khai báo một biến trong `group_vars/`, các nhóm được hợp nhất theo thứ tự từ điển (alphabetical order) và nhóm đứng sau sẽ ghi đè nhóm đứng trước; do đó `staging` (bắt đầu bằng `s`) mặc định ghi đè `production` (bắt đầu bằng `p`) nếu host vô tình nằm ở cả hai nhóm hoặc cấu trúc nhóm lồng nhau sai lệch. Ngoài ra, biến khai báo trực tiếp trong file inventory có độ ưu tiên khác với biến trong `group_vars/` cạnh inventory hoặc cạnh playbook theo quy tắc variable precedence của Ansible, và có thể điều chỉnh thứ tự hợp nhất giữa các nhóm bằng `ansible_group_priority` (giá trị số lớn hơn được ưu tiên cao hơn)."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi cả `staging` và `production` nằm chung trong một inventory (hoặc một host bị liệt kê nhầm vào cả hai nhóm ngang hàng), Ansible hợp nhất biến của các **sibling groups** theo **thứ tự bảng chữ cái (alphabetical order)** — nhóm đứng sau ghi đè nhóm đứng trước. Vì `"staging"` bắt đầu bằng `s` đứng sau `"production"` (`p`), mọi host có mặt ở cả hai nhóm sẽ âm thầm nhận cấu hình của `staging`! Ngoài ra, nếu trước đó biến nằm trong file inventory rồi chuyển sang `group_vars/`, thứ bậc *variable precedence* thay đổi khiến biến ở `group_vars/` cạnh playbook hoặc ở nhóm khác thắng thế.
+
+          Phản ví dụ inventory trộn lẫn hai môi trường trong cùng một file:
+
+          ```yaml
+          # inventories/shared/hosts.yml (SAI: để chung staging và production, web-prod-03 bị gán nhầm vào cả 2!)
+          all:
+            children:
+              web:
+                hosts:
+                  web-prod-03:
+              production:
+                hosts:
+                  web-prod-03:
+              staging:
+                hosts:
+                  web-prod-03: # Lỗi copy-paste -> staging (s) thắng production (p)!
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Cách khắc phục triệt để (Khuyến nghị): Tách hoàn toàn Inventory theo từng môi trường (`inventories/staging/` và `inventories/production/`) để vật lý không thể trộn biến giữa các môi trường:**
+
+          ```text
+          inventories/
+          ├── staging/
+          │   ├── hosts.yml
+          │   └── group_vars/
+          │       ├── all.yml
+          │       └── web.yml       # app_port: 8081
+          └── production/
+              ├── hosts.yml
+              └── group_vars/
+                  ├── all.yml
+                  └── web.yml       # app_port: 8080
+          ```
+
+          ```yaml
+          # inventories/production/hosts.yml
+          all:
+            children:
+              production:
+                children:
+                  web:
+                    hosts:
+                      web-prod-01: { ansible_host: 10.20.1.11 }
+                      web-prod-02: { ansible_host: 10.20.1.12 }
+                      web-prod-03: { ansible_host: 10.20.1.13 }
+          ```
+
+          **Trường hợp bắt buộc giữ chung cấu trúc nhóm phân cấp (hoặc đặt `ansible_group_priority` + Task `assert` bảo vệ ở đầu Playbook):**
+
+          ```yaml
+          # inventories/production/group_vars/production.yml
+          ansible_group_priority: 100 # Ép nhóm production luôn thắng mọi sibling group (mặc định = 1)
+          env_name: production
+          app_port: 8080
+          ```
+
+          ```yaml
+          # playbooks/deploy-web.yml (tích hợp guardrail phát hiện xung đột nhóm và kiểm chứng biến trước khi sửa máy)
+          - name: Configure web servers safely
+            hosts: web
+            become: true
+            pre_tasks:
+              - name: Guard against host belonging to multiple conflicting environment groups
+                ansible.builtin.assert:
+                  that:
+                    - not ('staging' in group_names and 'production' in group_names)
+                    - app_port is defined
+                    - "env_name != 'production' or app_port == 8080"
+                  fail_msg: "Variable precedence conflict on {{ inventory_hostname }}: groups={{ group_names }}, app_port={{ app_port | default('UNDEF') }}"
+            tasks:
+              - name: Render service config
+                ansible.builtin.template:
+                  src: app.conf.j2
+                  dest: /etc/app/app.conf
+                  mode: "0644"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Truy vết đồ thị nhóm, biến đã hợp nhất và chạy dry-run kiểm tra phạm vi máy trước khi áp dụng:**
+
+          ```bash
+          # 1. Xem đồ thị nhóm để phát hiện host nằm ở cả staging và production
+          ansible-inventory -i inventories/production/hosts.yml --graph
+
+          # 2. Kiểm tra chính xác giá trị biến cuối cùng của từng host nghi vấn
+          ansible-inventory -i inventories/production/hosts.yml --host web-prod-03
+
+          # 3. Kiểm tra cú pháp và chạy dry-run có diff trên đúng tập production
+          ansible-playbook --syntax-check playbooks/deploy-web.yml
+          ansible-playbook -i inventories/production/hosts.yml playbooks/deploy-web.yml --check --diff --limit web
+          ```
+
+          - **Thực hành mở rộng:**
+            1. Trong `ansible.cfg`, đặt `inventory = inventories/staging/hosts.yml` (hoặc bỏ mặc định để ép kỹ sư luôn phải truyền tường minh `-i inventories/<env>/hosts.yml`), tránh việc gõ thiếu `-i` chạy nhầm vào production.
+            2. Tìm hiểu thứ tự 22 bậc *Variable Precedence* của Ansible (đặc biệt sự khác nhau giữa `group_vars/` đặt cạnh file inventory so với `group_vars/` đặt cạnh playbook, và `-e` extra vars luôn thắng tuyệt đối).
         readmeRelated: {anchorList: []}
       - index: 1
         situation: "Hạ tầng đám mây tự tạo và xóa máy theo tải, nên Ansible lấy danh sách host từ dynamic inventory thay vì một tệp cố định. Sau khi một máy được thay thế, lần chạy mới vẫn nhắm tới địa chỉ cũ do dữ liệu inventory lưu đệm; địa chỉ đó đã được cấp cho một máy thuộc hệ thống khác. Đội DevOps cần phân tích cách xác minh danh tính host, độ mới của inventory và giới hạn phạm vi chạy để tránh thay đổi nhầm tài nguyên."
         resolve: "Vô hiệu hóa hoặc rút ngắn tối đa thời gian sống (TTL) của cache trên plugin dynamic inventory (hoặc chạy kèm `--flush-cache` khi hạ tầng vừa scale hoặc thay thế node) để ép Ansible truy vấn lại trạng thái mới nhất từ API cloud trước khi lập danh sách host. Bổ sung tác vụ kiểm chứng danh tính host ở đầu play (như kiểm tra metadata cloud, `ansible_hostname` hoặc tag định danh bằng module `assert`) thay vì chỉ tin cậy địa chỉ IP, nhằm dừng ngay nếu IP đã được tái cấp phát cho hệ thống khác. Khi vận hành phạm vi hẹp, kết hợp `--limit` theo tên tài nguyên hoặc nhóm tag cụ thể và chạy `ansible-inventory --list` đối chiếu với trạng thái thực tế trên cloud trước khi thực thi playbook thay đổi cấu hình."
         knowledge: "Dynamic inventory lấy trạng thái hạ tầng theo thời gian thực qua inventory plugin (AWS, GCP, Azure...), nhưng thường bật cache cục bộ để giảm độ trễ và hạn chế giới hạn gọi API; khi vòng đời máy ngắn hoặc địa chỉ IP được tái sử dụng nhanh, dữ liệu cache cũ dẫn đến ánh xạ sai giữa tên định danh logic và `ansible_host`. Vì SSH chỉ xác thực dựa trên cặp khóa và địa chỉ mạng chứ không tự nhận biết ngữ cảnh nghiệp vụ của máy đích, việc bật kiểm tra host key (`host_key_checking`) kết hợp đối chiếu định danh nội tại (instance ID, tag, `/etc/machine-id`) và giới hạn phạm vi chạy (`--limit`, `serial`) là nguyên tắc phòng ngừa thay đổi nhầm tài nguyên."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi `aws_ec2` (hoặc `gcp_compute` / `azure_rm`) dynamic inventory bật cache dài (`cache_timeout: 3600` = 1 tiếng) trên môi trường Auto Scaling:
+          - Máy `app-node-old` ở IP `10.20.1.50` bị xóa và cloud cấp lại đúng IP `10.20.1.50` cho một máy thuộc hệ thống khác (ví dụ `billing-db` dùng chung SSH key tổ chức!).
+          - Ansible đọc cache cũ vẫn tưởng `10.20.1.50` là `app-node-old`; nếu lại tắt `host_key_checking = False`, Ansible kết nối thẳng vào `billing-db` và ghi đè cấu hình của web app lên máy database!
+
+          Phản ví dụ cấu hình `aws_ec2.yml` có cache dài và `ansible.cfg` tắt kiểm tra host key:
+
+          ```yaml
+          # inventories/aws_ec2.yml (SAI: cache 1 giờ trong môi trường auto-scaling, dùng IP làm định danh!)
+          plugin: amazon.aws.aws_ec2
+          cache: true
+          cache_timeout: 3600
+          hostnames:
+            - private-ip-address # Dễ trùng lặp khi IP được cloud tái cấp phát!
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **1. Cấu hình Dynamic Inventory (`inventories/prod.aws_ec2.yml`) tắt cache hoặc giữ TTL rất ngắn (60s), dùng `instance-id` bất biến làm `inventory_hostname` và lọc chặt theo trạng thái `running` + tag hệ thống:**
+
+          ```yaml
+          # inventories/prod.aws_ec2.yml
+          plugin: amazon.aws.aws_ec2
+          regions:
+            - ap-southeast-1
+          strict: true
+          cache: false # Hoặc nếu cần giảm API rate limit: cache: true + cache_timeout: 60
+
+          filters:
+            instance-state-name: running
+            "tag:Environment": production
+            "tag:Service": java-order-api
+
+          # Dùng Instance ID bất biến làm tên logic thay vì IP dễ tái cấp phát
+          hostnames:
+            - instance-id
+          compose:
+            ansible_host: private_ip_address
+            expected_instance_id: instance_id
+            expected_service_tag: tags.Service
+          ```
+
+          **2. Playbook kiểm chứng danh tính phần cứng/metadata nội tại ở `pre_tasks` TRƯỚC khi chạy bất kỳ thay đổi nào (`playbooks/configure-dynamic.yml`):**
+
+          ```yaml
+          # playbooks/configure-dynamic.yml
+          - name: Configure Java API with strict host identity verification
+            hosts: tag_Service_java_order_api
+            serial: 5
+            pre_tasks:
+              - name: Read IMDSv2 token and actual EC2 instance-id from target host
+                ansible.builtin.uri:
+                  url: http://169.254.169.254/latest/api/token
+                  method: PUT
+                  headers:
+                    X-aws-ec2-metadata-token-ttl-seconds: "60"
+                  return_content: true
+                register: imds_token
+
+              - name: Fetch live instance-id from target host
+                ansible.builtin.uri:
+                  url: http://169.254.169.254/latest/meta-data/instance-id
+                  headers:
+                    X-aws-ec2-metadata-token: "{{ imds_token.content }}"
+                  return_content: true
+                register: actual_instance_id
+
+              - name: Abort immediately if target IP no longer belongs to expected Instance ID
+                ansible.builtin.assert:
+                  that:
+                    - actual_instance_id.content == expected_instance_id
+                  fail_msg: >-
+                    IDENTITY MISMATCH! Inventory expected {{ expected_instance_id }} at {{ ansible_host }},
+                    but host reported {{ actual_instance_id.content }}. Aborting to protect unrelated workload!
+            tasks:
+              - name: Apply configuration safely
+                ansible.builtin.debug:
+                  msg: "Verified host {{ inventory_hostname }} ({{ actual_instance_id.content }})"
+          ```
+
+          *(Kết hợp `host_key_checking = True` trong `ansible.cfg` để SSH từ chối ngay nếu fingerprint khóa máy chủ thay đổi khi IP chuyển sang máy khác.)*
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Ép làm mới inventory và kiểm tra đối chiếu trước khi chạy:**
+
+          ```bash
+          # 1. Xóa sạch cache dynamic inventory (khi có cache plugin) và xem danh sách mới nhất
+          ansible-inventory -i inventories/prod.aws_ec2.yml --flush-cache --list
+
+          # 2. Chạy thử có giới hạn phạm vi (--limit) và dry-run (--check)
+          ansible-playbook -i inventories/prod.aws_ec2.yml playbooks/configure-dynamic.yml \
+            --flush-cache --limit "i-0abc123456789def0" --check
+          ```
+
+          - **Thực hành mở rộng:**
+            1. Thử thay đổi `expected_instance_id` giả lập lệch với `actual_instance_id` trên một máy test để xác minh task `assert` chặn đứng play ngay tại `pre_tasks` trước khi chạm vào `tasks`.
+            2. Để tránh phải duy trì `known_hosts` thủ công khi máy Auto Scaling liên tục sinh mới và bị xóa, triển khai **SSH Host Certificates (SSH CA)** ký bởi Vault/SSM để mọi máy mới tự chứng minh danh tính bằng certificate hợp lệ mà không cần tắt `host_key_checking`.
         readmeRelated: {anchorList: []}
       - index: 2
         situation: "Một playbook Ansible cấu hình dịch vụ Java trên nhiều máy Linux thông qua SSH và máy trung gian bastion. Bước thu thập thông tin hệ thống thành công với tài khoản triển khai, nhưng tác vụ cài package và sửa tệp hệ thống thất bại vì quyền hạn; vài máy khác lại không thiết lập được kết nối qua bastion sau khi đổi khóa SSH. Nhóm cần phân biệt các lỗi xác thực, đường kết nối và nâng quyền để xác định điều kiện truy cập an toàn cho từng nhóm máy."
         resolve: "Tách bạch hai nhóm sự cố để xử lý đúng tầng: với các máy không qua được bastion sau khi đổi khóa, kiểm tra cấu hình `ansible_ssh_common_args` (`ProxyJump` / `-J`), khóa công khai trên bastion lẫn máy đích, `ssh-agent` và cập nhật lại `known_hosts` nếu dấu vân tay máy chủ thay đổi; kiểm chứng kết nối thô bằng `ansible -m ping -vvv`. Với các máy đã thu thập facts được nhưng thất bại khi cài package và ghi tệp hệ thống, rà soát cấu hình nâng quyền (`become: true`, `become_method: sudo`, `become_user: root`) ở cấp play hoặc task, đồng thời kiểm tra chính sách `sudoers` trên máy đích và truyền mật khẩu sudo an toàn (`--ask-become-pass` hoặc biến `ansible_become_password` từ Vault) nếu tài khoản triển khai không được cấp `NOPASSWD`."
         knowledge: "Kết nối Ansible qua máy trung gian bastion gồm hai chặng độc lập: xác thực SSH từ máy điều khiển tới bastion (chuyển tiếp qua `ProxyJump` hoặc `ProxyCommand`), sau đó xác thực SSH tới host đích; chỉ cần một chặng sai khóa hoặc từ chối host key mới sẽ gây lỗi `Unreachable` ở tầng vận chuyển. Ngược lại, bước `Gathering Facts` chỉ cần đọc thông tin hệ thống bằng user SSH thông thường nên vẫn thành công; việc cài đặt gói hay sửa tệp dưới `/etc` đòi hỏi đặc quyền root thông qua cơ chế `become` (thường là `sudo`) tách biệt hoàn toàn với tài khoản đăng nhập SSH ban đầu."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Hai triệu chứng xảy ra ở **hai tầng hoàn toàn khác nhau**:
+          1. **Lỗi tầng vận chuyển SSH qua Bastion (`UNREACHABLE`):** `ProxyJump` gồm 2 chặng xác thực độc lập (`Control Node -> Bastion` và `Control Node -> Target` qua tunnel). Sau khi đổi khóa SSH hoặc cài lại máy, thiếu khóa mới trong `ssh-agent`, sai đường dẫn key cho chặng bastion, hoặc dấu vân tay trong `~/.ssh/known_hosts` khác khóa mới khiến SSH ngắt ngay ở tầng transport.
+          2. **Lỗi tầng nâng quyền `become` (`FAILED! => Missing sudo password` / `Permission denied`):** Tài khoản `deploy` đăng nhập SSH và chạy `Gathering Facts` (chỉ đọc `/proc`, `/etc/os-release`) thành công, nhưng cài `apt`/`dnf` và ghi `/etc/systemd/system/...` cần quyền `root` qua `become: true` — nếu playbook quên `become: true`, hoặc `sudoers` yêu cầu mật khẩu mà chạy CI không truyền `ansible_become_password` từ Vault, tác vụ sẽ thất bại.
+
+          Phản ví dụ inventory/playbook thiếu `ProxyJump` tường minh và quên `become`:
+
+          ```yaml
+          # SAI: thiếu ansible_ssh_common_args cho bastion và thiếu become: true ở play/task sửa hệ thống
+          - hosts: java_app
+            tasks:
+              - name: Install OpenJDK
+                ansible.builtin.apt:
+                  name: openjdk-21-jre-headless
+                  state: present
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **1. Cấu hình `ansible.cfg` + `group_vars/java_app.yml` chuẩn hóa kết nối Bastion hai chặng (`ProxyJump`) và nâng quyền `become` tách bạch:**
+
+          ```ini
+          # ansible.cfg
+          [defaults]
+          inventory = inventories/prod/hosts.yml
+          host_key_checking = True
+          remote_user = deploy
+
+          [ssh_connection]
+          pipelining = True
+          ssh_args = -o ControlMaster=auto -o ControlPersist=60s -o ServerAliveInterval=30
+          ```
+
+          ```yaml
+          # inventories/prod/group_vars/java_app.yml
+          ansible_user: deploy
+          # Khóa riêng kết nối host đích (nên nạp qua ssh-agent thay vì hardcode nếu có nhiều key)
+          ansible_ssh_private_key_file: ~/.ssh/id_ed25519_target
+          # Cấu hình ProxyJump qua bastion (chỉ rõ user + key chặng bastion nếu khác chặng đích)
+          ansible_ssh_common_args: >-
+            -o ProxyCommand="ssh -i ~/.ssh/id_ed25519_bastion -W %h:%p -q bastion_user@bastion.example.internal"
+
+          # Tách riêng cấu hình nâng quyền sudo (nếu sudoers không cấp NOPASSWD, lưu password trong Ansible Vault)
+          ansible_become: true
+          ansible_become_method: sudo
+          ansible_become_user: root
+          # ansible_become_password: "{{ vault_sudo_password }}" # Bật dòng này nếu sudoers yêu cầu mật khẩu
+          ```
+
+          **2. Playbook chuẩn: đặt `become: false` mặc định nếu có step không cần root, và chỉ bật `become: true` ở play/task cấu hình hệ thống + kiểm tra quyền sudo trước:**
+
+          ```yaml
+          # playbooks/deploy-java-bastion.yml
+          - name: Verify SSH and sudo privilege before configuring Java service
+            hosts: java_app
+            gather_facts: true
+            tasks:
+              - name: Confirm unprivileged SSH user vs elevated become user
+                ansible.builtin.command: id -un
+                become: true
+                changed_when: false
+                register: elevated_id
+
+              - name: Assert elevation succeeded to root
+                ansible.builtin.assert:
+                  that:
+                    - elevated_id.stdout == 'root'
+                  fail_msg: "Privilege escalation failed on {{ inventory_hostname }}"
+
+              - name: Install OpenJDK 21 runtime
+                ansible.builtin.package:
+                  name: java-21-openjdk-headless
+                  state: present
+                become: true
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chẩn đoán độc lập từng tầng (SSH Bastion -> Ping -> Sudo become):**
+
+          ```bash
+          # 1. Kiểm tra chặng SSH thô qua bastion để xem chính xác chặng nào từ chối khóa / host key
+          ssh -vvv -J bastion_user@bastion.example.internal deploy@10.20.1.11
+
+          # 2. Nếu máy đích vừa đổi host key hợp lệ sau rebuild, xóa fingerprint cũ và cập nhật lại:
+          ssh-keygen -R 10.20.1.11
+
+          # 3. Kiểm tra kết nối Ansible tầng SSH thường (không become)
+          ansible java_app -m ansible.builtin.ping -vvv
+
+          # 4. Kiểm tra riêng tầng nâng quyền become (kèm --ask-become-pass hoặc --vault-id)
+          ansible java_app -m ansible.builtin.command -a "id" --become --ask-become-pass
+          ```
+
+          - **Thực hành mở rộng:**
+            1. Chú ý khi bật `pipelining = True` trong `ansible.cfg`: trên máy đích `/etc/sudoers` **không được** bật `Defaults requiretty`, nếu không mọi task dùng `become: true` sẽ lỗi `sudo: sorry, you must have a tty to run sudo`.
+            2. Thay vì cấp `NOPASSWD: ALL` quá rộng cho tài khoản `deploy` trên production, có thể dùng mật khẩu sudo mã hóa bằng Ansible Vault hoặc giới hạn danh sách lệnh cần thiết (lưu ý Ansible chạy wrapper Python tạm dưới `/tmp` nên thường cần chính sách sudo được kiểm soát chặt theo môi trường và audit log).
         readmeRelated: {anchorList: []}
   - groupID: 2
     groupName: "Playbook, module, template Jinja2 và handler"
@@ -27,19 +325,315 @@ caseStudy:
         situation: "Playbook cập nhật ứng dụng Java dùng nhiều tác vụ gọi lệnh shell để tạo thư mục, chép tệp và khởi động dịch vụ. Mỗi lần chạy lại trên máy đã cấu hình, báo cáo vẫn đánh dấu thay đổi ở hầu hết tác vụ và dịch vụ bị khởi động lại, gây gián đoạn kết nối dù nội dung cấu hình không đổi. Nhóm cần đánh giá tính idempotent, tín hiệu thay đổi và cách xác minh trạng thái mong muốn của hệ thống qua các lần thực thi."
         resolve: "Thay thế các tác vụ `shell` bằng các module chuyên dụng có tính idempotent sẵn có: dùng `ansible.builtin.file` để bảo đảm thư mục và quyền sở hữu, `ansible.builtin.copy` hoặc `ansible.builtin.template` để chép và sinh tệp cấu hình kèm so sánh checksum, và `ansible.builtin.systemd` (hoặc `service`) để quản lý trạng thái dịch vụ. Chuyển bước khởi động lại dịch vụ vào `handlers` và chỉ `notify` khi tác vụ chép tệp hoặc cập nhật artifact thực sự phát sinh `changed`. Với các lệnh đặc thù bắt buộc phải dùng `command` hoặc `shell`, bổ sung tham số `creates`/`removes` hoặc tác vụ kiểm tra trước kết hợp `changed_when` và `failed_when` dựa trên mã thoát hay đầu ra thực tế để tín hiệu thay đổi phản ánh đúng biến động hệ thống."
         knowledge: "Tính idempotent (lũy đẳng) đảm bảo chạy playbook một lần hay nhiều lần trên cùng trạng thái mục tiêu đều cho kết quả cuối giống nhau và không phát sinh thay đổi thừa khi cấu hình đã khớp. Các module quản lý trạng thái của Ansible tự kiểm tra hiện trạng (checksum tệp, sự tồn tại thư mục, trạng thái unit systemd) trước khi hành động nên chỉ trả về `changed` khi có sai khác; ngược lại, module `shell` và `command` mặc định luôn báo `changed=true` sau mỗi lần thực thi vì Ansible không tự đoán được lệnh tùy ý có làm biến đổi hệ thống hay không, kéo theo chuỗi handler bị kích hoạt lại không cần thiết."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          `ansible.builtin.shell` và `ansible.builtin.command` không hiểu ngữ nghĩa trạng thái của lệnh Linux tùy ý -> mặc định **luôn trả về `changed=true`** mỗi lần chạy. Khi kết hợp với câu lệnh `systemctl restart` chạy thẳng trong `tasks` (hoặc kích hoạt handler từ task `shell`), mọi lần chạy playbook lặp lại đều tự động restart toàn bộ dịch vụ Java dù file JAR và cấu hình không đổi 1 byte!
+
+          Phản ví dụ **Before (Playbook dùng `shell` không idempotent, luôn restart dịch vụ)**:
+
+          ```yaml
+          # SAI: chạy 10 lần sẽ báo changed=10 lần và restart service cả 10 lần!
+          - name: Create app dir
+            ansible.builtin.shell: mkdir -p /opt/order-svc && chown ordersvc:ordersvc /opt/order-svc
+          - name: Copy JAR
+            ansible.builtin.shell: cp /tmp/order-svc.jar /opt/order-svc/app.jar
+          - name: Restart service unconditionally
+            ansible.builtin.shell: systemctl restart order-svc
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **After (Playbook Idempotent chuẩn 100% dùng native state modules + `handlers` chỉ restart khi file/config thực sự đổi checksum):**
+
+          ```yaml
+          # playbooks/java-service-idempotent.yml
+          - name: Deploy Java service idempotently
+            hosts: java_app
+            become: true
+            vars:
+              app_user: ordersvc
+              app_dir: /opt/order-svc
+            tasks:
+              - name: Ensure service user exists
+                ansible.builtin.user:
+                  name: "{{ app_user }}"
+                  system: true
+                  shell: /usr/sbin/nologin
+
+              - name: Ensure application directories exist with exact permissions
+                ansible.builtin.file:
+                  path: "{{ item }}"
+                  state: directory
+                  owner: "{{ app_user }}"
+                  group: "{{ app_user }}"
+                  mode: "0750"
+                loop:
+                  - "{{ app_dir }}"
+                  - "{{ app_dir }}/conf"
+
+              - name: Deploy Java JAR artifact (checksum-compared)
+                ansible.builtin.copy:
+                  src: ../dist/order-svc.jar
+                  dest: "{{ app_dir }}/app.jar"
+                  owner: "{{ app_user }}"
+                  group: "{{ app_user }}"
+                  mode: "0440"
+                notify: Restart order-svc
+
+              - name: Render systemd unit file
+                ansible.builtin.template:
+                  src: ../templates/order-svc.service.j2
+                  dest: /etc/systemd/system/order-svc.service
+                  mode: "0644"
+                notify:
+                  - Reload systemd
+                  - Restart order-svc
+
+              # Ví dụ khi BẮT BUỘC dùng command/shell đặc thù: kiểm soát idempotency bằng creates/changed_when
+              - name: Read active Java version for verification (read-only command)
+                ansible.builtin.command: java -version
+                register: java_ver
+                changed_when: false # Lệnh chỉ đọc -> không bao giờ báo changed!
+
+              - name: Ensure service is enabled and started
+                ansible.builtin.systemd:
+                  name: order-svc
+                  enabled: true
+                  state: started
+
+            handlers:
+              - name: Reload systemd
+                ansible.builtin.systemd:
+                  daemon_reload: true
+              - name: Restart order-svc
+                ansible.builtin.systemd:
+                  name: order-svc
+                  state: restarted
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Bài kiểm tra Idempotency chuẩn ("Two-Run Zero-Changed Test"):**
+
+          ```bash
+          ansible-playbook --syntax-check playbooks/java-service-idempotent.yml
+          ansible-lint playbooks/java-service-idempotent.yml
+
+          # Lần chạy 1: áp dụng thay đổi (changed > 0)
+          ansible-playbook -i inventories/staging/hosts.yml playbooks/java-service-idempotent.yml
+          # Lần chạy 2 ngay sau đó: BẮT BUỘC phải báo `changed=0` và `failed=0` trên mọi host!
+          ansible-playbook -i inventories/staging/hosts.yml playbooks/java-service-idempotent.yml
+          ```
+
+          - **Thực hành mở rộng:**
+            1. Thử thêm bước kiểm tra `--check --diff` trước khi chạy thật: nhờ chuyển sang `file`/`copy`/`template`/`systemd`, chế độ `--check` bây giờ mô phỏng chính xác 100% thay vì bỏ qua như `shell`.
+            2. Nếu có bước chạy migration CLI (như `flyway migrate`), dùng `register: flyway_out` + `changed_when: "'Successfully applied' in flyway_out.stdout"` để chỉ báo `changed=true` khi có migration mới thực sự được áp dụng!
         readmeRelated: {anchorList: []}
       - index: 1
         situation: "Một role Ansible dùng template Jinja2 để sinh cấu hình cho dịch vụ reverse proxy trên cả Ubuntu và Rocky Linux. Tại một số host, biến đường dẫn chứng chỉ không tồn tại; tại host khác, template được tạo nhưng tham chiếu cổng backend sai, và dịch vụ không khởi động lại được. Nhóm cần điều tra nguồn dữ liệu cho template, khác biệt giữa hệ điều hành và các bước kiểm chứng đầu ra trước khi cấu hình được áp dụng đồng loạt."
         resolve: "Thiết lập cấu trúc biến tách biệt theo họ hệ điều hành (`ansible_os_family`: `Debian` cho Ubuntu và `RedHat` cho Rocky Linux) bằng `include_vars` để chuẩn hóa đường dẫn thư mục chứng chỉ, tên gói và vị trí tệp cấu hình proxy mặc định. Bật chế độ kiểm tra biến bắt buộc trong template (như filter `mandatory` hoặc tác vụ `assert` ở đầu role) thay vì để render ngầm với giá trị rỗng hoặc sai, đồng thời kiểm tra lại biến cổng backend theo nhóm và `host_vars` để tránh gán nhầm giá trị mặc định. Thêm tham số `validate` ngay trong module `template` (ví dụ lệnh kiểm tra cú pháp của reverse proxy với `%s`) kết hợp `backup: true` để ngăn ghi đè cấu hình hỏng làm gián đoạn dịch vụ khi reload."
         knowledge: "Jinja2 dựng tệp cấu hình dựa trên giá trị biến được hợp nhất tại thời điểm chạy trên từng host và có thể thất bại hoặc sinh sai nội dung nếu thiếu biến hoặc bị che khuất bởi giá trị mặc định trong `defaults/main.yml`. Ubuntu (họ Debian) và Rocky Linux (họ RedHat) khác nhau về hệ thống gói, đường dẫn cấu hình dịch vụ, vị trí lưu chứng chỉ TLS và chính sách SELinux; do đó role đa nền tảng cần ánh xạ biến dựa trên `ansible_facts['os_family']` và luôn kết hợp cơ chế `validate` của module `template` để kiểm chứng cú pháp trước khi thay thế tệp thật và kích hoạt handler."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi một role Nginx/reverse proxy chạy chung cho Ubuntu (`Debian`) và Rocky Linux (`RedHat`) bị lỗi:
+          1. **Khác biệt đường dẫn hệ điều hành:** Ubuntu lưu chứng chỉ mặc định ở `/etc/ssl/certs/` và `/etc/ssl/private/`, cấu hình site ở `/etc/nginx/sites-enabled/`; còn Rocky Linux dùng `/etc/pki/tls/certs/`, `/etc/pki/tls/private/` và `/etc/nginx/conf.d/` (kèm SELinux bắt buộc context và `httpd_can_network_connect`!).
+          2. **Thiếu kiểm tra biến bắt buộc & validate:** Nếu dùng `{{ tls_cert_path | default('') }}` hoặc thiếu `assert`, template vẫn render ra file rỗng/sai cổng backend và ghi đè file thật -> đến lúc `systemctl reload nginx` toàn bộ proxy chết đứng!
+
+          Phản ví dụ task `template` không kiểm tra biến và không có `validate`:
+
+          ```yaml
+          # SAI: ghi đè thẳng /etc/nginx/conf.d/app.conf mà không nạp biến theo os_family và không validate cú pháp!
+          - name: Render nginx config
+            ansible.builtin.template:
+              src: nginx-app.conf.j2
+              dest: /etc/nginx/conf.d/app.conf
+            notify: Reload nginx
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **1. Tách biến theo `ansible_facts['os_family']` trong Role (`roles/reverse_proxy/vars/Debian.yml` và `RedHat.yml`):**
+
+          ```yaml
+          # roles/reverse_proxy/vars/Debian.yml
+          proxy_conf_path: /etc/nginx/conf.d/java-app.conf
+          proxy_cert_dir: /etc/ssl/certs
+          proxy_key_dir: /etc/ssl/private
+          ```
+
+          ```yaml
+          # roles/reverse_proxy/vars/RedHat.yml
+          proxy_conf_path: /etc/nginx/conf.d/java-app.conf
+          proxy_cert_dir: /etc/pki/tls/certs
+          proxy_key_dir: /etc/pki/tls/private
+          ```
+
+          **2. Template Jinja2 dùng filter `mandatory` chống thiếu biến (`roles/reverse_proxy/templates/java-app.conf.j2`):**
+
+          ```jinja2
+          # {{ ansible_managed }}
+          upstream java_backend {
+              server 127.0.0.1:{{ app_backend_port | mandatory('app_backend_port must be defined') }};
+          }
+
+          server {
+              listen 443 ssl;
+              server_name {{ proxy_server_name | mandatory('proxy_server_name must be defined') }};
+
+              ssl_certificate     {{ proxy_cert_dir }}/{{ proxy_tls_cert_name | mandatory }}.crt;
+              ssl_certificate_key {{ proxy_key_dir }}/{{ proxy_tls_cert_name | mandatory }}.key;
+
+              location / {
+                  proxy_pass http://java_backend;
+                  proxy_set_header Host $host;
+                  proxy_set_header X-Forwarded-Proto $scheme;
+              }
+          }
+          ```
+
+          **3. Task Role (`roles/reverse_proxy/tasks/main.yml`) kiểm chứng trước với `assert`, kiểm tra file cert tồn tại, và dùng `validate` trên `template`:**
+
+          ```yaml
+          # roles/reverse_proxy/tasks/main.yml
+          - name: Load OS-family specific paths
+            ansible.builtin.include_vars: "{{ ansible_facts['os_family'] }}.yml"
+
+          - name: Validate required backend port and TLS settings before rendering
+            ansible.builtin.assert:
+              that:
+                - app_backend_port is defined
+                - app_backend_port | int >= 1024
+                - app_backend_port | int <= 65535
+                - proxy_server_name is defined and (proxy_server_name | length > 0)
+              fail_msg: "Invalid proxy variables on {{ inventory_hostname }}: port={{ app_backend_port | default('UNDEF') }}"
+
+          - name: Render and validate Nginx config atomically before overwriting
+            ansible.builtin.template:
+              src: java-app.conf.j2
+              dest: "{{ proxy_conf_path }}"
+              mode: "0644"
+              backup: true
+              # Kiểm tra tệp tạm (%s) bằng nginx -t; nếu sai cú pháp Ansible hủy ghi đè, giữ nguyên file cũ!
+              validate: "nginx -t -c /etc/nginx/nginx.conf && grep -q 'upstream java_backend' %s"
+            notify: Reload nginx
+          ```
+
+          *(Lưu ý thêm cho Rocky Linux/RHEL có SELinux: sử dụng `ansible.posix.seboolean` bật `httpd_can_network_connect: true` để Nginx được phép `proxy_pass` tới `127.0.0.1:8080`.)*
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra render template và cú pháp đa OS trước khi rollout diện rộng:**
+
+          ```bash
+          ansible-playbook --syntax-check playbooks/proxy.yml
+          # Chạy dry-run + xem nội dung Jinja2 sẽ được sinh ra trên cả Ubuntu lẫn Rocky Linux
+          ansible-playbook -i inventories/staging/hosts.yml playbooks/proxy.yml --check --diff
+          ```
+
+          - **Thực hành mở rộng:**
+            1. Lưu ý với `validate: "nginx -t ..."` của Nginx: khác với `visudo -cf %s` (kiểm tra file đứng độc lập), `nginx -t` đọc từ `/etc/nginx/nginx.conf` (vốn `include conf.d/*.conf`), nên nếu file đích chưa nằm trong `conf.d` lúc test cần kiểm tra ở thư mục staging hoặc chạy kiểm tra kết hợp thư mục tạm; còn với các công cụ hỗ trợ kiểm tra trực tiếp file đơn lẻ (`sshd -t -f %s`, `haproxy -c -f %s`, `visudo -cf %s`), `%s` trỏ thẳng tới file tạm vừa render.
+            2. Thiết lập `error_on_undefined_vars = True` (mặc định là `True` trong `ansible.cfg`) và tránh bọc biến quan trọng trong `| default('')` vì sẽ che giấu lỗi thiếu biến thay vì báo fail-fast!
         readmeRelated: {anchorList: []}
       - index: 2
         situation: "Một playbook dùng handler để khởi động lại dịch vụ khi tệp cấu hình thay đổi, sau đó thực hiện các tác vụ kiểm tra khác trong cùng play. Trong đợt triển khai, một tác vụ kiểm tra báo lỗi trên một nửa số host sau khi đã ghi cấu hình mới; ở những máy đó, handler chưa chạy, còn các máy khác đã khởi động lại bình thường. Đội vận hành cần phân tích thứ tự thực thi, điều kiện kích hoạt handler và rủi ro khi các máy ở trạng thái cấu hình khác nhau."
         resolve: "Chèn tác vụ `meta: flush_handlers` ngay sau nhóm tác vụ cập nhật tệp cấu hình và trước các tác vụ kiểm tra phụ thuộc vào dịch vụ đang chạy với cấu hình mới, bảo đảm handler được thực thi trước khi kiểm tra chạy hoặc thất bại. Ngoài ra, cân nhắc cấu hình `force_handlers: true` ở cấp play (hoặc cờ `--force-handlers`) khi cần giữ dịch vụ đồng bộ nếu tác vụ phía sau báo lỗi giữa chừng, kèm khối `block`/`rescue` để khôi phục tệp cấu hình sao lưu hoặc cô lập host lỗi thay vì để cụm máy chạy nửa cũ nửa mới. Sau khắc phục, chạy lại playbook với `--limit` trên các máy vừa gặp lỗi và xác minh trạng thái dịch vụ đồng loạt trước khi chuyển bước."
         knowledge: "Theo mặc định trong Ansible, các `handlers` được kích hoạt qua `notify` chỉ chạy một lần duy nhất ở cuối phần `tasks` của một play (hoặc cuối `pre_tasks`/`post_tasks`), không chạy ngay lập tức sau task gọi nó. Khi một task đứng sau báo lỗi trên một số host, các host đó bị loại khỏi các bước còn lại của play nên handler đã được xếp hàng sẽ bị bỏ qua trừ khi có `meta: flush_handlers` (ép chạy handler ngay tại điểm chỉ định) hoặc `force_handlers: true` (ép chạy các handler đã được notify kể cả khi host thất bại ở task sau), dẫn đến hiện tượng cấu hình trên đĩa đã mới nhưng tiến trình đang chạy vẫn dùng cấu hình cũ."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Trong Ansible, `notify: Restart order-svc` chỉ **đánh dấu xếp hàng**, mặc định handler chỉ chạy **sau khi toàn bộ `tasks:` kết thúc**. Khi playbook đặt task kiểm tra (`uri` health check hoặc smoke test) ngay sau task sửa config trong cùng phần `tasks:`:
+          1. Task kiểm tra thực ra đang kiểm tra **dịch vụ chạy cấu hình CŨ** (vì handler restart chưa chạy!).
+          2. Trên một nửa số máy mà task kiểm tra thất bại, Ansible loại các máy đó khỏi phần cuối của play -> **handler bị bỏ qua hoàn toàn** -> đĩa mang cấu hình mới, nhưng tiến trình trong RAM vẫn chạy cấu hình cũ (**configuration split state** giữa các node)!
+
+          Phản ví dụ Playbook kiểm tra ngay sau `template` mà không `flush_handlers`:
+
+          ```yaml
+          # SAI: `uri` check chạy TRƯỚC handler Restart order-svc, và nếu check fail -> handler không bao giờ chạy!
+          tasks:
+            - name: Update config
+              ansible.builtin.template: { src: app.yml.j2, dest: /etc/app/app.yml }
+              notify: Restart order-svc
+            - name: Check new port is live   # CHẠY KHI CHƯA RESTART!
+              ansible.builtin.uri: { url: "http://127.0.0.1:8080/health" }
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Playbook chuẩn kết hợp **`meta: flush_handlers`** đúng ranh giới cập nhật config -> khởi động lại -> kiểm tra, cùng **`force_handlers: true`** và **`block`/`rescue`** để tự động khôi phục file backup nếu khởi động/kiểm tra thất bại (không để cụm máy nửa cũ nửa mới):
+
+          ```yaml
+          # playbooks/deploy-with-flush-handlers.yml
+          - name: Update config, flush handlers, then verify service health
+            hosts: java_app
+            become: true
+            force_handlers: true # Bảo đảm handler đã notify vẫn chạy kể cả khi task sau fail
+            tasks:
+              - name: Deploy config with backup and rollback block
+                block:
+                  - name: Render updated application config
+                    ansible.builtin.template:
+                      src: ../templates/application.yml.j2
+                      dest: /etc/order-svc/application.yml
+                      mode: "0640"
+                      backup: true
+                    register: cfg_render
+                    notify: Restart order-svc
+
+                  # ÉP CHẠY TOÀN BỘ HANDLER ĐÃ NOTIFY NGAY TẠI ĐÂY trước khi chạy task kiểm tra!
+                  - name: Flush handlers so service restarts with new config before verification
+                    ansible.builtin.meta: flush_handlers
+
+                  - name: Verify service health with new configuration
+                    ansible.builtin.uri:
+                      url: "http://127.0.0.1:{{ app_port }}/actuator/health/readiness"
+                      status_code: 200
+                    retries: 10
+                    delay: 3
+                    register: health_res
+                    until: health_res.status == 200
+                rescue:
+                  - name: Restore previous backup config if health check failed
+                    ansible.builtin.copy:
+                      src: "{{ cfg_render.backup_file }}"
+                      dest: /etc/order-svc/application.yml
+                      remote_src: true
+                      mode: "0640"
+                    when: cfg_render.backup_file is defined
+                    notify: Restart order-svc
+
+                  - name: Flush handlers to bring service back on known-good config
+                    ansible.builtin.meta: flush_handlers
+
+                  - name: Fail host explicitly after safe rollback
+                    ansible.builtin.fail:
+                      msg: "Health check failed on {{ inventory_hostname }}; rolled back config to {{ cfg_render.backup_file | default('N/A') }}."
+
+            handlers:
+              - name: Restart order-svc
+                ansible.builtin.systemd:
+                  name: order-svc
+                  state: restarted
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra cú pháp, thứ tự thực thi handler và xử lý lại các host từng lỗi:**
+
+          ```bash
+          ansible-playbook --syntax-check playbooks/deploy-with-flush-handlers.yml
+          # Khi chạy thật: quan sát trong output dòng `RUNNING HANDLER [Restart order-svc]`
+          # xuất hiện NGAY SAU `meta: flush_handlers` và TRƯỚC `Verify service health`!
+          ansible-playbook -i inventories/staging/hosts.yml playbooks/deploy-with-flush-handlers.yml
+
+          # Nếu một đợt chạy trước đã bị fail ở các host lỗi (Ansible tự sinh file .retry nếu bật retry_files_enabled):
+          ansible-playbook -i inventories/staging/hosts.yml playbooks/deploy-with-flush-handlers.yml --limit @playbooks/deploy-with-flush-handlers.retry
+          ```
+
+          - **Thực hành mở rộng:**
+            1. Thử cố tình truyền một cấu hình hỏng làm app không start được sau `Restart order-svc` trên 1 host test: xác minh khối `rescue` tự copy lại `cfg_render.backup_file`, gọi `meta: flush_handlers` để service sống lại với cấu hình cũ rồi mới fail job báo cho vận hành.
+            2. Chú ý phạm vi của `force_handlers: true`: nó chỉ ép chạy các handler **đã được `notify` trước khi task lỗi xảy ra**, và nếu chính handler đó fail thì play vẫn dừng trên host đó.
         readmeRelated: {anchorList: []}
   - groupID: 3
     groupName: "Roles, Collections và bảo mật Ansible Vault"
@@ -48,13 +642,169 @@ caseStudy:
         situation: "Ba nhóm dự án dùng chung role triển khai ứng dụng và các collection Ansible từ nguồn bên ngoài. Sau khi runner CI được tạo lại, một nhóm tự động nhận phiên bản collection mới khiến tác vụ quản lý firewall không còn chấp nhận bộ tham số cũ, trong khi môi trường khác vẫn chạy thành công với cùng playbook. Nhóm nền tảng cần xác định nguyên nhân sai lệch phiên bản, ranh giới trách nhiệm giữa role và collection và cách kiểm soát khả năng tái lập bản chạy."
         resolve: "Khóa chặt phiên bản mọi collection và role phụ thuộc trong tệp `collections/requirements.yml` và `roles/requirements.yml` bằng chỉ định phiên bản chính xác (hoặc dải tương thích hẹp) thay vì tải bản mới nhất mặc định khi dựng runner CI. Trên pipeline CI, cài đặt phụ thuộc bằng `ansible-galaxy collection install -r collections/requirements.yml --force` vào một đường dẫn cố định hoặc đóng gói sẵn trong container image thực thi đã kiểm thử để loại bỏ sai lệch giữa các lần tái tạo runner. Phân định rõ ranh giới: collection cung cấp các module/plugin nền tảng theo phiên bản, còn role nội bộ gói ghém quy trình nghiệp vụ và chỉ nâng cấp phiên bản collection sau khi đã kiểm thử hồi quy tham số module trên staging."
         knowledge: "Ansible Content Collections tách biệt vòng đời phát hành module và plugin khỏi lõi `ansible-core`, tuân theo đánh số phiên bản ngữ nghĩa (Semantic Versioning) nên bản phát hành chính (major) mới có thể thay đổi, loại bỏ hoặc đổi tên tham số module. Nếu `requirements.yml` không ghim phiên bản cụ thể và môi trường CI mới tải trực tiếp từ nguồn ngoài thay vì đóng gói sẵn collection vào môi trường thực thi, mỗi lần runner tái tạo sẽ kéo phiên bản khác nhau gây mất tính tái lập (reproducibility) dù mã nguồn playbook và role hoàn toàn không đổi."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi CI runner tạo mới lại từ đầu, câu lệnh `ansible-galaxy collection install ansible.posix community.general` (hoặc `requirements.yml` không ghi `version`) luôn kéo bản **mới nhất** trên Galaxy. Nếu một collection vừa nâng major version (ví dụ `2.0.0 -> 3.0.0`) đổi tên hoặc bỏ tham số cũ của module firewall, playbook cũ gãy ngay trên runner mới dù mã repo không hề đổi — trong khi runner cũ (còn cache collection cũ) vẫn chạy xanh!
+
+          Phản ví dụ `collections/requirements.yml` không khóa phiên bản:
+
+          ```yaml
+          # SAI: không pin version -> mỗi lần dựng lại runner CI sẽ nhận collection khác nhau!
+          collections:
+            - name: ansible.posix
+            - name: community.general
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **1. Khóa chính xác phiên bản Collection và Role trong `collections/requirements.yml`:**
+
+          ```yaml
+          # collections/requirements.yml
+          collections:
+            - name: ansible.posix
+              version: "==1.6.2" # Ghim cứng version đã kiểm thử trên staging
+            - name: community.general
+              version: "==9.5.2"
+          roles:
+            - name: git+https://git.example.internal/platform/ansible-role-java-app.git
+              version: "v2.4.1"  # Tag bất biến (hoặc commit SHA) thay cho main
+              type: git
+          ```
+
+          **2. Đóng gói sẵn Execution Environment (hoặc Docker runner image cố định `ansible-core` + toàn bộ collections đã khóa) để mọi lần chạy CI/local dùng chính xác cùng một bộ module (`execution-environment.yml` / `Dockerfile`):**
+
+          ```dockerfile
+          # Dockerfile cho Ansible Execution Environment (tái lập 100%)
+          FROM python:3.12-slim-bookworm
+
+          RUN pip install --no-cache-dir ansible-core==2.17.7 ansible-lint==24.10.0
+
+          WORKDIR /opt/ansible-ee
+          COPY collections/requirements.yml ./collections/requirements.yml
+
+          ENV ANSIBLE_COLLECTIONS_PATH=/usr/share/ansible/collections
+          RUN ansible-galaxy collection install -r collections/requirements.yml \
+              --collections-path /usr/share/ansible/collections \
+              --force
+          ```
+
+          *(Ranh giới trách nhiệm: **Collection** cung cấp các module/filter nền tảng và được quản lý nâng cấp có kiểm soát trong `execution-environment`; **Role nội bộ** đóng gói quy trình nghiệp vụ triển khai app và khai báo rõ `collections` tương thích trong `meta/main.yml`.)*
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra phiên bản collection thực tế đang nạp trong môi trường chạy:**
+
+          ```bash
+          # 1. Liệt kê chính xác phiên bản mọi collection và đường dẫn đang được Ansible sử dụng
+          ansible-galaxy collection list
+
+          # 2. Xác minh playbook chỉ chạy với các module/tham số hợp lệ của đúng phiên bản đã cài
+          ansible-playbook --syntax-check playbooks/firewall-and-deploy.yml
+          ansible-lint playbooks/firewall-and-deploy.yml
+          ```
+
+          - **Thực hành mở rộng:**
+            1. Thiết lập tham số `COLLECTIONS_PATHS` cố định trong `ansible.cfg` (ví dụ `collections_path = ./vendor/collections:/usr/share/ansible/collections`) và `--ignore-certs` **không** được phép bật khi tải collection từ Galaxy/Private Automation Hub.
+            2. Khi cần nâng cấp `community.general` lên major mới, tạo PR nâng `version:` trong `requirements.yml` + rebuild Execution Environment image, chạy thử `--check --diff` trên toàn bộ inventory staging trước khi merge.
         readmeRelated: {anchorList: []}
       - index: 1
         situation: "Một repository lưu các mật khẩu cơ sở dữ liệu bằng Ansible Vault nên nhóm phát triển cho rằng bí mật đã được bảo vệ xuyên suốt quy trình. Tuy nhiên, job CI chạy playbook ở chế độ log chi tiết, có tác vụ debug in biến đã giải mã và tệp kết quả build được chia sẻ rộng rãi; khóa mở Vault còn được cung cấp bằng credential của runner dùng chung. Nhóm cần đánh giá những đường lộ secret trong quá trình giải mã, thực thi và lưu log cùng phạm vi quyền của các bên tham gia."
         resolve: "Áp dụng phòng thủ nhiều lớp cho toàn bộ vòng đời secret: gắn `no_log: true` cho mọi tác vụ có xử lý, tạo tệp hoặc truyền biến nhạy cảm, đồng thời xóa bỏ các task `debug` in biến đã giải mã ra màn hình. Tắt chế độ log chi tiết (`-vvv`) trên pipeline CI thông thường và giới hạn quyền xem log cũng như tải artifact build chỉ cho nhân sự vận hành có thẩm quyền. Tách khóa mở Vault theo từng môi trường hoặc nhóm dự án (dùng `--vault-id` riêng cho staging và production) thay vì dùng chung một credential trên runner dùng chung, đồng thời tiến hành xoay vòng (rotate) toàn bộ mật khẩu cơ sở dữ liệu đã từng xuất hiện trong log hoặc artifact cũ."
         knowledge: "Ansible Vault chỉ mã hóa dữ liệu ở trạng thái lưu trữ (encryption at rest) trong repository; ngay khi playbook thực thi, toàn bộ biến Vault được giải mã thành văn bản thuần trong bộ nhớ của máy điều khiển và có thể bị ghi ra stdout, log của CI runner hoặc log hệ thống trên máy đích thông qua đầu ra module hay task `debug`. Thuộc tính `no_log: true` ngăn Ansible hiển thị dữ liệu đầu vào/đầu ra của task nhưng không thay thế được việc kiểm soát mức độ chi tiết log, cách ly credential mở Vault theo môi trường (`--vault-id`) và xoay vòng secret sau sự cố rò rỉ."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Ansible Vault **chỉ mã hóa ở trạng thái nghỉ (at rest)** trong Git. Ngay khi chạy `ansible-playbook`:
+          - Mọi biến Vault được giải mã thành plaintext trong RAM control node.
+          - Nếu thiếu `no_log: true` trên task ghi file/cấu hình DB, dùng `debug: var=vault_db_password`, hoặc chạy CI kèm `-vvv`, toàn bộ giá trị bí mật được in thẳng ra stdout -> lưu vĩnh viễn trong CI logs, syslog trên máy đích (`/var/log/syslog`), và file report/artifact!
+          - Ngoài ra, dùng chung một `vault-password` cho cả staging và production trên shared runner cho phép bất kỳ nhánh dev/staging nào giải mã luôn được file Vault của production!
+
+          Phản ví dụ **Before (Lộ secret qua `debug`, thiếu `no_log`, dùng `-vvv` và 1 mật khẩu Vault chung)**:
+
+          ```yaml
+          # NGUY HIỂM: task debug & template không có no_log -> giải mã Vault xong in thẳng ra CI stdout!
+          - name: Debug DB password before rendering
+            ansible.builtin.debug:
+              msg: "Connecting with {{ vault_prod_db_password }}"
+          - name: Write DB config
+            ansible.builtin.template:
+              src: db.env.j2
+              dest: /etc/app/db.env
+          ```
+
+          ```bash
+          # SAI: chạy CI với -vvv và dùng chung 1 password file cho cả dev lẫn prod!
+          ansible-playbook -vvv --vault-password-file "$SHARED_VAULT_PASS" playbooks/deploy.yml
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **After (Phòng thủ nhiều lớp: tách `--vault-id` theo từng môi trường, bắt buộc `no_log: true` trên mọi task chạm secret, tắt `debug` + `-vvv`, và tách file secret ở mức biến riêng):**
+
+          1. **Phân tách file Vault theo `--vault-id` riêng biệt giữa `staging` và `production`:**
+
+          ```bash
+          # Mã hóa tách khóa riêng cho từng môi trường (nhân sự/runner staging KHÔNG giải mã được Vault prod!)
+          ansible-vault encrypt inventories/staging/group_vars/all/vault.yml --vault-id staging@prompt
+          ansible-vault encrypt inventories/production/group_vars/all/vault.yml --vault-id prod@prompt
+          ```
+
+          2. **Playbook xử lý bí mật an toàn với `no_log: true` và cấu hình `display_args_to_stdout = False` (`playbooks/secure-db-config.yml`):**
+
+          ```yaml
+          # playbooks/secure-db-config.yml
+          - name: Configure database credentials securely without leaking secrets
+            hosts: java_app
+            become: true
+            vars:
+              secret_var_is_set: "{{ (vault_db_password | default('') | length) > 0 }}"
+            tasks:
+              # Chỉ kiểm tra biến tồn tại (boolean), TUYỆT ĐỐI không in giá trị secret!
+              - name: Assert Vault secret is present without printing its value
+                ansible.builtin.assert:
+                  that:
+                    - secret_var_is_set | bool
+                  fail_msg: "Missing vault_db_password for {{ inventory_hostname }}"
+
+              - name: Render secret env file with strict permissions and no_log
+                ansible.builtin.copy:
+                  content: |
+                    DB_USERNAME={{ db_username }}
+                    DB_PASSWORD={{ vault_db_password }}
+                  dest: /etc/order-svc/secrets.env
+                  owner: ordersvc
+                  group: ordersvc
+                  mode: "0400"
+                no_log: true # Ngăn ghi plaintext lên stdout CI, callback plugins và syslog máy đích!
+          ```
+
+          3. **Chạy trên Pipeline CI của từng môi trường (tắt `-vvv`, truyền đúng `--vault-id` của môi trường đó qua script lấy secret tạm):**
+
+          ```bash
+          # Trong CI production environment (protected runner + masked secret ENV_VAULT_PASS_PROD):
+          ansible-playbook -i inventories/production/hosts.yml \
+            --vault-id "prod@scripts/vault-pass-from-env.sh" \
+            playbooks/secure-db-config.yml
+          ```
+
+          *(Và **bắt buộc xoay vòng (rotate)** ngay toàn bộ mật khẩu DB từng xuất hiện trong CI logs hoặc artifact cũ sau sự cố!)*
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh playbook phát hiện task quên `no_log` khi dùng biến `vault_*` và rà soát log:**
+
+          ```bash
+          ansible-playbook --syntax-check playbooks/secure-db-config.yml
+          ansible-lint playbooks/secure-db-config.yml
+          # Rà soát repo xem còn task debug nào tham chiếu biến vault_ / password / secret không:
+          grep -rnE "debug:|ANSIBLE_VERBOSITY|-vvv" playbooks/ .github/workflows/ || true
+          ```
+
+          - **Thực hành mở rộng:**
+            1. Thử chạy playbook trên môi trường staging có `no_log: true` kèm `-vvv` (chỉ để test) để xác nhận Ansible thay thế toàn bộ module args & diff trong output bằng `"censored": "the output has been hidden due to the fact that 'no_log: true' was specified"`.
+            2. Chú ý điểm bẫy khi dùng `--diff` kết hợp `template` chứa secret: dù đã có `no_log: true`, vẫn nên tách các biến không nhạy cảm ra file `app.yml` (có `--diff`) và tách riêng secret ra `secrets.env` (`no_log: true`), để vẫn review được diff cấu hình thông thường mà không bao giờ lộ secret!
         readmeRelated: {anchorList: []}
   - groupID: 4
     groupName: "Kiểm tra thay đổi trước khi chạy và vận hành nhiều máy"
@@ -63,11 +813,192 @@ caseStudy:
         situation: "Trước khi thay đổi cấu hình 120 máy production, đội vận hành chạy Ansible ở chế độ check và diff để xin phê duyệt. Báo cáo cho thấy các template có thay đổi dự kiến, nhưng một số tác vụ dùng lệnh shell bị bỏ qua vì không hỗ trợ mô phỏng đầy đủ; sau khi chạy thật ở staging, tác vụ đó tạo thêm dữ liệu ngoài dự kiến. Người phụ trách cần đánh giá độ tin cậy của kết quả chạy thử, phần thay đổi không được dự báo và tiêu chí xác nhận trước khi cho chạy production."
         resolve: "Không coi kết quả `--check --diff` là bảo chứng tuyệt đối khi playbook còn chứa `shell`/`command` hoặc các bước phụ thuộc vào kết quả sinh ra ở tác vụ trước đó. Loại bỏ hoặc thay thế tác vụ `shell` bằng module hỗ trợ check mode chuẩn xác, hoặc tách rõ tác vụ chỉ đọc kiểm tra (`check_mode: false` đảm bảo không làm biến đổi hệ thống) khỏi tác vụ ghi dữ liệu phải được kiểm soát bằng điều kiện tiền đề chặt chẽ. Thiết lập tiêu chí phê duyệt production gồm: kết quả dry-run sạch trên các module khai báo trạng thái, bắt buộc chạy thử nghiệm thật đầu-cuối trên môi trường staging tương đồng production và kiểm tra hậu điều kiện về dữ liệu phát sinh trước khi cấp phép chạy trên 120 máy."
         knowledge: "Chế độ `--check` (dry-run) yêu cầu từng module tự dự đoán và báo cáo trạng thái sẽ thay đổi mà không thực sự ghi xuống hệ thống, còn `--diff` hiển thị sai khác nội dung tệp văn bản/template. Tuy nhiên, các module thực thi lệnh tùy ý như `shell` và `command` mặc định bị bỏ qua trong `check_mode` vì Ansible không thể mô phỏng tác dụng phụ của lệnh bất kỳ; hơn nữa, nếu task sau phụ thuộc vào giá trị hoặc tệp được tạo từ task trước (vốn chưa được tạo khi chạy thử), kết quả check mode có thể sai lệch hoặc bỏ sót những tác động dây chuyền chỉ xuất hiện khi chạy thật."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Chạy `ansible-playbook --check --diff` trên playbook vẫn chứa `shell`/`command` tạo ra **"cảm giác an toàn giả tạo"**:
+          1. Mọi `shell` / `command` mặc định bị **skip** trong `check_mode` (`skipping: ... => check_mode not supported`), nên mọi tác dụng phụ (chèn dòng trùng vào DB, sinh thêm file, chạy migration script) đều **vô hình** trong báo cáo dry-run!
+          2. Các task phía sau phụ thuộc kết quả `register:` của task bị skip hoặc file chưa được tạo trong `check_mode` cũng sẽ báo sai hoặc lỗi giả, khiến báo cáo `--check` trên 120 máy không phản ánh đủ thực tế.
+
+          Phản ví dụ Playbook có `shell` ghi dữ liệu không dự báo được ở `--check`:
+
+          ```yaml
+          # SAI: khi chạy --check bị bỏ qua hoàn toàn; khi chạy thật lại chèn trùng dữ liệu vào file/DB!
+          - name: Seed initial config row
+            ansible.builtin.shell: /opt/app/bin/seed-data.sh >> /var/lib/app/seed.log
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **1. Chuyển toàn bộ thao tác trạng thái sang module hỗ trợ `check_mode` (như `lineinfile`, `blockinfile`, `copy`, `template`), tách rõ lệnh đọc bằng `check_mode: false` + `changed_when: false`, và dùng điều kiện tiền đề chặt chẽ cho lệnh ghi:**
+
+          ```yaml
+          # playbooks/safe-dryrun-compatible.yml
+          - name: Prepare and apply configuration with reliable check-mode reporting
+            hosts: java_app
+            become: true
+            tasks:
+              # Tác vụ chỉ ĐỌC (read-only): cho phép chạy ngay cả trong --check để lấy dữ liệu chính xác cho task sau!
+              - name: Inspect current seed marker safely (read-only)
+                ansible.builtin.stat:
+                  path: /var/lib/app/.seeded
+                register: seed_marker
+                check_mode: false # Luôn đọc trạng thái thực tế kể cả khi đang dry-run!
+
+              # Thay thế shell `>>` bằng module khai báo trạng thái hỗ trợ 100% --check --diff:
+              - name: Ensure JVM environment option is present idempotently
+                ansible.builtin.lineinfile:
+                  path: /etc/order-svc/env.conf
+                  regexp: '^JAVA_TOOL_OPTIONS='
+                  line: 'JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=70.0"'
+                  create: true
+                  mode: "0640"
+
+              # Nếu bắt buộc phải chạy script ghi dữ liệu: gắn `creates:` + `when:` + báo rõ tác động
+              - name: Run one-time seed script only if marker does not exist
+                ansible.builtin.command: /opt/app/bin/seed-data.sh
+                args:
+                  creates: /var/lib/app/.seeded
+                when: not seed_marker.stat.exists
+          ```
+
+          **2. Checklist Cổng phê duyệt trước khi chạy trên 120 máy Production (`pre-prod-gate.sh`):**
+
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          # Bước 1: Kiểm tra tĩnh cú pháp + lint (cấm command/shell không có changed_when/creates)
+          ansible-playbook --syntax-check playbooks/safe-dryrun-compatible.yml
+          ansible-lint playbooks/safe-dryrun-compatible.yml
+
+          # Bước 2: Chạy THẬT trên staging (không chỉ check mode!) và kiểm tra idempotency lần 2 (changed=0)
+          ansible-playbook -i inventories/staging/hosts.yml playbooks/safe-dryrun-compatible.yml
+          ansible-playbook -i inventories/staging/hosts.yml playbooks/safe-dryrun-compatible.yml
+
+          # Bước 3: Chạy dry-run --check --diff trên một lô canary nhỏ của production để lấy bằng chứng diff xin duyệt
+          ansible-playbook -i inventories/production/hosts.yml playbooks/safe-dryrun-compatible.yml \
+            --limit "java_app[0:4]" --check --diff
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Đối chiếu output của `--check --diff` và chạy kiểm chứng staging:**
+
+          ```bash
+          # Rà soát xem trong output --check còn task nào báo `skipping` vì unsupported check_mode không:
+          ansible-playbook -i inventories/staging/hosts.yml playbooks/safe-dryrun-compatible.yml --check --diff
+          ```
+
+          - **Thực hành mở rộng:**
+            1. Thử viết một task `shell` kiểm tra (`cat /etc/app/version`) dùng cho `when:` của task sau mà **không** đặt `check_mode: false`: khi chạy `--check`, task `shell` bị skip khiến biến `register` thiếu `.stdout` và task sau nổ lỗi `dict object has no attribute 'stdout'` -> chứng minh lý do các lệnh đọc phục vụ điều kiện phải luôn đặt `check_mode: false` (kèm `changed_when: false`).
+            2. Sử dụng biến `ansible_check_mode` (boolean) trong Jinja2/task nếu cần hiển thị cảnh báo rõ ràng trong báo cáo phê duyệt đối với những bước không thể mô phỏng trước.
         readmeRelated: {anchorList: []}
       - index: 1
         situation: "Một hệ thống API gồm 40 máy sau load balancer được cấu hình bằng Ansible với kế hoạch cập nhật cuốn chiếu theo từng nhóm host. Trong đợt chạy, một số máy mới khởi động dịch vụ nhưng không vượt qua health check, hai máy khác mất kết nối SSH và nhóm điều phối không biết có nên tiếp tục sang đợt tiếp theo; phần còn lại đang phục vụ lưu lượng bình thường. Nhóm cần thiết kế tiêu chí kiểm soát từng đợt, xác minh trạng thái dịch vụ và xử lý sai lệch giữa các host để giảm nguy cơ gián đoạn toàn hệ thống."
         resolve: "Dừng ngay việc chuyển sang đợt tiếp theo cho tới khi điều tra nguyên nhân trượt health check và mất kết nối SSH ở đợt hiện tại, vì tiếp tục cuốn chiếu sẽ lan truyền lỗi sang toàn bộ cụm đang phục vụ lưu lượng. Thiết kế playbook cập nhật cuốn chiếu theo chu trình chuẩn: tách máy ra khỏi pool của load balancer (drain) ở `pre_tasks`, cập nhật ứng dụng và khởi động lại, chạy tác vụ xác minh health check (`uri` hoặc `wait_for` với số lần thử lại và độ trễ rõ ràng) ở `post_tasks` trước khi đưa máy lại vào load balancer. Áp dụng `serial` theo lô nhỏ (ví dụ `serial: [2, 5, 10]` để thử nghiệm canary trước) kết hợp `max_fail_percentage: 0` (hoặc ngưỡng rất thấp) và `any_errors_fatal: true` nhằm tự động ngắt rollout ngay khi có máy trượt health check hoặc mất SSH, giữ các máy không lỗi ở trạng thái sẵn sàng."
         knowledge: "Chiến lược triển khai cuốn chiếu (rolling update) dùng tham số `serial` để chia tổng số host thành từng lô nhỏ xử lý tuần tự từ đầu đến cuối play, giữ lại đủ năng lực phục vụ trên các lô còn lại. Để vận hành an toàn sau load balancer, mỗi lô phải hoàn thành chu trình cô lập khỏi lưu lượng (drain), cập nhật, kiểm tra sức khỏe thực tế (health check) rồi mới cấp lưu lượng trở lại; kết hợp với `max_fail_percentage` (ngưỡng tỷ lệ lỗi tối đa trong một lô trước khi Ansible tự dừng toàn bộ play) giúp ngăn chặn kịch bản lỗi cấu hình hoặc lỗi dịch vụ lan rộng ra toàn cụm."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi triển khai trên cụm 40 máy sau Load Balancer mà không đặt cơ chế ngắt khẩn cấp và không cô lập từng lô:
+          1. Nếu để mặc định (chạy đồng loạt tất cả 40 máy, `max_fail_percentage` không đặt, không `any_errors_fatal`), hoặc cứ bấm chạy tiếp lô sau khi lô đầu đã có máy trượt health check / mất SSH -> lỗi lan sang toàn bộ 40 máy, gây sập 100% dịch vụ!
+          2. Nếu restart dịch vụ ngay khi máy vẫn đang nằm trong Load Balancer pool -> người dùng nhận `502 Bad Gateway` trong suốt thời gian JVM khởi động lại.
+
+          Phản ví dụ Playbook cập nhật 40 máy thiếu `serial`, thiếu drain LB và thiếu `max_fail_percentage`:
+
+          ```yaml
+          # SAI: chạy 40 máy cùng lúc -> restart đồng loạt, không drain LB, không dừng khi batch đầu fail!
+          - hosts: api_cluster
+            become: true
+            tasks:
+              - ansible.builtin.copy: { src: app.jar, dest: /opt/app/app.jar }
+              - ansible.builtin.systemd: { name: api, state: restarted }
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Playbook **Canary-First Rolling Update** cho cụm 40 máy (`playbooks/rolling-update-api.yml`):
+          - Chia lô tăng dần (`serial: [2, 6, 12, 20]` -> thử 2 máy đầu tiên trước!).
+          - Đặt `max_fail_percentage: 0` và `any_errors_fatal: true` -> chỉ cần **1 máy** trượt health check hoặc mất SSH, Ansible **dừng ngay lập tức** toàn bộ các lô tiếp theo, giữ nguyên ~38 máy khỏe mạnh còn lại phục vụ bình thường!
+          - Chu trình trọn vẹn mỗi lô: **Drain khỏi LB (`pre_tasks`) -> Cập nhật & Restart (`tasks`/`handlers`) -> Chờ Health Check `200 OK` -> Đưa lại vào LB (`post_tasks`)**.
+
+          ```yaml
+          # playbooks/rolling-update-api.yml
+          - name: Rolling update 40 API servers with LB drain and strict health gates
+            hosts: api_cluster
+            become: true
+            serial:
+              - 2   # Batch 1 (Canary): chỉ 5% cụm
+              - 6   # Batch 2
+              - 12  # Batch 3
+              - 20  # Batch 4
+            max_fail_percentage: 0 # Bất kỳ lỗi nào (kể cả SSH unreachable hoặc health check fail) -> NGẮT NGAY batch kế!
+            any_errors_fatal: true
+
+            pre_tasks:
+              - name: Drain host from Load Balancer before update (via HAProxy/LB control or local health file)
+                ansible.builtin.file:
+                  path: /var/run/api-maintenance.flag
+                  state: touch
+                  mode: "0644"
+                changed_when: false
+
+              - name: Wait for Load Balancer health check interval + connection draining (10s)
+                ansible.builtin.pause:
+                  seconds: 10
+
+            tasks:
+              - name: Deploy new application JAR
+                ansible.builtin.copy:
+                  src: ../dist/api-service.jar
+                  dest: /opt/api/api-service.jar
+                  owner: apisvc
+                  group: apisvc
+                  mode: "0440"
+                notify: Restart api service
+
+              - name: Flush handlers immediately to apply restart within this batch
+                ansible.builtin.meta: flush_handlers
+
+            post_tasks:
+              - name: Wait for TCP port and HTTP readiness endpoint to return 200 OK
+                ansible.builtin.uri:
+                  url: "http://127.0.0.1:8081/actuator/health/readiness"
+                  status_code: 200
+                  timeout: 3
+                register: readiness
+                until: readiness.status == 200
+                retries: 20
+                delay: 3
+
+              - name: Re-enable host in Load Balancer pool only after readiness passed
+                ansible.builtin.file:
+                  path: /var/run/api-maintenance.flag
+                  state: absent
+                changed_when: false
+
+            handlers:
+              - name: Restart api service
+                ansible.builtin.systemd:
+                  name: api-service
+                  state: restarted
+          ```
+
+          *(Lưu ý: khi có máy ở Batch 1 đã lỗi và play dừng lại, không được chạy tiếp Batch 2–4; chỉ chạy kiểm tra lại bằng `--limit` lên đúng các máy vừa sửa lỗi rồi mới khởi chạy lại toàn cụm.)*
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh playbook và mô phỏng kiểm soát rollout:**
+
+          ```bash
+          ansible-playbook --syntax-check playbooks/rolling-update-api.yml
+          ansible-lint playbooks/rolling-update-api.yml
+          # Chạy dry-run xem trước thứ tự từng batch:
+          ansible-playbook -i inventories/production/hosts.yml playbooks/rolling-update-api.yml --check
+          ```
+
+          - **Thực hành mở rộng:**
+            1. Thử tạo một bản JAR lỗi không nghe cổng `8081` trên lô staging nhỏ (ví dụ 6 máy với `serial: [1, 2, 3]`): quan sát Ansible dừng ngay ở Batch 1 tại task `Wait for TCP port and HTTP readiness` và **không** động tới Batch 2 và Batch 3 (`PLAY RECAP` giữ nguyên các host sau sạch sẽ).
+            2. Chú ý hành vi đặc biệt của `unreachable` trong Ansible: theo mặc định, một host `UNREACHABLE` bị loại riêng nhưng đôi khi không kích hoạt dừng toàn bộ các host khác nếu thiếu `any_errors_fatal: true` + `max_fail_percentage: 0` — vì vậy luôn kết hợp cả hai cờ này cho rolling update trọng yếu!
         readmeRelated: {anchorList: []}

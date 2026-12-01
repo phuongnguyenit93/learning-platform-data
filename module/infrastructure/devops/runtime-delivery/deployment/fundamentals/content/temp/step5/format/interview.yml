@@ -5,19 +5,96 @@ interviewQuestion:
       - index: 0
         question: "Bạn phân biệt các bước build, triển khai và phát hành tính năng trong vòng đời delivery như thế nào, và sẽ tổ chức luồng đưa một phiên bản từ môi trường kiểm thử đến production mà không cần build lại ra sao?"
         knowledge: "Cần phân biệt ba bước độc lập trong delivery: Build (đóng gói mã thành artifact bất biến), Deploy (đưa artifact kèm cấu hình vào hạ tầng chạy) và Release (mở cho người dùng cuối qua định tuyến lưu lượng hoặc feature flag). Nắm nguyên tắc 'build once, deploy many' bằng cách quảng bá (promote) chính xác cùng một artifact qua từng môi trường và tách biệt cấu hình khỏi mã đóng gói."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Trong vòng đời delivery hiện đại, tôi tách rạch ròi ba khái niệm độc lập: **Build** (biên dịch và đóng gói mã thành artifact bất biến), **Deploy** (nạp artifact cùng cấu hình riêng của môi trường vào hạ tầng chạy mà chưa nhất thiết mở cho khách hàng), và **Release** (kích hoạt tính năng tới người dùng cuối qua định tuyến traffic hoặc Feature Flag). Để đi từ kiểm thử lên production mà **không build lại**, tôi áp dụng nguyên tắc **Build Once, Deploy Many** bằng cách **quảng bá (promote) đúng một artifact digest duy nhất** qua các môi trường.
+
+          #### 2. Bảng phân biệt Build vs Deploy vs Release & Luồng Promote Artifact
+
+          | Bước | Mục đích & Đầu ra | Sự thay đổi giữa các môi trường (`staging` → `prod`) | Lợi ích khi tách rời |
+          | --- | --- | --- | --- |
+          | **1. Build** | Tạo **artifact bất biến** (`app@sha256:...` hoặc `app-1.4.2.jar`) + SBOM/chữ ký | **Không đổi** (build đúng 1 lần duy nhất từ commit nguồn) | Bảo đảm mã chạy ở production giống từng byte với bản đã qua QA |
+          | **2. Deploy** | Đưa artifact + cấu hình/secrets tương ứng của môi trường lên server/cluster | **Chỉ thay đổi cấu hình ngoài** (DB endpoint, secret, replicas), không động vào code bên trong artifact | Kiểm tra sức khỏe, smoke test nội bộ trước khi có người dùng thật |
+          | **3. Release** | Mở luồng traffic (Canary/Blue-Green) hoặc bật Feature Flag cho tập người dùng | Điều chỉnh tỷ lệ rollout (`5% → 25% → 100%`) hoặc đối tượng bật flag | Tách rủi ro kỹ thuật khi triển khai khỏi thời điểm ra mắt kinh doanh; tắt tính năng tức thì nếu lỗi |
+
+          #### 3. Ví dụ minh họa (Pipeline Promote cùng một Digest qua Staging → Production)
+          ```text
+          Commit abc123 -> Build Stage -> Push `registry/orders@sha256:9f8a...` (Bất biến)
+                                              |
+                +-----------------------------+-----------------------------+
+                v                                                           v
+          Deploy Staging                                              Deploy Production (Approval)
+          - Image: `registry/orders@sha256:9f8a...`                   - Image: `registry/orders@sha256:9f8a...`
+          - Config: `ENV=staging`, DB staging                         - Config: `ENV=prod`, DB prod
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Tại sao không được `npm run build` / `docker build` lại ở bước lên Production:** Chỉ một khác biệt nhỏ về thời điểm build có thể kéo về phiên bản dependency trôi (floating tag như `^1.2.0` hoặc base image `:latest`), khiến production chạy mã khác với bản vừa qua kiểm thử tích hợp ở staging.
+          - **Bẫy phỏng vấn (Frontend / Static SPA build với biến môi trường build-time):** Với các ứng dụng frontend như React/Next.js thường hay nhúng thẳng `API_URL` vào bundle JS lúc `build`, nếu không chuyển sang nạp cấu hình lúc runtime (qua `/config.json` hoặc runtime env injection trên server), bạn sẽ bị kẹt phải rebuild cho từng môi trường.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Khi nhiều nhóm cùng triển khai một ứng dụng, bạn sẽ quản lý artifact bất biến, định danh phiên bản, nguồn gốc bản dựng và thông tin phát hành như thế nào để xác định chính xác mã nào đang chạy ở từng môi trường?"
         knowledge: "Cần hiểu khái niệm artifact bất biến (không chỉnh sửa sau build, định danh bằng digest/checksum duy nhất thay vì tag ghi đè), quy ước gắn phiên bản (SemVer, commit SHA) và lưu build provenance (commit nguồn, thời điểm, pipeline ID). Ngoài ra cần nắm cách nhúng thông tin phiên bản vào runtime (metadata/endpoint/metrics) để đối chiếu chính xác mã đang chạy ở mỗi môi trường."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi khóa cứng **tính bất biến (immutability)** bằng cách định danh mọi artifact qua **cryptographic digest (`sha256`) và SemVer + Commit SHA** (chặn ghi đè tag trên Registry), lưu đầy đủ **Build Provenance** (commit, tác giả, pipeline run, timestamp) dưới dạng metadata/OCI labels/SLSA attestation, và cho chính ứng dụng **phát ra thông tin phiên bản ở runtime** (`/actuator/info` hoặc `/version`, log khởi động và label trên Prometheus metrics) để đối chiếu tức thì ở từng môi trường.
+
+          #### 2. Ba lớp quản trị Định danh và Truy xuất nguồn gốc (Traceability)
+
+          | Lớp quản lý | Chuẩn thực hành | Vấn đề được giải quyết |
+          | --- | --- | --- |
+          | **1. Định danh Artifact bất biến** | Dùng **`@sha256:...`** để deploy; tag gắn kèm `v1.8.0-g9f3a1c2` và bật *Immutable Tag* trên Registry; tuyệt đối tránh deploy bằng `:latest` hoặc `:main` | Hai nhóm không thể ghi đè nhầm tag cùng tên; biết chính xác byte code đang chạy |
+          | **2. Build Provenance (Nguồn gốc)** | Nhúng OCI labels (`org.opencontainers.image.revision`, `url`, `version`) + tạo **Provenance attestation** lưu `pipeline_id`, `builder_id`, kết quả scan | Khi có sự cố hoặc kiểm toán, truy ngược ngay được bản build từ PR nào, ai duyệt và log build nào tạo ra |
+          | **3. Runtime Introspection (Quan sát đang chạy)** | Expose thông tin qua metric (`build_info{version, commit_sha}`), log dòng đầu lúc boot và header/endpoint `/healthz` nội bộ | Biết ngay môi trường `staging`/`prod` (và thậm chí từng pod trong canary) đang chạy commit nào mà không cần đoán |
+
+          #### 3. Ví dụ minh họa (Nhúng metadata bất biến vào Image + Metric runtime `build_info`)
+          ```dockerfile
+          ARG GIT_SHA
+          ARG APP_VERSION
+          LABEL org.opencontainers.image.revision="${GIT_SHA}" \
+                org.opencontainers.image.version="${APP_VERSION}"
+          ENV APP_COMMIT_SHA="${GIT_SHA}" APP_VERSION="${APP_VERSION}"
+          ```
+          ```promql
+          # Đối chiếu nhanh trên Grafana/Prometheus xem có phiên bản cũ bị kẹt trên cụm prod hay không
+          count by (env, version, commit_sha) (app_build_info{service="orders"})
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Định danh theo Tag vẫn có thể bị trôi nếu không bật khóa:** Ngay cả tag `v1.2.0` nếu Registry không bật *Tag Immutability* vẫn có thể bị một pipeline chạy lại ghi đè trỏ sang digest khác; cách an toàn nhất ở bước deploy là **resolve tag thành `@sha256` digest** hoặc chỉ cho phép cập nhật tag theo chính sách bất biến.
+          - **Bẫy phỏng vấn (Lộ thông tin nhạy cảm ở endpoint `/version` công khai):** Không nên trả chi tiết phiên bản framework/OS hay danh sách dependency ra đường dẫn public không xác thực vì tạo điều kiện cho kẻ tấn công dò CVE; chỉ expose tối thiểu ở đường dẫn nội bộ (internal port/mTLS) hoặc qua hệ thống metrics/logs nội bộ.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Bạn thiết kế cách tách cấu hình theo môi trường, cấp phát secrets và kiểm soát sự khác biệt giữa staging với production như thế nào để tránh lỗi do cấu hình hoặc thông tin xác thực bị dùng nhầm?"
         knowledge: "Cần vận dụng nguyên lý tách cấu hình khỏi artifact (biến môi trường hoặc configuration store riêng từng môi trường thay vì đóng gói cứng). Đối với secrets, cần hiểu cơ chế cấp phát động qua secret manager theo nguyên tắc tối thiểu cho từng môi trường, kết hợp kiểm tra tính hợp lệ cấu hình ngay lúc khởi động (fail-fast) và duy trì sự tương đồng cấu trúc giữa staging với production."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi tuân thủ nguyên tắc **Twelve-Factor Config**: tách hoàn toàn cấu hình và secrets ra khỏi artifact đóng gói, nạp qua **cấu hình môi trường độc lập + Secret Manager cấp phát theo quyền tối thiểu từng môi trường**, bắt buộc **validate schema cấu hình lúc khởi động (fail-fast)**, và quản lý cả staging lẫn production bằng cùng một **template IaC/Helm chuẩn hóa** nhằm giảm tối đa lệch cấu hình (configuration drift).
+
+          #### 2. Bảng thiết kế Tách cấu hình, Secrets và Kiểm soát lệch Staging–Prod
+
+          | Hạng mục | Thực hành chuẩn | Ngăn chặn lỗi gì |
+          | --- | --- | --- |
+          | **1. Tách cấu hình theo môi trường** | Non-secret đặt trong **ConfigMap / Config Store** theo môi trường (`prod` vs `staging`), quản lý qua GitOps PR | Không đóng cứng URL/cờ cấu hình vào artifact; mọi thay đổi cấu hình có lịch sử review |
+          | **2. Cấp phát Secrets cô lập** | Dùng **Secret Manager (Vault / AWS / GCP)** tách namespace/IAM role riêng cho `staging` và `prod` (staging SA **không thể đọc** secret prod) | Tránh thảm họa bản staging ghi dữ liệu thử nghiệm vào database production |
+          | **3. Validate Fail-Fast lúc Boot** | Kiểm tra kiểu dữ liệu, độ dài, định dạng URL và khóa bắt buộc ngay khi process khởi động (trước khi mở cổng HTTP) | Thất bại rõ ràng ở canary/instance đầu thay vì chạy âm thầm rồi lỗi lúc xử lý giao dịch thật |
+          | **4. Giảm lệch Staging vs Prod** | Dùng chung một **Helm chart / Terraform module**; chỉ override phần quy mô (`replicas`, `resources`) và endpoint trong file values riêng | Tránh lỗi *"Chạy ngon trên staging nhưng lên prod sập vì thiếu biến môi trường hoặc khác timeout ingress"* |
+
+          #### 3. Ví dụ minh họa (Fail-fast validation cấu hình lúc khởi động kết hợp schema chung)
+          ```python
+          # Kiểm tra cấu hình bắt buộc ngay khi boot (ví dụ với Pydantic Settings)
+          class AppConfig(BaseSettings):
+              env: Literal["staging", "production"]
+              db_dsn: PostgresDsn # Sai format hoặc thiếu -> crash ngay trước khi readiness=UP
+              feature_timeout_ms: int = Field(gt=0, le=30000)
+          ```
+          Kết hợp công cụ diff cấu hình trong CI (ví dụ so sánh keys giữa `values-staging.yaml` và `values-prod.yaml`) để báo đỏ PR ngay nếu dev thêm biến mới vào staging nhưng quên khai báo cho production.
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy "Giá trị mặc định âm thầm trỏ về local/staging":** Một lỗi rất nguy hiểm khi lập trình là đặt giá trị fallback kiểu `os.getenv("PAYMENT_URL", "https://sandbox.payment.local")` — nếu thiếu biến ở production, ứng dụng không báo lỗi khi khởi động mà âm thầm gửi giao dịch thật sang sandbox! Với biến môi trường định tuyến/secret quan trọng, **tuyệt đối không đặt fallback mặc định** (thiếu là fail ngay).
+          - **Xoay vòng Config/Secret khi đang chạy (Hot Reload vs Rolling Restart):** Nếu Secret Manager xoay mật khẩu nhưng ứng dụng chỉ đọc biến môi trường 1 lần lúc khởi động, pod đang chạy sẽ bị lỗi xác thực — cần gắn checksum secret vào Pod template annotation (để kích hoạt rolling restart tự động) hoặc đọc động qua SDK/sidecar.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -26,13 +103,68 @@ interviewQuestion:
       - index: 0
         question: "Nếu ứng dụng phụ thuộc cơ sở dữ liệu, hàng đợi và dịch vụ xác thực, bạn sẽ kiểm tra điều kiện sẵn sàng, thứ tự khởi động và khả năng thử lại kết nối như thế nào trước khi nhận lưu lượng người dùng?"
         knowledge: "Cần nắm nguyên tắc khởi động chịu lỗi trong hệ thống phân tán: không phụ thuộc cứng vào thứ tự khởi chạy tuyệt đối mà phải có cơ chế thử lại kết nối kèm backoff khi khởi động. Phải phân biệt phụ thuộc thiết yếu (làm readiness báo chưa sẵn sàng để chặn nhận lưu lượng) với phụ thuộc không thiết yếu (giảm cấp có kiểm soát), tránh để sự cố phụ thuộc gây khởi động lại dây chuyền."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Trong hệ thống phân tán, tôi **không ép cứng thứ tự khởi chạy tuyệt đối** giữa các dịch vụ; thay vào đó ứng dụng phải có **vòng lặp retry kết nối kèm Exponential Backoff + Jitter** khi khởi động, và phân loại rõ **phụ thuộc thiết yếu** (như DB/Auth — chưa kết nối được thì giữ **Readiness = FAIL** để Load Balancer chưa đẩy traffic vào) với **phụ thuộc không thiết yếu** (giảm cấp có kiểm soát — vẫn nhận traffic nhưng tạm tắt tính năng phụ).
+
+          #### 2. Bảng phân loại phụ thuộc & Chiến lược khởi động chịu lỗi
+
+          | Loại phụ thuộc | Ví dụ trong hệ thống | Hành vi lúc khởi động (Startup) | Tác động lên Readiness & Vận hành |
+          | --- | --- | --- | --- |
+          | **Thiết yếu (Hard Dependency)** | Primary DB, Auth Service (nếu mọi API cần verify token) | Retry với **Exponential Backoff + Jitter** trong khoảng thời gian chờ | Giữ **Readiness = 503** tới khi pool kết nối sẵn sàng; **KHÔNG đánh fail Liveness** kẻo gây vòng lặp restart |
+          | **Không thiết yếu (Soft Dependency)** | Analytics queue, Cache phụ (Redis đọc bổ trợ), Email worker | Thử kết nối bất đồng bộ (async/lazy) với timeout ngắn | **Readiness vẫn UP**; kích hoạt **Graceful Degradation** (bỏ qua cache đọc DB hoặc buffer nội bộ ngắn hạn) |
+
+          - **Vì sao tránh phụ thuộc thứ tự khởi động cứng (`depends_on` kiểu ngây thơ):** Ngay cả khi container DB đã khởi động trước, nó vẫn có thể mất thêm vài giây chạy recovery log hoặc thay đổi kết nối khi restart giữa chừng; mỗi ứng dụng phải tự chịu đựng được việc phụ thuộc tạm vắng mặt khi boot (nhờ *Startup Probe* đủ rộng + *Retry*).
+
+          #### 3. Ví dụ minh họa (Readiness tách biệt phụ thuộc thiết yếu với Exponential Backoff)
+          ```text
+          1. App boot -> Chạy vòng lặp kết nối Postgres & Auth JWKS với Backoff (1s -> 2s -> 4s + jitter).
+          2. Trong lúc chưa kết nối xong: `/livez` trả 200 (process khỏe), `/readyz` trả 503 (chưa nhận traffic).
+          3. Khi Postgres & Auth sẵn sàng (dù Redis recommendation chưa lên): `/readyz` -> 200; app mở nhận request và bỏ qua cache recommendation tạm thời.
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Thảm họa "Thundering Herd" khi DB/Auth khởi động lại:** Nếu 200 pod cùng retry mỗi đúng 1 giây khi Auth Service vừa sập rồi lên lại, 200 pod sẽ dội request đồng thời làm Auth sập tiếp — luôn phải thêm **Jitter (độ trễ ngẫu nhiên)** và **Circuit Breaker** vào cơ chế retry.
+          - **Bẫy phỏng vấn (Gắn kiểm tra DB/Queue vào Liveness Probe):** Đây là lỗi kinh điển nhất khi cấu hình Kubernetes! Nếu bạn kiểm tra kết nối DB trong `livenessProbe`, khi DB bị lag 10 giây, Kubernetes tưởng toàn bộ ứng dụng bị treo và **kill + restart hàng loạt mọi pod ứng dụng** (làm mất toàn bộ kết nối đang chạy và tạo bão boot lại đánh sập DB nặng hơn). Luôn chỉ kiểm tra phụ thuộc ngoài ở **Readiness** (với cân nhắc cẩn thận) chứ không bao giờ ở Liveness.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Bạn phân biệt startup probe, liveness check và readiness check theo mục đích vận hành như thế nào, và sẽ điều chỉnh các kiểm tra này ra sao để không chuyển lưu lượng vào instance chưa sẵn sàng hoặc khởi động lại ứng dụng vô ích?"
         knowledge: "Cần phân biệt mục đích ba cơ chế kiểm tra sức khỏe: startup probe (bảo vệ ứng dụng khởi động chậm khỏi bị ngắt sớm), liveness check (phát hiện treo/deadlock nội tại để khởi động lại — tránh gắn kiểm tra phụ thuộc ngoài vào đây) và readiness check (kiểm soát việc nhận lưu lượng từ load balancer). Phải nắm cách cấu hình chu kỳ, timeout và ngưỡng thất bại phù hợp đặc tính ứng dụng."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Ba loại probe giải quyết ba câu hỏi vận hành hoàn toàn khác nhau: **Startup Probe** hỏi *"Ứng dụng đã khởi động xong chưa?"* (tránh bị giết oan khi boot chậm), **Readiness Probe** hỏi *"Instance có sẵn sàng nhận traffic ngay lúc này không?"* (thêm/rút khỏi Load Balancer), và **Liveness Probe** hỏi *"Tiến trình có đang bị treo chết (deadlock) không thể tự phục hồi không?"* (quyết định `kill` và khởi động lại).
+
+          #### 2. Bảng đối chiếu Startup vs Readiness vs Liveness Probe
+
+          | Tiêu chí | Startup Probe | Readiness Probe | Liveness Probe |
+          | --- | --- | --- | --- |
+          | **Mục đích vận hành** | Chờ các ứng dụng khởi động chậm (JVM warm-up, nạp ML model) | Điều khiển **Load Balancer / Service Endpoint** (có nhận request mới hay rút ra tạm thời) | Phát hiện trạng thái treo cứng nội bộ (deadlock, event loop block) để **restart container** |
+          | **Hành động khi Fail** | Chưa chạy liveness/readiness; quá `failureThreshold` mới restart | **Rút IP khỏi Load Balancer** (không restart container!) | **Kill & Restart container** (tăng `CrashLoopBackOff` nếu lặp lại) |
+          | **Nên kiểm tra gì?** | Cổng/endpoint xác nhận quá trình khởi tạo đã hoàn tất | Trạng thái sẵn sàng phục vụ (local cache warmed, chưa quá tải queue, kết nối thiết yếu ổn) | **Chỉ kiểm tra sức khỏe nội tại cực nhẹ** (`/livez` trả 200 nếu event loop/thread pool còn phản hồi) |
+          | **Thông số tinh chỉnh** | `failureThreshold * periodSeconds` >= **max cold-start time** | `periodSeconds` ngắn (`5s`), `failureThreshold: 2–3`, `timeoutSeconds` hợp lý | `periodSeconds` thưa hơn (`10–15s`), `failureThreshold: 3–5`, `timeoutSeconds: 2–5s` để tránh restart khi GC pause ngắn |
+
+          #### 3. Ví dụ minh họa (Cấu hình Kubernetes tách riêng 3 probe cho ứng dụng JVM khởi động 40 giây)
+          ```yaml
+          startupProbe:
+            httpGet: { path: /health/startup, port: 8080 }
+            periodSeconds: 5
+            failureThreshold: 18 # Tối đa 90s để khởi động mà không bị liveness kill sớm
+          readinessProbe:
+            httpGet: { path: /health/ready, port: 8080 }
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 2  # Rút khỏi LB sau 10s nếu quá tải/chưa sẵn sàng
+          livenessProbe:
+            httpGet: { path: /health/live, port: 8080 }
+            periodSeconds: 15
+            timeoutSeconds: 3
+            failureThreshold: 4  # Chỉ restart nếu treo liên tục ~60s
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Hiệu ứng domino khi đặt `Readiness` kiểm tra phụ thuộc chia sẻ quá nhạy:** Giả sử bạn kiểm tra `SELECT 1` vào Postgres trong `/health/ready` ở mọi pod; khi DB chậm 2 giây vượt `timeoutSeconds: 1s`, Kubernetes rút sạch toàn bộ 50 pod khỏi Load Balancer dù phần lớn API đọc từ cache vẫn chạy tốt! Chỉ kiểm tra DB ở Readiness khi mất DB chắc chắn toàn bộ request đều hỏng, và giữ `timeoutSeconds` + `failureThreshold` đủ biên độ an toàn.
+          - **Bẫy phỏng vấn (Dùng `initialDelaySeconds` cố định thay vì `startupProbe`):** Nếu dùng `livenessProbe` kèm `initialDelaySeconds: 120` mà không có `startupProbe`, khi ứng dụng khởi động nhanh trong 15 giây vẫn phải mất tới 120 giây mới bắt đầu kiểm tra treo; hoặc khi tải đĩa làm boot chậm thành 130 giây thì liveness lại kill nhầm tạo vòng lặp khởi động vô tận. **`startupProbe` là giải pháp chuẩn thay thế `initialDelaySeconds` lớn**.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -41,19 +173,96 @@ interviewQuestion:
       - index: 0
         question: "Khi lựa chọn giữa rolling update, blue-green và canary cho một dịch vụ quan trọng, bạn sẽ đánh giá yêu cầu không gián đoạn, dung lượng dự phòng, độ phức tạp vận hành và khả năng hoàn tác theo những tiêu chí nào?"
         knowledge: "Cần nắm sự đánh đổi giữa các chiến lược rollout: rolling update (cập nhật dần theo lô, tiết kiệm tài nguyên nhưng hai phiên bản chạy song song), blue-green (hai môi trường song song cho phép chuyển mạch tức thì và rollback nhanh nhưng tốn gấp đôi tài nguyên lúc phát hành) và canary (mở lưu lượng nhỏ kiểm chứng thực tế nhưng đòi hỏi hạ tầng định tuyến và quan trắc chi tiết)."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi chọn chiến lược rollout theo sự đánh đổi giữa **bán kính ảnh hưởng (blast radius), chi phí tài nguyên dự phòng, độ phức tạp định tuyến và tốc độ hoàn tác**: dùng **Rolling Update** cho dịch vụ nội bộ ít nhạy cảm để tiết kiệm tài nguyên, dùng **Blue-Green** khi cần chuyển mạch tức thì và không được để 2 phiên bản phục vụ khách hàng song song, và dùng **Canary** cho dịch vụ hướng người dùng quan trọng cần kiểm chứng trên lượng nhỏ traffic thật trước khi mở rộng.
+
+          #### 2. Bảng đối chiếu Rolling Update vs Blue-Green vs Canary
+
+          | Tiêu chí đánh giá | Rolling Update | Blue-Green | Canary |
+          | --- | --- | --- | --- |
+          | **Tài nguyên dự phòng (Overhead)** | Thấp (chỉ dư 10–25% theo `maxSurge`) | **Cao (200% — chạy song song 2 cụm)** trong lúc phát hành | Thấp–Trung bình (chỉ thêm vài replica cho nhóm canary) |
+          | **Bán kính nổ khi lỗi** | Tùy batch đầu tiên (thường 20–25% replica) | **100% traffic** ngay khoảnh khắc switch sang Green | **Nhỏ và kiểm soát được** (1%–5% người dùng ban đầu) |
+          | **Tốc độ & Cách Rollback** | Chậm hơn (phải roll ngược lại từng lô replica cũ) | **Tức thì** (trỏ Load Balancer/DNS ngược về Blue) | **Tức thì** (chỉnh weight canary về `0%`) |
+          | **Hai phiên bản chạy song song?** | **Có** (trong suốt quá trình rollout → phải tương thích API/DB) | **Không** nhận traffic khách cùng lúc tại cùng thời điểm switch | **Có** (Baseline và Canary chạy song song → bắt buộc tương thích) |
+          | **Độ phức tạp vận hành** | Thấp (hỗ trợ sẵn trong K8s/MIG/ECS) | Trung bình (cần chuẩn bị 2 cụm & đồng bộ DB/state cẩn thận) | Cao (cần Ingress/Service Mesh chia % traffic + hệ thống đo SLI theo version) |
+
+          #### 3. Ví dụ minh họa (Cấu hình Rolling Update an toàn không gián đoạn trên Kubernetes)
+          ```yaml
+          strategy:
+            type: RollingUpdate
+            rollingUpdate:
+              maxUnavailable: 0 # Không rút pod cũ trước khi pod mới Ready -> zero downtime
+              maxSurge: 25%     # Chỉ cần dư tối đa 25% tài nguyên khi cập nhật
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Blue-Green với Stateful Database không phải "2 bản DB song song":** Rất nhiều ứng viên nhầm Blue-Green là nhân đôi cả DB rồi chuyển mạch — thực tế trừ các nâng cấp lớn đặc biệt, Blue và Green thường dùng **chung một Database production**, nên mọi thay đổi schema vẫn phải tuân thủ tương thích ngược nếu muốn rollback ngược về Blue!
+          - **Bẫy phỏng vấn:** Nếu dịch vụ **chưa có hệ thống monitoring phân tách được metric theo phiên bản (`version=v1` vs `v2`)** và cảnh báo SLI tự động, việc dựng hạ tầng **Canary** sẽ mất giá trị cốt lõi (vì bạn chia 5% traffic mà không biết nhóm 5% đó có đang lỗi âm thầm hay không).
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Nếu chuyển lưu lượng từ phiên bản cũ sang phiên bản mới ở tầng cân bằng tải, bạn sẽ xử lý kết nối đang tồn tại, yêu cầu kéo dài, session và khả năng thoát tải của instance cũ như thế nào để tránh mất giao dịch?"
         knowledge: "Cần hiểu cơ chế tắt dần an toàn (graceful shutdown và connection draining) ở tầng cân bằng tải: ngừng cấp kết nối mới cho instance cũ, chờ hoàn tất các yêu cầu đang xử lý trong khoảng draining timeout trước khi gửi tín hiệu dừng tiến trình, xử lý các kết nối dài hạn/keep-alive và tách trạng thái phiên (session) ra kho lưu trữ ngoài để tránh đứt gãy giao dịch."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Để không làm rớt giao dịch (`502/504` hoặc đứt request giữa chừng) khi chuyển tải khỏi instance cũ, tôi phối hợp **Connection Draining** ở tầng Load Balancer với **Graceful Shutdown** trong ứng dụng (xử lý `SIGTERM`, thêm độ trễ ngắn chờ LB cập nhật bảng định tuyến rồi mới đóng HTTP/worker pool), đặt **`idle/keep-alive timeout`** phù hợp và **lưu trạng thái phiên (session) ra kho ngoài như Redis** để mọi phiên bản mới đều phục vụ tiếp được.
+
+          #### 2. Chuỗi phối hợp giữa Load Balancer và Instance khi Thoát tải (Draining)
+          1. **Ngừng nhận request mới & Độ trễ đồng bộ (`preStop`):** Khi orchestrator gửi lệnh dừng pod/VM, đồng thời vừa gọi deregister khỏi Target Group/EndpointSlice vừa gửi `SIGTERM`. Vì cập nhật bảng định tuyến của Load Balancer mất vài giây (bất đồng bộ), phải có **`preStop` sleep 5–10 giây** (hoặc chờ hết chu kỳ readiness fail) trong khi server vẫn tạm xử lý nốt request còn lọt tới trước khi đóng listening socket.
+          2. **Connection Draining & HTTP Keep-Alive:** Load Balancer giữ mở các request in-flight đang chạy trên instance cũ tối đa bằng **`deregistration_delay` / draining timeout** (ví dụ 60–300 giây cho upload/thanh toán chậm). Với HTTP Keep-Alive hoặc gRPC long-lived connection, đặt `max_connection_age` hợp lý hoặc chủ động trả `Connection: close` trong giai đoạn shutdown để client tự mở kết nối mới sang instance mới.
+          3. **Bắt `SIGTERM` & Đóng tài nguyên theo thứ tự:** Ngừng nhận request mới → chờ các HTTP request và background goroutine/thread đang chạy xong → flush log/metrics → đóng DB/Queue connection pool → thoát exit code `0` trước mốc `terminationGracePeriodSeconds` (để tránh bị `SIGKILL` cắt ngang).
+          4. **Tách Session ra ngoài (Stateless Tier):** Tuyệt đối không giữ session đăng nhập hay giỏ hàng trong RAM cục bộ của instance; đẩy ra **Redis/DB dùng chung** (hoặc JWT) để tránh phải phụ thuộc cứng vào *Sticky Session* khi instance cũ tắt.
+
+          #### 3. Ví dụ minh họa (Kubernetes `preStop` + `terminationGracePeriodSeconds` khớp thời gian draining)
+          ```yaml
+          spec:
+            terminationGracePeriodSeconds: 75 # Luôn lớn hơn preStop + max in-flight request time
+            containers:
+              - name: checkout-api
+                lifecycle:
+                  preStop:
+                    exec:
+                      command: ["sh", "-c", "sleep 10"] # Chờ LB/kube-proxy rút xong endpoint trước SIGTERM
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Điều kiện kinh điển: `terminationGracePeriodSeconds` > `preStop` + `draining_time`:** Nếu `preStop` ngủ 10s và request thanh toán mất 40s mới xong, nhưng `terminationGracePeriodSeconds` giữ mặc định `30s`, Kubernetes sẽ giáng `SIGKILL` cắt đứt ngang kết nối ở giây 30 gây lỗi 502 cho khách hàng!
+          - **Bẫy phỏng vấn (Kết nối gRPC/WebSocket lâu năm):** Khác với HTTP/1.1 ngắn hạn, **gRPC (HTTP/2)** ghép nhiều RPC trên một TCP connection bền vững nên ngay cả khi có instance mới lên, client cũ vẫn bám chặt instance cũ trừ khi dùng L7 Load Balancing hoặc đặt `MAX_CONNECTION_AGE` phía gRPC server để buộc client tái kết nối định kỳ.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Bạn sẽ thiết kế rollout canary theo từng tỷ lệ lưu lượng và sử dụng những chỉ số lỗi, độ trễ, trải nghiệm người dùng cùng ngưỡng dừng nào để quyết định mở rộng, giữ nguyên hay quay lui bản triển khai?"
         knowledge: "Cần nắm nguyên tắc progressive delivery trong canary: tăng dần tỷ lệ lưu lượng theo từng nấc kèm khoảng thời gian quan sát ổn định (bake time). Phải biết thiết lập phép so sánh giữa nhóm canary và baseline dựa trên tỷ lệ lỗi, phân vị độ trễ (p95/p99), chỉ số trải nghiệm/nghiệp vụ cùng ngưỡng dừng tự động (auto-rollback) khi số liệu vượt giới hạn an toàn."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi thiết kế canary theo **nấc tăng lưu lượng lũy tiến (ví dụ `1% → 5% → 25% → 50% → 100%`)** gắn kèm **thời gian quan sát bắt buộc (bake time 10–30 phút/nấc)** để thu đủ mẫu thống kê, sử dụng phương pháp **so sánh Canary vs Baseline song song** (thay vì chỉ nhìn ngưỡng tuyệt đối) trên 3 nhóm chỉ số **Lỗi (5xx), Độ trễ (p95/p99), và Nghiệp vụ/Tài nguyên**, kèm quy tắc **tự động pause hoặc rollback ngay** khi vượt ngưỡng an toàn.
+
+          #### 2. Thiết kế nấc Traffic, Chỉ số So sánh và Ngưỡng Quyết định
+
+          | Nhóm chỉ số kiểm chứng (Canary vs Baseline) | Chỉ số cụ thể | Quy tắc quyết định (Mở rộng / Giữ / Rollback) |
+          | --- | --- | --- |
+          | **1. Độ tin cậy & Lỗi** | Tỷ lệ `5xx`, gRPC error, unhandled exceptions, pod `CrashLoopBackOff` | **Auto-Rollback ngay** nếu lỗi Canary > `1.0%` hoặc cao hơn Baseline `> 2x` trong 3–5 phút liên tục |
+          | **2. Độ trễ & Trải nghiệm** | Latency **p95 / p99** (đo ở Gateway & Core API), Web Core Vitals / timeout client | **Pause để điều tra** nếu p95 tăng nhẹ `10–20%`; **Rollback** nếu p99 vượt SLO hoặc chậm hơn Baseline `> 30%` |
+          | **3. Chỉ số Nghiệp vụ & Tài nguyên** | Tỷ lệ checkout thành công, tỷ lệ thanh toán hợp lệ, tăng đột biến Heap/CPU/DB queries | **Rollback** nếu conversion/success rate nghiệp vụ tụt bất thường dù HTTP vẫn trả `200 OK` |
+
+          - **Vì sao cần so sánh Canary với Baseline (cùng thời điểm) thay vì chỉ so với hôm qua:** Nếu đúng lúc 20:00 tối lưu lượng toàn sàn tăng vọt làm cả hệ thống hơi chậm, việc đối chiếu trực tiếp **Canary (`v2`) vs Baseline (`v1` chạy cùng lúc)** giúp phân biệt ngay lỗi do phiên bản mới hay do biến động lưu lượng bên ngoài!
+
+          #### 3. Ví dụ minh họa (Argo Rollouts Canary từng nấc kết hợp AnalysisTemplate tự động)
+          ```yaml
+          steps:
+            - setWeight: 5
+            - pause: { duration: 10m } # Bake time thu đủ mẫu trước khi chạy Analysis
+            - analysis:
+                templates: [{ templateName: canary-slo-compare }] # Fail -> tự động rollback về 0%
+            - setWeight: 25
+            - pause: { duration: 15m }
+            - setWeight: 100
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy "Mẫu thống kê quá nhỏ" ở nấc `1%` và hiện tượng Warm-up:** Nếu API chỉ có 100 request/phút thì `1%` chỉ bằng 1 request/phút — 1 lỗi ngẫu nhiên cũng thành 100% error rate gây rollback oan, còn các app JVM chưa warm-up JIT trong 2 phút đầu thường có p99 cao giả tạo. Cần kéo dài *initial delay/bake time* hoặc dùng **Traffic Shadowing / Synthetic Canary Traffic** nếu lưu lượng tự nhiên quá thưa.
+          - **Tránh mở rộng Canary khi lỗi chỉ xuất hiện sau thời gian dài (Memory Leak):** Với memory leak âm thầm hoặc lỗi rò connection pool mất 2–4 giờ mới lộ, nấc 5–10 phút dễ bỏ qua — cần giữ nấc `25%–50%` lâu hơn cho các dịch vụ nhạy cảm tài nguyên hoặc theo dõi thêm chỉ số *trend tăng heap/goroutine*.
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -62,24 +271,124 @@ interviewQuestion:
       - index: 0
         question: "Khi bản phát hành cần thay đổi schema cơ sở dữ liệu mà phiên bản cũ và mới phải cùng hoạt động trong một khoảng thời gian, bạn sẽ lập kế hoạch thay đổi tương thích, di chuyển dữ liệu và loại bỏ cấu trúc cũ như thế nào?"
         knowledge: "Cần nắm mẫu Expand-and-Contract (Parallel Change) cho thay đổi schema không gián đoạn: bước Expand bổ sung cấu trúc mới theo cách tương thích ngược và ghi đồng bộ nếu cần để cả mã cũ lẫn mới cùng hoạt động; bước Migrate đồng bộ dữ liệu cũ sang mới; và bước Contract chỉ dọn bỏ cấu trúc cũ sau khi mọi phiên bản mã cũ đã ngừng chạy."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Khi phiên bản mã cũ (`v1`) và mới (`v2`) chạy song song trong Rolling Update/Canary, tuyệt đối không đổi tên hay xóa cột trực tiếp (`RENAME`/`DROP`) trong một lần phát hành; tôi áp dụng mẫu **Expand-and-Contract (Parallel Change)** gồm 3 pha phát hành tách biệt: **(1) Expand** (thêm cột/bảng mới dạng nullable và ghi song song cả cũ lẫn mới), **(2) Backfill/Migrate** (đồng bộ dữ liệu lịch sử theo lô), và **(3) Contract** (chỉ xóa cột/cấu trúc cũ sau khi 100% instance `v1` đã tắt và qua cửa sổ rollback an toàn).
+
+          #### 2. Bốn bước thực thi Expand-and-Contract không gián đoạn
+
+          | Pha thực hiện | Thay đổi Schema & Code | Trạng thái `v1` & `v2` | An toàn Rollback |
+          | --- | --- | --- | --- |
+          | **1. Expand (Mở rộng)** | `ADD COLUMN full_name NULL` (hoặc bảng mới). Deploy `v1.1` **ghi đồng thời (dual-write)** cả cột cũ & cột mới, vẫn đọc ưu tiên cột cũ | `v1` vẫn ghi được (vì cột mới `NULL`); `v1.1` ghi cả hai | Rollback về `v1` cực kỳ an toàn |
+          | **2. Backfill (Chuyển dữ liệu)** | Chạy job nền backfill dữ liệu cũ theo batch nhỏ (`LIMIT 5000`, sleep nhẹ) cho các dòng cũ chưa có dữ liệu cột mới | Cả hai cột nhất quán dữ liệu dần | Không khóa bảng lớn (`table lock`), không sập I/O DB |
+          | **3. Switch Read (Chuyển đọc sang mới)** | Deploy `v2` đọc từ cột mới (fallback cột cũ nếu còn sót), vẫn tiếp tục dual-write ghi ngược lại cột cũ trong thời gian bake | `v2` đọc cấu trúc mới hoàn toàn | Nếu `v2` lỗi, vẫn **rollback ngược về `v1.1` không mất dữ liệu vừa ghi** |
+          | **4. Contract (Thu gọn)** | Sau vài ngày ổn định (qua hẳn cửa sổ rollback): bỏ ghi cột cũ, đặt `NOT NULL` (nếu cần) và **`DROP` cột cũ** ở PR riêng | Chỉ còn `v2`/`v3` chạy | Hoàn tất dọn nợ kỹ thuật schema |
+
+          #### 3. Ví dụ minh họa (Tách cột `name` thành `full_name` bằng 3 bước an toàn)
+          ```sql
+          -- Pha 1 (Expand - Chạy trước khi deploy v2): Thêm cột mới cho phép NULL, không khóa bảng lâu
+          ALTER TABLE users ADD COLUMN full_name VARCHAR(255) NULL;
+          -- Pha 2 (Backfill theo batch an toàn): UPDATE users SET full_name = name WHERE id BETWEEN ... AND full_name IS NULL;
+          -- Pha 4 (Contract - Chỉ chạy ở release sau khi 100% code cũ đã gỡ): ALTER TABLE users DROP COLUMN name;
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy khóa bảng (`AccessExclusiveLock`) khi `ALTER TABLE` trên bảng chục triệu dòng:** Thêm cột kèm giá trị `DEFAULT` không hằng số hoặc thêm `NOT NULL` trực tiếp (ở MySQL cũ hoặc PostgreSQL khi chưa `NOT VALID` constraint) có thể khóa ghi toàn bảng nhiều phút làm sập production! Luôn kiểm tra công cụ migration online (`gh-ost`/`pt-online-schema-change` hoặc `ADD CONSTRAINT ... NOT VALID` + `VALIDATE CONSTRAINT` trên Postgres).
+          - **Đừng gộp bước Expand và Contract vào cùng một lần release:** Nếu vừa thêm cột mới vừa xóa cột cũ trong cùng PR, mọi pod `v1` đang sống trong lúc Rolling Update sẽ crash ngay lập tức vì `SELECT` trúng cột đã bị xóa.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Trong một hệ thống có nhiều dịch vụ triển khai độc lập nhưng thay đổi hợp đồng API liên quan đến nhau, bạn sẽ sắp xếp thứ tự phát hành, kiểm thử tương thích và kiểm soát lỗi triển khai một phần ra sao?"
         knowledge: "Cần hiểu nguyên tắc thiết kế hợp đồng API tương thích ngược và xuôi (mở rộng trước khi loại bỏ, quản lý phiên bản rõ ràng) để không buộc các dịch vụ phải phát hành đồng thời. Phải biết thứ tự phát hành an toàn (cập nhật provider hỗ trợ cả cũ và mới trước khi nâng cấp consumer), kết hợp contract testing và phương án khoanh vùng hoặc quay lui từng phần."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Nguyên tắc cốt lõi trong kiến trúc dịch vụ độc lập là **không bao giờ buộc hai dịch vụ phải deploy cùng một giây ("lockstep deployment")**. Tôi yêu cầu mọi thay đổi API phải **tương thích ngược (additive/backward-compatible)**, phát hành **Provider trước** (hỗ trợ đồng thời hợp đồng cũ và mới), dùng **Consumer-Driven Contract Testing** trong CI để kiểm chứng trước khi deploy, mới đến **Consumer nâng cấp**, và chỉ dọn hợp đồng cũ sau khi telemetry xác nhận không còn client nào gọi phiên bản cũ.
+
+          #### 2. Thứ tự phát hành an toàn & Cơ chế kiểm soát lỗi từng phần
+          1. **Thiết kế hợp đồng tương thích (N+1 compatibility):** Thêm trường mới dạng *optional* (Protobuf giữ nguyên field number cũ, JSON không đổi tên/kiểu field đang dùng, REST mở `/v2/...` song song `/v1/...`); consumer phải thiết kế *Tolerant Reader* (bỏ qua các trường lạ chưa biết).
+          2. **Kiểm thử Contract Testing trong CI (Pact / OpenAPI / Buf breaking check):**
+             - Trước khi merge PR của Provider, CI chạy kiểm tra **Contract Tests** do toàn bộ Consumer đăng ký trên Broker (hoặc `buf breaking` cho gRPC/Protobuf) để bảo đảm không vô tình phá vỡ trường dữ liệu consumer đang đọc.
+          3. **Thứ tự triển khai chuẩn (`Provider → Consumer → Deprecate`):**
+             - *Bước A:* Deploy **Provider** hỗ trợ cả `v1` và `v2` (hoặc điền cả field cũ + field mới).
+             - *Bước B:* Deploy từng **Consumer** độc lập đọc theo field/version mới (nếu 1 consumer lỗi có thể rollback riêng consumer đó vì `v1` ở Provider vẫn sống!).
+             - *Bước C:* Theo dõi metric/access log theo phiên bản API; khi lượng gọi `v1` bằng `0` suốt chu kỳ quy định mới loại bỏ `v1`.
+
+          #### 3. Ví dụ minh họa (Chống breaking change API trong CI bằng kiểm tra OpenAPI/Protobuf)
+          ```text
+          1. Provider deploy v1.5: Trả về cả `{ "price": 100, "price_cents": 10000 }` (mở rộng tương thích ngược).
+          2. Consumer A & B nâng cấp dần sang đọc `price_cents` (nếu Consumer B lỗi -> rollback riêng Consumer B mà không ảnh hưởng A hay Provider).
+          3. Metrics xác nhận 0 client đọc `price` -> Provider xóa `price` ở v2.0.
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy thay đổi ngữ nghĩa âm thầm (Semantic Breaking Change):** Ngay cả khi giữ nguyên tên trường JSON và kiểu dữ liệu `number`, việc đổi đơn vị từ *đồng* sang *xu* hoặc đổi múi giờ từ *Local* sang *UTC* trên cùng field cũ vẫn làm sập nghiệp vụ mà không bị tool check schema phát hiện — luôn tạo **field mới hoặc endpoint/version mới** khi đổi ngữ nghĩa dữ liệu.
+          - **Hợp đồng bất đồng bộ (Event/Queue Kafka/PubSub):** Với message trong hàng đợi có thể tồn đọng hàng giờ/hàng ngày trong Dead-Letter Queue, Consumer mới bắt buộc phải đọc được cả **schema sự kiện cũ lẫn sự kiện mới** trong suốt thời gian chuyển đổi.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Bạn sẽ thiết kế pipeline triển khai từ phê duyệt thay đổi đến kiểm tra tự động, phát hành theo giai đoạn và ghi nhận lịch sử như thế nào để bảo đảm artifact đã kiểm thử chính là artifact được triển khai và mọi thao tác có thể truy vết?"
         knowledge: "Cần hiểu kiến trúc pipeline CD an toàn: tách pha build sinh artifact bất biến (định danh bằng digest) khỏi pha deploy quảng bá qua các môi trường theo từng cổng kiểm tra tự động (smoke/integration test, policy check) và phê duyệt thủ công ở production. Đồng thời cần cơ chế khóa đồng thời tránh chồng chéo và lưu nhật ký kiểm toán gắn chặt người duyệt, commit và artifact digest."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi tách hẳn pha **CI (Build & Test sinh ra duy nhất một immutable digest + provenance attestation)** khỏi pha **CD (Quảng bá cùng digest đó qua các môi trường)**; giữa các môi trường đặt **cổng kiểm tra tự động bắt buộc** (smoke test, security/policy gate) cộng với **phê duyệt thủ công có tách quyền (4-eyes approval)** trước production, dùng **deployment lock (`concurrency`/`resource_group`)** chống chạy đè, và lưu **Audit Log bất biến** gắn chặt `commit SHA ↔ artifact digest ↔ pipeline ID ↔ người duyệt`.
+
+          #### 2. Bốn thành phần cốt lõi của Pipeline CD truy vết đầy đủ
+
+          | Thành phần | Thiết kế cụ thể | Đảm bảo yêu cầu nào |
+          | --- | --- | --- |
+          | **1. Bất biến & Chính sách đầu vào** | Build tạo image `@sha256:...` + chữ ký/SBOM; Admission/CD Policy kiểm tra chữ ký & scan PASS trước khi deploy | Bảo đảm **đúng artifact đã kiểm thử** là artifact duy nhất được phép vào production |
+          | **2. Quảng bá theo giai đoạn (Progressive Gates)** | `Staging` (auto deploy → integration & synthetic smoke test PASS) → `Production` (Manual Approval + Canary) | Lọc lỗi sớm tự động trước khi làm phiền người duyệt production |
+          | **3. Khóa tuần tự (Deployment Lock)** | Dùng `concurrency` / `resource_group: production` + RBAC chỉ cho CI/GitOps agent chạm cluster (cấm SSH/kubectl tay) | Tránh hai pipeline deploy chéo làm hỏng trạng thái, chặn thay đổi ngoài luồng không ghi vết |
+          | **4. Nhật ký kiểm toán (Audit Trail)** | Ghi nhận tự động (Git commit, PR approver, Environment approver, timestamp, target cluster, artifact digest) ra GitOps repo / SIEM | Phục vụ truy vết sự cố tức thì và đáp ứng kiểm toán tuân thủ (SOC2/ISO/PCI) |
+
+          #### 3. Ví dụ minh họa (Pipeline CD dùng `concurrency` lock, promotion bằng digest và approval gate)
+          ```yaml
+          deploy-production:
+            needs: [build-and-sign, verify-staging] # Chỉ chạy sau khi staging smoke test đạt
+            environment: production                # Kích hoạt Required Reviewers & OIDC prod scope
+            concurrency:
+              group: deploy-prod-orders
+              cancel-in-progress: false            # Xếp hàng tuần tự, không cắt ngang deploy đang chạy
+            steps:
+              - run: ./verify-signature-and-deploy.sh "${{ needs.build-and-sign.outputs.image_digest }}"
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy đặt `cancel-in-progress: true` cho job `deploy-production`:** Tính năng `cancel-in-progress: true` rất tốt cho CI chạy trên PR để tiết kiệm runner, nhưng nếu áp dụng cho job **deploy production** đang chạy dở Helm/Terraform, việc hủy ngang giữa chừng có thể để lại trạng thái hạ tầng gãy dở hoặc khóa state lock! Với CD luôn đặt `cancel-in-progress: false`.
+          - **Cẩn thận "Approval trước khi xem gì":** Người duyệt production không nên chỉ bấm nút *Approve* mù mà cần nhìn thấy ngay trong giao diện phê duyệt **link tới PR diff giữa bản prod hiện tại và bản mới, artifact digest và kết quả pass của staging** (đây cũng là lợi thế lớn khi dùng mô hình GitOps PR promotion).
         readmeRelated:
           anchorList: []
       - index: 3
         question: "Nếu tỷ lệ lỗi tăng sau khi triển khai production và bản phát hành có cả thay đổi dữ liệu, bạn sẽ quyết định rollback, roll-forward hoặc tắt tính năng theo tiêu chí nào, rồi xác minh phục hồi và phòng ngừa tái diễn ra sao?"
         knowledge: "Cần nắm tiêu chí lựa chọn phương án khắc phục sau phát hành lỗi: ưu tiên tắt feature flag nếu thay đổi được cô lập bằng cờ, rollback mã nếu schema vẫn tương thích ngược, hoặc roll-forward vá lỗi nếu thay đổi dữ liệu không thể đảo ngược mà không mất dữ liệu. Sau khi can thiệp, phải xác minh phục hồi qua SLI, giữ bằng chứng điều tra và bổ sung kiểm tra phòng ngừa tái diễn."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Khi production tăng lỗi sau một bản phát hành có kèm thay đổi dữ liệu, ưu tiên số một là **ngăn ảnh hưởng người dùng nhanh nhất mà không làm mất/hỏng dữ liệu**: tôi chọn **tắt Feature Flag** trước nếu tính năng đã được bọc cờ, chọn **Rollback mã ứng dụng** nếu thay đổi DB vẫn giữ tương thích ngược (Expand phase), và chỉ chọn **Roll-Forward (vá nóng)** khi dữ liệu đã biến đổi không thể quay ngược an toàn hoặc thao tác rollback gây mất giao dịch mới.
+
+          #### 2. Bảng tiêu chí chọn phương án: Kill Switch vs Rollback vs Roll-Forward
+
+          | Phương án xử lý | Điều kiện áp dụng an toàn | Rủi ro & Lưu ý khi có thay đổi dữ liệu |
+          | --- | --- | --- |
+          | **1. Tắt Feature Flag (Nhanh nhất — vài giây)** | Lỗi nằm trong luồng code mới được bọc bằng Feature Flag; schema giữ nguyên tương thích | **Ưu tiên hàng đầu**: cắt đường code lỗi tức thì mà không cần deploy lại hay động chạm migration đang có |
+          | **2. Rollback Mã (Phút)** | Schema DB tuân thủ **tương thích ngược** (chưa xóa/sửa cột cũ, chưa đổi format dữ liệu ghi đè phá cấu trúc cũ) | **KHÔNG chạy script `down` migration (như `DROP TABLE/COLUMN`) một cách mù quáng** nếu production đã có dữ liệu mới ghi vào! |
+          | **3. Roll-Forward / Hotfix (Chậm hơn nhưng an toàn dữ liệu)** | Bản phát hành đã chạy migration phá vỡ tương thích ngược hoặc ghi dữ liệu định dạng mới không thể đọc lại bởi bản cũ | Đưa một PR sửa lỗi tối thiểu qua pipeline nhanh (đủ unit/smoke test thiết yếu), kèm script sửa/bù dữ liệu nếu cần |
+
+          - **Quy trình Xác minh phục hồi & Phòng ngừa tái diễn:**
+            1. *Thu thập bằng chứng trước khi xóa dấu vết:* Giữ lại logs, trace lỗi, dump memory hoặc snapshot metric của phiên bản lỗi trước khi hạ pod.
+            2. *Xác minh phục hồi (Recovery Verification):* Theo dõi các **SLI** (`5xx`, p95/p99 latency, tỷ lệ lỗi nghiệp vụ và độ trễ DB replication) quay về baseline ổn định tối thiểu 10–15 phút.
+            3. *Phòng ngừa tái diễn (Blameless Postmortem):* Phân tích nguyên nhân gốc vì sao staging/canary không bắt được (dữ liệu thật khác staging, thiếu backward-compatible check), bổ sung test tái hiện lỗi vào CI và thêm linting/review gate cho DB migration.
+
+          #### 3. Ví dụ minh họa (Cây quyết định nhanh trong 2 phút đầu của Incident Commander)
+          ```text
+          Lỗi 5xx tăng sau release:
+            ├── Có Feature Flag cô lập tính năng lỗi? ──(Có)──▶ Tắt Feature Flag ngay (MTTD/MTTR < 1 phút).
+            └── (Không) Bản code cũ có đọc/ghi được schema DB hiện tại không?
+                  ├──(Có - Nhờ Expand-and-Contract)──▶ Rollback code về digest cũ + điều tra offline.
+                  └──(Không - Đã lỡ mutate/drop schema)──▶ Giữ DB nguyên vẹn, đẩy Hotfix Roll-Forward + vá dữ liệu.
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Thảm họa "Auto-Rollback chạy `migration down`":** Đây là sai lầm nguy hiểm nhất khi triển khai kèm DB migration! Nếu một pipeline tự động chạy `DROP COLUMN` trong lệnh rollback sau khi production đã nhận 10 phút đơn hàng thật ở cột mới, bạn vừa làm **mất dữ liệu khách hàng vĩnh viễn**. Quy tắc chuẩn là **Code có thể rollback tự động, nhưng DB migration luôn chỉ đi tiến (forward-only)** với chiến lược Expand-and-Contract.
+          - **Bẫy phỏng vấn (Bỏ qua kiểm tra dữ liệu hỏng còn sót lại sau khi tắt flag/rollback):** Ngay cả khi biểu đồ HTTP `5xx` đã xanh lại sau rollback, những bản ghi bị lỗi nửa chừng (*partial writes* hoặc sự kiện lỗi trong Dead-Letter Queue) trong thời gian xảy ra sự cố vẫn cần có kế hoạch đối soát và xử lý bù (*data reconciliation*).
         readmeRelated:
           anchorList: []

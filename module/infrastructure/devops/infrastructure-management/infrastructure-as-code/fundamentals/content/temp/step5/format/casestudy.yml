@@ -6,19 +6,215 @@ caseStudy:
         situation: "Một công ty thương mại điện tử dựng môi trường phát triển, kiểm thử và sản xuất bằng các thao tác thủ công trên bảng điều khiển đám mây; cùng một ứng dụng nhưng môi trường kiểm thử có hai subnet còn sản xuất có ba subnet, quy tắc tường lửa và phiên bản cơ sở dữ liệu cũng khác nhau. Khi cần tái tạo môi trường sau sự cố, đội hạ tầng không xác định được cấu hình nào là chuẩn; họ phải đánh giá cách biểu diễn trạng thái mong muốn bằng Infrastructure as Code, tham số hóa theo môi trường và kiểm chứng tính nhất quán khi triển khai."
         resolve: "Chuẩn hóa một kiến trúc mẫu chung bằng mã IaC khai báo (declarative) dùng làm nguồn sự thật duy nhất (single source of truth), trong đó cấu trúc mạng, quy tắc tường lửa và cơ sở dữ liệu được định nghĩa thống nhất qua module dùng chung. Tách phần khác biệt giữa phát triển, kiểm thử và sản xuất (như kích thước máy chủ, số bản sao, dải CIDR hoặc mức dự phòng) thành tập biến đầu vào riêng cho từng môi trường thay vì sao chép mã hoặc sửa tay hạ tầng. Trước khi triển khai và định kỳ sau đó, chạy bước sinh kế hoạch thay đổi (plan/preview) và đối chiếu giữa mã nguồn với môi trường thực tế để bảo đảm mọi môi trường đều có thể tái tạo nhất quán theo chuẩn đã kiểm thử."
         knowledge: "Mô hình khai báo (declarative IaC) mô tả trạng thái đích mong muốn của hạ tầng thay vì chuỗi bước thao tác thủ công dễ gây sai lệch cấu hình (configuration drift). Khi kết hợp thiết kế tham số hóa theo môi trường — giữ nguyên cấu trúc kiến trúc dùng chung và chỉ điều chỉnh quy mô hoặc cấu hình đặc thù qua biến — đội ngũ loại bỏ hiện tượng 'snowflake server' (máy chủ hoặc môi trường độc bản không thể dựng lại), đồng thời bảo đảm khả năng kiểm toán lịch sử thay đổi qua hệ thống quản lý phiên bản."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Việc tạo hạ tầng qua giao diện console biến từng môi trường (`dev`, `staging`, `prod`) thành các **snowflake environment** không thể tái tạo chính xác sau sự cố. Ngay cả khi viết IaC nhưng copy-paste thành 3 bộ tệp mã rời cho 3 môi trường, chỉ sau vài tuần cấu trúc mạng (2 subnet vs 3 subnet), quy tắc tường lửa và phiên bản DB sẽ lệch nhau hoàn toàn.
+
+          **Phản ví dụ cấu trúc IaC lặp mã gây lệch giữa các môi trường:**
+          ```text
+          infra/
+          ├── dev/main.tf      (2 subnets, Postgres 14, port 5432 mở 0.0.0.0/0)
+          └── prod/main.tf     (3 subnets, Postgres 16, port 5432 mở VPC CIDR) -> Sao chép rời, không chung module chuẩn!
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Module dùng chung mô tả trạng thái đích thống nhất (`modules/ecom_stack/main.tf` & `variables.tf`):**
+          ```hcl
+          # modules/ecom_stack/variables.tf
+          variable "env"               { type = string }
+          variable "vpc_cidr"          { type = string }
+          variable "db_instance_class" { type = string }
+          variable "db_multi_az"       { type = bool }
+
+          # Khóa chuẩn kiến trúc: luôn dùng 3 AZ cho mọi môi trường để tránh khác biệt cấu trúc mạng
+          locals {
+            az_count = 3
+          }
+          ```
+          ```hcl
+          # modules/ecom_stack/main.tf
+          resource "aws_vpc" "this" {
+            cidr_block           = var.vpc_cidr
+            enable_dns_hostnames = true
+            tags                 = { Name = "ecom-${var.env}-vpc", ManagedBy = "terraform" }
+          }
+
+          resource "aws_subnet" "private" {
+            count             = local.az_count
+            vpc_id            = aws_vpc.this.id
+            cidr_block        = cidrsubnet(var.vpc_cidr, 4, count.index)
+            availability_zone = data.aws_availability_zones.available.names[count.index]
+          }
+
+          resource "aws_db_instance" "orders" {
+            identifier          = "ecom-${var.env}-orders"
+            engine              = "postgres"
+            engine_version      = "16.3" # Khóa cùng engine version trên mọi môi trường
+            instance_class      = var.db_instance_class
+            multi_az            = var.db_multi_az
+            storage_encrypted   = true
+            skip_final_snapshot = var.env != "prod"
+          }
+          ```
+
+          **B. Tham số hóa riêng quy mô theo môi trường (`envs/staging.tfvars` vs `envs/prod.tfvars`):**
+          ```hcl
+          # envs/staging.tfvars
+          env               = "staging"
+          vpc_cidr          = "10.20.0.0/16"
+          db_instance_class = "db.t4g.medium"
+          db_multi_az       = false
+          ```
+          ```hcl
+          # envs/prod.tfvars
+          env               = "prod"
+          vpc_cidr          = "10.30.0.0/16"
+          db_instance_class = "db.r6i.xlarge"
+          db_multi_az       = true
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. **Kiểm tra chuẩn định dạng, cú pháp và kế hoạch tái tạo nhất quán giữa các môi trường:**
+             ```bash
+             terraform fmt -check -recursive
+             terraform validate
+             terraform plan -var-file=envs/staging.tfvars -out=staging.tfplan
+             terraform plan -var-file=envs/prod.tfvars -out=prod.tfplan
+             ```
+          2. **Case biên cần tự thử:** viết một bài kiểm thử `terraform test` (`tests/topology.tftest.hcl`) khẳng định `length(aws_subnet.private) == 3` và `aws_db_instance.orders.engine_version == "16.3"` cho cả `staging.tfvars` lẫn `prod.tfvars` để bất kỳ chỉnh sửa nào làm lệch chuẩn kiến trúc đều bị chặn trước khi merge.
         readmeRelated: {anchorList: []}
       - index: 1
         situation: "Hai nhóm nền tảng cùng quản lý một cụm tài nguyên bằng IaC và lưu state tại máy chạy pipeline; cả hai nhánh đều thực hiện kế hoạch thay đổi từ cùng một bản state cũ, sau đó cùng triển khai vào sản xuất trong khoảng vài phút. Một lần chạy tạo thành công tài nguyên mạng nhưng lần chạy còn lại ghi đè thông tin theo dõi và dự định tạo thêm tài nguyên trùng lặp; nhóm phải phân tích nguyên nhân tranh chấp, tính toàn vẹn của state, nhu cầu phối hợp truy cập và phương án khôi phục sau khi pipeline bị ngắt."
         resolve: "Chuyển toàn bộ tệp state sang remote backend tập trung có hỗ trợ khóa state (state locking) và lưu phiên bản (versioning) để chặn mọi thao tác ghi đồng thời trên cùng một phạm vi hạ tầng. Thiết lập quy trình tuần tự trên CI/CD: mọi bản kế hoạch (plan) phải được tạo lại ngay trước khi áp dụng nếu state trung tâm đã thay đổi sau lần lập kế hoạch trước đó. Đối với sự cố đã xảy ra, cần khóa tạm pipeline, đối chiếu danh sách tài nguyên thực tế trên đám mây với các phiên bản state đã lưu để xác định tài nguyên bị trùng lặp hoặc chưa được ghi nhận, hợp nhất lại vào state sạch (import hoặc gỡ bản thừa có kiểm soát) rồi mới mở lại triển khai."
         knowledge: "Tệp state là bản đồ ánh xạ giữa mã IaC và tài nguyên thực tế trên nhà cung cấp hạ tầng; lưu state cục bộ trên từng runner CI khiến các lần chạy song song đọc cùng một ảnh chụp cũ và ghi đè kết quả của nhau (race condition). Cơ chế remote state kết hợp khóa phân tán (distributed lock) bảo đảm tại một thời điểm chỉ một tác nhân được phép sửa đổi state, trong khi tính năng versioning cho phép truy vết và khôi phục state về trạng thái nhất quán trước khi xảy ra xung đột hoặc ngắt kết nối giữa chừng."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi mỗi runner CI giữ một bản `terraform.tfstate` cục bộ (hoặc dùng backend không khóa), hai pipeline chạy song song đọc cùng ảnh chụp state cũ `v10`:
+          - Pipeline A tạo `vpc-main` và ghi `v11-A` cục bộ.
+          - Pipeline B không biết `vpc-main` đã tồn tại, chạy tiếp từ `v10`, tạo thêm một `vpc-main` trùng lặp hoặc ghi đè state bằng `v11-B` làm mất dấu tài nguyên của Pipeline A!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Cấu hình Remote Backend tập trung có mã hóa, Versioning & State Locking (`backend.tf`):**
+          ```hcl
+          terraform {
+            required_version = ">= 1.10"
+            backend "s3" {
+              bucket       = "org-iac-remote-state-prod"
+              key          = "network/prod/terraform.tfstate"
+              region       = "ap-southeast-1"
+              encrypt      = true
+              use_lockfile = true # S3 native state locking (hoặc dùng dynamodb_table trên Terraform < 1.10)
+            }
+          }
+          ```
+          *(Trên bucket `org-iac-remote-state-prod` bắt buộc bật `aws_s3_bucket_versioning` để khôi phục từng phiên bản state khi có sự cố.)*
+
+          **B. Tuần tự hóa pipeline CI/CD chống chạy đè & plan cũ (`.github/workflows/iac-apply.yml`):**
+          ```yaml
+          concurrency:
+            group: iac-apply-${{ github.ref }}
+            cancel-in-progress: false # KHÔNG hủy ngang job đang terraform apply (tránh rách state)!
+
+          jobs:
+            apply:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11
+                - name: Re-plan against latest locked remote state before apply
+                  run: |
+                    terraform init
+                    terraform plan -out=fresh.tfplan
+                    terraform apply -auto-approve fresh.tfplan
+          ```
+
+          **C. Quy trình khôi phục sau xung đột / ngắt kết nối giữa chừng (`recover_state.sh`):**
+          ```bash
+          # 1. Liệt kê các phiên bản state trong S3 và tài nguyên hiện có trong state
+          aws s3api list-object-versions --bucket org-iac-remote-state-prod --prefix network/prod/terraform.tfstate
+          terraform state list
+
+          # 2. Nếu tài nguyên đã tạo trên cloud nhưng thiếu trong state -> import vào state:
+          terraform import aws_subnet.private_c subnet-0abc123456
+          # 3. Kiểm tra lại bằng plan cho tới khi không còn tạo trùng:
+          terraform plan
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. **Kiểm chứng cơ chế locking:** mở 2 terminal chạy đồng thời `terraform plan` / `terraform apply` trên cùng `backend.tf` — tiến trình thứ hai phải bị chặn ngay với thông báo `Error acquiring the state lock`.
+          2. **Case biên cần tự thử:** nếu một runner bị mất điện giữa lúc `apply` để lại khóa treo (*stale lock*), kiểm tra kỹ log và tiến trình trên cloud chắc chắn đã dừng hẳn trước khi dùng `terraform force-unlock <LOCK_ID>`; tuyệt đối không đưa `force-unlock` vào script CI tự động!
         readmeRelated: {anchorList: []}
       - index: 2
         situation: "Để khắc phục sự cố lúc nửa đêm, kỹ sư trực ca sửa trực tiếp quy tắc bảo mật của máy chủ cơ sở dữ liệu trên console mà chưa cập nhật mã IaC; sáng hôm sau, pipeline định kỳ hiển thị kế hoạch đảo ngược thay đổi đó, trong khi quy tắc tạm thời vẫn cần tồn tại đến khi đối tác hoàn thành kiểm tra kết nối. Nhóm vận hành phải đánh giá sai lệch giữa trạng thái thực tế và cấu hình khai báo, rủi ro của việc áp dụng kế hoạch tự động cùng trách nhiệm đồng bộ thay đổi khẩn cấp vào quy trình kiểm soát phiên bản."
         resolve: "Tạm dừng bước tự động áp dụng (auto-apply) của pipeline định kỳ để tránh xóa nhầm quy tắc khẩn cấp đang phục vụ việc kiểm tra của đối tác. Đưa ngay thay đổi hợp lệ từ console vào mã IaC trên một nhánh có ghi chú rõ lý do, phạm vi IP, thời hạn hết hiệu lực và gửi qua quy trình rà soát (pull request) để đồng bộ trạng thái thực tế với mã nguồn; đồng thời lập ticket theo dõi ngày gỡ bỏ nếu đây là quy tắc tạm thời. Sau khi đối tác hoàn tất kiểm tra, gỡ bỏ quy tắc tạm thông qua pull request IaC và bật lại cơ chế phát hiện sai lệch tự động."
         knowledge: "Sai lệch cấu hình (configuration drift) xuất hiện khi hạ tầng thực tế bị chỉnh sửa ngoài quy trình IaC (như thao tác trực tiếp trên console hoặc CLI), khiến trạng thái thực không còn khớp với mã khai báo và state. Các pipeline chạy kế hoạch định kỳ phát hiện drift rất hữu ích để cảnh báo sớm, nhưng nếu kích hoạt tự động sửa (auto-remediate) mà không có bước rà soát con người, công cụ sẽ lập tức hoàn nguyên các thay đổi khẩn cấp hợp lệ; vì vậy mọi can thiệp khẩn cấp đều cần quy trình 'break-glass' buộc đồng bộ ngược vào hệ thống kiểm soát phiên bản ngay sau sự cố."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi kỹ sư trực ca mở tạm một rule Security Group cho đối tác lúc nửa đêm qua Console, hạ tầng thực tế đã bị **Configuration Drift** so với mã IaC. Nếu pipeline ban ngày bật chế độ `auto-apply` (tự động hoàn nguyên mọi drift), pipeline sẽ **xóa ngay rule khẩn cấp**, làm gián đoạn quá trình kiểm tra của đối tác!
+
+          **Phản ví dụ pipeline drift gây sự cố ngược:**
+          ```yaml
+          # NGUY HIỂM: Tự động apply sửa drift mà không có người duyệt
+          on:
+            schedule: [ { cron: '0 8 * * *' } ]
+          steps:
+            - run: terraform apply -auto-approve # Vô tình xóa rule break-glass hợp lệ!
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Pipeline phát hiện Drift chỉ cảnh báo — KHÔNG tự động sửa (`.github/workflows/drift-detection.yml`):**
+          ```yaml
+          name: iac-drift-detection
+          on:
+            schedule: [ { cron: '0 */4 * * *' } ]
+
+          jobs:
+            detect-drift:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11
+                - name: Run plan with detailed-exitcode (0=no drift, 1=error, 2=drift detected)
+                  id: plan
+                  run: |
+                    terraform init
+                    set +e
+                    terraform plan -detailed-exitcode -no-color -out=drift.tfplan
+                    echo "exitcode=$?" >> "$GITHUB_OUTPUT"
+                - name: Notify SRE/Platform on Drift without auto-reverting
+                  if: steps.plan.outputs.exitcode == '2'
+                  run: |
+                    echo "DRIFT DETECTED: Review drift.tfplan and sync break-glass PR before any apply!"
+                    exit 1
+          ```
+
+          **B. Pull Request đồng bộ ngược quy tắc Break-Glass vào mã IaC có ghi rõ lý do & thời hạn (`db_sg_breakglass.tf`):**
+          ```hcl
+          # Break-glass ticket: INC-7742 | Owner: oncall-sre | Expires: 2026-12-02 (xóa sau khi đối tác test xong)
+          resource "aws_vpc_security_group_ingress_rule" "partner_temp_db_test" {
+            security_group_id = aws_security_group.db.id
+            description       = "TEMP INC-7742 Partner connectivity test - remove by 2026-12-02"
+            cidr_ipv4         = "203.0.113.45/32"
+            from_port         = 5432
+            to_port           = 5432
+            ip_protocol       = "tcp"
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. **Nhập rule vừa tạo trên console vào state (nếu là rule độc lập) và kiểm tra `terraform plan` sạch drift:**
+             ```bash
+             terraform import aws_vpc_security_group_ingress_rule.partner_temp_db_test sgr-0123456789abcdef
+             terraform plan -detailed-exitcode # Kỳ vọng exit code 0 (No changes)
+             ```
+          2. **Case biên cần tự thử:** sau ngày `2026-12-02`, xóa block `partner_temp_db_test` qua một Pull Request chuẩn và chạy `terraform apply` để hoàn tất vòng đời break-glass an toàn, đồng thời cấu hình CloudTrail cảnh báo tức thì khi có thao tác Console sửa `SecurityGroup` ngoài IAM Role của Terraform CI.
         readmeRelated: {anchorList: []}
   - groupID: 2
     groupName: "Tổ chức module, phụ thuộc tài nguyên và vòng đời state"
@@ -27,13 +223,139 @@ caseStudy:
         situation: "Một doanh nghiệp tái cấu trúc kho mã IaC từ một tập cấu hình lớn thành các module dùng chung cho mạng, máy chủ và cơ sở dữ liệu. Sau khi chuyển khai báo một cơ sở dữ liệu đang chứa dữ liệu khách hàng sang module mới và đổi tên địa chỉ tài nguyên trong mã, bản kế hoạch lại đề xuất hủy rồi tạo lại cơ sở dữ liệu dù thông số hạ tầng không thay đổi; nhóm phải xác định mối liên hệ giữa địa chỉ tài nguyên, state và vòng đời dữ liệu trước khi chấp thuận lần triển khai đầu tiên sau refactor."
         resolve: "Tuyệt đối không chấp thuận bản kế hoạch có hành động hủy và tạo lại (destroy/replace) trên cơ sở dữ liệu sản xuất đang chứa dữ liệu. Thực hiện ánh xạ lại địa chỉ tài nguyên trong state (dùng thao tác di chuyển state hoặc khối khai báo di chuyển `moved` trong mã) từ địa chỉ cũ sang địa chỉ mới bên trong module trước khi áp dụng, sau đó chạy lại bước lập kế hoạch để xác nhận kết quả hiển thị không có thay đổi phá hủy (`0 to add, 0 to change, 0 to destroy`). Đồng thời bật cơ chế bảo vệ chống xóa nhầm (`prevent_destroy` hoặc tương đương) cho các tài nguyên dữ liệu trọng yếu và tạo bản sao lưu snapshot trước mọi đợt tái cấu trúc lớn."
         knowledge: "Công cụ IaC định danh một tài nguyên dựa trên địa chỉ logic của nó trong cấu trúc mã (loại tài nguyên, tên định danh và đường dẫn module) được lưu trong tệp state. Khi tái cấu trúc sang module hoặc đổi tên tài nguyên mà không cập nhật ánh xạ trong state, công cụ hiểu rằng tài nguyên tại địa chỉ cũ đã bị xóa khỏi mã (cần destroy) và địa chỉ mới là một tài nguyên hoàn toàn mới (cần create), dẫn tới nguy cơ mất dữ liệu vĩnh viễn dù các thuộc tính kỹ thuật bên trong không hề thay đổi."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Trong Terraform, tài nguyên được định danh trong state theo địa chỉ logic (ví dụ `aws_db_instance.customer_orders`). Khi chuyển khối khai báo này vào `module.database` hoặc đổi tên thành `aws_db_instance.this`, công cụ thấy địa chỉ cũ biến mất khỏi mã nguồn và địa chỉ mới xuất hiện, nên lập kế hoạch:
+          - **`- aws_db_instance.customer_orders` (destroy — XÓA SẠCH CSDL KHÁCH HÀNG!)**
+          - **`+ module.database.aws_db_instance.this` (create)**
+
+          **Phản ví dụ output `terraform plan` tuyệt đối không được `apply`:**
+          ```text
+          Plan: 1 to add, 0 to change, 1 to destroy.
+          # aws_db_instance.customer_orders will be destroyed
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Khai báo khối `moved` trực tiếp trong mã + bảo vệ `prevent_destroy` (`main.tf` & `modules/database/main.tf`):**
+          ```hcl
+          # Đặt tại root module để Terraform tự động di chuyển state an toàn qua mọi môi trường (dev -> staging -> prod)
+          moved {
+            from = aws_db_instance.customer_orders
+            to   = module.database.aws_db_instance.this
+          }
+
+          module "database" {
+            source              = "./modules/database"
+            identifier          = "customer-orders-prod"
+            engine_version      = "16.3"
+            instance_class      = "db.r6i.xlarge"
+          }
+          ```
+          ```hcl
+          # modules/database/main.tf
+          resource "aws_db_instance" "this" {
+            identifier        = var.identifier
+            engine            = "postgres"
+            engine_version    = var.engine_version
+            instance_class    = var.instance_class
+            storage_encrypted = true
+
+            # Chốt chặn cứng: Terraform từ chối ngay ở pha plan nếu có bất kỳ thay đổi nào đòi destroy DB!
+            lifecycle {
+              prevent_destroy = true
+            }
+          }
+          ```
+
+          **B. Phương án CLI thay thế nếu dùng phiên bản IaC cũ chưa có `moved` (hoặc tạo snapshot trước khi refactor):**
+          ```bash
+          aws rds create-db-snapshot --db-instance-identifier customer-orders-prod \
+            --db-snapshot-identifier pre-refactor-$(date +%Y%m%d%H%M)
+          # Nếu không dùng block `moved`:
+          terraform state mv aws_db_instance.customer_orders module.database.aws_db_instance.this
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. **Chạy `terraform plan` xác nhận không có bất kỳ thao tác phá hủy hay tạo lại nào:**
+             ```bash
+             terraform validate
+             terraform plan -no-color
+             # Kỳ vọng hiển thị: "moved: aws_db_instance.customer_orders -> module.database.aws_db_instance.this"
+             # và "No changes. Your infrastructure matches the configuration." (0 to add, 0 to change, 0 to destroy)
+             ```
+          2. **Case biên cần tự thử:** giữ lại khối `moved { ... }` trong Git cho tới khi tất cả môi trường (`dev`, `staging`, `prod`) đều đã chạy `apply` thành công; xóa khối `moved` quá sớm khi `prod` chưa chạy sẽ làm `prod` quay lại kế hoạch `destroy`!
         readmeRelated: {anchorList: []}
       - index: 1
         situation: "Trong dự án dựng hệ thống đặt vé bằng IaC, các máy ứng dụng cần được gán danh tính truy cập kho bí mật và có đường mạng tới cơ sở dữ liệu trước khi khởi chạy, còn quy tắc cân bằng tải chỉ hợp lệ sau khi backend sẵn sàng. Pipeline thường thất bại ngẫu nhiên khi các tài nguyên được tạo song song, và một chỉnh sửa gần đây khiến công cụ báo vòng phụ thuộc; đội phát triển cần kiểm tra đồ thị tài nguyên, quan hệ phụ thuộc thực tế và ranh giới giữa cấu hình hạ tầng với bước khởi tạo ứng dụng."
         resolve: "Kiểm tra đồ thị phụ thuộc (dependency graph) do công cụ IaC sinh ra để xác định chính xác cạnh tham chiếu hai chiều gây chu trình, sau đó phá vỡ vòng phụ thuộc bằng cách tách thành các tài nguyên liên kết trung gian hoặc chia nhỏ thành các lớp hạ tầng độc lập (ví dụ tách lớp mạng và định danh khỏi lớp máy ứng dụng). Sử dụng tham chiếu thuộc tính đầu ra giữa các tài nguyên để thiết lập thứ tự ngầm định chuẩn xác, chỉ bổ sung phụ thuộc tường minh (`depends_on`) cho các quan hệ ẩn như vai trò quyền hạn hoặc định tuyến mạng cần hoàn tất trước khi tài nguyên đích khởi chạy. Tách ranh giới trách nhiệm: IaC chỉ bảo đảm tài nguyên hạ tầng, mạng và kiểm tra sức khỏe cơ bản sẵn sàng, còn bước khởi tạo logic bên trong ứng dụng xử lý bằng cơ chế thử lại hoặc công cụ quản lý cấu hình."
         knowledge: "Công cụ IaC dựng đồ thị có hướng không chu trình (DAG - Directed Acyclic Graph) từ các tham chiếu biến và thuộc tính để tối ưu hóa việc tạo song song các tài nguyên độc lập và bảo đảm thứ tự ở các tài nguyên phụ thuộc. Khi hai khối hoặc hai module tham chiếu chéo nhau tạo thành chu trình, công cụ không thể xác định thứ tự khởi tạo và lập tức báo lỗi vòng phụ thuộc; ngược lại, nếu thiếu phụ thuộc cho những yêu cầu ngoài thuộc tính trực tiếp (như quyền IAM cần có hiệu lực trước khi tiến trình khởi động đọc secret), việc chạy song song sẽ gây lỗi race condition lúc triển khai."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Hai lỗi xảy ra trong hệ thống đặt vé minh họa chính xác hai mặt của đồ thị DAG trong IaC:
+          1. **Vòng phụ thuộc (*Dependency Cycle*):** khai báo `ingress` nội tuyến trên Security Group A trỏ tới SG B đồng thời SG B trỏ ngược lại SG A (hoặc 2 module tham chiếu chéo output) khiến `terraform` báo `Error: Cycle: aws_security_group.app, aws_security_group.db`.
+          2. **Phụ thuộc ẩn gây *Race Condition* khi chạy song song:** `aws_instance.app` chỉ tham chiếu `aws_iam_instance_profile.app.name` nên chạy song song với `aws_iam_role_policy_attachment.secret_read` — kết quả máy ảo boot lên gọi Secrets Manager bị lỗi `AccessDenied` vì chính sách IAM chưa kịp gắn xong!
+
+          **Phản ví dụ gây lỗi Cycle:**
+          ```hcl
+          # SAI: Hai Security Group tham chiếu nội tuyến lẫn nhau tạo chu trình DAG
+          resource "aws_security_group" "app" {
+            egress { from_port = 5432; to_port = 5432; protocol = "tcp"; security_groups = [aws_security_group.db.id] }
+          }
+          resource "aws_security_group" "db" {
+            ingress { from_port = 5432; to_port = 5432; protocol = "tcp"; security_groups = [aws_security_group.app.id] }
+          }
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Phá vỡ vòng phụ thuộc bằng tài nguyên rule tách rời + khai báo `depends_on` cho quan hệ ẩn IAM (`dag_fixed.tf`):**
+          ```hcl
+          # 1. Tạo hai Security Group rỗng độc lập nhau -> không còn chu trình
+          resource "aws_security_group" "app" { name = "ticket-app-sg" ; vpc_id = aws_vpc.main.id }
+          resource "aws_security_group" "db"  { name = "ticket-db-sg"  ; vpc_id = aws_vpc.main.id }
+
+          # 2. Tách rule thành tài nguyên độc lập trỏ tới cả hai SG (DAG hợp lệ)
+          resource "aws_vpc_security_group_ingress_rule" "db_from_app" {
+            security_group_id            = aws_security_group.db.id
+            referenced_security_group_id = aws_security_group.app.id
+            from_port                    = 5432
+            to_port                      = 5432
+            ip_protocol                  = "tcp"
+          }
+
+          # 3. Khai báo depends_on tường minh cho quyền IAM & route mạng trước khi instance khởi chạy
+          resource "aws_iam_role_policy_attachment" "secret_read" {
+            role       = aws_iam_role.app.name
+            policy_arn = aws_iam_policy.read_db_secret.arn
+          }
+
+          resource "aws_instance" "ticket_app" {
+            ami                  = var.golden_ami_id
+            instance_type        = "t3.medium"
+            iam_instance_profile = aws_iam_instance_profile.app.name
+            vpc_security_group_ids = [aws_security_group.app.id]
+
+            depends_on = [
+              aws_iam_role_policy_attachment.secret_read,
+              aws_vpc_security_group_ingress_rule.db_from_app,
+              aws_route_table_association.private
+            ]
+          }
+          ```
+          *(Ranh giới trách nhiệm: IaC bảo đảm tài nguyên mạng và quyền IAM hoàn tất trước khi EC2 boot; bản thân ứng dụng Java/script khởi động bên trong EC2 vẫn phải có retry + backoff khi đọc secret hoặc chờ DB sẵn sàng vì IAM eventual consistency có thể trễ vài giây.)*
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. **Kiểm tra đồ thị DAG không còn chu trình và xác minh cạnh phụ thuộc:**
+             ```bash
+             terraform validate
+             terraform graph -type=plan | grep -E "ticket_app|secret_read|db_from_app"
+             ```
+          2. **Case biên cần tự thử:** nếu hai **module** (`module.network` và `module.compute`) vẫn tạo chu trình gián tiếp qua `depends_on` cấp module (làm vô hiệu hóa tính song song toàn bộ module), hãy tách kiến trúc thành 2 stack/state riêng biệt: `01-foundation` (VPC, IAM, DB) và `02-app` (đọc output qua `terraform_remote_state` hoặc SSM Parameter).
         readmeRelated: {anchorList: []}
   - groupID: 3
     groupName: "Bảo mật bí mật, rà soát kế hoạch và quy trình CI/CD"
@@ -42,13 +364,141 @@ caseStudy:
         situation: "Một nhóm sử dụng IaC để tạo cơ sở dữ liệu và tài khoản dịch vụ cho ứng dụng, nhưng mật khẩu kết nối được truyền bằng biến đầu vào rồi vô tình xuất hiện trong tệp state, bản kế hoạch lưu dưới dạng artifact của CI và log của một lần chạy lỗi. Dù kho mã không chứa mật khẩu dạng rõ, nhiều kỹ sư ngoài nhóm vận hành có quyền đọc các artifact này, còn hệ thống sản xuất không thể ngắt kết nối để đổi khóa tùy ý; nhóm bảo mật phải đánh giá toàn bộ đường đi của bí mật, phạm vi lộ thông tin và yêu cầu xoay vòng an toàn."
         resolve: "Không truyền mật khẩu tĩnh qua biến đầu vào IaC; chuyển sang để dịch vụ quản lý bí mật (Secrets Manager hoặc Vault) cấp phát hoặc tạo mật khẩu động và cấu hình ứng dụng đọc trực tiếp lúc chạy thay vì đi qua state. Cô lập ngay quyền truy cập đối với remote state (bật mã hóa khi lưu trữ và siết quyền đọc chỉ cho runner và quản trị viên), xóa bỏ các artifact bản kế hoạch và log CI chứa thông tin nhạy cảm, đồng thời đánh dấu thuộc tính nhạy cảm (`sensitive`) cho biến và đầu ra để che giá trị trên console/log. Với hệ thống sản xuất đang phục vụ, thực hiện xoay vòng mật khẩu không gián đoạn theo cơ chế hai thông tin xác thực song song: tạo mật khẩu hoặc tài khoản mới, cập nhật ứng dụng chuyển sang thông tin mới theo từng lô, xác minh hết kết nối cũ rồi mới thu hồi mật khẩu bị lộ."
         knowledge: "Trong phần lớn công cụ IaC có state, giá trị của mọi thuộc tính tài nguyên và biến đầu vào cấu thành tài nguyên đều được ghi dạng rõ (plaintext) bên trong tệp state và tệp plan nhị phân/văn bản để phục vụ so sánh sai lệch, kể cả khi đã đánh dấu ẩn hiển thị ở màn hình log. Vì vậy bảo vệ bí mật trong IaC đòi hỏi kiểm soát toàn bộ vòng đời dữ liệu: tách bí mật khỏi mã và tệp plan khi có thể, mã hóa và giới hạn quyền truy cập state tương đương quyền quản trị cao nhất, đồng thời thiết kế quy trình xoay vòng (rotation) không gián đoạn cho các hệ thống sản xuất."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Một hiểu lầm phổ biến là gắn `sensitive = true` trong Terraform là bí mật sẽ an toàn. Thực tế, `sensitive = true` **chỉ che chuỗi trên màn hình stdout**; giá trị mật khẩu DB vẫn được ghi **dạng rõ (plaintext)** bên trong `terraform.tfstate` và file `.tfplan`! Nếu CI upload `.tfplan` làm artifact cho mọi dev tải về hoặc S3 state bucket không khóa chặt quyền, toàn bộ mật khẩu DB production bị lộ.
+
+          **Phản ví dụ cấu hình làm rò rỉ mật khẩu vào state & plan:**
+          ```hcl
+          variable "db_master_password" {
+            type      = string
+            sensitive = true # Vẫn lưu plaintext trong terraform.tfstate và file plan!
+          }
+          resource "aws_db_instance" "prod" {
+            password = var.db_master_password
+          }
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Tách mật khẩu khỏi biến IaC bằng tính năng tự quản lý bí mật của Cloud (`manage_master_user_password`) + khóa quyền Remote State:**
+          ```hcl
+          # After (Fixed) — AWS RDS tự sinh & lưu mật khẩu vào Secrets Manager có xoay vòng, không đi qua biến IaC
+          resource "aws_db_instance" "prod" {
+            identifier                  = "reporting-prod-db"
+            engine                      = "postgres"
+            username                    = "rdsadmin"
+            manage_master_user_password = true
+            master_user_secret_kms_key_id = aws_kms_key.secrets_cmk.arn
+          }
+
+          # Nếu phải dùng biến tạm ở Terraform 1.10+, dùng ephemeral variable (không ghi vào state/plan):
+          # variable "bootstrap_token" { type = string; ephemeral = true }
+          ```
+
+          **B. Quy trình xoay vòng mật khẩu Production KHÔNG GIÁN ĐOẠN (Dual-Credential Rotation SQL):**
+          ```sql
+          -- Bước 1: Tạo role mới song song (app_v1 vẫn hoạt động bình thường không mất kết nối)
+          CREATE ROLE app_svc_v2 WITH LOGIN PASSWORD '<NEW_ROTATED_SECRET>';
+          GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO app_svc_v2;
+
+          -- Bước 2: Rolling update ứng dụng chuyển sang đọc secret app_svc_v2 từ Secrets Manager/Vault.
+          -- Bước 3: Kiểm tra chắc chắn không còn phiên nào đang dùng app_svc_v1:
+          SELECT usename, count(*) FROM pg_stat_activity WHERE usename = 'app_svc_v1' GROUP BY usename;
+
+          -- Bước 4: Chỉ thu hồi sau khi count = 0:
+          REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM app_svc_v1;
+          ALTER ROLE app_svc_v1 NOLOGIN;
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. **Dọn sạch artifact plan/log bị lộ, siết IAM Policy của S3 State Bucket chỉ cho phép CI Release Role + Admin, và kiểm tra state không còn mật khẩu tĩnh:**
+             ```bash
+             terraform state pull | grep -i "password" || echo "Clean or KMS-managed"
+             ```
+          2. **Case biên cần tự thử:** chú ý rằng `terraform show -json tfplan` vẫn xuất toàn bộ giá trị `planned_values` nếu tài nguyên trực tiếp nhận chuỗi mật khẩu — tuyệt đối **không** upload file `.tfplan` nhị phân lên PR comment hay kho artifact chung cho mọi user; chỉ xuất bản tóm tắt diff dạng văn bản đã lọc!
         readmeRelated: {anchorList: []}
       - index: 1
         situation: "Một nhóm phát triển gửi pull request IaC để mở thêm môi trường cho khách hàng, trong đó bản kế hoạch thay đổi gồm cả việc tạo máy chủ mới, cập nhật tuyến mạng và chuyển một bucket lưu trữ từ riêng tư sang công khai. Hệ thống CI chỉ kiểm tra cú pháp rồi tự động triển khai khi nhánh được hợp nhất, còn người duyệt khó phân biệt thay đổi hợp lệ với rủi ro bảo mật và chi phí; đội nền tảng phải xác định các mức kiểm thử, bằng chứng cần xem trong kế hoạch và điểm kiểm soát phê duyệt trước khi áp dụng."
         resolve: "Nâng cấp pipeline CI với mô hình kiểm tra nhiều tầng trước khi hợp nhất: kiểm tra định dạng/cú pháp, quét bảo mật tĩnh (Policy as Code như OPA, Checkov hoặc tfsec để tự động chặn hành vi mở public bucket hoặc cấu hình vi phạm tuân thủ) và ước tính biến động chi phí hạ tầng ngay trên pull request. Đính kèm bản tóm tắt kế hoạch thay đổi (plan summary) vào pull request để người duyệt nhìn thấy rõ từng tài nguyên thêm mới, sửa đổi hoặc bị thay thế; tách riêng các thay đổi rủi ro cao (mạng, lưu trữ công khai, xóa dữ liệu) yêu cầu phê duyệt bắt buộc từ nhóm bảo mật hoặc hạ tầng. Loại bỏ cơ chế tự động áp dụng mù trên nhánh chính đối với môi trường sản xuất và thiết lập cổng phê duyệt thủ công (manual approval gate) gắn với đúng bản plan đã được kiểm tra."
         knowledge: "Kiểm tra cú pháp (syntax validation) chỉ bảo đảm mã IaC viết đúng ngữ pháp ngôn ngữ chứ không đánh giá tác động thực tế lên hạ tầng, bảo mật hay ngân sách. Quy trình CI/CD IaC an toàn dựa trên nguyên tắc 'Plan on PR, Apply on Merge/Approval' kết hợp kiểm thử chính sách tự động (Policy as Code) và phân tách trách nhiệm (separation of duties), bảo đảm mọi thay đổi nhạy cảm như mở quyền công khai đối tượng lưu trữ đều bị phát hiện ở tầng kiểm thử tự động và được đối chiếu trên bản kế hoạch cụ thể trước khi chạm tới môi trường thật."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Chỉ chạy `terraform validate` rồi `auto-apply` khi merge bỏ lọt hai rủi ro chí mạng:
+          1. **Cấu hình hợp lệ cú pháp nhưng vi phạm bảo mật:** chuyển `block_public_acls = false` (mở bucket công khai) hoàn toàn hợp lệ về mặt HCL nên `terraform validate` vẫn pass xanh!
+          2. **Thiếu tóm tắt Plan & Policy Gate trên PR:** người duyệt khó nhìn thấy giữa hàng trăm dòng code sửa đổi có một thay đổi biến bucket thành public hoặc tăng chi phí hàng nghìn USD/tháng.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Luật Policy-as-Code bằng OPA/Rego chặn mở Public Bucket trên file `tfplan.json` (`policy/s3_public_block.rego`):**
+          ```rego
+          package terraform.security
+
+          import rego.v1
+
+          deny contains msg if {
+            some rc in input.resource_changes
+            rc.type == "aws_s3_bucket_public_access_block"
+            after := rc.change.after
+            not after.block_public_acls
+            msg := sprintf("SECURITY VIOLATION: %s disables block_public_acls!", [rc.address])
+          }
+
+          deny contains msg if {
+            some rc in input.resource_changes
+            rc.type == "aws_s3_bucket_acl"
+            rc.change.after.acl == "public-read"
+            msg := sprintf("SECURITY VIOLATION: %s sets public-read ACL!", [rc.address])
+          }
+          ```
+
+          **B. Pipeline CI đa tầng "Plan & Policy Gate on PR, Approved Apply on Main" (`.github/workflows/iac-governed.yml`):**
+          ```yaml
+          jobs:
+            pr-checks:
+              if: github.event_name == 'pull_request'
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11
+                - name: Syntax, Format & Static Scan
+                  run: |
+                    terraform fmt -check -recursive
+                    terraform init -backend=false && terraform validate
+                    checkov -d . --framework terraform
+                - name: Plan & Evaluate Policy-as-Code (OPA/Conftest)
+                  run: |
+                    terraform init
+                    terraform plan -out=pr.tfplan
+                    terraform show -json pr.tfplan > tfplan.json
+                    conftest test tfplan.json -p policy/
+                    infracost breakdown --path tfplan.json --format table
+
+            prod-apply:
+              if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+              environment: production # Cổng phê duyệt thủ công bởi Security/Infra Lead trước khi apply
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11
+                - run: |
+                    terraform init
+                    terraform plan -out=apply.tfplan
+                    terraform show -json apply.tfplan > apply-plan.json
+                    conftest test apply-plan.json -p policy/
+                    terraform apply -auto-approve apply.tfplan
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. **Chạy kiểm thử tĩnh OPA/Conftest và Checkov trên một kế hoạch mẫu có mở public bucket:**
+             ```bash
+             terraform show -json pr.tfplan > tfplan.json
+             conftest test tfplan.json -p policy/
+             checkov -d . --check CKV_AWS_20,CKV_AWS_53
+             ```
+          2. **Case biên cần tự thử:** gắn `CODEOWNERS` lên thư mục `policy/` và `.github/workflows/` thuộc quyền `@org/devsecops` để lập trình viên không thể mở PR vừa mở public bucket vừa sửa file Rego nhằm lách cổng kiểm tra!
         readmeRelated: {anchorList: []}
   - groupID: 4
     groupName: "Tiếp nhận hạ tầng sẵn có, phiên bản module và xử lý sự cố triển khai"
@@ -57,17 +507,174 @@ caseStudy:
         situation: "Một doanh nghiệp mới bắt đầu dùng IaC trong tài khoản đám mây đã tồn tại nhiều năm; các VPC, máy chủ và bucket đang phục vụ khách hàng được tạo thủ công và chưa có tài nguyên nào trong state. Khi nhóm thử khai báo cấu hình tương ứng rồi chạy triển khai, công cụ dự kiến tạo thêm các tài nguyên trùng tên hoặc gặp lỗi xung đột, trong khi một số hệ thống vẫn do nhóm khác vận hành; kiến trúc sư phải đánh giá hiện trạng, ranh giới quyền sở hữu và cách đưa hạ tầng sẵn có vào quản lý mã mà tránh thay đổi phá hủy."
         resolve: "Phân định ranh giới quyền sở hữu trước khi viết mã: chỉ đưa vào phạm vi quản lý các tài nguyên thuộc nhóm mình chịu trách nhiệm, tách thành các state hoặc workspace độc lập cho từng miền hệ thống và chỉ đọc thông tin từ tài nguyên của nhóm khác qua nguồn dữ liệu chỉ đọc (data sources) thay vì quản lý vòng đời của chúng. Với các tài nguyên sẵn có cần tiếp nhận (brownfield), thực hiện bước nhập vào state (`import`) theo từng nhóm nhỏ rồi đối chiếu cấu hình mã IaC với state thực tế thông qua bản kế hoạch liên tục cho đến khi kết quả plan báo không có thay đổi phá hủy hoặc chênh lệch ngoài ý muốn. Tuyệt đối không chạy triển khai tạo mới đè lên tên tài nguyên đang phục vụ khách hàng khi chưa xác nhận tài nguyên đó đã nằm trong state."
         knowledge: "Công cụ IaC chỉ quản lý những tài nguyên được ghi nhận trong state của chính nó; mọi tài nguyên tạo thủ công ngoài hệ thống đều 'vô hình' đối với IaC cho đến khi được nhập vào state (import) hoặc tham chiếu chỉ đọc (data source). Việc phân tách state theo ranh giới sở hữu (blast radius isolation) ngăn một nhóm vô tình thay đổi hoặc hủy tài nguyên của nhóm khác, trong khi quy trình import có kiểm chứng plan bảo đảm chuyển đổi an toàn hạ tầng kế thừa (brownfield) sang quản lý bằng mã mà không gây gián đoạn dịch vụ."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi tiếp nhận tài khoản đám mây có sẵn hạ tầng (*brownfield*) được tạo thủ công trước đây, chạy thẳng `terraform apply` với tệp `.tf` mới viết sẽ dẫn tới hai hậu quả:
+          1. **Lỗi xung đột tên duy nhất:** S3 bucket hoặc IAM Role trùng tên đã tồn tại báo `BucketAlreadyOwnedByYou` / `EntityAlreadyExists`.
+          2. **Tạo bản sao trùng hoặc giẫm chân đội khác:** EC2/Security Group không ép tên duy nhất sẽ được tạo mới song song, hoặc nếu nhập VPC dùng chung do đội Mạng quản lý vào state của đội Ứng dụng, một thao tác `destroy` nhầm sẽ đánh sập toàn bộ công ty!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Phân tách ranh giới sở hữu bằng `data` source cho tài nguyên của nhóm khác + `import` block cho tài nguyên thuộc nhóm mình (`brownfield_import.tf`):**
+          ```hcl
+          # 1. Tài nguyên mạng lõi do đội Platform quản lý -> CHỈ ĐỌC qua data source, KHÔNG đưa vào state của team App
+          data "aws_vpc" "shared_core" {
+            tags = { Name = "company-core-vpc" }
+          }
+
+          # 2. Tài nguyên thuộc sở hữu của team App -> Dùng khối import (Terraform 1.5+) để đưa vào state an toàn
+          import {
+            to = aws_s3_bucket.legacy_invoices
+            id = "company-legacy-invoices-prod"
+          }
+
+          import {
+            to = aws_security_group.reporting_api
+            id = "sg-0a1b2c3d4e5f67890"
+          }
+
+          resource "aws_s3_bucket" "legacy_invoices" {
+            bucket = "company-legacy-invoices-prod"
+            lifecycle { prevent_destroy = true }
+          }
+          ```
+
+          **B. Quy trình sinh cấu hình khớp hiện trạng & kiểm chứng không phá hủy (`onboard_brownfield.sh`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          terraform init
+          # Bước 1: Tự động sinh HCL từ tài nguyên thật trên cloud nếu chưa viết sẵn
+          terraform plan -generate-config-out=generated_brownfield.tf
+
+          # Bước 2: Rà soát lại generated_brownfield.tf, chỉnh sửa sạch sẽ và chạy plan kiểm chứng
+          terraform plan -no-color
+          # Yêu cầu bắt buộc trước khi apply: chỉ thấy "Imports: 2", "0 to add, 0 to change, 0 to destroy"!
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. **Xác nhận kế hoạch nhập state an toàn trước khi apply:**
+             ```bash
+             terraform validate
+             terraform plan -no-color | grep -E "Plan:|will be imported"
+             ```
+          2. **Case biên cần tự thử:** chú ý các thuộc tính khác biệt giữa mặc định console cũ và Terraform provider mới (ví dụ tag thiếu hoặc `revoked_on_delete`, thuộc tính inline trên Security Group vs tách rule) có thể khiến `plan` sau `import` báo `forces replacement` — bắt buộc phải chỉnh mã `.tf` khớp 100% thực tế (`0 to destroy`) rồi mới chạy `terraform apply`!
         readmeRelated: {anchorList: []}
       - index: 1
         situation: "Một tổ chức chia sẻ module IaC tạo cụm ứng dụng cho mười đội sản phẩm; phiên bản module mới thay đổi mặc định về mã hóa lưu trữ và tên một tham số đầu vào, nhưng chỉ hai môi trường thử nghiệm được nâng cấp trước khi pipeline sản xuất sử dụng phiên bản mới. Một số dự án không còn lập được kế hoạch, còn các dự án khác dự kiến thay thế tài nguyên đang hoạt động; nhóm bảo trì module phải xem xét hợp đồng đầu vào và đầu ra, tương thích phiên bản, chiến lược thử nghiệm và cách phát hành thay đổi trên nhiều môi trường."
         resolve: "Ghim chặt phiên bản module (version pinning) trong mã gọi module của từng môi trường và dự án thay vì dùng nhánh chính hoặc dải phiên bản tự động cập nhật bản phá vỡ tương thích. Tuân thủ quy tắc đánh số phiên bản ngữ nghĩa (Semantic Versioning) nghiêm ngặt: mọi thay đổi đổi tên biến đầu vào hoặc thay đổi giá trị mặc định gây thay thế tài nguyên phải phát hành ở phiên bản chính (major version) mới kèm hướng dẫn nâng cấp (migration guide), tuyệt đối không phá vỡ hợp đồng (contract) của phiên bản hiện tại. Khi phát hành thay đổi lớn, duy trì song song phiên bản cũ trong giai đoạn chuyển tiếp, kiểm thử lần lượt từ môi trường phát triển đến tiền sản xuất và kiểm tra bản kế hoạch không có thay thế phá hủy bất ngờ trước khi cho phép từng đội chủ động nâng cấp sản xuất."
         knowledge: "Một module IaC dùng chung là một giao diện hợp đồng gồm biến đầu vào (inputs), đầu ra (outputs) và hành vi vòng đời tài nguyên bên trong; thay đổi tên tham số hoặc thuộc tính bất biến (như mã hóa lưu trữ buộc tạo lại tài nguyên khi đổi) là thay đổi phá vỡ tương thích ngược (breaking change). Kết hợp Semantic Versioning với việc khóa phiên bản ở phía người dùng module giúp tách rời nhịp phát triển của nhóm nền tảng với lịch triển khai an toàn của từng sản phẩm, ngăn chặn việc thay đổi hàng loạt ngoài ý muốn trên môi trường sản xuất."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi 10 đội sản phẩm gọi chung module mà tham chiếu trực tiếp vào nhánh chính (`?ref=main`) hoặc không khóa phiên bản:
+          1. Đổi tên biến (`cluster_name` → `service_name`) làm gãy ngay `terraform plan` ở các đội chưa kịp sửa (`Unsupported argument`).
+          2. Đổi mặc định `storage_kms_key_id` hoặc `encrypted` trên EBS/RDS buộc Terraform lên kế hoạch **hủy và tạo lại** (*Forces replacement*) ngay trong pipeline sản xuất của 8 đội còn lại!
+
+          **Phản ví dụ gọi module không khóa phiên bản:**
+          ```hcl
+          module "app_cluster" {
+            source = "git::https://git.example.com/platform/iac-app-cluster.git?ref=main" # Rất nguy hiểm!
+          }
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Khóa cứng phiên bản Module theo Semantic Versioning ở phía từng đội sản phẩm (`prod/main.tf`):**
+          ```hcl
+          # Mỗi đội và từng môi trường (dev -> staging -> prod) ghim cứng tag SemVer, tự chủ lịch nâng cấp
+          module "app_cluster" {
+            source = "git::https://git.example.com/platform/iac-app-cluster.git?ref=v2.4.0"
+            # (Hoặc với Private Terraform Registry: version = "2.4.0")
+            cluster_name = "checkout-prod"
+          }
+          ```
+
+          **B. Quy tắc hợp đồng phiên bản & Kiểm thử tự động trong kho Module (`modules/app-cluster/tests/compat.tftest.hcl`):**
+          ```hcl
+          # Đổi tên biến + đổi mặc định mã hóa BẮT BUỘC phát hành thành v3.0.0 (Major), giữ nguyên nhánh v2.x
+          # Trong v3.0.0 có thể thêm validation/moved hoặc giữ biến cũ deprecated trong thời gian chuyển tiếp:
+          variable "service_name" {
+            type        = string
+            description = "Renamed from cluster_name in v3.0.0"
+          }
+          ```
+          ```hcl
+          # tests/compat.tftest.hcl — Chạy terraform test trước khi gắn tag v3.0.0
+          run "verify_encrypted_default_and_outputs" {
+            command = plan
+            variables {
+              service_name = "test-cluster"
+            }
+            assert {
+              condition     = aws_ebs_volume.data.encrypted == true
+              error_message = "v3.0.0 must enable storage encryption by default"
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. **Kiểm chứng module bằng `terraform test` trước khi gắn tag phát hành và kiểm tra `plan` ở môi trường canary:**
+             ```bash
+             terraform test
+             # Sau khi gắn tag v3.0.0, chỉ nâng cấp thử trên dev -> staging:
+             terraform init -upgrade && terraform plan -no-color
+             ```
+          2. **Case biên cần tự thử:** khi nâng cấp lên `v3.0.0` làm đổi mặc định mã hóa trên ổ đĩa/DB đã có dữ liệu thật (`forces replacement`), nhóm nền tảng phải ghi rõ trong **Migration Guide** cách giữ nguyên giá trị thuộc tính cũ (`kms_key_id = null` / snapshot-and-restore) để các đội sản xuất nâng cấp module mà không mất dữ liệu đang chạy.
         readmeRelated: {anchorList: []}
       - index: 2
         situation: "Trong lúc triển khai một hệ thống báo cáo mới bằng IaC, công cụ đã tạo thành công mạng và ổ đĩa nhưng lỗi ở bước cấp quyền truy cập cơ sở dữ liệu; pipeline đánh dấu thất bại và người vận hành dự định chạy lại từ đầu mà chưa xem trạng thái thực tế. Bộ phận tài chính ghi nhận chi phí phát sinh từ tài nguyên còn tồn tại, còn yêu cầu khôi phục dịch vụ không cho phép xóa nhầm dữ liệu đã ghi; nhóm cần đánh giá hậu quả của lần áp dụng một phần, độ khớp giữa state với tài nguyên thực và các kiểm tra cần có trước khi thử lại hoặc xử lý tài nguyên dư."
         resolve: "Dừng ngay ý định xóa sạch hoặc chạy lại một cách mù quáng từ đầu; trước tiên kiểm tra tệp state hiện tại và đối chiếu trực tiếp với danh sách tài nguyên thực tế trên đám mây để biết chính xác những tài nguyên nào đã được tạo thành công và đã ghi nhận vào state. Chạy bước lập kế hoạch (plan) trên chính trạng thái hiện hữu để công cụ tính toán phần chênh lệch còn thiếu thay vì tạo lại mạng và ổ đĩa đã tồn tại; nếu có tài nguyên đã tạo trên đám mây nhưng chưa kịp lưu vào state do ngắt kết nối, hãy import tài nguyên đó vào state trước khi tiếp tục. Sau khi xác định nguyên nhân lỗi cấp quyền (như thiếu quyền IAM hoặc sai thông số cơ sở dữ liệu), sửa mã IaC và chạy apply tiếp để hoàn tất phần còn thiếu; chỉ thu hồi các tài nguyên dư thừa sau khi đã xác minh chúng không chứa dữ liệu cần bảo toàn."
         knowledge: "Trong quá trình triển khai một tập hợp tài nguyên, phần lớn công cụ IaC không hỗ trợ cơ chế giao dịch hoàn nguyên toàn bộ (all-or-nothing rollback) như cơ sở dữ liệu; một lần chạy thất bại giữa chừng sẽ để lại hạ tầng ở trạng thái áp dụng một phần (partial apply). Nhờ tính lũy đẳng (idempotency) và bản ghi state cập nhật theo từng tài nguyên hoàn tất, cách khôi phục chuẩn mực là sửa nguyên nhân gốc và tái hội tụ từ trạng thái hiện tại qua bước plan/apply tiếp theo, đồng thời kiểm tra tình trạng ổ đĩa và dữ liệu thực tế trước khi thực hiện bất kỳ thao tác dọn dẹp tài nguyên nào."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          `terraform apply` **không có cơ chế giao dịch rollback toàn bộ** (*all-or-nothing*): khi lỗi xảy ra ở bước cấp quyền DB, phần VPC, subnet và ổ đĩa EBS đã tạo thành công trước đó vẫn tiếp tục tồn tại trên đám mây (và phát sinh chi phí). Nếu người vận hành chạy `terraform destroy` hoặc xóa file state để chạy lại từ đầu:
+          1. Chạy `destroy` có thể xóa sạch ổ đĩa đang chứa dữ liệu báo cáo đã ghi.
+          2. Xóa state rồi chạy lại sẽ tạo thêm bộ VPC/ổ đĩa thứ hai, để lại bộ cũ thành **tài nguyên mồ côi (orphan resources)** tốn tiền vô ích.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Runbook khôi phục từ trạng thái Partial Apply có kiểm chứng an toàn (`recover_partial_apply.sh`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          # Bước 1: Kiểm tra chính xác những gì ĐÃ được ghi nhận trong remote state hiện tại
+          terraform init
+          terraform state list
+
+          # Bước 2: Đối chiếu với thực tế trên cloud xem có tài nguyên nào bị tạo nhưng rớt khỏi state khi crash
+          aws ec2 describe-volumes --filters "Name=tag:Project,Values=reporting-new" \
+            --query "Volumes[*].{ID:VolumeId,State:State,Size:Size,Attachments:Attachments[*].InstanceId}"
+
+          # Bước 3: Kiểm tra plan trên hiện trạng hiện có (tính lũy đẳng sẽ bỏ qua mạng & ổ đĩa đã tạo)
+          terraform plan -no-color -out=resume.tfplan
+          # Xác minh output plan CHỈ tạo/cập nhật phần DB permission bị lỗi trước đó (0 destroy trên ổ đĩa/mạng)!
+          ```
+
+          **Ví dụ sửa lỗi IAM/DB permission rồi tái hội tụ (Idempotent Convergence):**
+          ```hcl
+          # Đảm bảo ổ đĩa dữ liệu luôn có chặn xóa nhầm trong lúc thao tác khôi phục
+          resource "aws_ebs_volume" "reporting_data" {
+            availability_zone = "ap-southeast-1a"
+            size              = 200
+            encrypted         = true
+            lifecycle { prevent_destroy = true }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. **Chạy `terraform plan` xác minh mạng và ổ đĩa không bị tạo lại hay xóa, sau đó mới chạy `terraform apply resume.tfplan`:**
+             ```bash
+             terraform apply resume.tfplan
+             terraform plan -detailed-exitcode # Kỳ vọng exit 0: hạ tầng đã hội tụ 100%
+             ```
+          2. **Case biên cần tự thử:**
+             - Nếu một tài nguyên vừa tạo dở lúc lỗi và bị Terraform gắn nhãn **`(tainted)`** trong state (`terraform state list` hoặc `plan` báo `is tainted, so must be replaced`): kiểm tra xem tài nguyên đó có chứa dữ liệu quan trọng không (nếu là ổ đĩa/DB đã ghi dữ liệu, **chụp snapshot trước** hoặc dùng `terraform untaint` nếu cấu hình thực tế đã hoàn chỉnh thay vì để Terraform thay thế mù!).
+             - Sau khi hoàn tất, rà soát các tài nguyên thử nghiệm không dùng tới nữa bằng tag `Project=reporting-new` và chỉ xóa sau khi xác nhận không gắn dữ liệu cần bảo toàn.
         readmeRelated: {anchorList: []}

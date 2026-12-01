@@ -6,21 +6,298 @@ caseStudy:
         situation: "Một nền tảng đặt vé chạy Amazon EC2 phía sau Application Load Balancer ở hai Availability Zone và lưu giao dịch trong Amazon RDS Multi-AZ tại một AWS Region. Sau sự cố giả lập làm cả Region không truy cập được, hệ thống vẫn không phục vụ khách dù trước đó đã vượt qua kiểm thử mất một AZ; doanh nghiệp yêu cầu RTO 45 phút và RPO 5 phút, trong khi ngân sách không đủ duy trì toàn bộ năng lực xử lý ở Region thứ hai. Nhóm kiến trúc phải đánh giá mức bảo vệ hiện có và các ràng buộc khi mở rộng khả năng khôi phục."
         resolve: "Nhận diện rằng ALB 2 AZ và RDS Multi-AZ chỉ bảo vệ trước sự cố cấp Availability Zone chứ không chống được sự cố toàn Region. Để đạt RTO 45 phút và RPO 5 phút mà không phải chạy Active-Active tốn kém gấp đôi ở Region thứ hai, triển khai chiến lược dự phòng liên vùng dạng Pilot Light (hoặc Warm Standby tinh gọn): tạo RDS Cross-Region Read Replica (hoặc cân nhắc Amazon Aurora Global Database nếu cần độ trễ sao chép tính bằng giây để đảm bảo RPO dưới 5 phút) cùng VPC, ALB và Auto Scaling Group dựng sẵn qua Infrastructure as Code ở mức công suất bằng 0 hoặc tối thiểu tại Region phụ. Kết hợp Amazon Route 53 Health Check với Failover Routing (TTL thấp) và kịch bản tự động thăng cấp bản sao CSDL cùng scale out EC2 để kịp phục hồi trong 45 phút. Phù hợp khi ngân sách hạn chế không cho phép duy trì compute toàn tải ở Region dự phòng."
         knowledge: "AWS Region là tập hợp các Availability Zone độc lập về nguồn điện và mạng trong một khu vực địa lý, nên mọi cấu hình Multi-AZ (ALB đa AZ, RDS Multi-AZ) chỉ cô lập lỗi ở mức AZ chứ không bảo vệ khi cả Region gặp sự cố. Để đáp ứng RTO/RPO liên vùng trong ngân sách kiểm soát, cần kết hợp sao chép dữ liệu bất đồng bộ Cross-Region với mô hình Pilot Light/Warm Standby và chuyển hướng DNS qua Route 53 thay vì chỉ sao lưu nguội (Backup & Restore) vốn khó đạt RTO 45 phút."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Cấu hình hiện tại (EC2 sau ALB 2 AZ + RDS Multi-AZ trong **một AWS Region**) chỉ chống được lỗi cấp Availability Zone. Khi toàn bộ Region chính gặp sự cố, cả ALB lẫn RDS Primary/Standby đều mất khả năng truy cập.
+          - Nếu chỉ dùng **Backup & Restore** (copy snapshot RDS sang Region phụ rồi khôi phục): thời gian tạo lại DB + khởi chạy hạ tầng thường mất 1,5–4 giờ → vi phạm **RTO 45 phút** và **RPO 5 phút**.
+          - Nếu dùng **Active-Active** đa vùng toàn phần: chi phí hạ tầng compute + DB tăng ~100% → vượt ngân sách.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Hạ tầng Pilot Light / Warm Standby tinh gọn ở Region phụ kèm Route 53 Failover (Terraform `aws_dr_pilot_light.tf`):**
+          ```hcl
+          provider "aws" {
+            alias  = "primary"
+            region = "ap-southeast-1"
+          }
+
+          provider "aws" {
+            alias  = "dr"
+            region = "ap-southeast-3"
+          }
+
+          # RDS Cross-Region Read Replica (dùng KMS key riêng tại Region DR để mã hóa bản sao)
+          resource "aws_kms_key" "dr_rds_key" {
+            provider            = aws.dr
+            description         = "KMS key for DR RDS Read Replica"
+            enable_key_rotation = true
+          }
+
+          resource "aws_db_instance" "ticketing_dr_replica" {
+            provider            = aws.dr
+            identifier          = "ticketing-db-dr"
+            replicate_source_db = aws_db_instance.ticketing_primary.arn
+            instance_class      = "db.r6i.large"
+            kms_key_id          = aws_kms_key.dr_rds_key.arn
+            storage_encrypted   = true
+          }
+
+          # Auto Scaling Group Pilot Light ở Region DR: giữ min=0 hoặc 1 node nền, scale out khi failover
+          resource "aws_autoscaling_group" "ticketing_dr_asg" {
+            provider            = aws.dr
+            name                = "ticketing-dr-asg"
+            min_size            = 0
+            max_size            = 12
+            desired_capacity    = 0
+            vpc_zone_identifier = var.dr_private_subnets
+            launch_template {
+              id      = aws_launch_template.ticketing_dr.id
+              version = "$Latest"
+            }
+          }
+
+          # Route 53 Health Check + Failover Routing (TTL = 60s)
+          resource "aws_route53_health_check" "primary_alb" {
+            fqdn              = aws_lb.primary.dns_name
+            port              = 443
+            type              = "HTTPS"
+            resource_path     = "/health"
+            request_interval  = 10
+            failure_threshold = 3
+          }
+
+          resource "aws_route53_record" "tickets_primary" {
+            zone_id         = var.zone_id
+            name            = "tickets.example.com"
+            type            = "A"
+            set_identifier  = "primary"
+            failover_routing_policy { type = "PRIMARY" }
+            health_check_id = aws_route53_health_check.primary_alb.id
+            alias {
+              name                   = aws_lb.primary.dns_name
+              zone_id                = aws_lb.primary.zone_id
+              evaluate_target_health = true
+            }
+          }
+
+          resource "aws_route53_record" "tickets_dr" {
+            zone_id        = var.zone_id
+            name           = "tickets.example.com"
+            type           = "A"
+            set_identifier = "dr"
+            failover_routing_policy { type = "SECONDARY" }
+            alias {
+              name                   = aws_lb.dr.dns_name
+              zone_id                = aws_lb.dr.zone_id
+              evaluate_target_health = true
+            }
+          }
+          ```
+
+          **B. Script tự động hóa chuyển đổi Region DR (đạt RTO < 45 phút):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          # 1. Thăng cấp RDS Cross-Region Read Replica thành Primary độc lập tại ap-southeast-3
+          aws rds promote-read-replica --region ap-southeast-3 --db-instance-identifier ticketing-db-dr
+          aws rds wait db-instance-available --region ap-southeast-3 --db-instance-identifier ticketing-db-dr
+
+          # 2. Mở rộng Auto Scaling Group từ 0 lên mức chạy tải thực tế
+          aws autoscaling update-auto-scaling-group --region ap-southeast-3 \
+            --auto-scaling-group-name ticketing-dr-asg --min-size 4 --desired-capacity 6
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. **Kiểm tra tĩnh cấu hình Terraform và theo dõi `ReplicaLag` trên CloudWatch:**
+             ```bash
+             terraform fmt -check && terraform validate
+             aws cloudwatch get-metric-statistics --region ap-southeast-3 \
+               --namespace AWS/RDS --metric-name ReplicaLag \
+               --dimensions Name=DBInstanceIdentifier,Value=ticketing-db-dr \
+               --statistics Maximum --period 60 --start-time 2026-11-30T00:00:00Z --end-time 2026-11-30T01:00:00Z
+             ```
+          2. **Case biên cần tự thử:**
+             - Nếu độ trễ sao chép `ReplicaLag` của RDS PostgreSQL/MySQL thường xuyên vượt 3–5 phút vào giờ cao điểm bán vé (đe dọa RPO 5 phút), cân nhắc nâng cấp lên **Amazon Aurora Global Database** (sao chép tầng storage liên vùng thường dưới 1 giây).
+             - Khi bật mã hóa RDS bằng KMS, lưu ý KMS key mang tính vùng (Regional) nên bắt buộc khai báo `kms_key_id` thuộc Region DR cho `aws_db_instance.ticketing_dr_replica`.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một ứng dụng phân tích ở tài khoản AWS của đối tác cần đọc đối tượng trong Amazon S3 của công ty, nơi dữ liệu được mã hóa bằng AWS KMS. Nhật ký cho thấy ứng dụng đã AssumeRole thành công nhưng lệnh đọc một nhóm đối tượng vẫn trả AccessDenied; chính sách bucket, IAM role, KMS key policy và quy tắc quản trị tổ chức do các đội khác nhau kiểm soát. Trước hạn bàn giao dữ liệu, nhóm bảo mật phải xác định lớp quyền nào đang cản trở truy cập mà vẫn duy trì nguyên tắc đặc quyền tối thiểu."
         resolve: "Kiểm tra tuần tự tất cả các lớp đánh giá quyền liên tài khoản vì đối tác đã AssumeRole thành công nhưng vẫn gặp AccessDenied trên nhóm đối tượng mã hóa KMS: rà soát S3 Bucket Policy xem có Explicit Deny hoặc thiếu quyền s3:GetObject cho ARN của role đích, kiểm tra Service Control Policy (SCP) ở cấp AWS Organizations xem có chặn truy cập liên tài khoản/điều kiện vùng hay không, và đặc biệt kiểm tra KMS Key Policy (vốn không tự động kế thừa từ IAM Policy nếu thiếu câu lệnh ủy quyền cho tài khoản đối tác hoặc điều kiện kms:ViaService) cùng quyền kms:Decrypt trên IAM Role đối với đúng KMS Key của nhóm đối tượng bị lỗi. Bổ sung quyền tối thiểu giới hạn đúng prefix S3 và đúng KMS Key ARN tương ứng, đồng thời kiểm tra xem nhóm đối tượng lỗi có dùng khóa KMS riêng hoặc chính sách S3 Access Point khác hay không."
         knowledge: "Trên AWS, truy cập liên tài khoản vào đối tượng S3 mã hóa bằng SSE-KMS chỉ được phép khi mọi lớp liên quan đều có câu lệnh Allow và không có bất kỳ Explicit Deny nào: IAM Role Policy, S3 Bucket Policy, KMS Key Policy, cùng các lớp rào cản như SCP hoặc VPC Endpoint Policy. Khác với tài nguyên IAM thông thường, KMS Key Policy không mặc định tin cậy các quyền IAM từ tài khoản khác trừ khi chính sách khóa cấp quyền trực tiếp hoặc ủy quyền tường minh."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Ứng dụng đối tác đã `sts:AssumeRole` thành công vào tài khoản công ty (hoặc truy cập trực tiếp từ tài khoản đối tác) nhưng `s3:GetObject` bị **`AccessDenied`** trên một nhóm đối tượng. Trên AWS, truy cập liên tài khoản vào đối tượng **S3 SSE-KMS** chỉ thành công khi **tất cả các lớp đánh giá quyền đồng thời cho phép (`Allow`) và không có `Explicit Deny`**:
+          1. IAM Identity Policy gắn trên Role.
+          2. S3 Bucket Policy (hoặc S3 Access Point Policy).
+          3. **KMS Key Policy** (điểm hay sót nhất: mặc định KMS Key Policy chỉ tin cậy tài khoản gốc, không tự nhận quyền từ IAM nếu thiếu câu lệnh cấp quyền hoặc khác khóa KMS cho prefix đó).
+          4. AWS Organizations **SCP** / VPC Endpoint Policy.
+
+          **Phản ví dụ cấu hình sai phổ biến (chỉ mở IAM + S3, quên KMS Key Policy hoặc sai ARN khóa KMS của nhóm đối tượng):**
+          ```json
+          // S3 Bucket Policy đã Allow s3:GetObject, nhưng KMS Key Policy chỉ cho phép "arn:aws:iam::<OWNER_ACCT>:root"
+          // hoặc nhóm đối tượng lỗi được tải lên bằng một KMS CMK khác ARN!
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Bộ 3 chính sách đặc quyền tối thiểu đồng bộ (giới hạn đúng prefix `partner-analytics/` và đúng KMS Key ARN):**
+
+          **1) IAM Role Policy (`iam_partner_read_policy.json`):**
+          ```json
+          {
+            "Version": "2012-10-17",
+            "Statement": [
+              {
+                "Sid": "ReadScopedS3Prefix",
+                "Effect": "Allow",
+                "Action": ["s3:GetObject"],
+                "Resource": "arn:aws:s3:::company-data-lake/partner-analytics/*"
+              },
+              {
+                "Sid": "DecryptScopedKmsKey",
+                "Effect": "Allow",
+                "Action": ["kms:Decrypt", "kms:DescribeKey"],
+                "Resource": "arn:aws:kms:ap-southeast-1:<OWNER_ACCOUNT_ID>:key/<KEY_ID>",
+                "Condition": {
+                  "StringEquals": {
+                    "kms:ViaService": "s3.ap-southeast-1.amazonaws.com"
+                  }
+                }
+              }
+            ]
+          }
+          ```
+
+          **2) S3 Bucket Policy (`s3_bucket_policy.json`):**
+          ```json
+          {
+            "Version": "2012-10-17",
+            "Statement": [
+              {
+                "Sid": "AllowPartnerRoleReadPrefix",
+                "Effect": "Allow",
+                "Principal": { "AWS": "arn:aws:iam::<PARTNER_ACCOUNT_ID>:role/PartnerAnalyticsRole" },
+                "Action": "s3:GetObject",
+                "Resource": "arn:aws:s3:::company-data-lake/partner-analytics/*"
+              }
+            ]
+          }
+          ```
+
+          **3) KMS Key Policy (`kms_key_policy.json`):**
+          ```json
+          {
+            "Version": "2012-10-17",
+            "Statement": [
+              {
+                "Sid": "EnableRootAdmin",
+                "Effect": "Allow",
+                "Principal": { "AWS": "arn:aws:iam::<OWNER_ACCOUNT_ID>:root" },
+                "Action": "kms:*",
+                "Resource": "*"
+              },
+              {
+                "Sid": "AllowPartnerDecryptViaS3",
+                "Effect": "Allow",
+                "Principal": { "AWS": "arn:aws:iam::<PARTNER_ACCOUNT_ID>:role/PartnerAnalyticsRole" },
+                "Action": ["kms:Decrypt", "kms:DescribeKey"],
+                "Resource": "*",
+                "Condition": {
+                  "StringEquals": {
+                    "kms:ViaService": "s3.ap-southeast-1.amazonaws.com"
+                  }
+                }
+              }
+            ]
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. **Kiểm tra xem nhóm đối tượng lỗi có đang dùng một `SSEKMSKeyId` khác với các đối tượng đọc được không, và mô phỏng chính sách IAM:**
+             ```bash
+             aws s3api head-object --bucket company-data-lake --key partner-analytics/2026/sample.parquet \
+               --query '{SSE:ServerSideEncryption, KMSKey:SSEKMSKeyId}'
+             aws iam simulate-principal-policy \
+               --policy-source-arn arn:aws:iam::<PARTNER_ACCOUNT_ID>:role/PartnerAnalyticsRole \
+               --action-names s3:GetObject kms:Decrypt \
+               --resource-arns arn:aws:s3:::company-data-lake/partner-analytics/2026/sample.parquet
+             ```
+          2. **Case biên cần tự thử:** kiểm tra thêm **VPC Endpoint Policy** (nếu đối tác đọc qua S3 Gateway Endpoint trong VPC riêng) và **AWS Organizations SCP** xem có điều kiện `aws:RequestedRegion` hay `aws:PrincipalAccount` đang chặn âm thầm bằng `Explicit Deny` không.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Một dịch vụ xử lý đơn hàng sử dụng Amazon EC2 trong các private subnet trải trên ba Availability Zone, phải truy cập Amazon S3 và một API thanh toán công khai. Toàn bộ lưu lượng đi ra đang qua một NAT Gateway ở một AZ nên hóa đơn truyền dữ liệu tăng mạnh và khi AZ này gặp sự cố, máy chủ ở hai AZ còn lại cũng không gọi được API đối tác. Nhóm hạ tầng cần phân tích bảng định tuyến, loại đích truy cập, chi phí mạng và khả năng chịu lỗi trước khi thiết kế lại kết nối."
         resolve: "Tách riêng lưu lượng truy cập Amazon S3 khỏi NAT Gateway bằng cách triển khai S3 Gateway VPC Endpoint (miễn phí giờ chạy và không tính phí xử lý dữ liệu qua NAT) gắn vào các Route Table của private subnet ở cả ba Availability Zone, giúp giảm ngay hóa đơn truyền dữ liệu. Với lưu lượng gọi API thanh toán công khai cần đi qua NAT, triển khai mỗi AZ một NAT Gateway độc lập kèm Route Table riêng cho từng private subnet theo đúng AZ để loại bỏ điểm lỗi đơn (SPOF) khi một AZ gặp sự cố và tránh phí truyền dữ liệu Cross-AZ từ hai AZ còn lại sang AZ chứa NAT cũ. Áp dụng hiệu quả nhất khi lưu lượng tới S3 lớn và yêu cầu tính sẵn sàng cao ở cả ba AZ."
         knowledge: "Đặt một NAT Gateway duy nhất ở một AZ vừa tạo điểm lỗi đơn cho kết nối đi ra của toàn bộ các AZ khác, vừa phát sinh phí Cross-AZ Data Transfer cho lưu lượng từ các AZ còn lại đi qua nó. Gateway VPC Endpoint cho Amazon S3 và DynamoDB định tuyến lưu lượng nội bộ trong hạ tầng mạng AWS không qua NAT Gateway hay Internet Gateway, giúp tối ưu đồng thời độ tin cậy, bảo mật và chi phí mạng."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Thiết kế dùng **1 NAT Gateway duy nhất ở AZ-a** cho cả 3 AZ gây ra đồng thời 3 vấn đề nghiêm trọng:
+          1. **Single Point of Failure (SPOF):** khi AZ-a mất mạng, private subnet ở AZ-b và AZ-c cũng mất đường ra Internet tới API thanh toán.
+          2. **Phí NAT Processing cho lưu lượng S3 ($0.045/GB):** toàn bộ dữ liệu đọc/ghi S3 bị đẩy vòng ra NAT Gateway rồi quay lại S3.
+          3. **Phí Cross-AZ Data Transfer ($0.01/GB mỗi chiều):** lưu lượng từ AZ-b và AZ-c sang AZ-a để đi qua NAT phát sinh thêm cước liên AZ.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Kiến trúc 3 NAT Gateway độc lập theo AZ + S3 Gateway VPC Endpoint miễn phí (Terraform `vpc_3az_nat_s3.tf`):**
+          ```hcl
+          variable "azs" {
+            default = ["ap-southeast-1a", "ap-southeast-1b", "ap-southeast-1c"]
+          }
+
+          # 1. S3 Gateway Endpoint (0$/giờ, 0$/GB xử lý) gắn trực tiếp vào 3 Private Route Tables
+          resource "aws_vpc_endpoint" "s3_gateway" {
+            vpc_id            = aws_vpc.orders.id
+            service_name      = "com.amazonaws.ap-southeast-1.s3"
+            vpc_endpoint_type = "Gateway"
+            route_table_ids   = aws_route_table.private[*].id
+          }
+
+          # 2. Mỗi AZ một EIP + NAT Gateway riêng ở public subnet tương ứng
+          resource "aws_eip" "nat" {
+            count  = 3
+            domain = "vpc"
+          }
+
+          resource "aws_nat_gateway" "per_az" {
+            count         = 3
+            allocation_id = aws_eip.nat[count.index].id
+            subnet_id     = aws_subnet.public[count.index].id
+          }
+
+          # 3. Mỗi Private Subnet gắn đúng Route Table trỏ NAT Gateway trong cùng AZ (loại bỏ SPOF & Cross-AZ)
+          resource "aws_route_table" "private" {
+            count  = 3
+            vpc_id = aws_vpc.orders.id
+            route {
+              cidr_block     = "0.0.0.0/0"
+              nat_gateway_id = aws_nat_gateway.per_az[count.index].id
+            }
+          }
+
+          resource "aws_route_table_association" "private_assoc" {
+            count          = 3
+            subnet_id      = aws_subnet.private[count.index].id
+            route_table_id = aws_route_table.private[count.index].id
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. **Kiểm tra tĩnh Terraform và xác minh bảng định tuyến thực tế (prefix list S3 đi qua `vpce-`, còn `0.0.0.0/0` trỏ `nat-` cùng AZ):**
+             ```bash
+             terraform fmt -check && terraform validate
+             aws ec2 describe-route-tables --filters "Name=vpc-id,Values=<VPC_ID>" \
+               --query "RouteTables[*].{ID:RouteTableId,Routes:Routes[*].{Dest:DestinationCidrBlock,Prefix:DestinationPrefixListId,Nat:NatGatewayId,Vpce:GatewayId}}"
+             ```
+          2. **Case biên cần tự thử:**
+             - Lưu ý kiểm tra lại **S3 Bucket Policy**: nếu có điều kiện chặn theo Public IP (`aws:SourceIp` của NAT cũ), lưu lượng đi qua S3 Gateway Endpoint sẽ mang địa chỉ private VPC và có thể bị từ chối nếu không chuyển điều kiện sang `aws:SourceVpce` hoặc `aws:SourceVpc`.
+             - Nếu dịch vụ cũng gọi DynamoDB nhiều, thêm tương tự `com.amazonaws.ap-southeast-1.dynamodb` Gateway Endpoint (cũng miễn phí!).
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -30,14 +307,210 @@ caseStudy:
         situation: "Một trang thương mại điện tử chạy nhóm Amazon EC2 Auto Scaling phía sau Application Load Balancer và đặt chính sách mở rộng dựa trên CPU trung bình. Khi mở bán giới hạn, CPU vẫn dưới 35% nhưng độ trễ p99 tăng gấp sáu, số phản hồi 504 tăng và thời gian khởi tạo máy mới mất bảy phút; nhóm phát triển nghi ngờ một dịch vụ kiểm tra tồn kho nằm ngoài cụm ứng dụng bị nghẽn. Đội vận hành phải đối chiếu các chỉ số cân bằng tải, phụ thuộc dịch vụ và tốc độ mở rộng để xác định nguồn gây suy giảm."
         resolve: "Đối chiếu các chỉ số CloudWatch của ALB (TargetResponseTime, HTTPCode_ELB_504_Count, HTTPCode_Target_5XX_Count, RequestCountPerTarget) với dữ liệu truy vết phân tán (AWS X-Ray) để tách bạch độ trễ phát sinh tại cụm EC2 hay tại dịch vụ kiểm tra tồn kho bên ngoài. Nếu nghẽn nằm ở dịch vụ tồn kho bên ngoài, chỉ tăng thêm EC2 sẽ không giải quyết được lỗi 504 mà còn dội thêm tải làm dịch vụ tồn kho sập nặng hơn; cần áp dụng timeout chặt, Circuit Breaker và cache tồn kho tạm thời. Đồng thời thay chính sách scale theo CPU trung bình bằng RequestCountPerTarget (hoặc độ trễ) và rút ngắn thời gian khởi tạo 7 phút bằng Golden AMI dựng sẵn (EC2 Image Builder) kết hợp Auto Scaling Warm Pool hoặc Scheduled Scaling trước giờ mở bán. Phù hợp khi có đợt mở bán dự báo được thời điểm và tồn tại phụ thuộc đồng bộ ngoài cụm."
         knowledge: "Chính sách EC2 Auto Scaling dựa trên CPU trung bình thường không phát hiện được tình trạng nghẽn luồng/kết nối do ứng dụng chờ I/O từ dịch vụ bên ngoài, khiến CPU vẫn thấp (<35%) trong khi độ trễ p99 và lỗi 504 Gateway Timeout tăng vọt. Thời gian khởi tạo instance dài (7 phút) làm Reactive Scaling phản ứng quá muộn trước đỉnh tải ngắn, đòi hỏi kết hợp Golden AMI, Warm Pool hoặc Scheduled Scaling."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi hệ thống thương mại điện tử gặp đợt mở bán giới hạn mà **CPU EC2 dưới 35%** trong khi **độ trễ P99 tăng 6x** và **ALB trả `504 Gateway Timeout`**, nguyên nhân gốc rễ gồm hai lớp:
+          1. **Nghẽn I/O ở phụ thuộc ngoài (External Inventory Service):** các worker thread trên EC2 bị treo chờ phản hồi từ dịch vụ tồn kho (không tốn CPU nên CPU < 35%), làm cạn pool kết nối và vượt quá `idle_timeout` của ALB → ALB ngắt kết nối và trả `504`.
+          2. **Scaling sai chỉ số & khởi tạo chậm:** scale theo `ASGAverageCPUUtilization` sẽ **không bao giờ kích hoạt**, còn nếu kích hoạt thì 7 phút boot + cài đặt User Data khiến máy mới lên sau khi đợt mở bán đã kết thúc.
+
+          **Bảng đối chiếu CloudWatch & X-Ray để khoanh vùng đúng nguồn nghẽn:**
+          ```text
+          | Chỉ số CloudWatch / X-Ray     | Nghẽn do EC2 quá tải CPU   | Nghẽn do Inventory Service ngoài |
+          |-------------------------------|----------------------------|----------------------------------|
+          | CPUUtilization                | > 80%                      | < 35% (thread ngủ chờ I/O)       |
+          | ALB TargetResponseTime P99    | Tăng mạnh                  | Tăng mạnh (= thời gian chờ HTTP) |
+          | ALB HTTPCode_ELB_504_Count    | Thấp hoặc tăng muộn        | Tăng đột biến ngay khi hết timeout|
+          | X-Ray Subsegment Inventory    | Nhanh (<50ms)              | Chiếm 90%+ tổng thời gian trace  |
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Auto Scaling theo `ALBRequestCountPerTarget` + Warm Pool (Golden AMI) + Scheduled Scaling (Terraform `ec2_warm_pool.tf`):**
+          ```hcl
+          resource "aws_autoscaling_group" "web_asg" {
+            name                = "ecom-web-asg"
+            min_size            = 4
+            max_size            = 40
+            vpc_zone_identifier = var.private_subnets
+            target_group_arns   = [aws_lb_target_group.web.arn]
+
+            launch_template {
+              id      = aws_launch_template.golden_ami.id # Đã cài sẵn app & agent qua EC2 Image Builder
+              version = "$Latest"
+            }
+
+            # Warm Pool giữ sẵn 8 instance ở trạng thái Stopped (chỉ trả phí EBS, 0$ EC2 compute) -> lên tải trong ~45s
+            warm_pool {
+              pool_state                  = "Stopped"
+              min_size                    = 8
+              max_group_prepared_capacity = 24
+            }
+          }
+
+          # Đổi metric scale từ CPU sang số request trên mỗi Target
+          resource "aws_autoscaling_policy" "req_per_target" {
+            name                   = "scale-by-alb-requests"
+            autoscaling_group_name = aws_autoscaling_group.web_asg.name
+            policy_type            = "TargetTrackingScaling"
+            target_tracking_configuration {
+              predefined_metric_specification {
+                predefined_metric_type = "ALBRequestCountPerTarget"
+                resource_label         = "${aws_lb.web.arn_suffix}/${aws_lb_target_group.web.arn_suffix}"
+              }
+              target_value = 300.0
+            }
+          }
+          ```
+
+          **B. Bảo vệ dịch vụ tồn kho bằng Timeout chặt + Circuit Breaker + Cache dự phòng (`InventoryResilienceClient.java`):**
+          ```java
+          package com.example.ecom;
+
+          import java.util.concurrent.atomic.AtomicInteger;
+          import java.util.concurrent.atomic.AtomicLong;
+          import java.util.function.IntSupplier;
+
+          public class InventoryResilienceClient {
+              private final AtomicInteger consecutiveFailures = new AtomicInteger(0);
+              private final AtomicLong openUntilEpochMs = new AtomicLong(0L);
+              private final int failureThreshold;
+              private final long openWindowMs;
+
+              public InventoryResilienceClient(int failureThreshold, long openWindowMs) {
+                  this.failureThreshold = failureThreshold;
+                  this.openWindowMs = openWindowMs;
+              }
+
+              public int checkStock(IntSupplier remoteCall, int cachedFallbackStock, long nowMs) {
+                  if (nowMs < openUntilEpochMs.get()) {
+                      return cachedFallbackStock; // Circuit OPEN: ngắt gọi inventory đang nghẽn, trả fallback
+                  }
+                  try {
+                      int stock = remoteCall.getAsInt();
+                      consecutiveFailures.set(0);
+                      return stock;
+                  } catch (RuntimeException ex) {
+                      if (consecutiveFailures.incrementAndGet() >= failureThreshold) {
+                          openUntilEpochMs.set(nowMs + openWindowMs);
+                      }
+                      return cachedFallbackStock;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  InventoryResilienceClient client = new InventoryResilienceClient(3, 15_000L);
+                  long t = 1_000L;
+                  for (int i = 0; i < 3; i++) {
+                      client.checkStock(() -> { throw new RuntimeException("Timeout 800ms"); }, 5, t + i * 100);
+                  }
+                  int fallback = client.checkStock(() -> { throw new AssertionError("Should not call when OPEN!"); }, 5, t + 500);
+                  if (fallback != 5) throw new AssertionError("Expected fallback stock");
+                  System.out.println("Circuit breaker protected downstream inventory -> fallback=" + fallback);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. **Biên dịch kiểm chứng Circuit Breaker và kiểm tra tĩnh Terraform:**
+             ```bash
+             javac InventoryResilienceClient.java && java InventoryResilienceClient
+             terraform fmt -check && terraform validate
+             ```
+          2. **Case biên cần tự thử:**
+             - Đặt `HTTP timeout` tới Inventory Service (ví dụ `1.5s`) **nhỏ hơn** `ALB idle_timeout` (`60s`) để ứng dụng luôn chủ động trả phản hồi lỗi gọn/fallback thay vì để ALB tự cắt kết nối và trả `504`.
+             - Trước giờ mở bán 20 phút, bật thêm `aws_autoscaling_schedule` đưa `min_size` từ 4 lên 16 để không phải chờ Warm Pool khởi động ngay giây đầu tiên.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một công ty truyền thông lưu hàng triệu video và bản ghi kiểm toán trong Amazon S3; video mới cần phát gần như ngay lập tức, còn hồ sơ kiểm toán phải được giữ bảy năm nhưng hiếm khi truy xuất. Sau một năm, dung lượng và hóa đơn tăng liên tục, trong khi một số dữ liệu cũ đôi khi vẫn phải cung cấp trong ngày để phục vụ yêu cầu pháp lý. Nhóm quản trị phải đánh giá vòng đời đối tượng, thời gian truy xuất, phí lưu trữ và phí lấy dữ liệu mà không vi phạm yêu cầu lưu giữ."
         resolve: "Tách tiền tố (prefix) hoặc bucket giữa kho video và kho hồ sơ kiểm toán để áp dụng S3 Lifecycle Policy riêng: video mới phát ngay đặt ở S3 Standard (hoặc S3 Intelligent-Tiering nếu mẫu truy cập thay đổi khó đoán) rồi chuyển video ít xem sang S3 Standard-IA hoặc S3 Glacier Instant Retrieval để vẫn đọc với độ trễ mili-giây. Với hồ sơ kiểm toán giữ bảy năm nhưng đôi lúc cần xuất trong ngày cho pháp lý, chuyển sang S3 Glacier Flexible Retrieval (cho phép khôi phục trong vài phút ở mức Expedited hoặc 3–5 giờ ở mức Standard, đáp ứng giao trong ngày với đơn giá lưu trữ thấp), tránh đẩy sang Glacier Deep Archive (khôi phục chuẩn 12 giờ, có rủi ro trễ hạn trong ngày) và cấu hình Expiration đúng bảy năm kèm S3 Object Lock nếu cần chống sửa/xóa. Cần lưu ý thời gian lưu tối thiểu (90–180 ngày) và phí chuyển tiếp với hàng triệu tệp nhỏ."
         knowledge: "Các lớp lưu trữ Amazon S3 cân bằng giữa đơn giá lưu trữ GB/tháng, phí truy xuất/khôi phục (retrieval fee), thời gian lưu tối thiểu và độ trễ phục hồi: S3 Glacier Instant Retrieval phục vụ truy cập tức thì, S3 Glacier Flexible Retrieval phù hợp khôi phục từ vài phút đến vài giờ, còn S3 Glacier Deep Archive tiết kiệm nhất nhưng thời gian khôi phục từ 12 đến 48 giờ. Ngoài ra, gộp tệp nhỏ hoặc đánh giá tỷ lệ chuyển tiếp giúp tránh chi phí transition vượt phần tiết kiệm lưu trữ."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Giữ toàn bộ hàng triệu video cũ và hồ sơ kiểm toán 7 năm trên **S3 Standard** khiến hóa đơn lưu trữ tăng tuyến tính theo năm. Tuy nhiên hai sai lầm thường gặp khi cắt giảm chi phí S3 là:
+          1. **Đẩy hồ sơ kiểm toán vào `Glacier Deep Archive`:** thời gian khôi phục chuẩn là 12 giờ (Bulk 48 giờ, không có Expedited) → khi thanh tra/pháp lý yêu cầu **cung cấp trong ngày**, đội vận hành sẽ trễ SLA!
+          2. **Chuyển thẳng hàng triệu file nhỏ (< 128 KB) sang `Standard-IA` / `Glacier`:** AWS tính cước tối thiểu **128 KB/object** trên lớp IA/Glacier + phí transition theo số lượng object ($0.02–$0.03 mỗi 1.000 file) → hóa đơn thực tế có thể **đắt hơn cả S3 Standard**!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Bảng đánh đổi Storage Class đúng yêu cầu từng loại dữ liệu:**
+          ```text
+          | Dữ liệu                   | Storage Class mục tiêu      | Thời gian truy xuất | Lưu tối thiểu |
+          |---------------------------|-----------------------------|---------------------|---------------|
+          | Video mới (< 60 ngày)     | S3 Standard / Intelligent   | Mili-giây           | 0 ngày        |
+          | Video cũ (> 60 ngày)      | Glacier Instant Retrieval   | Mili-giây (tức thì) | 90 ngày       |
+          | Audit Logs (gom lô >128KB)| Glacier Flexible Retrieval  | 1-5p (Expedited) / 3-5h (Standard)| 90 ngày |
+          ```
+
+          **B. S3 Lifecycle Policy tách Prefix + Chặn bẫy file nhỏ + Object Lock 7 năm (Terraform `s3_media_audit_lifecycle.tf`):**
+          ```hcl
+          resource "aws_s3_bucket" "media_archive" {
+            bucket              = "company-media-and-audit-archive"
+            object_lock_enabled = true
+          }
+
+          resource "aws_s3_bucket_lifecycle_configuration" "tiered_lifecycle" {
+            bucket = aws_s3_bucket.media_archive.id
+
+            # Luồng 1: Video cũ ít xem nhưng cần phát tức thì trong mili-giây
+            rule {
+              id     = "video-instant-retrieval"
+              status = "Enabled"
+              filter {
+                and {
+                  prefix                   = "videos/"
+                  object_size_greater_than = 131072 # Chỉ chuyển đối tượng > 128 KB
+                }
+              }
+              transition {
+                days          = 60
+                storage_class = "GLACIER_INSTANT_RETRIEVAL"
+              }
+            }
+
+            # Luồng 2: Hồ sơ kiểm toán gom lô ngày -> Glacier Flexible (khôi phục trong ngày), xóa sau 7 năm
+            rule {
+              id     = "audit-7yr-flexible-retention"
+              status = "Enabled"
+              filter {
+                and {
+                  prefix                   = "audit-bundles/"
+                  object_size_greater_than = 131072
+                }
+              }
+              transition {
+                days          = 30
+                storage_class = "GLACIER" # Glacier Flexible Retrieval
+              }
+              expiration {
+                days = 2555 # 7 năm
+              }
+            }
+          }
+          ```
+
+          **C. Lệnh khôi phục khẩn cấp hồ sơ kiểm toán trong ngày cho yêu cầu pháp lý:**
+          ```bash
+          # Khôi phục trong 1-5 phút (Expedited) hoặc 3-5 giờ (Standard), giữ bản sao tạm thời trong 7 ngày
+          aws s3api restore-object \
+            --bucket company-media-and-audit-archive \
+            --key audit-bundles/2023/2023-05-14.tar.gz \
+            --restore-request '{"Days":7,"GlacierJobParameters":{"Tier":"Expedited"}}'
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. **Kiểm tra tĩnh Terraform và đối chiếu cấu hình lifecycle trên S3:**
+             ```bash
+             terraform fmt -check && terraform validate
+             aws s3api get-bucket-lifecycle-configuration --bucket company-media-and-audit-archive
+             ```
+          2. **Case biên cần tự thử:**
+             - Với hàng triệu bản ghi kiểm toán JSON nhỏ (1–5 KB/file), viết job gộp lô theo giờ/ngày thành các tệp nén `audit-bundles/YYYY/MM/DD.tar.gz` (> 1 MB) trước khi đẩy vào Glacier để tránh phí chuyển đổi và lưu trữ tối thiểu 128 KB/file.
+             - Nếu yêu cầu pháp lý cấm sửa/xóa bản ghi kiểm toán trước hạn 7 năm kể cả với tài khoản root, gắn `Object Lock` chế độ `COMPLIANCE` với `days = 2555`.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -47,21 +520,265 @@ caseStudy:
         situation: "Một hệ thống ERP sử dụng Amazon RDS for PostgreSQL với cấu hình Multi-AZ và ứng dụng kết nối qua bộ gom kết nối chạy trên Amazon ECS. Trong lần diễn tập chuyển đổi máy chủ cơ sở dữ liệu, RDS khôi phục hoạt động nhưng giao dịch vẫn thất bại thêm mười phút; một số tiến trình giữ kết nối cũ, số kết nối mới tăng đột biến và cảnh báo ứng dụng đến chậm. Nhóm cần điều tra hành vi kết nối, phát hiện lỗi và khả năng phục hồi thực tế trước khi cam kết thời gian gián đoạn với khách hàng."
         resolve: "Xử lý hai nguyên nhân kéo dài thời gian gián đoạn sau RDS failover: cấu hình lại DNS cache TTL ngắn (5–15 giây) trên cả tầng ứng dụng lẫn bộ gom kết nối, thiết lập TCP keepalive/socket timeout chặt và tự động làm mới pool khi gặp lỗi kết nối chỉ đọc hoặc timeout để các tiến trình ECS không bám vào IP của node chính cũ. Thay bộ gom kết nối tự quản trên ECS bằng Amazon RDS Proxy để tận dụng khả năng giữ kết nối ấm, xếp hàng kiểm soát bão kết nối mới khi tái lập hàng loạt và tự động chuyển hướng nhanh sang node chính mới, đồng thời thiết lập cảnh báo tức thời qua RDS Event Subscriptions + Amazon SNS và retry có backoff kèm jitter trước khi cam kết SLA với khách hàng. Phù hợp với cụm ECS có nhiều task cần kết nối ổn định tới PostgreSQL."
         knowledge: "Trong RDS Multi-AZ failover, AWS cập nhật bản ghi DNS CNAME để trỏ sang instance dự phòng mới, nhưng thời gian phục hồi đầu cuối thực tế còn phụ thuộc vào DNS TTL caching của client, trạng thái kết nối TCP treo (half-open connections) và bão kết nối lại. Amazon RDS Proxy tách biệt tập kết nối ứng dụng khỏi phiên CSDL vật lý, giảm đáng kể thời gian phục hồi ứng dụng và bảo vệ PostgreSQL khỏi quá tải kết nối mới."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Mặc dù AWS hoàn tất chuyển đổi RDS Multi-AZ trong ~60–90 giây, hệ thống ERP trên ECS vẫn lỗi giao dịch thêm 10 phút do 3 nút thắt tầng ứng dụng/kết nối:
+          1. **DNS Cache lâu tại JVM / bộ gom kết nối:** JVM hoặc pool tự quản cache IP cũ của node chính đã chết (`networkaddress.cache.ttl` quá lớn) thay vì đọc CNAME mới của RDS.
+          2. **Kết nối TCP treo (*half-open*):** khi node chính cũ sập đột ngột, các socket mở sẵn không nhận được gói `FIN` nên app chờ hết TCP timeout hệ điều hành (~10–15 phút).
+          3. **Bão kết nối lại & cảnh báo chậm:** hàng chục task ECS đồng thời mở hàng trăm kết nối mới lên node chính vừa lên khiến CPU/auth PostgreSQL quá tải.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Triển khai Amazon RDS Proxy + RDS Event Subscription cảnh báo tức thời (Terraform `rds_proxy_failover.tf`):**
+          ```hcl
+          resource "aws_db_proxy" "erp_pg_proxy" {
+            name                   = "erp-postgres-proxy"
+            engine_family          = "POSTGRESQL"
+            require_tls            = true
+            idle_client_timeout    = 1800
+            vpc_subnet_ids         = var.private_subnets
+            vpc_security_group_ids = [aws_security_group.rds_proxy.id]
+
+            auth {
+              auth_scheme = "SECRETS"
+              iam_auth    = "DISABLED"
+              secret_arn  = aws_secretsmanager_secret.rds_credentials.arn
+            }
+          }
+
+          resource "aws_db_proxy_default_target_group" "erp_default" {
+            db_proxy_name = aws_db_proxy.erp_pg_proxy.name
+            connection_pool_config {
+              max_connections_percent      = 80
+              max_idle_connections_percent = 30
+              connection_borrow_timeout    = 15
+            }
+          }
+
+          resource "aws_db_proxy_target" "erp_db" {
+            db_proxy_name          = aws_db_proxy.erp_pg_proxy.name
+            target_group_name      = aws_db_proxy_default_target_group.erp_default.name
+            db_instance_identifier = aws_db_instance.erp_postgres.identifier
+          }
+
+          # Cảnh báo tức thời ngay khi RDS bắt đầu/hoàn tất failover
+          resource "aws_db_event_subscription" "failover_alert" {
+            name      = "erp-rds-failover-events"
+            sns_topic = aws_sns_topic.ops_critical.arn
+            source_type = "db-instance"
+            source_ids  = [aws_db_instance.erp_postgres.identifier]
+            event_categories = ["failover", "failure", "availability"]
+          }
+          ```
+
+          **B. Tinh chỉnh JVM & HikariCP trên ECS để không bám IP/kết nối chết (`ecs_jvm_pg_flags.env`):**
+          ```properties
+          # Ép JVM làm mới DNS mỗi 5 giây thay vì cache lâu
+          JDK_JAVA_OPTIONS=-Dsun.net.inetaddr.ttl=5 -Dsun.net.inetaddr.negative.ttl=1
+          # JDBC PostgreSQL + HikariCP timeouts chặt:
+          SPRING_DATASOURCE_URL=jdbc:postgresql://erp-postgres-proxy.proxy-xxxx.ap-southeast-1.rds.amazonaws.com:5432/erp?sslmode=verify-full&connectTimeout=5&socketTimeout=10&tcpKeepAlive=true
+          SPRING_DATASOURCE_HIKARI_MAX_LIFETIME=300000
+          SPRING_DATASOURCE_HIKARI_VALIDATION_TIMEOUT=3000
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. **Kiểm tra tĩnh Terraform và diễn tập lại Multi-AZ failover đo thời gian hồi phục đầu cuối:**
+             ```bash
+             terraform fmt -check && terraform validate
+             aws rds reboot-db-instance --db-instance-identifier erp-postgres --force-failover
+             ```
+          2. **Case biên cần tự thử:**
+             - Trong vài giây đầu khi failover, một kết nối đang giữ ở node cũ có thể trả lỗi `PSQLException: cannot execute ... in a read-only transaction` (nếu node cũ vừa hạ cấp trước khi ngắt hẳn) → bắt buộc cấu hình retry idempotent kèm jitter ở tầng ứng dụng hoặc giao dịch đọc.
+             - Lưu ý kiểm tra giới hạn `RDS Proxy` đối với các lệnh phụ thuộc session (`SET` ở cấp session hoặc prepared statements đặc thù gây pinning kết nối).
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một nền tảng trò chơi lưu trạng thái người chơi trong Amazon DynamoDB, dùng mã khách hàng làm partition key và cấp phát thông lượng dựa trên mức truy cập trung bình. Khi một giải đấu lớn bắt đầu, vài khách hàng tạo phần lớn lượt ghi khiến yêu cầu bị throttling dù tổng thông lượng toàn bảng chưa chạm hạn mức cấu hình; đội kỹ thuật còn lo chi phí tăng nếu chuyển sang mô hình tính tiền theo yêu cầu. Nhóm phải đánh giá phân bố khóa, độ trễ, thông lượng và phương án chi phí cho các đợt tải bất thường."
         resolve: "Chẩn đoán hot key qua DynamoDB CloudWatch Contributor Insights, sau đó thiết kế lại khóa phân vùng để tránh dồn ghi vào một vài customer_id trong giải đấu: áp dụng kỹ thuật Write Sharding (ghép hậu tố phân mảnh như customer_id#0..N cho lượt ghi hoặc chọn khóa chi tiết hơn theo cặp customer_id và match_id/session_id nếu mô hình truy vấn hỗ trợ) kết hợp gom lô/đệm cập nhật trạng thái trong bộ nhớ trước khi ghi xuống DynamoDB. Về chi phí và thông lượng, không nhất thiết chạy On-Demand toàn bộ năm: có thể giữ Provisioned Mode kèm Auto Scaling cho ngày thường và chuyển sang On-Demand Mode (hoặc cấu hình trước Warm Throughput / tăng mức tối thiểu) riêng trong khung thời gian giải đấu lớn để hấp thụ đỉnh tải đột ngột mà không bị throttling. Áp dụng khi chấp nhận chi phí đọc gom nhiều shard hoặc thay đổi cấu trúc truy vấn theo trận đấu."
         knowledge: "Amazon DynamoDB phân bổ thông lượng theo từng phân vùng vật lý gắn với giá trị Partition Key (mỗi phân vùng có giới hạn cứng 1.000 WCU và 3.000 RCU); do đó hiện tượng Hot Partition vẫn gây ProvisionedThroughputExceededException ngay cả khi tổng WCU/RCU của cả bảng chưa chạm trần. Write Sharding giúp tán xạ ghi trên nhiều phân vùng vật lý, còn việc luân chuyển linh hoạt giữa Provisioned Auto Scaling và On-Demand Capacity giúp cân bằng giữa hiệu năng giải đấu và chi phí vận hành."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Mỗi phân vùng vật lý (physical partition) trong Amazon DynamoDB chỉ chịu tối đa **1.000 WCU và 3.000 RCU**. Khi thiết kế khóa phân vùng chỉ là `customer_id`, toàn bộ lượt ghi của một streamer/tuyển thủ nổi tiếng trong giải đấu dồn vào **một phân vùng duy nhất** → vượt ngưỡng 1.000 WCU/s và gây `ProvisionedThroughputExceededException` ngay cả khi tổng WCU cả bảng đang là 20.000 WCU!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Bật CloudWatch Contributor Insights phát hiện Hot Key + Auto Scaling nền (Terraform `dynamodb_tournament.tf`):**
+          ```hcl
+          resource "aws_dynamodb_table" "player_state" {
+            name         = "game-player-state"
+            billing_mode = "PROVISIONED"
+            read_capacity  = 500
+            write_capacity = 500
+            hash_key       = "pk" # Dùng khóa phân mảnh: customer_id#shard (hoặc customer_id#match_id)
+            range_key      = "sk"
+
+            attribute { name = "pk" ; type = "S" }
+            attribute { name = "sk" ; type = "S" }
+          }
+
+          # Phát hiện chính xác partition key nào đang gây hot partition
+          resource "aws_dynamodb_contributor_insights" "player_state_ci" {
+            table_name = aws_dynamodb_table.player_state.name
+          }
+          ```
+
+          **B. Thuật toán Write Sharding tán xạ tải ghi lên `N` phân vùng (`DynamoWriteSharder.java`):**
+          ```java
+          package com.example.game;
+
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.concurrent.ThreadLocalRandom;
+
+          public class DynamoWriteSharder {
+              private final int shardCount;
+
+              public DynamoWriteSharder(int shardCount) {
+                  if (shardCount < 2) throw new IllegalArgumentException("shardCount >= 2");
+                  this.shardCount = shardCount;
+              }
+
+              // Ghi phân tán ngẫu nhiên vào 1 trong N shard -> nâng trần ghi từ 1.000 lên N * 1.000 WCU
+              public String nextWritePartitionKey(String customerId) {
+                  int shard = ThreadLocalRandom.current().nextInt(shardCount);
+                  return customerId + "#" + shard;
+              }
+
+              // Đọc tổng hợp trạng thái: scatter-gather query trên toàn bộ N shard của customerId
+              public List<String> allReadPartitionKeys(String customerId) {
+                  List<String> keys = new ArrayList<>(shardCount);
+                  for (int i = 0; i < shardCount; i++) {
+                      keys.add(customerId + "#" + i);
+                  }
+                  return keys;
+              }
+
+              public static void main(String[] args) {
+                  DynamoWriteSharder sharder = new DynamoWriteSharder(10);
+                  String writePk = sharder.nextWritePartitionKey("CUST_VIP_99");
+                  List<String> readPks = sharder.allReadPartitionKeys("CUST_VIP_99");
+                  if (!writePk.startsWith("CUST_VIP_99#") || readPks.size() != 10) {
+                      throw new AssertionError("Invalid shard key layout");
+                  }
+                  System.out.println("Write PK=" + writePk + ", total read shards=" + readPks.size());
+              }
+          }
+          ```
+
+          **C. Chuyển đổi Billing Mode linh hoạt trước & sau giải đấu lớn (`tournament_capacity.sh`):**
+          ```bash
+          # Trước giải đấu 1 giờ: chuyển sang PAY_PER_REQUEST (On-Demand) để hấp thụ đột biến không throttling
+          aws dynamodb update-table --table-name game-player-state --billing-mode PAY_PER_REQUEST
+          # Sau giải đấu (lưu ý giới hạn AWS chỉ chuyển từ PAY_PER_REQUEST về PROVISIONED tối đa 1 lần / 24h):
+          aws dynamodb update-table --table-name game-player-state --billing-mode PROVISIONED \
+            --provisioned-throughput ReadCapacityUnits=500,WriteCapacityUnits=500
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. **Biên dịch kiểm chứng Write Sharder và validate Terraform:**
+             ```bash
+             javac DynamoWriteSharder.java && java DynamoWriteSharder
+             terraform validate
+             ```
+          2. **Case biên cần tự thử:**
+             - Lưu ý quy tắc DynamoDB: bảng mới tạo ở chế độ `PROVISIONED` rồi chuyển sang `PAY_PER_REQUEST` chỉ có thể chuyển ngược lại `PROVISIONED` **sau mỗi 24 giờ** — cần thiết kế lịch chuyển đổi theo ngày giải đấu hoặc tận dụng tính năng `Warm Throughput` của DynamoDB.
+             - Cân nhắc giữa shard cố định `N=10` (phải đọc gom 10 query song song) với khóa ghép tự nhiên `customer_id#match_id` (chỉ cần 1 query cho trận đấu đang diễn ra).
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Một hệ thống thu phí nhận sự kiện thanh toán từ Amazon EventBridge, đưa vào hàng đợi Amazon SQS Standard rồi xử lý theo lô bằng AWS Lambda. Sau khi API sổ cái phản hồi chậm, một số lô bị thử lại và cùng mã giao dịch được ghi nhận nhiều lần, dù thông báo cuối cùng đều rời hàng đợi; doanh nghiệp yêu cầu không thu phí hai lần và vẫn xử lý được lưu lượng tăng gấp mười. Nhóm cần xem xét cơ chế giao nhận, thời gian hiển thị lại thông điệp, lỗi từng bản ghi và khả năng kiểm tra luồng xử lý."
         resolve: "Điều chỉnh VisibilityTimeout của SQS Standard lớn hơn ít nhất 6 lần thời gian Timeout tối đa của hàm Lambda (có tính trường hợp API sổ cái chậm) để SQS không phát lại thông điệp đang xử lý dở, đồng thời bật ReportBatchItemFailures trên Lambda Event Source Mapping nhằm chỉ thử lại đúng bản ghi lỗi thay vì lặp lại cả lô chứa các giao dịch đã thu phí thành công. Để đảm bảo tuyệt đối không thu phí hai lần ở lưu lượng tăng gấp 10 lần, bắt buộc áp dụng kiểm tra Idempotency dựa trên mã giao dịch duy nhất lưu tại DynamoDB (Conditional PutItem với attribute_not_exists trước khi ghi sổ cái) hoặc cân nhắc SQS FIFO (tăng thông lượng cao với High Throughput FIFO nếu thứ tự theo khách hàng là bắt buộc). Gắn Dead-Letter Queue (DLQ) kèm CloudWatch Alarm để kiểm tra các thông điệp lỗi và đặt ReservedConcurrency cho Lambda phù hợp sức chịu của API sổ cái."
         knowledge: "Amazon SQS Standard cung cấp ngữ nghĩa At-Least-Once Delivery, nên khi Visibility Timeout ngắn hơn thời gian chạy thực tế hoặc một bản ghi lỗi kéo cả lô retry thì bản ghi hợp lệ sẽ bị xử lý lại nhiều lần. Tính năng Partial Batch Response (ReportBatchItemFailures) giảm lặp lại vô ích trong lô, nhưng đảm bảo nghiệp vụ Exactly-Once Processing khi mở rộng 10x đòi hỏi cơ chế Idempotency ở tầng lưu trữ/nghiệp vụ kết hợp DLQ để đối soát lỗi."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi API sổ cái phản hồi chậm, cấu hình mặc định của SQS + Lambda tạo ra **thu phí kép (double charge)** do 3 cơ chế kết hợp:
+          1. **`VisibilityTimeout` quá ngắn:** Lambda chạy 25s chờ API sổ cái, nhưng SQS `VisibilityTimeout` là 30s (hoặc chưa bằng 6x Lambda timeout) nên thông điệp lộ ra lại và được worker khác xử lý song song.
+          2. **Thử lại cả lô (*Full Batch Retry*):** lô 10 tin nhắn có 9 tin thu phí xong, tin thứ 10 lỗi → Lambda throw exception khiến SQS retry **cả 10 tin**!
+          3. **SQS Standard giao nhận *At-Least-Once*:** không có Idempotency check nên giao dịch lặp bị ghi vào sổ cái nhiều lần.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Hạ tầng SQS (`VisibilityTimeout >= 6x Lambda Timeout`), DLQ & Lambda Partial Batch Response (Terraform `sqs_lambda_billing.tf`):**
+          ```hcl
+          resource "aws_sqs_queue" "billing_dlq" {
+            name                      = "billing-events-dlq"
+            message_retention_seconds = 1209600 # Giữ 14 ngày để điều tra & replay
+          }
+
+          resource "aws_sqs_queue" "billing_queue" {
+            name                       = "billing-events"
+            # Lambda timeout = 30s -> VisibilityTimeout >= 6 * 30s = 180s (đặt 210s an toàn)
+            visibility_timeout_seconds = 210
+            redrive_policy = jsonencode({
+              deadLetterTargetArn = aws_sqs_queue.billing_dlq.arn
+              maxReceiveCount     = 5
+            })
+          }
+
+          resource "aws_lambda_event_source_mapping" "sqs_trigger" {
+            event_source_arn                   = aws_sqs_queue.billing_queue.arn
+            function_name                      = aws_lambda_function.billing_processor.arn
+            batch_size                         = 10
+            maximum_batching_window_in_seconds = 2
+            # Chỉ thử lại đúng các message lỗi thay vì cả lô 10 message
+            function_response_types            = ["ReportBatchItemFailures"]
+            scaling_config {
+              maximum_concurrency = 50 # Bảo vệ API sổ cái khỏi quá tải khi spike 10x
+            }
+          }
+
+          resource "aws_dynamodb_table" "billing_idempotency" {
+            name         = "billing-idempotency-keys"
+            billing_mode = "PAY_PER_REQUEST"
+            hash_key     = "tx_id"
+            attribute { name = "tx_id" ; type = "S" }
+            ttl { attribute_name = "expires_at" ; enabled = true }
+          }
+          ```
+
+          **B. Hàm Lambda xử lý từng bản ghi kèm Idempotency DynamoDB & trả `batchItemFailures` (`billing_handler.py`):**
+          ```python
+          import json, time, boto3
+          from botocore.exceptions import ClientError
+
+          ddb = boto3.client("dynamodb")
+
+          def lambda_handler(event, context):
+              failures = []
+              for record in event["Records"]:
+                  body = json.loads(record["body"])
+                  tx_id = body["tx_id"]
+                  try:
+                      # Chống thu phí hai lần tuyệt đối bằng Conditional Write
+                      ddb.put_item(
+                          TableName="billing-idempotency-keys",
+                          Item={"tx_id": {"S": tx_id}, "expires_at": {"N": str(int(time.time()) + 86400 * 30)}},
+                          ConditionExpression="attribute_not_exists(tx_id)",
+                      )
+                      call_ledger_api(body)
+                  except ClientError as e:
+                      if e.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                          continue # Giao dịch đã thu trước đó -> bỏ qua an toàn, không đánh dấu lỗi
+                      failures.append({"itemIdentifier": record["messageId"]})
+                  except Exception:
+                      failures.append({"itemIdentifier": record["messageId"]})
+              return {"batchItemFailures": failures}
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. **Kiểm tra tĩnh Terraform và unit test logic `batchItemFailures` + `ConditionalCheckFailedException`:**
+             ```bash
+             terraform fmt -check && terraform validate
+             ```
+          2. **Case biên cần tự thử:**
+             - Xử lý trường hợp `ddb.put_item` thành công nhưng `call_ledger_api` bị timeout ngay sau đó: cần lưu trạng thái `IN_PROGRESS` -> `COMPLETED` kèm `ledger_request_id = tx_id` (truyền idempotency key sang cả API sổ cái) và xóa/cập nhật bản ghi khóa nếu chắc chắn API sổ cái chưa nhận được yêu cầu, tránh nuốt mất giao dịch chưa thu!
+             - Tạo CloudWatch Alarm trên `ApproximateNumberOfMessagesVisible > 0` của `billing-events-dlq` để cảnh báo ngay khi có bản tin rơi vào DLQ.
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -71,13 +788,183 @@ caseStudy:
         situation: "Trung tâm an ninh nhận cảnh báo Amazon GuardDuty về hoạt động truy cập Amazon S3 bất thường của một IAM role phục vụ ứng dụng nội bộ. AWS CloudTrail ghi nhận các lần thay đổi quyền gần thời điểm cảnh báo, nhưng tài khoản chưa bật đầy đủ dữ liệu sự kiện truy cập đối tượng trong kho nhật ký đang dùng để điều tra; ứng dụng vẫn xử lý dữ liệu nhạy cảm của khách hàng. Đội ứng cứu cần xác định phạm vi ảnh hưởng, độ tin cậy của bằng chứng và cách hạn chế rủi ro trong lúc dịch vụ tiếp tục hoạt động."
         resolve: "Ngăn chặn rủi ro mở rộng mà không làm sập ứng dụng khách hàng bằng cách thu hồi các phiên làm việc cũ của IAM Role (gắn chính sách chặn theo aws:TokenIssueTime trước thời điểm ứng cứu) kết hợp gắn điều kiện nguồn mạng chặt chẽ (aws:SourceVpc hoặc aws:SourceIp) và gỡ bỏ quyền vừa bị thay đổi trái phép trên CloudTrail Management Events. Vì tài khoản chưa bật S3 Data Events trong CloudTrail nên kho nhật ký hiện tại thiếu danh sách chi tiết từng đối tượng đã bị đọc trước đó; đội ứng cứu phải bật ngay CloudTrail Data Events cho bucket nhạy cảm (hoặc S3 Server Access Logs) để thu thập bằng chứng tiếp theo, đồng thời khai thác thông tin chi tiết trong GuardDuty finding (API gọi, IP nguồn, bucket), kiểm tra VPC Flow Logs và log tầng ứng dụng để đánh giá phạm vi lộ lọt dữ liệu."
         knowledge: "AWS CloudTrail mặc định chỉ ghi Management Events (thao tác kiểm soát như thay đổi IAM policy, sửa bucket policy) chứ không ghi Data Events (các lệnh đọc/ghi từng đối tượng S3 như GetObject) trừ khi cấu hình riêng. Amazon GuardDuty vẫn có thể phát hiện hành vi S3 bất thường ở hạ tầng nền AWS, nhưng để điều tra pháp chứng chi tiết ở cấp đối tượng (object-level forensics) thì bắt buộc phải bật S3 Data Events; trong ứng cứu, vô hiệu hóa phiên cũ bằng điều kiện aws:TokenIssueTime giúp cô lập credential nghi lộ mà không cần xóa IAM Role đang chạy sản xuất."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi nhận cảnh báo **Amazon GuardDuty** (`Exfiltration:S3/AnomalousBehavior` hoặc `Discovery:S3/AnomalousBehavior`) trên một IAM Role đang phục vụ ứng dụng production:
+          1. **Khoảng trống bằng chứng CloudTrail:** CloudTrail mặc định chỉ ghi **Management Events** (`PutRolePolicy`, `AttachRolePolicy`, `PutBucketPolicy`), **không** ghi **S3 Data Events** (`s3:GetObject`, `s3:ListObjectsV2`). Do đó đội ứng cứu chưa có danh sách chính xác các đối tượng S3 nào đã bị đọc trước thời điểm cảnh báo.
+          2. **Phản ứng sai gây gián đoạn dịch vụ:** xóa thẳng IAM Role đang chạy sẽ đánh sập ứng dụng khách hàng ngay lập tức; ngược lại, chỉ gỡ quyền vừa thêm mà không thu hồi phiên STS tạm thời cũ (`aws:TokenIssueTime`) vẫn để lọt credential đã đánh cắp trước đó (còn hạn tới 1–12 giờ).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Chính sách cô lập tức thời không làm sập ứng dụng production (`iam_revoke_old_sessions_and_lock_vpc.json`):**
+          ```json
+          {
+            "Version": "2012-10-17",
+            "Statement": [
+              {
+                "Sid": "RevokeOlderStsSessionsWithoutDeletingRole",
+                "Effect": "Deny",
+                "Action": "*",
+                "Resource": "*",
+                "Condition": {
+                  "DateLessThan": {
+                    "aws:TokenIssueTime": "2026-11-30T06:00:00Z"
+                  }
+                }
+              },
+              {
+                "Sid": "LockRoleToCompanyAppVpcOnly",
+                "Effect": "Deny",
+                "Action": "s3:*",
+                "Resource": "*",
+                "Condition": {
+                  "StringNotEquals": {
+                    "aws:SourceVpc": "vpc-0prod123456789"
+                  }
+                }
+              }
+            ]
+          }
+          ```
+          *(Tương đương nút "Revoke active sessions" trên AWS IAM Console: mọi ECS task/EC2 hợp lệ bên trong `vpc-0prod123456789` tự động lấy token mới sau thời điểm cắt và chạy tiếp bình thường, còn token bị đánh cắp ra ngoài bị chặn `Explicit Deny` tức thì!)*
+
+          **B. Bật CloudTrail S3 Data Events cho bucket nhạy cảm ngay để thu thập pháp chứng (Terraform `cloudtrail_s3_data_events.tf`):**
+          ```hcl
+          resource "aws_cloudtrail" "s3_forensic_trail" {
+            name                       = "security-s3-data-events-trail"
+            s3_bucket_name             = aws_s3_bucket.central_audit_logs.id
+            include_global_service_events = true
+            is_multi_region_trail      = true
+            enable_log_file_validation = true
+
+            advanced_event_selector {
+              name = "LogSensitiveBucketObjectAccess"
+              field_selector {
+                field  = "eventCategory"
+                equals = ["Data"]
+              }
+              field_selector {
+                field  = "resources.type"
+                equals = ["AWS::S3::Object"]
+              }
+              field_selector {
+                field       = "resources.ARN"
+                starts_with = ["arn:aws:s3:::customer-sensitive-bucket/"]
+              }
+            }
+          }
+          ```
+
+          **C. Lệnh điều tra pháp chứng nhanh trên Management Events, GuardDuty & VPC Flow Logs (`ir_triage.sh`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          # 1. Truy vết mọi thay đổi IAM / S3 policy quanh thời điểm cảnh báo
+          aws cloudtrail lookup-events --lookup-attributes AttributeKey=Username,AttributeValue=AppInternalRole \
+            --start-time 2026-11-30T04:00:00Z --end-time 2026-11-30T07:00:00Z
+          # 2. Lấy chi tiết IP nguồn, API bị gọi từ GuardDuty Finding
+          aws guardduty get-findings --detector-id "<DETECTOR_ID>" --finding-ids "<FINDING_ID>"
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. **Kiểm tra tĩnh chính sách cô lập và Terraform:**
+             ```bash
+             python3 -m json.tool iam_revoke_old_sessions_and_lock_vpc.json > /dev/null
+             terraform fmt -check && terraform validate
+             ```
+          2. **Case biên cần tự thử:**
+             - Trong thời gian chuyển đổi điều tra, kiểm tra xem kẻ tấn công có kịp tạo **IAM User phụ**, **Access Key mới**, hoặc chèn backdoor vào **S3 Bucket Policy** trước khi phiên cũ bị thu hồi hay không (bắt buộc rà soát toàn bộ `CreateAccessKey`, `PutBucketPolicy`, `CreateRole` trong CloudTrail Management Events).
+             - Nếu bucket trước đó đã bật **S3 Server Access Logs** hoặc **VPC Flow Logs**, dùng Amazon Athena truy vấn đối chiếu IP nguồn trong GuardDuty finding để đánh giá phạm vi rò rỉ dữ liệu lịch sử.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một doanh nghiệp triển khai 25 dịch vụ container trên Amazon ECS với AWS Fargate, lưu ảnh trong Amazon ECR và gửi log sang Amazon CloudWatch. Sau khi số môi trường thử nghiệm và bản sao tác vụ tăng nhanh, chi phí vận hành vượt dự toán dù phần lớn dịch vụ ít tải, trong khi đội phát triển đòi hỏi phát hành nhanh, phục hồi khi một AZ lỗi và không tự quản lý máy chủ. Nhóm kiến trúc phải cân nhắc cấu hình tài nguyên, cách vận hành container và sự đánh đổi giữa chi phí, độ sẵn sàng và công sức quản trị."
         resolve: "Giữ mô hình serverless container trên AWS Fargate và triển khai Task trải đều nhiều AZ để không tốn công quản trị máy chủ mà vẫn tự phục hồi khi một AZ lỗi, đồng thời tối ưu ba nguồn chi chính: kiểm tra CloudWatch Container Insights để hạ kích thước vCPU/RAM trong Task Definition của các dịch vụ ít tải xuống mức Fargate tối thiểu phù hợp thay vì cấp dư; cấu hình Capacity Provider kết hợp Fargate chuẩn cho dịch vụ sản xuất thiết yếu và Fargate Spot (tiết kiệm tới khoảng 70%) cho môi trường thử nghiệm hoặc tác vụ chịu gián đoạn kèm lịch tự động đưa desiredCount về 0 ngoài giờ làm việc. Ngoài ra, đặt Retention Policy (7–14 ngày cho test) trên CloudWatch Logs, lọc bớt log mức debug và bật ECR Lifecycle Policy xóa image cũ không gắn tag sản xuất; nếu tải sản xuất ổn định dài hạn thì bổ sung Compute Savings Plans."
         knowledge: "AWS Fargate tính phí cố định theo mức vCPU và bộ nhớ khai báo trên Task Definition nhân với thời gian chạy chứ không theo mức CPU/RAM tiêu thụ thực tế bên trong container. Ở quy mô nhiều microservice và nhiều môi trường thử nghiệm, chi phí phụ trợ từ CloudWatch Logs (phí thu thập ingestion và lưu trữ không đặt thời hạn xóa) cùng kho ảnh ECR tăng nhanh không kém chi phí compute; kết hợp Capacity Provider (Fargate + Fargate Spot), hạ tầng đúng kích thước và Compute Savings Plans giúp giảm sâu chi phí mà vẫn bảo toàn tính serverless và Multi-AZ."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Trên AWS Fargate ở quy mô **25 microservice × nhiều môi trường**, hóa đơn thường phình to ở 4 điểm âm thầm dù lưu lượng ít:
+          1. **Over-provisioning Task Definition:** Fargate tính tiền theo `vCPU × Memory` đã khai báo (chứ không theo mức dùng thực tế). Đặt `2 vCPU / 4 GB` cho service chỉ dùng 5% CPU là lãng phí 80–90% chi phí compute.
+          2. **Chạy môi trường Dev/QA 24/7 bằng Fargate On-Demand:** chạy 168 giờ/tuần thay vì ~50 giờ hành chính và không tận dụng **Fargate Spot** (rẻ hơn tới ~70%).
+          3. **CloudWatch Logs mặc định `Never Expire` + bật `DEBUG`:** phí ingestion (`~$0.50/GB`) và lưu trữ tăng mãi theo năm trên 25 dịch vụ.
+          4. **ECR tích tụ hàng nghìn image CI cũ không dọn.**
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Bộ cấu hình FinOps cho ECS Fargate + Fargate Spot + CloudWatch Retention + ECR Lifecycle (Terraform `ecs_fargate_finops.tf`):**
+          ```hcl
+          # 1. Capacity Provider Strategy: Production giữ nền Fargate On-Demand Multi-AZ; Dev/Test dùng Fargate Spot
+          resource "aws_ecs_cluster_capacity_providers" "main" {
+            cluster_name       = aws_ecs_cluster.microservices.name
+            capacity_providers = ["FARGATE", "FARGATE_SPOT"]
+          }
+
+          resource "aws_ecs_service" "nonprod_service" {
+            name            = "order-svc-staging"
+            cluster         = aws_ecs_cluster.microservices.id
+            task_definition = aws_ecs_task_definition.order_svc_rightsized.arn
+            desired_count   = 2 # Có thể bật EventBridge Scheduler hạ về 0 ngoài giờ làm việc
+
+            capacity_provider_strategy {
+              capacity_provider = "FARGATE_SPOT"
+              weight            = 1
+            }
+
+            network_configuration {
+              subnets         = var.private_subnets_3az # Trải đều 3 AZ để tự phục hồi khi 1 AZ lỗi
+              security_groups = [aws_security_group.ecs_tasks.id]
+            }
+          }
+
+          # 2. Khóa thời hạn lưu CloudWatch Logs (7 ngày cho non-prod, 30 ngày cho prod)
+          resource "aws_cloudwatch_log_group" "svc_logs" {
+            name              = "/ecs/order-svc-staging"
+            retention_in_days = 7
+          }
+
+          # 3. ECR Lifecycle Policy giữ tối đa 10 image gần nhất, tự xóa untagged sau 3 ngày
+          resource "aws_ecr_lifecycle_policy" "cleanup_old_images" {
+            repository = aws_ecr_repository.order_svc.name
+            policy = jsonencode({
+              rules = [
+                {
+                  rulePriority = 1
+                  description  = "Expire untagged images older than 3 days"
+                  selection    = { tagStatus = "untagged", countType = "sinceImagePushed", countUnit = "days", countNumber = 3 }
+                  action       = { type = "expire" }
+                },
+                {
+                  rulePriority = 2
+                  description  = "Keep last 10 tagged images"
+                  selection    = { tagStatus = "tagged", tagPrefixList = ["v", "sha-"], countType = "imageCountMoreThan", countNumber = 10 }
+                  action       = { type = "expire" }
+                }
+              ]
+            })
+          }
+          ```
+
+          **B. Script tự động tắt/bật môi trường Staging theo giờ làm việc & kiểm tra Right-Sizing (`ecs_finops_check.sh`):**
+          ```bash
+          # Dừng toàn bộ task staging lúc 20:00 (gọi qua EventBridge Scheduler / Lambda)
+          aws ecs update-service --cluster microservices-staging --service order-svc-staging --desired-count 0
+          # Kiểm tra mức sử dụng CPU/RAM thực tế trước khi hạ Task Definition xuống 256 CPU / 512 MB (0.25 vCPU / 0.5 GB)
+          aws cloudwatch get-metric-statistics --namespace ECS/ContainerInsights --metric-name CpuUtilized \
+            --dimensions Name=ClusterName,Value=microservices-prod Name=ServiceName,Value=order-svc \
+            --statistics Maximum --period 3600 --start-time 2026-11-23T00:00:00Z --end-time 2026-11-30T00:00:00Z
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. **Kiểm tra tĩnh Terraform và đối chiếu cấu hình Fargate hợp lệ:**
+             ```bash
+             terraform fmt -check && terraform validate
+             ```
+          2. **Case biên cần tự thử:**
+             - Với dịch vụ **Production quan trọng**, không chạy 100% `FARGATE_SPOT` vì Spot có thể bị thu hồi hàng loạt khi AWS thiếu dung lượng trong một vùng/AZ; thay vào đó dùng **Capacity Provider hỗn hợp** (`FARGATE` `base = 2, weight = 1` + `FARGATE_SPOT` `weight = 2` cho phần mở rộng thêm), kết hợp **Compute Savings Plans** (1 năm hoặc 3 năm) cho phần tải nền ổn định 24/7.
+             - Khi dùng `FARGATE_SPOT`, đảm bảo đặt `stopTimeout` và ALB `deregistration_delay` ngắn (15–30s) để task kịp rút kết nối trong cửa sổ cảnh báo Spot interruption 2 phút.
         readmeRelated:
           anchorList: []

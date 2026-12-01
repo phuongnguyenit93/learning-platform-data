@@ -6,21 +6,282 @@ caseStudy:
         situation: "Một lập trình viên vô tình commit API key của dịch vụ gửi email vào tệp cấu hình của ứng dụng Java rồi xóa ở commit kế tiếp. Công cụ secret scanning chỉ cảnh báo khi pull request được mở, trong khi commit ban đầu đã được đẩy lên nhánh dùng chung và nhiều runner CI đã checkout. Người phụ trách cần đánh giá mức độ phơi lộ, những nơi khóa có thể còn tồn tại và bằng chứng cần kiểm tra trước khi kết luận sự cố đã được xử lý."
         resolve: "Không kết luận sự cố đã xong chỉ vì API key đã bị xóa ở commit sau, bởi khóa vẫn nằm nguyên trong lịch sử commit của nhánh dùng chung, bản sao trên các máy đã fetch, workspace/cache của nhiều runner CI và có thể cả log/artifact build cũ. Cần thực hiện đầy đủ bốn bước: (1) Thu hồi (revoke) ngay API key cũ tại dịch vụ gửi email và thay bằng khóa mới lưu trong Secrets Manager; (2) Kiểm tra audit log xác thực và nhật ký gửi email của nhà cung cấp từ thời điểm commit đầu tiên tới lúc thu hồi để xác nhận không bị lạm dụng; (3) Dọn sạch workspace/cache trên các runner CI liên quan; (4) Bật kiểm soát Push Protection phía máy chủ Git để chặn ngay khi đẩy mã thay vì đợi tới lúc mở PR mới cảnh báo."
         knowledge: "Trong Git, xóa bí mật ở commit kế tiếp không xóa được dữ liệu khỏi lịch sử commit; một khi đã push lên nhánh chung hoặc được runner CI checkout, khóa đã phân tán ra nhiều bản sao ngoài tầm kiểm soát tức thời. Do đó, bằng chứng xử lý dứt điểm sự cố luôn phải dựa trên hành động Revoke & Rotate tại dịch vụ đích và đối soát nhật ký sử dụng khóa thay vì kiểm tra mã nguồn hiện tại."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Xóa API key ở commit thứ hai (`git commit -m "remove secret"`) **không hề xóa** dữ liệu khỏi Git object database: commit đầu tiên vẫn chứa trọn vẹn `blob` của tệp cấu hình. Tệ hơn, vì branch dùng chung đã được đẩy lên và nhiều CI runner đã chạy checkout, bản sao API key hiện tồn tại ở ít nhất 5 nơi:
+          1. Lịch sử Git trên remote (`git show <FIRST_COMMIT_SHA>:src/main/resources/application.yml`).
+          2. Các máy trạm lập trình viên đã chạy `git fetch` / `git pull`.
+          3. Thư mục workspace & cache (`.m2`/build artifacts) trên các self-hosted CI runners.
+          4. Các bản build JAR/WAR hoặc CI log cũ nếu từng đóng gói từ commit đầu tiên.
+          5. Thông báo diff qua email/Slack tích hợp từ sự kiện push.
+
+          **Phản ví dụ (Before — lưu khóa trong `application.yml`, xóa ở commit sau và chỉ quét ở PR `HEAD`):**
+          ```yaml
+          # SAI (Commit 1): lộ khóa trong application.yml -> dù Commit 2 xóa, lịch sử vẫn còn!
+          mail:
+            provider: sendgrid
+            api-key: "<EXAMPLE_EXPOSED_EMAIL_API_KEY>"
+          ```
+          ```yaml
+          # SAI (Workflow CI): Chỉ chạy quét khi pull_request với fetch-depth: 1 (chỉ thấy trạng thái sau khi đã xóa!)
+          on: [pull_request]
+          steps:
+            - uses: actions/checkout@v4 # fetch-depth mặc định = 1 -> bỏ lọt hoàn toàn commit đầu tiên!
+            - run: gitleaks detect --no-git
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Runbook ứng cứu & Thu thập bằng chứng xử lý sự cố (`triage-and-revoke.sh`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          # 1. Xác định chính xác toàn bộ commit chứa secret (kể cả commit đã bị xóa ở HEAD)
+          gitleaks detect --source . --log-opts="--all" --report-format json --report-path gitleaks-history.json
+
+          # 2. Thu hồi ngay khóa cũ trên nhà cung cấp email & kiểm tra audit log trong khoảng [commit_time, revoke_time]
+          # (Ví dụ qua API nhà cung cấp / Secrets Manager - tuyệt đối không dựa vào "chưa thấy ai biết")
+          echo "[ACTION] Revoke <EXPOSED_KEY_ID> at Email Provider Console & export send/auth logs"
+          echo "[ACTION] Create new key and store into Vault/Secrets Manager, inject via env MAIL_API_KEY"
+
+          # 3. Dọn sạch workspace & cache trên self-hosted CI runners đã checkout nhánh này
+          # rm -rf /var/lib/ci-runner/workspaces/<REPO_NAME>/*
+          ```
+
+          **B. Cấu hình ứng dụng Java chuẩn (After — đọc qua biến môi trường, không lưu trong repo) + Workflow CI quét toàn bộ dải commit (`secret-guard.yml`):**
+          ```yaml
+          # src/main/resources/application.yml (SẠCH - chỉ tham chiếu biến môi trường)
+          mail:
+            provider: sendgrid
+            api-key: ${MAIL_API_KEY:}
+          ```
+
+          ```yaml
+          # .github/workflows/secret-guard.yml
+          name: Git History Secret Guard
+          on:
+            push:
+              branches: ["**"]
+            pull_request:
+
+          jobs:
+            gitleaks-commit-scan:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                  with:
+                    fetch-depth: 0 # BẮT BUỘC tải toàn bộ lịch sử để quét từng commit, không chỉ HEAD!
+                - name: Scan commit range for secrets (even if deleted in next commit)
+                  run: |
+                    if [ "${{ github.event_name }}" = "pull_request" ]; then
+                      RANGE="${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}"
+                    else
+                      RANGE="${{ github.event.before }}..${{ github.sha }}"
+                    fi
+                    gitleaks git --verbose --redact --log-opts="${RANGE}"
+          ```
+
+          **C. Chính sách Push Protection phía Server Git (GitHub API / GitLab Push Rule) để chặn ngay lúc `git push`:**
+          ```bash
+          # Bật GitHub Secret Scanning + Push Protection cho repository (chặn commit trước khi lên nhánh chung)
+          gh api -X PATCH "/repos/<OWNER>/<REPO>" \
+            -f security_and_analysis[secret_scanning][status]=enabled \
+            -f security_and_analysis[secret_scanning_push_protection][status]=enabled
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Kiểm tra tĩnh workflow & kiểm chứng phát hiện commit bị xóa ở bước sau:**
+            ```bash
+            actionlint .github/workflows/secret-guard.yml
+            # Tạo 2 commit mẫu cục bộ: commit 1 thêm chuỗi test khớp rule, commit 2 xóa đi, rồi chạy:
+            gitleaks git --verbose --redact --log-opts="HEAD~2..HEAD"
+            ```
+            Kết quả phải bắt trúng commit 1 dù commit 2 đã xóa sạch tệp.
+          - **Tiêu chí đóng sự cố bắt buộc:** Có mã biên bản thu hồi khóa cũ tại hệ thống gửi email + log xác nhận không có email gửi bất thường trong cửa sổ phơi lộ + đã bật Push Protection phía Git server.
+          - **Case biên cần tự thử:** Thử trường hợp lập trình viên dùng `git commit --amend` rồi `git push --force` lên nhánh dùng chung — `gitleaks git --log-opts="--all"` vẫn quét được nếu dangling commit chưa GC trên server, nhưng một khi `git push` đã xảy ra vẫn bắt buộc phải **Revoke & Rotate**.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Công ty vừa bật secret scanning cho repository tồn tại bốn năm và nhận hàng nghìn cảnh báo từ lịch sử Git, gồm token có thể còn hiệu lực, mật khẩu máy thử nghiệm đã dừng hoạt động và chuỗi mẫu trong tài liệu. Nhóm bảo mật chỉ có hai ngày để xử lý các trường hợp rủi ro nhất nhưng nhiều cảnh báo không xác định được chủ sở hữu. Hãy phân tích cách phân loại, xác minh và ưu tiên các phát hiện dựa trên nguồn gốc, khả năng sử dụng và phạm vi truy cập."
         resolve: "Áp dụng chiến lược phân loại ưu tiên theo tính hợp lệ và bán kính tác động để xử lý gọn trong hai ngày thay vì duyệt tuần tự: (1) Chạy kiểm tra xác minh hiệu lực tự động (token validity check qua API an toàn của nhà cung cấp hoặc công cụ hỗ trợ) để tách ngay nhóm secret còn sống (Active/Verified) lên mức khẩn cấp P0; (2) Lọc hạ ưu tiên nhóm chuỗi mẫu trong tài liệu hoặc credential gắn với máy thử nghiệm đã có bằng chứng ngưng hoạt động; (3) Với các cảnh báo nghi còn hiệu lực nhưng thiếu chủ sở hữu rõ ràng, truy vết nguồn gốc qua commit author, lịch sử sửa tệp và nhật ký truy cập phía dịch vụ đích để tìm đội phụ trách và thu hồi ngay."
         knowledge: "Quét lịch sử Git lâu năm luôn phát sinh lượng cảnh báo tồn đọng lớn gồm cả khóa đã hết hạn lẫn dữ liệu mẫu. Phân loại và ưu tiên hiệu quả phải kết hợp ba tiêu chí: Validity (bí mật còn hiệu lực hay đã vô hiệu), Exposure (repository nội bộ hay công khai, môi trường production hay test đã hủy) và Blast Radius (phạm vi đặc quyền của khóa), tập trung thu hồi nhóm đang hoạt động trước."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi quét một repo 4 năm tuổi ra 3.000+ cảnh báo, sai lầm phổ biến nhất là xử lý theo thứ tự thời gian (`FIFO` từ commit năm 2022) hoặc gán thủ công từng cảnh báo cho một kỹ sư duyệt bằng mắt. Với tốc độ ~5 phút/cảnh báo, 3.000 cảnh báo tốn **250 giờ công** — bất khả thi trong hạn 2 ngày và khiến các token Production đang hoạt động bị chìm nghỉm dưới hàng nghìn chuỗi mẫu docs/test!
+
+          **Phản ví dụ (chỉ chạy scan không phân loại Validity/Blast Radius -> xuất danh sách thô 3.000 dòng):**
+          ```bash
+          # SAI: Chỉ xuất toàn bộ finding lẫn lộn Active secret, test dummy và docs placeholder
+          gitleaks detect --source . --report-path raw-3000-findings.json
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Ma trận Triage 4 tầng ưu tiên trong 48 giờ (P0 -> P3):**
+          | Mức ưu tiên | Điều kiện phân loại (`Validity × Exposure × Blast Radius`) | SLA xử lý | Hành động |
+          | --- | --- | --- | --- |
+          | **P0 (Khẩn cấp)** | `Verified Active` + quyền Production / Cloud / Payment / Git | **< 4 giờ** | Revoke/Rotate ngay, truy vết audit log dịch vụ đích |
+          | **P1 (Cao)** | `Verified Active` nhưng phạm vi Staging/Internal, hoặc `Unknown Validity` trên file cấu hình `prod/` | **< 24 giờ** | Liên hệ commit author / CODEOWNERS xác minh và xoay khóa |
+          | **P2 (Trung bình)** | `Inactive / Revoked` nhưng từng nằm ở repo public, hoặc nghi ngờ còn dùng lại password pattern | **< 7 ngày** | Đối soát lịch sử dùng cũ, đóng cảnh báo kèm bằng chứng |
+          | **P3 (Thấp / Noise)** | Chuỗi mẫu `docs/`, `README`, fixture test, máy dev đã decommission (có bằng chứng tắt) | **Batch close** | Đưa vào baseline/allowlist có lý do rõ ràng |
+
+          **B. Script tự động hóa phân loại P0–P3 & truy vết chủ sở hữu từ đầu ra TruffleHog (`--only-verified` trước, sau đó gom nhóm owner từ `git log`):**
+          ```bash
+          # Bước 1 (Giờ 0-2): Chạy TruffleHog lọc NGAY nhóm secret còn sống (Verified = True) lên hàng P0!
+          trufflehog git file://. --results=verified --json > p0_verified_active.jsonl
+
+          # Bước 2: Chạy toàn bộ (verified + unknown) để phân tích phần nghi ngờ chưa có verifier tự động
+          trufflehog git file://. --results=verified,unknown --json > all_findings.jsonl
+          ```
+
+          ```python
+          #!/usr/bin/env python3
+          """Triage & Owner Attribution helper cho backlog secret scanning 4 năm lịch sử."""
+          import json
+          import subprocess
+          from collections import defaultdict
+
+          def get_last_touch_owner(file_path: str, commit_sha: str) -> str:
+              # Tìm cả tác giả commit lộ khóa lẫn người gần nhất bảo trì tệp đó để giải quyết bài toán "mất chủ sở hữu"
+              out = subprocess.check_output(
+                  ["git", "log", "-n", "1", "--format=%ae", commit_sha, "--", file_path],
+                  text=True,
+              ).strip()
+              latest = subprocess.check_output(
+                  ["git", "log", "-n", "1", "--format=%ae", "HEAD", "--", file_path],
+                  text=True,
+              ).strip()
+              return f"commit_author={out or 'unknown'}, current_maintainer={latest or 'deleted_file'}"
+
+          buckets = defaultdict(list)
+          with open("all_findings.jsonl", encoding="utf-8") as fh:
+              for line in fh:
+                  item = json.loads(line)
+                  meta = item.get("SourceMetadata", {}).get("Data", {}).get("Git", {})
+                  fpath = meta.get("file", "")
+                  commit = meta.get("commit", "HEAD")
+                  verified = bool(item.get("Verified", False))
+
+                  if verified:
+                      tier = "P0_ACTIVE_VERIFIED"
+                  elif any(seg in fpath.lower() for seg in ("docs/", "readme", "example", "mock")):
+                      tier = "P3_LIKELY_DOCS_OR_SAMPLE"
+                  elif any(seg in fpath.lower() for seg in ("prod", "deploy/", ".env", "terraform")):
+                      tier = "P1_PROD_PATH_VERIFY_MANUALLY"
+                  else:
+                      tier = "P2_NEEDS_OWNER_REVIEW"
+
+                  buckets[tier].append({
+                      "detector": item.get("DetectorName"),
+                      "file": fpath,
+                      "commit": commit[:12],
+                      "owners": get_last_touch_owner(fpath, commit),
+                  })
+
+          for tier in ["P0_ACTIVE_VERIFIED", "P1_PROD_PATH_VERIFY_MANUALLY", "P2_NEEDS_OWNER_REVIEW", "P3_LIKELY_DOCS_OR_SAMPLE"]:
+              print(f"{tier}: {len(buckets[tier])} findings")
+          with open("triaged_backlog.json", "w", encoding="utf-8") as out_f:
+              json.dump(buckets, out_f, indent=2, ensure_ascii=False)
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Kiểm tra cú pháp Python & chạy thử phân loại trên repo mẫu:**
+            ```bash
+            python3 -m py_compile triage_secrets.py
+            # Chạy quét chỉ lấy các phát hiện còn hiệu lực trước để xử lý ngay trong ngày 1:
+            trufflehog git file://. --results=verified --no-update
+            ```
+          - **Lưu ý bảo mật khi dùng `--results=verified`:** Trình xác minh tự động của TruffleHog gọi API bên thứ ba (AWS STS, Slack, GitHub...) ở chế độ read-only an toàn; tuy nhiên với token nội bộ (như internal JWT/DB password), cần kết hợp bước `P1_PROD_PATH_VERIFY_MANUALLY` và kiểm tra trực tiếp trên hệ thống nội bộ.
+          - **Case biên cần tự thử:** Trường hợp tác giả commit 4 năm trước đã nghỉ việc (`deleted_file` và email không còn tồn tại): dùng `git log -n 3 --follow --format="%ae"` hoặc tra tên dịch vụ từ đường dẫn thư mục trong Service Catalog / `CODEOWNERS` hiện tại để gán đúng đội tiếp nhận.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Một công cụ quét dựa vào biểu thức chính quy và entropy liên tục gắn cờ chuỗi định danh ngẫu nhiên trong dữ liệu kiểm thử là API key; sau nhiều lần pipeline bị chặn, nhóm phát triển đề nghị bỏ qua toàn bộ thư mục test. Tuy nhiên, thư mục này còn chứa tệp cấu hình tích hợp có thể giữ credential thật. Đội DevSecOps cần đánh giá chất lượng tín hiệu, nguy cơ bỏ sót và tiêu chí quản lý ngoại lệ mà vẫn giữ được khả năng phát hiện secret trong lần thay đổi sau."
         resolve: "Từ chối loại trừ toàn bộ thư mục test vì sẽ tạo điểm mù cho các tệp cấu hình kiểm thử tích hợp có khả năng chứa credential thật. Để giảm báo sai mà không làm suy giảm độ phủ: (1) Tinh chỉnh độ đặc hiệu của rule quét bằng cách ưu tiên mẫu có tiền tố định danh chuẩn của nhà cung cấp hoặc ngữ cảnh từ khóa nhạy cảm, và chỉ nới ngưỡng entropy trên đúng tệp dữ liệu fixture thuần túy thay vì cả thư mục; (2) Quản lý ngoại lệ ở cấp từng phát hiện đã xác minh an toàn (fingerprint/hash allowlist hoặc inline ignore có yêu cầu review khi chỉnh sửa) để bất kỳ credential thật nào được thêm vào thư mục test ở các commit sau vẫn bị phát hiện và chặn kịp thời."
         knowledge: "Bộ quét kết hợp regex rộng với Shannon Entropy dễ sinh nhiều cảnh báo giả (False Positive) trên UUID, chuỗi ngẫu nhiên hay dữ liệu mẫu kiểm thử. Cách tối ưu tín hiệu chuẩn xác là nâng độ chính xác mẫu nhận diện theo ngữ cảnh và áp dụng ngoại lệ theo định danh phát hiện cụ thể (per-finding allowlist) thay vì bỏ qua thô cả thư mục có nguy cơ chứa cấu hình."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Việc bỏ qua cả `src/test/**` trong `.gitleaks.toml` để dập cảnh báo giả trên các tệp fixture (chứa hash SHA-256, UUID hay base64 test vectors) tạo ra **điểm mù (blind spot) vĩnh viễn**: ngay ngày hôm sau, lập trình viên chỉ cần để quên DB password thật trong `src/test/resources/integration-sandbox.properties` là lọt thẳng vào Git!
+
+          **Phản ví dụ (Before — loại trừ thô cả thư mục `src/test/`):**
+          ```toml
+          # SAI: Loại trừ toàn bộ thư mục test -> credential thật trong integration-config.yml bị bỏ sót hoàn toàn!
+          [allowlist]
+          paths = [
+            '''^src/test/.*'''
+          ]
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Cấu hình `.gitleaks.toml` (After) giữ nguyên độ phủ trên thư mục `src/test/`, tinh chỉnh rule theo tiền tố/ngữ cảnh và chỉ allowlist đúng tệp fixture thuần hoặc từng fingerprint cụ thể (kèm `CODEOWNERS` bảo vệ tệp `.gitleaks.toml`):**
+
+          ```toml
+          # .gitleaks.toml — Mở rộng cấu hình chuẩn của Gitleaks
+          title = "Production & Test-Safe Secret Scanning Policy"
+
+          [extend]
+          useDefault = true
+
+          # 1. Rule có độ đặc hiệu cao (Specific prefix + keyword context) giảm False Positive từ entropy rộng
+          [[rules]]
+          id = "internal-payment-api-key"
+          description = "Internal Payment Gateway Key (prefix + context)"
+          regex = '''(?i)(payment[_-]?key|x-pay-token)\s*[:=]\s*["']?(pay_live_[a-zA-Z0-9]{24,})["']?'''
+          entropy = 3.5
+          keywords = ["payment", "x-pay-token", "pay_live_"]
+
+          # 2. Nếu có dữ liệu giả dạng chuẩn trong đúng 1 tệp fixture cố định (KHÔNG allowlist cả thư mục src/test/)
+          [[rules.allowlist]]
+          description = "Cho phep dung chuoi ma gia lap trong bo test vector co dinh"
+          paths = [
+            '''^src/test/resources/fixtures/crypto-test-vectors\.json$'''
+          ]
+          # Giới hạn chặt chỉ đúng regex chuỗi giả cụ thể, KHÔNG bỏ qua mọi rule khác trên tệp này!
+          regexes = [
+            '''TEST_VECTOR_HEX_[0-9A-F]{32}'''
+          ]
+
+          # 3. Allowlist toàn cục CHỈ áp dụng cho UUID chuẩn (RFC 4122) và Git/Docker SHA-256 digest để giảm nhiễu entropy
+          [allowlist]
+          description = "Global safe patterns (non-secret high-entropy identifiers)"
+          regexTarget = "match"
+          regexes = [
+            '''[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}''',
+            '''sha256:[0-9a-f]{64}'''
+          ]
+          ```
+
+          **Cơ chế Baseline / Per-Finding Exception Workflow (tách biệt ngoại lệ theo fingerprint cụ thể trong `.gitleaksignore` và bắt buộc review bởi Security via `CODEOWNERS`):**
+          ```text
+          # .gitleaksignore — Mỗi dòng là 1 fingerprint (commit:file:ruleID:line) đã được AppSec duyệt là False Positive
+          # Bất kỳ dòng code mới nào thêm vào src/test/resources/integration.yml vẫn bị quét và chặn như thường!
+          <COMMIT_SHA>:src/test/java/AuthMockTest.java:generic-api-key:42
+          ```
+          ```text
+          # .github/CODEOWNERS — Ngăn developer tự ý thêm ngoại lệ để vượt cổng kiểm tra!
+          /.gitleaks.toml      @org/appsec-team
+          /.gitleaksignore     @org/appsec-team
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Kiểm chứng đồng thời 2 chiều (giảm False Positive nhưng KHÔNG tạo False Negative):**
+            ```bash
+            # 1. Kiểm tra UUID / fixture trong crypto-test-vectors.json KHÔNG bị báo sai:
+            gitleaks detect --config .gitleaks.toml --source src/test/resources/fixtures/crypto-test-vectors.json --no-git
+            # 2. Thử chèn một password/key giả định vào src/test/resources/integration-sandbox.properties:
+            #    db.password=<EXAMPLE_PASSWORD_THAT_MATCHES_GENERIC_RULE>
+            #    -> Chạy lại gitleaks detect trên src/test/: PHẢI báo phát hiện và thoát mã != 0!
+            gitleaks detect --config .gitleaks.toml --source src/test --no-git --exit-code 1
+            ```
+          - **Case biên cần tự thử:** Với các tệp kiểm thử unit test cần chứa định dạng token giả để test regex (như chính test của module validator), thay vì dùng giá trị ghép hoàn chỉnh dễ kích hoạt scanner, hãy tách chuỗi khi gán trong test (ví dụ `"pay_live_" + "test_placeholder_0001"`) hoặc chú thích `# gitleaks:allow` có giới hạn chặt chẽ và kiểm soát qua `CODEOWNERS`.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -30,21 +291,295 @@ caseStudy:
         situation: "Repository của dịch vụ đặt hàng không có cảnh báo secret scanning, nhưng một job CI chạy ở chế độ chẩn đoán đã ghi token registry vào log khi lệnh xuất bản gói thất bại. Log và bản lưu đầu ra pipeline được các nhóm hỗ trợ tải về trong 30 ngày, còn token có quyền đẩy package lên kho phát hành. Nhóm cần xác định phạm vi quét ngoài mã nguồn, cách phân tích người có thể tiếp cận dữ liệu và mức khẩn cấp của việc xử lý thông tin xác thực bị lộ."
         resolve: "Xếp sự cố vào mức độ khẩn cấp cao vì token bị lộ có quyền đẩy package lên kho phát hành (nguy cơ tấn công chuỗi cung ứng trực tiếp) và đã nằm trong log/artifact có thể tải suốt 30 ngày. Thực hiện ngay: (1) Thu hồi và xoay vòng token registry ngay lập tức (chuyển sang token ngắn hạn cấp qua OIDC theo từng lượt build nếu hạ tầng hỗ trợ); (2) Kiểm tra nhật ký truy cập CI để xác định những tài khoản nào đã xem/tải job log và artifact trong 30 ngày qua, đồng thời đối chiếu lịch sử xuất bản package trên registry để bảo đảm không có gói lạ bị đẩy lên; (3) Xóa log và artifact chứa bí mật, tắt chế độ log chẩn đoán ở bước nhạy cảm, bật tính năng tự động che bí mật (log masking) và mở rộng công cụ quét secret sang cả CI logs và build artifacts."
         knowledge: "Phạm vi rò rỉ secret trong phát triển phần mềm không chỉ giới hạn ở mã nguồn Git mà còn gồm log CI/CD (nhất là khi bật cờ debug/chẩn đoán), biến môi trường dump và build artifacts. Một token có quyền ghi vào kho phân phối phát hành mang rủi ro chuỗi cung ứng nghiêm trọng, đòi hỏi thu hồi khẩn cấp, kiểm tra truy vết truy cập log và áp dụng token ngắn hạn kết hợp log masking."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Dù kho Git sạch 100%, token có quyền **publish package lên kho phát hành** (tương đương quyền thay thế mã sản phẩm gửi tới khách hàng/dịch vụ khác — rủi ro **Supply Chain Compromise**) đã bị phơi lộ ra CI job log và artifact trong tối đa 30 ngày. Chế độ chẩn đoán (`ACTIONS_STEP_DEBUG`, `mvn -X`, `curl -v`, `npm publish --verbose`) thường in trọn vẹn header `Authorization: Bearer ...` hoặc URL chứa credential ra `stdout`/`stderr`, và các nhóm hỗ trợ tải được log đó mà không cần quyền truy cập Secret store.
+
+          **Phản ví dụ (Before — bật log debug khi xuất bản với token tĩnh dài hạn):**
+          ```yaml
+          # SAI: Dùng token registry tĩnh dài hạn + cờ --verbose/-X in header Authorization ra log CI!
+          - name: Publish Maven Package
+            env:
+              REGISTRY_TOKEN: ${{ secrets.STATIC_REGISTRY_PUBLISH_TOKEN }}
+            run: |
+              mvn -X deploy -DaltDeploymentRepository=prod::default::https://user:${REGISTRY_TOKEN}@pkg.example.com/repo
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Playbook ứng cứu khẩn cấp rò rỉ Credential qua CI Log & Registry (trong < 1 giờ):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          # 1. Thu hồi NGAY token registry bị lộ trên hệ thống Registry (Harbor/Nexus/GitHub Packages/Artifactory)
+          echo "[P0-STEP-1] Revoke exposed token ID immediately at Package Registry"
+
+          # 2. Xóa log & artifact của run CI bị lộ (ví dụ GitHub Actions API)
+          gh api -X DELETE "/repos/<OWNER>/<REPO>/actions/runs/<EXPOSED_RUN_ID>/logs"
+          gh api "/repos/<OWNER>/<REPO>/actions/runs/<EXPOSED_RUN_ID>/artifacts" --jq '.artifacts[].id' | \
+            xargs -r -I{} gh api -X DELETE "/repos/<OWNER>/<REPO>/actions/artifacts/{}"
+
+          # 3. Kiểm tra Audit Log xem ai đã tải log/artifact và đối chiếu package lạ mới publish lên registry
+          gh api "/orgs/<ORG>/audit-log?phrase=action:workflows" --paginate > ci_access_audit.json
+          echo "[P0-STEP-3] Inspect registry publish audit events between leak timestamp and revocation timestamp"
+          ```
+
+          **B. Pipeline xuất bản an toàn (After — dùng OIDC Short-Lived Token + Chặn Debug Flags + Quét Log & Artifact trước khi lưu trữ):**
+          ```yaml
+          name: Secure Package Publish & Log/Artifact Secret Scan
+          on:
+            release:
+              types: [published]
+
+          permissions:
+            contents: read
+            id-token: write # Cấp OIDC token ngắn hạn theo từng job (hết hạn sau vài phút!)
+            packages: write
+
+          jobs:
+            publish-and-verify-logs:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+
+                # 1. Thay thế static token bằng OIDC / Short-lived token (ví dụ Maven/NPM/Cloud Artifact Registry OIDC)
+                - name: Exchange OIDC for short-lived registry token (TTL 5m) and mask it
+                  id: auth
+                  run: |
+                    OIDC_JWT=$(curl -sf -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+                      "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=pkg.example.com" | jq -r '.value')
+                    # Lấy ephemeral token từ registry STS và ép mask ngay lập tức trên mọi dòng log sau đó
+                    TEMP_TOKEN=$(curl -sf -X POST https://pkg.example.com/sts/exchange -d "jwt=${OIDC_JWT}" | jq -r '.token')
+                    echo "::add-mask::${TEMP_TOKEN}"
+                    echo "token=${TEMP_TOKEN}" >> "$GITHUB_OUTPUT"
+
+                # 2. Xuất bản không dùng cờ -X / --verbose, truyền credential qua settings/header chuẩn thay vì URL
+                - name: Publish artifact safely (no credentials in URL or stdout)
+                  env:
+                    REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+                  run: |
+                    mvn -B deploy --settings .ci/settings-env.xml > build-output.log 2>&1 || {
+                      # Trước khi in log lỗi ra console, chạy bộ lọc gitleaks / redaction trên build-output.log!
+                      gitleaks detect --no-git --source build-output.log --redact --exit-code 0
+                      echo "::error::Publish failed; raw verbose output redacted. Check sanitized summary."
+                      exit 1
+                    }
+
+                # 3. Quét bắt buộc cả thư mục target/artifacts lẫn log trước khi cho phép upload-artifact
+                - name: Scan build outputs & logs before archiving
+                  run: |
+                    gitleaks detect --no-git --source target/ --exit-code 1
+                    trufflehog filesystem build-output.log --fail
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Kiểm tra tĩnh workflow & kiểm chứng log/artifact scanner:**
+            ```bash
+            actionlint .github/workflows/secure-publish.yml
+            # Thử ghi một chuỗi secret mẫu vào tệp log tạm và kiểm chứng trufflehog/gitleaks bắt được trước khi upload:
+            gitleaks detect --no-git --source build-output.log --exit-code 1
+            ```
+          - **Lưu ý rà soát quyền tải CI Logs:** Hạn chế quyền tải CI Artifacts và chỉnh thời gian lưu trữ (`retention-days`) ngắn hơn (ví dụ 7 ngày thay vì 30–90 ngày) cho các workflow triển khai hoặc xuất bản.
+          - **Case biên cần tự thử:** Trong Java Maven (`settings.xml`), tránh dùng `-D...` truyền password qua tham số dòng lệnh (`mvn -Dpassword=...`) vì các công cụ giám sát tiến trình (`ps aux`) và log lỗi lệnh có thể in nguyên dòng command line ra `stdout`; luôn truyền qua biến môi trường `${env.REGISTRY_TOKEN}` bên trong `settings.xml`.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một nhóm dùng hook trên máy lập trình viên để kiểm tra secret trước khi commit; một thành viên bỏ qua hook để sửa gấp lỗi production, sau đó đẩy tệp có mật khẩu vào nhánh release. Quy trình kiểm tra pull request chỉ quét phần diff hiện tại, trong khi một commit cũ cùng nhánh vẫn chứa mật khẩu đã bị xóa ở commit mới. Nhóm cần đánh giá các điểm kiểm soát trước và sau khi đẩy mã, phạm vi lịch sử phải quét và cách ghi nhận trường hợp vượt qua kiểm tra."
         resolve: "Không đặt niềm tin kiểm soát vào pre-commit hook trên máy cá nhân vì lập trình viên dễ dàng vượt qua bằng cờ --no-verify khi sửa lỗi gấp. Cần gia cố theo hai lớp kiểm soát phía máy chủ: (1) Bật Push Protection (pre-receive hook) trên server Git để chặn mọi lệnh push chứa secret ngay trước khi ghi vào nhánh release, kèm cơ chế ghi nhận nhật ký phê duyệt bắt buộc nếu thực sự cần ngoại lệ khẩn cấp; (2) Cấu hình bước quét trên CI/PR quét từng commit trong dải lịch sử đẩy lên (commit-by-commit history scan) thay vì chỉ quét diff tổng hợp giữa đầu nhánh và đích, nhằm phát hiện cả mật khẩu nằm ở commit cũ đã bị xóa ở commit cuối. Với mật khẩu đã lọt lên nhánh release lần này, lập tức thu hồi/đổi mật khẩu trước khi dọn lịch sử."
         knowledge: "Pre-commit hook phía client chỉ đóng vai trò cảnh báo sớm thuận tiện cho lập trình viên, hoàn toàn không phải hàng rào bảo mật bắt buộc được. Bảo vệ kho mã nguồn vững chắc cần kiểm soát nhiều lớp: Push Protection tại Git server, quét lịch sử commit theo chuỗi thay đổi trên CI (thay vì chỉ final PR diff) và ghi nhận kiểm toán mọi ngoại lệ vượt kiểm tra."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Kiến trúc kiểm soát của nhóm bị thủng ở **hai điểm mù cùng lúc**:
+          1. **Tin vào Client-side `pre-commit` hook:** Chỉ cần `git commit --no-verify` (hoặc tạo commit qua Web UI / IDE khác), hook trên máy cá nhân bị vô hiệu hóa hoàn toàn mà server không hề hay biết.
+          2. **CI PR chỉ quét `git diff origin/main...HEAD` (Squashed Diff):** Khi lập trình viên commit mật khẩu ở `C1` rồi xóa ở `C2` trên cùng nhánh `release` (hoặc nhánh PR), `git diff base..head` giữa gốc và đỉnh nhánh bằng rỗng ở dòng mật khẩu đó -> PR scan báo xanh dù `C1` vẫn nằm chễm chệ trong lịch sử Git!
+
+          **Phản ví dụ (Before — chỉ chạy `pre-commit` ở local và `git diff` tổng ở PR CI):**
+          ```yaml
+          # SAI: Chỉ quét file ở trạng thái HEAD cuối cùng (--no-git) -> bỏ lọt mật khẩu ở commit C1 đã xóa tại C2!
+          - run: |
+              git diff --name-only origin/main...HEAD | xargs gitleaks detect --no-git --source
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Phòng tuyến tầng 1 — Server-Side `pre-receive` Hook (trên GitLab/Gitea/Self-hosted Git, không thể bypass bằng `--no-verify`) + Ghi nhận Audit khi dùng Push Option khẩn cấp:**
+          ```bash
+          #!/usr/bin/env bash
+          # Server-side Git hook: hooks/pre-receive (chạy bên trong máy chủ Git trước khi cập nhật ref)
+          set -euo pipefail
+
+          while read -r OLD_REV NEW_REV REF_NAME; do
+            # Bỏ qua nhánh bị xóa (NEW_REV toàn số 0)
+            if [ "$NEW_REV" = "0000000000000000000000000000000000000000" ]; then
+              continue
+            fi
+
+            if [ "$OLD_REV" = "0000000000000000000000000000000000000000" ]; then
+              # Nhánh mới tạo: chỉ quét các commit chưa từng tồn tại trên các nhánh khác
+              LOG_RANGE="${NEW_REV} --not --all"
+            else
+              LOG_RANGE="${OLD_REV}..${NEW_REV}"
+            fi
+
+            # Quét TỪNG COMMIT trong dải push lên (không chỉ diff cuối!)
+            if ! gitleaks git --redact --log-opts="${LOG_RANGE}" --exit-code 1; then
+              echo "[REJECTED] Secret detected in commit range ${LOG_RANGE} for ${REF_NAME}."
+              echo "Please rotate the secret and rewrite unpushed commits before pushing."
+              exit 1
+            fi
+          done
+          ```
+
+          **B. Phòng tuyến tầng 2 — CI Commit-by-Commit History Scan + Audit Bypass Event (`.github/workflows/commit-history-secret-scan.yml`):**
+          ```yaml
+          name: Commit-by-Commit Secret Scan
+          on:
+            push:
+              branches: [main, "release/*"]
+            pull_request:
+
+          jobs:
+            scan-every-commit:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                  with:
+                    fetch-depth: 0 # Tải đầy đủ commit của nhánh để quét từng commit một
+
+                - name: Scan entire commit range (catches secrets added in C1 and deleted in C2)
+                  run: |
+                    if [ "${{ github.event_name }}" = "pull_request" ]; then
+                      RANGE="${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}"
+                    else
+                      RANGE="${{ github.event.before }}..${{ github.sha }}"
+                    fi
+                    echo "Scanning commit-by-commit range: ${RANGE}"
+                    gitleaks git --verbose --redact --log-opts="${RANGE}" --exit-code 1
+          ```
+
+          **C. Theo dõi và ghi nhận kiểm toán khi có trường hợp vượt qua Push Protection (ví dụ trên GitHub Enterprise Audit Log):**
+          ```bash
+          # Truy vấn các sự kiện lập trình viên chọn "bypass push protection" để hậu kiểm bắt buộc trong 24h
+          gh api "/orgs/<ORG>/audit-log?phrase=action:secret_scanning_push_protection.bypass" \
+            --jq '.[] | {timestamp: .created_at, actor: .actor, repo: .repo, bypass_reason: .reason}'
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Kiểm chứng bắt được mật khẩu ở commit trung gian (`C1` thêm, `C2` xóa) và xử lý nhánh `release`:**
+            ```bash
+            # 1. Đổi ngay mật khẩu đã lọt lên nhánh release trên DB/dịch vụ đích!
+            # 2. Kiểm tra lại toàn bộ lịch sử nhánh release (không chỉ diff HEAD):
+            gitleaks git --verbose --redact --log-opts="origin/release/v1.0"
+            # 3. Kiểm tra tĩnh workflow CI:
+            actionlint .github/workflows/commit-history-secret-scan.yml
+            ```
+          - **Lưu ý giữ `pre-commit` local làm lớp hỗ trợ nhanh:** Vẫn giữ `pre-commit` (với `gitleaks protect --staged`) để dev phát hiện sớm trước khi tạo commit, nhưng **tuyệt đối không coi nó là chốt chặn bảo mật** — chốt chặn bắt buộc phải nằm ở Server Push Protection + CI Commit History Scan!
+          - **Case biên cần tự thử:** Thử tạo PR bằng nút **Squash and Merge** so với **Merge Commit**: nếu dùng Merge Commit hoặc Rebase mà giữ nguyên commit `C1` (chứa mật khẩu đã xóa ở `C2`), `C1` sẽ bị đẩy vĩnh viễn vào lịch sử `main` nếu CI không quét theo từng commit!
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Trong image của dịch vụ báo cáo, tệp khóa riêng từng được sao chép vào một lớp build để tải dependency rồi bị xóa ở lớp sau; phiên bản hiện tại của repository không còn khóa và công cụ quét mã nguồn báo sạch. Image đã được đẩy lên registry nội bộ và xuất thành tệp lưu trữ cho đối tác triển khai ngoại tuyến. Nhóm cần điều tra liệu khóa còn xuất hiện trong thành phần phân phối nào và cách xác định các bản image, tệp lưu trữ đã bị ảnh hưởng."
         resolve: "Xác nhận khóa riêng vẫn còn tồn tại nguyên vẹn bên trong các lớp lịch sử của container image (cả trên registry nội bộ lẫn tệp lưu trữ xuất cho đối tác), bất chấp việc lệnh xóa ở lớp sau đã chạy và repository hiện tại sạch. Thực hiện xử lý: (1) Thu hồi ngay khóa riêng bị lộ và cấp khóa mới; (2) Chạy công cụ quét secret ở cấp độ từng layer của container image (như Trivy/TruffleHog image scan) đối với toàn bộ image trên registry nội bộ và các bản lưu trữ để lập danh sách chính xác các digest/gói bị ảnh hưởng, thông báo đối tác hủy bản cũ và cấp lại bản sạch; (3) Sửa Dockerfile dùng Docker BuildKit Secret Mount (--mount=type=secret) hoặc Multi-stage Build bảo đảm khóa không bao giờ được ghi vào bất kỳ layer nào của image cuối."
         knowledge: "Container image sử dụng hệ thống tệp phân lớp bất biến (Overlay/UnionFS): việc sao chép khóa ở một layer rồi xóa ở layer sau chỉ tạo đánh dấu ẩn (whiteout) chứ không xóa dữ liệu khỏi layer trước, nên mọi bên nhận image hoặc file tar xuất khẩu đều trích xuất được khóa. Do đó phải dùng cơ chế gắn bí mật tạm lúc build (BuildKit secret mounts) và quét secret trực tiếp trên từng layer của image thành phẩm."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Docker/OCI image được cấu tạo từ chuỗi **immutable layers** xếp chồng bằng OverlayFS. Khi `Dockerfile` chạy `COPY deploy_key /root/.ssh/id_rsa` ở layer `L3` rồi chạy `RUN rm -f /root/.ssh/id_rsa` ở layer `L5`:
+          - Layer `L5` **chỉ tạo một whiteout file (`.wh.id_rsa`)** để che khuất tệp ở góc nhìn container runtime.
+          - Layer `L3` vẫn chứa nguyên vẹn nội dung tệp khóa riêng bên trong cả image trên registry nội bộ lẫn tệp `.tar` đã xuất cho đối tác! Bất kỳ ai giải nén `.tar` hoặc chạy `docker save` đều lấy lại được khóa riêng trong 5 giây.
+
+          **Phản ví dụ (Before — `COPY` khóa vào layer rồi `rm` ở bước sau):**
+          ```dockerfile
+          # SAI NGHIÊM TRỌNG: Khóa riêng vẫn tồn tại vĩnh viễn trong Layer L2 của image!
+          FROM maven:3.9-eclipse-temurin-21 AS app
+          COPY id_rsa /root/.ssh/id_rsa
+          RUN chmod 600 /root/.ssh/id_rsa && mvn -B package
+          RUN rm -f /root/.ssh/id_rsa # Chỉ tạo whiteout ở layer sau, KHÔNG xóa khỏi layer trước!
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Kiểm kê & Quét từng layer của toàn bộ Image trên Registry + Tarball lưu trữ bằng Trivy / TruffleHog (`audit-image-layers.sh`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          # 1. Quét image trực tiếp theo digest từ registry nội bộ (bắt được secret ở mọi layer lịch sử, kể cả đã rm)
+          trivy image --scanners secret --format json --output image-secret-audit.json \
+            "registry.internal.example.com/reporting-svc@sha256:<TARGET_DIGEST>"
+
+          # 2. Quét trực tiếp tệp tar lưu trữ xuất cho đối tác triển khai ngoại tuyến
+          trivy image --scanners secret --input "./dist/reporting-svc-partner-bundle.tar"
+          # Hoặc dùng TruffleHog quét docker/tarball layers:
+          # trufflehog docker --image="file://./dist/reporting-svc-partner-bundle.tar" --json
+          ```
+
+          **B. `Dockerfile` an toàn (After — dùng Docker BuildKit `--mount=type=secret` + Multi-stage Build: khóa KHÔNG BAO GIỜ chạm vào bất kỳ OCI layer nào!):**
+          ```dockerfile
+          # syntax=docker/dockerfile:1.7
+          FROM maven:3.9.9-eclipse-temurin-21@sha256:8c9a8d2c2e1b3a0c21b0f901a7e7b31c102e9f2a33a5e788e1d97f329f4a21c0 AS builder
+          WORKDIR /workspace
+          COPY pom.xml ./
+          COPY src ./src
+
+          # Mount secret tạm qua tmpfs trong RAM CHỈ tồn tại đúng lúc chạy lệnh RUN này:
+          # Không ghi vào layer history, không xuất hiện trong `docker history` hay `.tar`!
+          RUN --mount=type=secret,id=repo_ssh_key,target=/run/secrets/repo_ssh_key,mode=0600 \
+              mkdir -p /root/.ssh && \
+              ssh-keyscan git.internal.example.com >> /root/.ssh/known_hosts && \
+              GIT_SSH_COMMAND="ssh -i /run/secrets/repo_ssh_key" mvn -B package -DskipTests
+
+          # Stage runtime tách rời hoàn toàn khỏi build toolchain
+          FROM gcr.io/distroless/java21-debian12@sha256:6b8f28f4040a1d4f4f1c9a45f4a5343f712b38c6e0a15f0b8f0b8a8b24c3a41d AS runtime
+          WORKDIR /app
+          COPY --from=builder /workspace/target/reporting-svc.jar /app/app.jar
+          USER nonroot
+          ENTRYPOINT ["java", "-jar", "/app/app.jar"]
+          ```
+
+          **C. Cổng CI bắt buộc quét Image Layers trước khi Push/Export (`.github/workflows/image-secret-gate.yml`):**
+          ```yaml
+          name: BuildKit Secret Mount & Layer Scan Gate
+          on: [push]
+
+          jobs:
+            build-and-scan-image:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - uses: docker/setup-buildx-action@v3
+                - name: Build image with ephemeral BuildKit secret (never baked into layers)
+                  uses: docker/build-push-action@v6
+                  with:
+                    load: true
+                    tags: reporting-svc:sha-${{ github.sha }}
+                    secrets: |
+                      "repo_ssh_key=${{ secrets.INTERNAL_REPO_DEPLOY_KEY }}"
+
+                - name: Scan ALL container image layers for secrets BEFORE pushing or exporting tar
+                  run: |
+                    trivy image --scanners secret --exit-code 1 "reporting-svc:sha-${{ github.sha }}"
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Kiểm tra tĩnh Dockerfile, Workflow và chứng minh không còn khóa trong layer:**
+            ```bash
+            hadolint Dockerfile
+            actionlint .github/workflows/image-secret-gate.yml
+            # Lệnh build chuẩn với BuildKit secret mount:
+            DOCKER_BUILDKIT=1 docker build --secret id=repo_ssh_key,src=./temp_key.pem -t reporting-svc:clean .
+            # Quét lại mọi layer của image vừa build + kiểm tra lịch sử layer:
+            trivy image --scanners secret --exit-code 1 reporting-svc:clean
+            docker history --no-trunc reporting-svc:clean
+            ```
+          - **Lưu ý quy trình khắc phục sự cố với đối tác:** Thu hồi/hủy ngay khóa cũ trên hệ thống dependency; lập danh sách toàn bộ digest bị ảnh hưởng từ registry, gửi thông báo thu hồi + thay thế bằng bản `.tar` build mới sạch sẽ (kèm checksum SHA-256) cho tất cả đối tác đã nhận bản lưu trữ ngoại tuyến.
+          - **Case biên cần tự thử:** Thử `ARG DEPLOY_TOKEN` trong `Dockerfile` thay vì `--mount=type=secret` rồi chạy `docker history --no-trunc` -> sẽ thấy giá trị `ARG` lộ công khai rõ mồn một trong metadata lịch sử của image! Đó là lý do tuyệt đối không truyền secret qua `ARG` hoặc `ENV` lúc build.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -54,14 +589,224 @@ caseStudy:
         situation: "Một access token dùng chung cho hệ thống thanh toán được phát hiện trong lịch sử Git, đồng thời năm dịch vụ đang dùng token đó để gọi nhà cung cấp bên ngoài. Quản trị viên muốn thu hồi ngay, nhưng đội vận hành cho biết một số instance chỉ nạp credential khi khởi động và bản rollback vẫn tham chiếu giá trị cũ. Nhóm cần phân tích trình tự xử lý sự cố, khả năng gián đoạn dịch vụ và cách kiểm chứng rằng quyền truy cập cũ không còn được sử dụng sau khi xoay khóa."
         resolve: "Thực hiện trình tự xoay khóa an toàn (Graceful Rotation) để vừa triệt tiêu rủi ro lộ token vừa tránh làm gián đoạn năm dịch vụ thanh toán, trừ trường hợp đã có bằng chứng bị khai thác trái phép thì phải thu hồi khẩn cấp ngay: (1) Nếu nhà cung cấp hỗ trợ nhiều khóa hoạt động song song, tạo token mới (tốt nhất tách riêng token cho từng dịch vụ trong năm dịch vụ) và nạp vào Secrets Manager; (2) Triển khai cấu hình mới kèm khởi động lại luân phiên (rolling restart) cho các instance chỉ nạp lúc khởi động, đồng thời cập nhật hoặc vô hiệu hóa cấu hình tham chiếu token cũ ở các bản rollback; (3) Theo dõi nhật ký xác thực phía nhà cung cấp thanh toán đến khi xác nhận lưu lượng gọi bằng token cũ giảm về 0 tuyệt đối trên mọi dịch vụ mới tiến hành thu hồi (revoke) hoàn toàn token cũ; (4) Về lâu dài, cấu hình dịch vụ hỗ trợ nạp động credential."
         knowledge: "Xoay khóa (Secret Rotation) cho hệ thống production không có cơ chế hot-reload đòi hỏi khoảng thời gian chồng lấp (Dual-Key / Overlapping Validity Window): Phát hành khóa mới -> Cập nhật và rollout toàn bộ consumer kể cả bản dự phòng rollback -> Kiểm chứng bằng log sử dụng thực tế rằng khóa cũ không còn lưu lượng -> Thu hồi khóa cũ. Thu hồi trước khi chuyển đổi gây sập dịch vụ, còn quên cập nhật bản rollback hoặc không kiểm tra lưu lượng còn sót sẽ duy trì lỗ hổng."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi một payment access token bị lộ trong lịch sử Git đồng thời đang được 5 dịch vụ dùng chung (trong đó có instance chỉ đọc env khi khởi động và bản rollback cũ vẫn trỏ về token cũ), cả hai thái cực đều sai:
+          - **Revoke tức thì không chuẩn bị (khi chưa thấy bị khai thác tích cực):** Đánh sập đồng loạt cả 5 dịch vụ thanh toán ngay lập tức.
+          - **Chỉ xoay token trên bản deploy mới mà quên instance cũ / bản rollback:** Nếu sự cố khác buộc rollback về bản trước đó hoặc còn một pod cũ chưa restart, hệ thống dùng lại token đã lộ — và quản trị viên không dám revoke token cũ!
+
+          **Phản ví dụ (Before — dùng chung 1 token cho 5 service và nhúng thẳng giá trị cũ trong Deployment/ConfigMap tĩnh):**
+          ```yaml
+          # SAI: 5 service dùng chung 1 token tĩnh & ghi thẳng vào manifest/rollback snapshot!
+          env:
+            - name: PAYMENT_API_TOKEN
+              value: "<SHARED_STATIC_TOKEN>" # Khi rollback revision, K8s nạp lại đúng chuỗi cũ này!
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Quy trình Dual-Key Zero-Downtime Rotation theo 4 bước (tách riêng 5 token cho 5 service + loại bỏ tham chiếu cũ ở rollback + kiểm chứng 0 traffic rồi mới Revoke):**
+
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          # BƯỚC 1: Kiểm tra nhanh audit log nhà cung cấp thanh toán xem token cũ có đang bị khai thác trái phép không.
+          # Nếu ĐÃ bị lạm dụng -> Break-glass: Revoke ngay lập tức (chấp nhận downtime ngắn để chặn mất tiền).
+          # Nếu CHƯA có dấu hiệu lạm dụng -> Chạy Dual-Key Rotation bên dưới:
+
+          # BƯỚC 2: Phát hành 5 token RIÊNG BIỆT (per-service least privilege) và cập nhật Secrets Manager / K8s ExternalSecret
+          for SVC in checkout-svc refund-svc settlement-svc webhook-svc invoice-svc; do
+            echo "[ROTATE] Provision dedicated token for ${SVC} in Secrets Manager -> key path: prod/payment/${SVC}/api_token"
+          done
+
+          # BƯỚC 3: Triển khai tham chiếu Secret động (ExternalSecret / SecretKeyRef) & Rolling Restart các instance không hỗ trợ hot-reload
+          for SVC in checkout-svc refund-svc settlement-svc webhook-svc invoice-svc; do
+            kubectl -n production rollout restart "deployment/${SVC}"
+            kubectl -n production rollout status "deployment/${SVC}" --timeout=180s
+          done
+
+          # Cập nhật/xóa bản Helm revision hoặc rollback snapshot cũ chứa token plaintext nếu từng hardcode:
+          echo "[CLEANUP] Verify no running Pod or Deployment revision references <OLD_TOKEN_ID>"
+          ```
+
+          **B. Manifest Kubernetes chuẩn (After — tách biệt tham chiếu ExternalSecret khỏi Deployment để khi Rollback code vẫn dùng Secret mới từ Secrets Manager!):**
+          ```yaml
+          apiVersion: external-secrets.io/v1beta1
+          kind: ExternalSecret
+          metadata:
+            name: checkout-payment-secret
+            namespace: production
+          spec:
+            refreshInterval: 5m # Tự động đồng bộ khi secret trên Vault/Secrets Manager được xoay
+            secretStoreRef:
+              name: vault-prod-store
+              kind: ClusterSecretStore
+            target:
+              name: checkout-payment-creds
+            data:
+              - secretKey: api_token
+                remoteRef:
+                  key: prod/payment/checkout-svc
+                  property: api_token
+          ---
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: checkout-svc
+            namespace: production
+          spec:
+            template:
+              spec:
+                containers:
+                  - name: checkout-svc
+                    image: registry.example.com/checkout-svc@sha256:9b1c2d3e4f5061728394a5b6c7d8e9f0112233445566778899aabbccddeeff00
+                    env:
+                      - name: PAYMENT_API_TOKEN
+                        valueFrom:
+                          secretKeyRef:
+                            name: checkout-payment-creds
+                            key: api_token
+          ```
+
+          **C. Truy vấn kiểm chứng lưu lượng token cũ về `0` tuyệt đối trước khi bấm Revoke (trên Log/Metrics):**
+          ```sql
+          -- Chạy trên hệ thống log / API Gateway / Provider Audit Log trong cửa sổ 30 phút sau rolling restart:
+          SELECT token_id, service_name, count(*) AS calls_last_30m
+          FROM payment_outbound_audit
+          WHERE timestamp >= NOW() - INTERVAL '30 minutes'
+          GROUP BY token_id, service_name
+          ORDER BY calls_last_30m DESC;
+          -- Chỉ khi row của <OLD_TOKEN_ID> có calls_last_30m = 0 liên tục (vượt qua cả TTL cache và cron job)
+          -- mới thực hiện: revoke_token("<OLD_TOKEN_ID>")!
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Kiểm tra tĩnh manifest & xác minh không còn instance nào dùng token cũ:**
+            ```bash
+            kubectl apply --dry-run=client -f external-secret-checkout.yaml
+            # Xác nhận mọi Pod đang chạy đều khởi tạo lại SAU thời điểm Secret cập nhật:
+            kubectl -n production get pods -l app.kubernetes.io/part-of=payment -o custom-columns=NAME:.metadata.name,START:.status.startTime
+            ```
+          - **Lưu ý bảo vệ bản rollback:** Vì Deployment dùng `secretKeyRef` trỏ vào `checkout-payment-creds` do `ExternalSecret` quản lý (không nhúng giá trị token vào Git hay Pod spec), khi thực hiện `kubectl rollout undo`, phiên bản code cũ vẫn tự động lấy token mới!
+          - **Case biên cần tự thử:** Một trong 5 dịch vụ là batch job chạy 1 lần mỗi đêm (không phải long-running pod) -> không thể chỉ đợi 30 phút sau rollout restart mà phải kiểm tra cấu hình của CronJob đó (`kubectl get cronjob`) hoặc chạy thử 1 lượt thủ công trước khi thu hồi token cũ!
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Pipeline quét secret được yêu cầu kiểm tra pull request từ fork bên ngoài, bao gồm mã và script do người đóng góp chưa được tin cậy viết. Một nhà cung cấp công cụ đề nghị truyền credential có quyền truy cập repository và dịch vụ xác minh token vào job quét để giảm cảnh báo sai; hiện job cũng có thể tải artifact lên kho nội bộ. Nhóm cần đánh giá ranh giới tin cậy, nguy cơ lộ credential của chính công cụ quét và mức quyền thực sự cần thiết cho quá trình kiểm tra."
         resolve: "Từ chối truyền credential có quyền ghi/đọc nhạy cảm (truy cập repository, dịch vụ xác minh token hoặc quyền đẩy artifact lên kho nội bộ) vào job quét thực thi trên PR từ fork bên ngoài, vì mã nguồn và script trong PR không tin cậy có thể bị lợi dụng để trích xuất chính các credential của công cụ quét hoặc đầu độc kho artifact. Thiết kế lại ranh giới tin cậy: (1) Job quét chạy trực tiếp trên PR từ fork chỉ được cấp quyền tối thiểu chỉ đọc trên bản checkout PR (read-only token, tuyệt đối không gắn secret và không có quyền upload lên kho nội bộ); (2) Nếu cần xác minh tính hợp lệ token hoặc đẩy báo cáo vào hệ thống nội bộ, tách bước đó sang một pipeline/dịch vụ hậu kiểm cô lập hoàn toàn, chỉ đọc dữ liệu kết quả thuần (JSON) mà không thực thi bất kỳ mã hay script nào từ PR."
         knowledge: "Đưa bí mật hoặc đặc quyền ghi vào job CI chạy trên pull request từ fork không tin cậy tạo ra rủi ro leo thang đặc quyền (Secret Exfiltration via Untrusted PR). Theo nguyên tắc Least Privilege và Execution Isolation, mọi tác vụ tiếp xúc mã không tin cậy phải chạy không có secret (secretless, read-only), tách biệt hoàn toàn với pha xử lý sử dụng credential xác minh hoặc ghi vào kho nội bộ."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Truyền credential của công cụ quét (token đọc repo nội bộ, API key của vendor verifier, hoặc token ghi kho artifact nội bộ) vào job chạy trên **Pull Request từ fork bên ngoài** là lỗi thiết kế ranh giới tin cậy cực kỳ nguy hiểm:
+          - Kẻ tấn công chỉ cần mở một fork PR sửa tệp `Makefile` / `package.json` / `.gitleaks.toml` / script chạy trong pipeline (hoặc lợi dụng argument injection) là có thể đọc biến môi trường đánh cắp chính các token của công cụ quét, hoặc đẩy mã độc/báo cáo giả vào kho artifact nội bộ!
+          - Ngoài ra, nếu job quét có thể chạy mã từ fork trên self-hosted runner nội bộ, kẻ tấn công có thể quét luôn mạng nội bộ của công ty.
+
+          **Phản ví dụ (Before — cấp full token & secrets cho job quét PR từ fork):**
+          ```yaml
+          # SAI NGHIÊM TRỌNG: PR từ fork không tin cậy chạy cùng job với secrets và quyền đẩy artifact nội bộ!
+          on:
+            pull_request_target:
+          permissions: write-all
+          jobs:
+            vendor-secret-scan:
+              runs-on: self-hosted-internal # Nguy hiểm: tiếp xúc mạng nội bộ!
+              steps:
+                - uses: actions/checkout@v4
+                  with:
+                    ref: ${{ github.event.pull_request.head.sha }}
+                - env:
+                    VENDOR_VERIFIER_KEY: ${{ secrets.VENDOR_VERIFIER_KEY }}
+                    ARTIFACT_UPLOAD_TOKEN: ${{ secrets.INTERNAL_ARTIFACT_WRITE_TOKEN }}
+                  run: ./vendor-scan.sh
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Áp dụng kiến trúc **Two-Stage Trust Boundary Separation** (Tách hoàn toàn Pha 1 không tin cậy/không secret khỏi Pha 2 hậu kiểm chỉ xử lý dữ liệu JSON thuần):
+
+          ```yaml
+          # .github/workflows/fork-pr-secret-scan.yml (Pha 1: Secretless, Read-Only, Ephemeral Runner)
+          name: Fork PR Secret Scan (Secretless Stage)
+          on:
+            pull_request:
+              branches: [main]
+
+          # Quyền tối thiểu tuyệt đối: chỉ đọc mã nguồn, KHÔNG secrets, KHÔNG ghi repo, KHÔNG ghi packages
+          permissions:
+            contents: read
+
+          jobs:
+            untrusted-static-scan:
+              runs-on: ubuntu-latest # Bắt buộc ephemeral cloud-hosted runner cô lập, KHÔNG dùng self-hosted!
+              steps:
+                - name: Checkout PR code in isolated read-only context
+                  uses: actions/checkout@v4
+                  with:
+                    fetch-depth: 0
+
+                - name: Run offline pattern/entropy scan WITHOUT any secrets or network tokens
+                  run: |
+                    # Chạy binary quét chính thức từ container cố định, KHÔNG chạy script nằm trong PR!
+                    gitleaks git --redact --report-format sarif --report-path scan-results.sarif \
+                      --log-opts="${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}" \
+                      --exit-code 0
+
+                - name: Upload ONLY passive SARIF report (never execute PR code in Phase 2)
+                  uses: actions/upload-artifact@v4
+                  with:
+                    name: pr-secret-scan-sarif
+                    path: scan-results.sarif
+                    retention-days: 3
+          ```
+
+          ```yaml
+          # .github/workflows/privileged-post-scan.yml (Pha 2: Cô lập hoàn toàn, KHÔNG checkout code từ PR!)
+          name: Privileged Report Verifier & Internal Uploader
+          on:
+            workflow_run:
+              workflows: ["Fork PR Secret Scan (Secretless Stage)"]
+              types: [completed]
+
+          permissions:
+            contents: read
+            security-events: write
+
+          jobs:
+            process-scan-report:
+              if: ${{ github.event.workflow_run.conclusion == 'success' }}
+              runs-on: ubuntu-latest
+              steps:
+                # TUYỆT ĐỐI KHÔNG checkout code của PR tại đây! Chỉ tải dữ liệu SARIF tĩnh đã xuất ở Pha 1.
+                - name: Download passive SARIF artifact
+                  uses: actions/github-artifact-download@v4
+                  with:
+                    run-id: ${{ github.event.workflow_run.id }}
+                    name: pr-secret-scan-sarif
+
+                - name: Validate SARIF schema strictly as passive JSON before touching internal systems
+                  run: |
+                    jq -e '.version == "2.1.0" and (.runs | type == "array")' scan-results.sarif > /dev/null
+                    FINDINGS=$(jq '[.runs[].results[]] | length' scan-results.sarif)
+                    echo "Verified passive SARIF findings count: ${FINDINGS}"
+                    if [ "$FINDINGS" -gt 0 ]; then
+                      echo "::error::Potential secrets detected in PR commits; blocking merge."
+                      exit 1
+                    fi
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Kiểm tra tĩnh cả 2 workflow bằng `actionlint` và `zizmor`:**
+            ```bash
+            actionlint .github/workflows/fork-pr-secret-scan.yml .github/workflows/privileged-post-scan.yml
+            zizmor .github/workflows/
+            ```
+          - **Xác minh ranh giới tin cậy thực tế:** Mở một PR thử từ fork có chứa dòng `printenv` hoặc thay đổi trong script build: ở Pha 1 (`pull_request`), GitHub tự động không truyền bất kỳ `secrets.*` nào (ngoại trừ `GITHUB_TOKEN` read-only không quyền ghi); ở Pha 2 (`workflow_run`), workflow chạy từ commit của `main` và chỉ đọc tệp JSON/SARIF sau khi validate schema, không thực thi bất kỳ tệp nào thuộc PR.
+          - **Case biên cần tự thử:** Cẩn trọng với **Artifact Poisoning / Path Traversal** ở Pha 2: luôn giải nén artifact vào thư mục riêng, kiểm tra kích thước/schema JSON trước khi parse, và không bao giờ nội suy thẳng các chuỗi `message.text` hay `file.uri` từ SARIF vào câu lệnh shell `bash -c` (tránh Command Injection qua tên tệp độc hại do fork PR tạo ra như `file$(whoami).txt`!).
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -71,13 +816,199 @@ caseStudy:
         situation: "Một khóa SSH cá nhân từng bị commit vào repository đã được đồng bộ sang kho Git công khai, sau đó kỹ sư viết lại lịch sử nhánh chính và đóng cảnh báo secret scanning vì không tìm thấy chuỗi trong commit mới. Tuy vậy, bản sao mirror, tag phát hành cũ và một số bản clone của cộng tác viên vẫn tồn tại; hệ thống audit chưa cho thấy khóa đã bị sử dụng trái phép. Nhóm phải xác định giới hạn của việc xóa lịch sử, phạm vi cần truy vết và tiêu chí đóng sự cố."
         resolve: "Mở lại sự cố và không chấp nhận đóng cảnh báo chỉ vì đã viết lại lịch sử nhánh chính hay log audit hiện tại chưa thấy lạm dụng, bởi repository đã từng đồng bộ sang kho công khai nên khóa SSH phải được coi là đã phơi lộ vĩnh viễn qua các bản mirror, tag cũ, ref ẩn và bản clone bên ngoài. Phải thực hiện ngay: (1) Thu hồi và xóa khóa SSH công khai tương ứng khỏi mọi tài khoản Git, máy chủ và hệ thống nội bộ mà kỹ sư đó truy cập, cấp lại cặp khóa SSH mới bảo vệ bằng passphrase/khóa phần cứng; (2) Dọn toàn bộ tag cũ, mirror và yêu cầu xóa cache ref công khai để hạn chế tồn lưu; (3) Chỉ đóng sự cố khi đã có bằng chứng thu hồi khóa thành công ở mọi hệ thống đích và hoàn tất rà soát log truy cập SSH/Git trong suốt khoảng thời gian từ lúc commit lỗi tới lúc thu hồi."
         knowledge: "Viết lại lịch sử Git (git filter-repo) chỉ thay thế cây commit ở kho gốc và hoàn toàn bất lực trước các bản sao đã nhân bản sang kho công khai, tag phát hành cũ, fork, mirror hoặc máy cá nhân của cộng tác viên. Vì vậy, với bí mật từng chạm tới kho công khai, xóa lịch sử chỉ là bước vệ sinh bổ sung; tiêu chí bắt buộc để đóng sự cố luôn là thu hồi khóa triệt để tại mọi điểm tin cậy."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Việc kỹ sư chạy `git filter-repo` viết lại chỉ mỗi nhánh `main` rồi đóng cảnh báo là **cực kỳ nguy hiểm**:
+          1. **Kho công khai & Mirror đã đồng bộ:** GitHub Archive, các mirror bên ngoài, bot quét real-time public repos, fork và máy của bất kỳ ai từng `git clone` đều đã giữ bản sao commit cũ chứa khóa SSH cá nhân!
+          2. **Tag cũ và Hidden Refs (`refs/pull/*/head`, `refs/tags/*`) vẫn giữ nguyên object:** Nếu chỉ lọc nhánh `main`, commit cũ vẫn truy cập trực tiếp được qua tag `v1.2.0` hoặc URL `/commit/<OLD_SHA>`.
+          3. **Audit log chưa thấy lạm dụng ≠ Khóa chưa bị lấy cắp:** Kẻ tấn công thường thu thập khóa để dùng về sau hoặc dùng trên một hệ thống khác ngoài máy chủ chính mà bạn chưa kiểm tra!
+
+          **Phản ví dụ (Before — chỉ xóa trên nhánh `main` bằng `git filter-branch` rồi đóng alert):**
+          ```bash
+          # SAI: Chỉ viết lại nhánh main cục bộ, bỏ sót tags/refs/mirrors và KHÔNG thu hồi khóa SSH tại các hệ thống đích!
+          git filter-branch --force --index-filter "git rm --cached --ignore-unmatch keys/id_ed25519" main
+          git push origin main --force
+          # Đóng alert với lý do "removed from main & no suspicious login seen yet" -> LỖ HỔNG NGHIÊM TRỌNG!
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Quy trình đóng sự cố chuẩn (Thu hồi khóa ở mọi điểm tin cậy -> Rà soát Log -> Dọn sạch mọi Refs & Tag -> Xin xóa Cache kho công khai):**
+
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          # BƯỚC 1 (BẮT BUỘC TRƯỚC TIÊN): Thu hồi & xóa public key tương ứng với khóa riêng bị lộ khỏi MỌI nơi:
+          # - Tài khoản Git cá nhân của kỹ sư (GitHub/GitLab SSH keys & Signing keys)
+          # - ~/.ssh/authorized_keys trên toàn bộ bastion, server production/staging (qua Ansible/SSM)
+          # - Các máy chủ CI/CD deploy key
+          echo "[P0-1] Remove compromised SSH public key fingerprint <SHA256:EXAMPLE_FINGERPRINT> from all hosts & Git accounts"
+          # Ví dụ Ansible kiểm tra và gỡ key đồng loạt trên toàn bộ fleet:
+          # ansible all -m authorized_key -a "user=ops key='<PUBLIC_KEY_CONTENT>' state=absent"
+
+          # BƯỚC 2: Cấp cặp khóa SSH Ed25519 mới có passphrase (hoặc FIDO2 hardware key: ssh-keygen -t ed25519-sk)
+
+          # BƯỚC 3: Rà soát nhật ký SSH/Git từ thời điểm commit lỗi tới thời điểm hoàn tất gỡ key ở Bước 1:
+          # - /var/log/auth.log / journalctl -u sshd (tìm fingerprint <SHA256:EXAMPLE_FINGERPRINT>)
+          # - GitHub/GitLab Audit Log & Public Mirror Access Logs
+
+          # BƯỚC 4: Vệ sinh lịch sử TOÀN BỘ refs & tags (không chỉ mỗi main) trên kho gốc + kho mirror:
+          git clone --mirror git@git.internal.example.com:<ORG>/<REPO>.git repo-mirror.git
+          cd repo-mirror.git
+          git filter-repo --path keys/id_ed25519 --invert-paths --force
+          git push --force --all
+          git push --force --tags
+
+          # BƯỚC 5: Liên hệ bộ phận hỗ trợ GitHub/GitLab công khai để xóa cached views/hidden refs (refs/pull/*)
+          # và ép đồng bộ lại toàn bộ mirror nội bộ.
+          ```
+
+          **B. Checklist tiêu chí bắt buộc trước khi được phép chuyển trạng thái cảnh báo sang `Closed / Resolved`:**
+          ```yaml
+          incident_closure_criteria:
+            public_exposure_assumed_permanent: true
+            mandatory_evidences:
+              - revoked_on_all_git_providers: true        # Đã xóa khỏi GitHub/GitLab SSH Keys & Deploy Keys
+              - removed_from_all_authorized_keys: true    # Đã xác nhận grep fingerprint = 0 trên toàn bộ server fleet
+              - audit_log_reviewed_window: "commit_timestamp -> final_removal_timestamp"
+              - history_cleaned_all_refs_and_tags: true   # git filter-repo --all --tags + xóa cache public refs
+              - new_key_issued_with_hardware_or_passphrase: true
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Kiểm chứng không còn bản sao khóa trong toàn bộ lịch sử & tag sau khi dọn:**
+            ```bash
+            # 1. Kiểm tra trên clone sạch toàn bộ nhánh & tag (--all):
+            gitleaks git --verbose --log-opts="--all" --exit-code 1
+            # 2. Kiểm tra trên từng máy chủ xem fingerprint cũ còn tồn tại trong authorized_keys nào không:
+            for f in /home/*/.ssh/authorized_keys /root/.ssh/authorized_keys; do
+              [ -f "$f" ] && ssh-keygen -lf "$f" | grep -F "<EXPOSED_KEY_FINGERPRINT>" || true
+            done
+            ```
+          - **Case biên cần tự thử:** Nhớ rằng sau khi `git push --force --all`, mọi cộng tác viên phải `git fetch --all && git reset --hard origin/<branch>` (hoặc clone lại mới) — nếu ai đó vẫn giữ nhánh local cũ và chạy `git merge` rồi `git push`, toàn bộ lịch sử chứa khóa SSH cũ sẽ bị đẩy ngược trở lại kho gốc! Hãy tạm bật Push Protection + Server pre-receive hook từ chối push lại commit cũ.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Nhóm phát hành ứng dụng Java tạo tệp ZIP gồm JAR, tài liệu cấu hình và báo cáo kiểm thử để bàn giao cho khách hàng. Công cụ secret scanning chạy trên Git trước khi build đều đạt, nhưng bên nhận phát hiện mật khẩu tài khoản thử nghiệm trong báo cáo được sinh tự động và một token trong mẫu cấu hình xuất kèm. Nhóm cần phân tích những điểm dữ liệu nhạy cảm có thể lọt qua pipeline, cách kiểm tra đầu ra trước khi phân phối và phạm vi các gói đã gửi cần rà soát."
         resolve: "Bổ sung cổng kiểm tra secret ở tầng **đầu ra thành phẩm trước khi phân phối (Post-Build / Pre-Distribution Scanning)** vì báo cáo kiểm thử sinh tự động và mẫu cấu hình tạo trong quá trình build không nằm trong Git nên luôn lọt qua bước quét mã nguồn. Cần triển khai đồng bộ: (1) Giải nén và quét toàn bộ nội dung tệp ZIP/JAR, báo cáo kiểm thử và tài liệu xuất kèm trước bước phát hành để chặn gói chứa dữ liệu nhạy cảm; (2) Chỉnh quy trình sinh báo cáo và template cấu hình tự động ẩn/che mật khẩu thử nghiệm và dùng giá trị giả định rõ ràng thay cho token thật; (3) Thu hồi ngay token đã lọt trong gói gửi khách hàng, đổi mật khẩu tài khoản thử nghiệm và rà soát lại tất cả các gói ZIP đã gửi trước đó để thông báo thu hồi/cập nhật cho các bên nhận bị ảnh hưởng."
         knowledge: "Quét secret trên kho mã nguồn Git (Pre-build Source Scanning) không phát hiện được bí mật sinh ra hoặc ghép nối động trong quá trình biên dịch, chạy test (báo cáo kiểm thử, log) và đóng gói phân phối. Phòng vệ theo chiều sâu (Defense in Depth) đòi hỏi quét trực tiếp trên gói phân phối cuối cùng (Artifact Scanning) kết hợp làm sạch (sanitization) dữ liệu đầu ra tự động."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Quét secret chỉ trên Git trước khi build tạo ra **lỗ hổng tầng đóng gói phân phối (Post-Build Leakage)** vì 3 loại tệp trong gói ZIP bàn giao không hề tồn tại trong Git:
+          1. **Báo cáo kiểm thử sinh tự động** (Surefire XML/HTML, Allure, Cucumber JSON): ghi lại cấu hình kết nối, request/response HTTP hoặc tham số DB của môi trường test!
+          2. **Template cấu hình được render động lúc build** (Maven resource filtering / Helm / Jinja2): điền giá trị token thật từ biến môi trường CI vào file mẫu xuất kèm!
+          3. **Tệp trong `BOOT-INF/classes` hoặc `WEB-INF` bên trong `.jar`/`.zip`:** Quét tệp nén trực tiếp không giải nén sẽ bỏ sót nội dung bên trong.
+
+          **Phản ví dụ (Before — chỉ quét Git source, render template bằng secret CI và đóng gói thẳng test report gửi khách hàng):**
+          ```yaml
+          # SAI: Quét Git sạch, nhưng bước build trộn biến môi trường thật vào dist/config-sample.yml và copy target/surefire-reports vào ZIP!
+          - run: gitleaks git --exit-code 1
+          - run: mvn test package
+          - run: envsubst < templates/config.yml.tpl > dist/config-sample.yml
+          - run: zip -r release-bundle.zip target/*.jar dist/config-sample.yml target/surefire-reports/
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Quy tắc làm sạch Template & Test Report + Pipeline Post-Build Pre-Distribution Gate (giải nén sâu ZIP/JAR để quét trước khi bàn giao):**
+
+          ```yaml
+          # templates/config.yml.tpl (After — luôn dùng placeholder an toàn rõ ràng trong tài liệu/mẫu bàn giao cho khách hàng)
+          auth:
+            api-token: "<REPLACE_WITH_CUSTOMER_API_TOKEN>"
+            endpoint: "https://api.customer.example.com"
+          ```
+
+          ```yaml
+          # .github/workflows/pre-distribution-gate.yml
+          name: Pre-Distribution Artifact Secret Gate
+          on:
+            workflow_dispatch:
+            release:
+              types: [created]
+
+          jobs:
+            build-sanitize-and-scan-bundle:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+
+                - name: Build & run tests (without dumping credentials into test reports)
+                  run: |
+                    mvn -B test package
+                    # Chỉ xuất báo cáo tóm tắt đã làm sạch (loại bỏ system-out/system-err và env properties nhạy cảm)
+                    python3 scripts/sanitize_reports.py target/surefire-reports/ dist/sanitized-reports/
+
+                - name: Assemble customer deliverable ZIP using sanitized template only
+                  run: |
+                    mkdir -p dist/package
+                    cp target/app-*.jar dist/package/
+                    cp templates/config.yml.tpl dist/package/config.example.yml
+                    cp -r dist/sanitized-reports/ dist/package/test-reports/
+                    (cd dist/package && zip -r ../customer-deliverable.zip .)
+
+                # CỔNG CHẶN ĐẦU RA (BẮT BUỘC): Giải nén sâu cả ZIP lẫn JAR thành phần rồi quét bằng Gitleaks + TruffleHog!
+                - name: Deep-unpack deliverable ZIP & JARs and scan for secrets
+                  run: |
+                    UNPACK_DIR=$(mktemp -d)
+                    unzip -q dist/customer-deliverable.zip -d "$UNPACK_DIR"
+                    # Giải nén tiếp các JAR bên trong để kiểm tra cả resource nhúng trong JAR
+                    find "$UNPACK_DIR" -name "*.jar" -exec sh -c 'mkdir -p "$1.unpacked" && unzip -q -o "$1" -d "$1.unpacked"' _ {} \;
+
+                    gitleaks detect --no-git --source "$UNPACK_DIR" --verbose --redact --exit-code 1
+                    trufflehog filesystem "$UNPACK_DIR" --fail
+
+                    rm -rf "$UNPACK_DIR"
+          ```
+
+          **B. Script làm sạch báo cáo kiểm thử (`scripts/sanitize_reports.py`) & Rà soát gói lịch sử đã phát hành:**
+          ```python
+          #!/usr/bin/env python3
+          """Loại bỏ trường chứa biến môi trường, password, token khỏi báo cáo kiểm thử trước khi đóng gói bàn giao."""
+          import pathlib
+          import re
+          import sys
+          import xml.etree.ElementTree as ET
+
+          src_dir = pathlib.Path(sys.argv[1])
+          dst_dir = pathlib.Path(sys.argv[2])
+          dst_dir.mkdir(parents=True, exist_ok=True)
+
+          SENSITIVE_RE = re.compile(r"(?i)(password|secret|token|api[-_]?key|authorization)\s*[:=]\s*\S+")
+
+          for xml_file in src_dir.glob("TEST-*.xml"):
+              tree = ET.parse(xml_file)
+              root = tree.getroot()
+              # Xóa toàn bộ <properties> (hay chứa system properties / env vars) và ẩn chuỗi nhạy cảm trong stdout/stderr
+              for props in root.findall("properties"):
+                  root.remove(props)
+              for elem in root.iter():
+                  if elem.text:
+                      elem.text = SENSITIVE_RE.sub(r"\1=[REDACTED]", elem.text)
+              tree.write(dst_dir / xml_file.name, encoding="utf-8", xml_declaration=True)
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Kiểm tra tĩnh script, workflow & chạy quét sâu trực tiếp trên các gói ZIP lịch sử đã gửi khách hàng:**
+            ```bash
+            actionlint .github/workflows/pre-distribution-gate.yml
+            python3 -m py_compile scripts/sanitize_reports.py
+
+            # Rà soát toàn bộ các gói ZIP đã bàn giao cho khách hàng trong kho lưu trữ phát hành:
+            for bundle in archive/releases/*.zip; do
+              tmp=$(mktemp -d)
+              unzip -q "$bundle" -d "$tmp"
+              echo "=== Scanning historical bundle: $bundle ==="
+              gitleaks detect --no-git --source "$tmp" --redact || echo "EXPOSED_BUNDLE=$bundle"
+              rm -rf "$tmp"
+            done
+            ```
+          - **Hành động xử lý sự cố bắt buộc:** Thu hồi ngay token đã lọt trong gói gửi khách hàng, đổi mật khẩu tài khoản thử nghiệm (và kiểm tra xem tài khoản thử nghiệm đó có truy cập chéo môi trường hoặc dữ liệu thật nào không), lập danh sách mọi khách hàng đã nhận các phiên bản ZIP bị ảnh hưởng từ kho lưu trữ phát hành để thu hồi và phát hành bản vá sạch.
+          - **Case biên cần tự thử:** Thử bỏ qua `unzip` đối với `.jar` lồng bên trong `.zip` rồi chèn một file `application-prod.properties` chứa secret vào bên trong JAR — nhiều scanner chỉ quét tệp văn bản sẽ bỏ sót nội dung nhị phân `.jar`/`.zip` nếu pipeline không giải nén sâu trước khi gọi scanner!
         readmeRelated:
           anchorList: []

@@ -6,21 +6,260 @@ caseStudy:
         situation: "Một dự án JVM phát hành thư viện từ Git tag `v2.6.0`, nhưng sau khi khách hàng phát hiện hành vi lạ, nhóm phát triển nhận thấy tag đã được di chuyển sang commit khác và release trên hệ thống lưu trữ vẫn trỏ tới JAR có checksum cũ. Repository yêu cầu review khi merge nhưng tài khoản duy trì có quyền tạo và sửa tag, còn pipeline chỉ ghi tên ref thay vì commit SHA trong nhật ký phát hành; nhóm DevSecOps cần xác định bằng chứng nào có thể liên kết chính xác mã nguồn đã duyệt với artifact khách hàng tải về và phạm vi can thiệp có thể xảy ra."
         resolve: "Đối chiếu trực tiếp mã băm SHA-256 của tệp JAR khách hàng đã tải về với kết quả biên dịch kiểm chứng từ các commit lịch sử (gồm cả commit cũ trước khi tag bị dời) và nhật ký build để xác định chính xác commit nào đã tạo ra tệp JAR mang hành vi lạ cũng như liệu mã độc đến từ một commit chưa được review hay bị thay thế lúc đóng gói. Để khóa chặt lỗ hổng, áp dụng quy tắc Protected Tags cấm xóa hoặc đẩy đè tag phát hành đối với mọi vai trò kể cả người duy trì, bật yêu cầu ký số Git tag/commit và sửa pipeline luôn ghi nhận cố định mã commit SHA đầy đủ cùng checksum JAR vào bản provenance bất biến thay vì chỉ lưu tên ref động v2.6.0."
         knowledge: "Git tag không được bảo vệ chỉ là một con trỏ có thể di chuyển sau khi phát hành, do đó tên tag hoàn toàn không đủ làm bằng chứng liên kết giữa mã nguồn đã được phê duyệt với artifact người dùng cuối tải về. Chỉ khi kết hợp Protected Tags, nhật ký ghi chính xác commit SHA bất biến và SLSA provenance gắn kết commit SHA với mã băm SHA-256 của artifact đầu ra mới ngăn được hành vi tráo đổi mã nguồn sau review."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:**
+            1. **Git Tag có thể di chuyển (`git tag -f && git push --force`):** Tài khoản maintainer có quyền force-push tag đã dời `v2.6.0` từ commit bị chèn mã độc (hoặc sang commit sạch để che giấu sau khi đã đóng gói JAR bẩn!), khiến tên `v2.6.0` không chứng minh được JAR được build từ commit đã qua review.
+            2. **Pipeline ghi tên ref động (`refs/tags/v2.6.0`) thay vì `GITHUB_SHA` / `CI_COMMIT_SHA`:** Nhật ký phát hành không neo vào 40 ký tự SHA-1/SHA-256 bất biến của commit và SHA-256 của tệp JAR.
+          - **Phản ví dụ cấu hình sai:** Chỉ bật Branch Protection trên `main` nhưng bỏ trống **Tag Protection Rules** cho `v*`, không yêu cầu signed tag (`git tag -s`), và chỉ lưu `version: v2.6.0` trong release notes.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Quy trình Điều tra Forensic liên kết JAR khách hàng tải về với Commit lịch sử (`sha256sum` + `git rev-list` + `javap`/byte-diff):**
+
+          ```bash
+          # 1. Lay SHA-256 cua JAR ma khach hang da tai ve
+          sha256sum customer-downloaded-lib-2.6.0.jar
+
+          # 2. Kiem tra tag hien tai va lich su reflog / commit khong thuoc nhanh main (dangling / unreviewed commits)
+          git show-ref --tags v2.6.0
+          git log --all --oneline --decorate -n 20
+          # Kiem tra cac commit co trong lich su nhung khong nam tren nhanh bao ve 'main':
+          git log main..v2.6.0 --oneline
+
+          # 3. Kiem tra chu ky GPG/SSH tren tag va giai nen so sanh bytecode JAR voi ban build tu commit sach tren main
+          git tag -v v2.6.0
+          ```
+
+          **B. Pipeline GitHub Actions & GitHub Ruleset khóa bất biến Tag + Ghi Commit SHA & JAR SHA-256 vào SLSA Provenance:**
+
+          ```yaml
+          # .github/workflows/release-immutable-lib.yml
+          name: Immutable JVM Release
+          on:
+            push:
+              tags: ['v*.*.*']
+          permissions:
+            contents: read
+            id-token: write
+            attestations: write
+          jobs:
+            build-and-attest:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                  with:
+                    fetch-depth: 0
+                - name: Verify Tag Points to Reviewed Protected Branch
+                  run: |
+                    # Chan phat hanh neu tag tro toi commit khong nam trong lich su da merge vao main!
+                    git merge-base --is-ancestor "${{ github.sha }}" origin/main
+                - uses: actions/setup-java@v4
+                  with:
+                    distribution: temurin
+                    java-version: '21'
+                - name: Build JAR and Record Immutable Checksum + Commit SHA
+                  run: |
+                    ./gradlew clean build --no-daemon
+                    JAR_FILE=$(ls build/libs/*-2.6.0.jar | head -n 1)
+                    sha256sum "$JAR_FILE" > release-checksums.sha256
+                    echo "COMMIT_SHA=${{ github.sha }}" >> release-lineage.txt
+                    cat release-checksums.sha256 release-lineage.txt
+                - name: Generate Signed Build Provenance Attestation
+                  uses: actions/attest-build-provenance@v1
+                  with:
+                    subject-path: 'build/libs/*.jar'
+          ```
+
+          **GitHub Repository Ruleset cho Tag `v*` (cấm xóa, cấm update/force-push kể cả maintainer):**
+
+          ```json
+          {
+            "name": "protect-release-tags",
+            "target": "tag",
+            "enforcement": "active",
+            "conditions": { "ref_name": { "include": ["refs/tags/v*"], "exclude": [] } },
+            "rules": [
+              { "type": "deletion" },
+              { "type": "update" },
+              { "type": "required_signatures" }
+            ]
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Xác minh lại artifact bằng attestation khi khách hàng tải về:**
+            ```bash
+            gh attestation verify customer-downloaded-lib-2.6.0.jar --owner <ORG_NAME>
+            ```
+            Kết quả trả về chính xác `Commit SHA` bất biến, `Workflow ref`, và xác nhận `JAR SHA-256` khớp 100% — không phụ thuộc vào việc con trỏ tag `v2.6.0` có bị ai thử di chuyển hay không.
+          - **Case biên tự thử:** Đưa bước `git merge-base --is-ancestor "${{ github.sha }}" origin/main` vào CI: nếu một maintainer tạo tag trực tiếp trên một nhánh phụ chưa qua PR review trên `main`, pipeline tự động từ chối build phát hành ngay lập tức!
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một công ty sử dụng thư viện Java nội bộ thông qua Maven repository riêng, nhưng runner CI cũng được phép phân giải dependency từ kho công khai; gần đây một bản mới có cùng tọa độ Maven đã xuất hiện trên kho công khai và được chọn vì ràng buộc phiên bản cho phép. Lần quét CVE không phát hiện lỗ hổng đã biết, trong khi gói mới có nguồn phân phối khác và thực hiện thao tác bất thường lúc build; dự án chưa khóa toàn bộ phiên bản gián tiếp và không lưu nơi tải từng gói. Nhóm bảo mật cần đánh giá nguy cơ phụ thuộc bị thay thế, tính đáng tin cậy của nguồn phân phối và mức độ đầy đủ của bằng chứng dependency."
         resolve: "Khắc phục khẩn cấp tấn công thay thế phụ thuộc (Dependency Confusion) bằng cách cấu hình định tuyến kho lưu trữ (repository scoping/routing) trên máy chủ proxy nội bộ và cấu hình build sao cho mọi tọa độ Maven thuộc namespace nội bộ chỉ được phân giải duy nhất từ kho nội bộ, tuyệt đối không tìm dự phòng ra kho công khai. Khóa chặt toàn bộ cây phụ thuộc trực tiếp lẫn gián tiếp bằng tệp lockfile/verification metadata kèm mã băm SHA-256 (như Gradle dependency verification hoặc kiểm tra checksum Maven), ghi nhận nguồn gốc kho tải của từng gói vào SBOM/provenance, kiểm tra máy build và sản phẩm gần nhất đã nạp gói giả mạo từ kho công khai để xử lý sạch, đồng thời cân nhắc đăng ký giữ chỗ namespace nội bộ trên kho công khai nếu phù hợp."
         knowledge: "Tấn công Dependency Confusion lợi dụng việc công cụ build ưu tiên phiên bản cao hơn hoặc rà soát sang kho công khai khi dải phiên bản mở và không cô lập namespace nội bộ; vì gói giả mạo chứa mã độc mới tự tạo nên bộ quét CVE dựa trên lỗ hổng đã biết sẽ hoàn toàn không phát hiện ra. Bằng chứng kiểm soát phụ thuộc đầy đủ đòi hỏi khóa cả phiên bản lẫn checksum SHA-256 cho toàn bộ dependency bắc cầu và ràng buộc chặt kho phân phối hợp lệ theo từng namespace."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:**
+            1. **Tấn công Dependency Confusion (Name Squatting):** Dự án khai báo `com.internal.corp:auth-sdk:1.2.+` (hoặc kho proxy nhóm `maven-group` gộp `maven-hosted` và `maven-central` không có Routing Rule). Kẻ tấn công đẩy gói `com.internal.corp:auth-sdk:99.0.0` lên Maven Central -> Gradle/Maven chọn bản `99.0.0` từ kho công khai và thực thi mã độc qua plugin/test/static initializer ngay trong bước build!
+            2. **Bộ quét CVE mù với mã độc mới (Zero-day Malware):** Trình quét CVE chỉ tra đối chiếu với các lỗ hổng đã được công bố (NVD/OSV); một gói mới xuất bản chứa reverse shell chưa có CVE nên pass 100% bước quét CVE!
+            3. **Thiếu khóa SHA-256 & Source Lock:** Không có `verification-metadata.xml` hoặc lockfile nên gói thay đổi nguồn phân phối không bị phát hiện.
+          - **Phản ví dụ cấu hình sai:** Khai báo cả `mavenCentral()` và `maven { url "https://nexus.internal/..." }` ngang hàng trong `repositories {}` mà không dùng `content { includeGroupByRegex ... }`, đồng thời dùng dải phiên bản động `1.+` hoặc `LATEST`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Cấu hình Gradle Repository Scoping (`settings.gradle.kts`) cô lập tuyệt đối Namespace nội bộ + Bật Dependency Verification SHA-256:**
+
+          ```kotlin
+          // settings.gradle.kts: Khoa cung namespace com.internal.* chi duoc tai tu Nexus noi bo!
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  maven {
+                      url = uri("https://nexus.internal/repository/internal-releases/")
+                      content {
+                          includeGroupByRegex("com\\.internal\\..*")
+                      }
+                  }
+                  mavenCentral {
+                      content {
+                          // CAM TUYET DOI tim bat ky goi com.internal.* nao tren Maven Central!
+                          excludeGroupByRegex("com\\.internal\\..*")
+                      }
+                  }
+              }
+          }
+          ```
+
+          **B. Tệp `gradle/verification-metadata.xml` khóa chặt phiên bản và mã băm SHA-256 cho cả dependency trực tiếp lẫn gián tiếp (transitive):**
+
+          ```xml
+          <?xml version="1.0" encoding="UTF-8"?>
+          <verification-metadata xmlns="https://schema.gradle.org/dependency-verification"
+                                 xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                                 xsi:schemaLocation="https://schema.gradle.org/dependency-verification https://schema.gradle.org/dependency-verification/dependency-verification-1.3.xsd">
+             <configuration>
+                <verify-metadata>true</verify-metadata>
+                <verify-signatures>true</verify-signatures>
+             </configuration>
+             <components>
+                <component group="com.internal.corp" name="auth-sdk" version="1.2.4">
+                   <artifact name="auth-sdk-1.2.4.jar">
+                      <sha256 value="e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" origin="Verified internal artifact"/>
+                   </artifact>
+                </component>
+             </components>
+          </verification-metadata>
+          ```
+
+          **C. Quy tắc Routing trên Sonatype Nexus Repository (chặn proxy request ra ngoài cho namespace nội bộ):**
+
+          ```text
+          Nexus Routing Rule: block-internal-namespace-on-central
+            Mode: BLOCK
+            Matcher: ^/com/internal/.*
+          -> Gan truc tiep vao Proxy Repository 'maven-central-proxy'!
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Sinh và kiểm chứng khóa SHA-256 Gradle trên CI:**
+            ```bash
+            # Sinh verification-metadata.xml lan dau (review ky PR diff khi cap nhat):
+            ./gradlew --write-verification-metadata sha256 help
+
+            # Chay trong CI: se FAIL ngay lap tuc neu co bat ky goi nao khong khop SHA-256 hoac them goi la:
+            ./gradlew build --dependency-verification=strict --refresh-dependencies
+            ```
+          - **Xử lý ứng cứu sự cố đã xảy ra:** Quét toàn bộ cache Gradle/Maven trên runner (`~/.gradle/caches`, `~/.m2/repository`) để tìm gói `com.internal.corp` có file `_remote.repositories` ghi nguồn `central`, xóa sạch runner bị nhiễm, xoay vòng mọi secret/env từng tồn tại trên runner đó và rà soát toàn bộ artifact build sau thời điểm gói lạ xuất hiện trên kho công khai.
+          - **Case biên tự thử:** Đăng ký giữ chỗ groupId `com.internal.corp` trên Central Portal (nếu sở hữu domain công ty) để chặn triệt để việc kẻ ngoài đăng ký trùng tên namespace trên kho công khai.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Một nền tảng build cho phép chạy pipeline của pull request từ cộng tác viên bên ngoài trên runner dùng lại giữa nhiều dự án; runner có cache chứa dependency, quyền ghi registry và một token phục vụ phát hành. Sau một lần build bất thường, image được đẩy lên registry dưới tag chính thức dù commit từ nhánh được bảo vệ không thay đổi, còn nhật ký kiểm thử không ghi lại trạng thái runner trước khi chạy. Nhóm nền tảng cần phân tích các ranh giới tin cậy giữa mã chưa được duyệt, công cụ build, thông tin xác thực và artifact đầu ra để đánh giá nguy cơ can thiệp chuỗi cung ứng."
         resolve: "Thu hồi ngay lập tức token phát hành và rà soát toàn bộ image đã được đẩy lên registry để cô lập image bất thường bị đẩy dưới tag chính thức. Thiết lập lại ranh giới tin cậy cho nền tảng build: chạy mọi pull request từ cộng tác viên bên ngoài trên runner tạm thời (ephemeral runner) dùng một lần rồi hủy sạch, tuyệt đối không gắn token phát hành, quyền ghi registry sản xuất hay cache dùng chung của nhánh chính vào môi trường chạy mã chưa kiểm duyệt; tách riêng workflow kiểm thử PR khỏi workflow phát hành chính thức (chỉ kích hoạt trên nhánh/tag được bảo vệ với phê duyệt rõ ràng) và ghi nhận trạng thái khởi tạo sạch của runner vào nhật ký kiểm toán."
         knowledge: "Runner dùng chung tồn tại dai dẳng giữa nhiều lần chạy (shared persistent runner) xóa nhòa ranh giới tin cậy giữa mã nguồn bên ngoài chưa được duyệt với bí mật và quyền phát hành của dự án: mã độc từ PR có thể đầu độc cache dependency, đánh cắp token từ biến môi trường hoặc đẩy trực tiếp image giả mạo lên registry. Theo chuẩn môi trường build an toàn, quá trình build artifact chính thức phải cô lập hoàn toàn, dùng runner tạm thời sạch sẽ và tách rời quyền phát hành khỏi ngữ cảnh kiểm thử PR."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Vi phạm nghiêm trọng **4 ranh giới tin cậy (Trust Boundaries)** trong hệ thống CI:
+            1. **Ranh giới Mã chưa duyệt (Untrusted PR Code) vs Bí mật phát hành:** Job chạy code PR từ fork bên ngoài lại có sẵn `REGISTRY_PUSH_TOKEN` / `.docker/config.json` hoặc quyền đọc secret trong biến môi trường/disk.
+            2. **Shared Persistent Runner:** Một PR chạy mã độc có thể để lại script ẩn trong `/tmp`, sửa daemon `docker`/`buildkit`, hoặc **đầu độc thư mục cache dependency (`~/.m2`, `~/.npm`)** để lây nhiễm vào job build chính thức chạy kế tiếp trên cùng runner đó!
+            3. **Shared Registry Tag Mutability:** Workflow PR dùng chung quyền ghi lên registry tag chính thức thay vì cô lập hẳn khỏi môi trường prod.
+          - **Phản ví dụ cấu hình sai:** Dùng `pull_request_target` trong GitHub Actions rồi checkout code của PR (`ref: ${{ github.event.pull_request.head.sha }}`), hoặc gắn 1 static long-lived PAT push Docker Hub lên shared self-hosted runner.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Tách hoàn toàn 2 Workflow với Trust Boundary rõ ràng (`pr-untrusted-test.yml` trên Ephemeral Runner không secret vs `release-trusted-build.yml` chỉ dùng OIDC ngắn hạn trên Protected Branch):**
+
+          ```yaml
+          # 1. .github/workflows/pr-untrusted-test.yml (KHONG secret, KHONG ghi registry, runner huy ngay sau khi chay)
+          name: PR Verification (Isolated Ephemeral)
+          on:
+            pull_request:
+              branches: [main]
+          permissions:
+            contents: read   # Chi doc ma nguon, tuyet doi khong ghi packages/id-token
+          jobs:
+            test-pr:
+              runs-on: ubuntu-latest   # Ephemeral VM dung 1 lan roi huy sach
+              steps:
+                - uses: actions/checkout@v4
+                - name: Build and Unit Test Only (Read-Only Cache Keyed by Branch)
+                  run: ./gradlew test --no-daemon
+          ```
+
+          ```yaml
+          # 2. .github/workflows/release-trusted-build.yml (Chi chay tren main/tag bao ve, dung OIDC ngan han, cache rieng)
+          name: Trusted Production Release
+          on:
+            push:
+              branches: [main]
+          permissions:
+            contents: read
+            id-token: write
+            packages: write
+          jobs:
+            build-and-push:
+              runs-on: ubuntu-latest
+              environment: production-release   # Bat buoc reviewer phe duyet + gioi han branch 'main'
+              steps:
+                - uses: actions/checkout@v4
+                - name: Log Clean Ephemeral Runner Attestation
+                  run: |
+                    echo "Runner=${RUNNER_NAME} OS=$(uname -a) GitSHA=${{ github.sha }}"
+                - name: Build and Push via Short-Lived OIDC Token
+                  run: echo "Authenticate via OIDC, push immutable digest only"
+          ```
+
+          **B. Hardening cho Self-Hosted Runner (Kubernetes ARC — Actions Runner Controller Ephemeral Mode):**
+
+          ```yaml
+          # Moi job = 1 Pod moi hoan toan, xoa sach Pod + emptyDir sau khi ket thuc job
+          apiVersion: actions.summerwind.dev/v1alpha1
+          kind: RunnerDeployment
+          metadata:
+            name: isolated-ephemeral-runners
+          spec:
+            template:
+              spec:
+                ephemeral: true
+                dockerdWithinRunnerContainer: false
+                securityContext:
+                  runAsNonRoot: true
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Quy trình ứng phó sự cố ngay lập tức với trường hợp đã xảy ra:**
+            1. Thu hồi `REGISTRY_PUSH_TOKEN` và xoay vòng mọi credential từng gắn trên shared runner.
+            2. Hủy hoàn toàn máy runner dùng chung hiện tại (không cố "dọn tay"), kiểm tra registry digest history để xóa/cách ly mọi image bị đẩy trong khung thời gian bất thường không khớp commit `main`.
+          - **Case biên tự thử:** Kiểm tra toàn bộ workflow trong org bằng `grep -rn "pull_request_target" .github/workflows/`: đây là bẫy bảo mật kinh điển cho phép PR từ fork bên ngoài truy cập `secrets.*` và quyền ghi repo nếu workflow checkout nhánh `head` của PR!
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -30,28 +269,287 @@ caseStudy:
         situation: "Nhóm phát hành tạo SBOM CycloneDX từ cây phụ thuộc Gradle trước bước đóng gói và công bố cùng container image, nhưng bộ phận kiểm toán tìm thấy thư viện được shading trong fat JAR, agent tải ở bước cuối và gói hệ điều hành từ base image không xuất hiện trong danh sách. Hơn nữa, SBOM chỉ ghi phiên bản ứng dụng mà không gắn với digest image đã triển khai; khách hàng muốn dùng SBOM để xác định các bản phát hành chịu ảnh hưởng khi có advisory mới. Nhóm cần đánh giá phạm vi thành phần được ghi nhận, độ chính xác của định danh và sự ràng buộc giữa SBOM với artifact cuối cùng."
         resolve: "Nâng cấp quy trình tạo SBOM từ phân tích đơn lẻ cây phụ thuộc Gradle sang kết hợp đa tầng: tạo SBOM chính xác từ giai đoạn đóng gói có ghi nhận thư viện shading trong fat JAR, đồng thời chạy công cụ tạo SBOM trực tiếp trên container image hoàn chỉnh cuối cùng để thu thập đầy đủ các gói hệ điều hành của base image và các runtime agent thêm ở bước cuối Dockerfile, rồi hợp nhất thành một SBOM CycloneDX toàn diện. Ràng buộc trực tiếp tài liệu SBOM đó với mã digest bất biến của container image (image@sha256:...) dưới dạng attestation lưu kèm trên OCI registry (bằng định danh chuẩn PURL/CPE), giúp khách hàng truy vấn chính xác các image bị ảnh hưởng khi có advisory bảo mật mới thay vì dựa vào chuỗi phiên bản ứng dụng rời rạc."
         knowledge: "SBOM sinh ra chỉ từ tệp cấu hình build (source/build-manifest SBOM) thường bỏ sót các thành phần xuất hiện ở khâu đóng gói cuối như thư viện bị shading, agent tải động hoặc tầng hệ điều hành của base image. Để phục vụ truy vết lỗ hổng tin cậy cho khách hàng, SBOM phải bao phủ toàn bộ thành phần thực tế trong sản phẩm phân phối cuối cùng, dùng định danh chuẩn (PURL) và được liên kết mật mã trực tiếp tới digest SHA-256 của artifact triển khai."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:**
+            1. **Thiếu độ phủ SBOM (Incomplete Scope):** Chạy `cyclonedxBom` chỉ đọc đồ thị `compileClasspath`/`runtimeClasspath` của Gradle trước khi đóng gói -> bỏ sót hoàn toàn các thư viện **OS packages** (`openssl`, `glibc`, `zlib` trong base image), các **Java agent / native binary** tải ở `Dockerfile` (`curl ... -o dd-java-agent.jar`) và các class bị **Shadow/Shading** đổi tên package bên trong fat JAR nếu không ghi nhận từ build graph + binary scan.
+            2. **Không neo SBOM vào Image Digest:** SBOM chỉ gắn nhãn `appVersion: 2.1.0` (rời rạc dạng file đính kèm) mà không ký kết mật mã thành **OCI Attestation** trỏ đúng vào `image@sha256:...`.
+          - **Phản ví dụ cấu hình sai:** Chỉ xuất `build/reports/bom.json` từ Gradle rồi upload rời lên Google Drive/Confluence với tên `sbom-v2.1.0.json` mà không quét container image hoàn chỉnh.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Pipeline CI tạo Multi-Layer CycloneDX SBOM (Gradle Shadow/Build SBOM + Syft quét Container Image hoàn chỉnh), hợp nhất bằng CycloneDX CLI và đính kèm thẳng vào `image@sha256` dưới dạng Signed Attestation (`cosign attest`):**
+
+          ```yaml
+          # .github/workflows/sbom-complete-attestation.yml
+          name: Build Image & Complete CycloneDX SBOM Attestation
+          on:
+            push:
+              branches: [main]
+          permissions:
+            contents: read
+            packages: write
+            id-token: write
+          jobs:
+            sbom-and-attest:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - name: Generate Gradle Build-Time SBOM (captures exact Maven coords before shading)
+                  run: ./gradlew cyclonedxBom --no-daemon
+
+                - name: Build & Push Container Image by Immutable Digest
+                  id: build
+                  run: |
+                    docker build -t registry.internal/app/billing:${{ github.sha }} .
+                    docker push registry.internal/app/billing:${{ github.sha }}
+                    DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' registry.internal/app/billing:${{ github.sha }})
+                    echo "image_ref=${DIGEST}" >> "$GITHUB_OUTPUT"
+
+                - name: Scan Final Container Image (captures OS pkgs + runtime agents + JARs)
+                  uses: anchore/sbom-action@v0
+                  with:
+                    image: ${{ steps.build.outputs.image_ref }}
+                    format: cyclonedx-json
+                    output-file: image-syft.cdx.json
+
+                - name: Merge Gradle SBOM + Image SBOM via CycloneDX CLI
+                  run: |
+                    cyclonedx merge \
+                      --input-files build/reports/bom.json image-syft.cdx.json \
+                      --output-file final-merged-sbom.cdx.json \
+                      --output-format json
+
+                - name: Cryptographically Bind SBOM to Image Digest via Cosign Attestation
+                  run: |
+                    cosign attest --yes \
+                      --predicate final-merged-sbom.cdx.json \
+                      --type cyclonedx \
+                      "${{ steps.build.outputs.image_ref }}"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Xác minh toàn bộ thành phần PURL và tải SBOM gắn chặt đúng Image Digest từ OCI Registry:**
+            ```bash
+            # 1. Kiem tra attestation SBOM dinh kem tren dung digest va xac thuc chu ky:
+            cosign verify-attestation \
+              --type cyclonedx \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+              --certificate-identity-regexp "^https://github\.com/<ORG>/<REPO>/\.github/workflows/" \
+              registry.internal/app/billing@sha256:<DIGEST> | jq -r '.payload' | base64 -d | jq '.predicate.components[] | {name, version, purl}' | head -n 30
+            ```
+          - **Case biên tự thử:** Thử kiểm tra một thư viện bị **shading** (ví dụ `com.google.guava` được `shadowJar` đổi package thành `shadow.com.google.guava` trong fat JAR mà xóa file `META-INF/maven/.../pom.properties`): công cụ scan nhị phân đơn thuần (`syft` trên fat JAR) có thể nhận thiếu phiên bản nếu mất metadata Maven — đó chính là lý do phải **hợp nhất (merge) Gradle Build SBOM với Container Image SBOM**!
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một đội CI/CD tuyên bố bản phát hành đạt mức bảo đảm cao theo SLSA vì mỗi lần build đều sinh provenance attestation chứa commit nguồn và tham số build; tuy nhiên chính script do người phát triển sửa được đồng thời tạo image và tự ghi nội dung attestation, còn runner sử dụng tài khoản chung có thể thay đổi metadata sau khi build. Ban quản lý muốn đối tác tin tưởng toàn bộ khai báo này để triển khai tự động, trong khi chưa có bằng chứng độc lập về danh tính builder hay việc cô lập quá trình build; nhóm bảo mật cần đánh giá ý nghĩa thực tế của các bảo đảm và khoảng cách giữa thông tin được khai báo với khả năng chống giả mạo."
         resolve: "Báo cáo rõ cho ban quản lý rằng quy trình hiện tại chưa đạt mức bảo đảm SLSA Build Level cao để đối tác tin cậy triển khai tự động, vì dữ liệu provenance tự ghi bởi chính script build và lưu trên runner tài khoản chung có thể bị giả mạo hoặc chỉnh sửa sau build. Để thu hẹp khoảng cách chống giả mạo theo chuẩn SLSA, phải tách hoàn toàn quyền tạo và ký provenance khỏi script do người dùng kiểm soát: chuyển sang nền tảng điều phối build cô lập tin cậy (isolated hosted builder) có khả năng tự đọc trực tiếp thông tin commit/tham số từ tầng điều khiển (control plane) để sinh và ký attestation bằng danh tính builder riêng biệt mà mã nguồn ứng dụng hay tài khoản chung không thể sửa đổi."
         knowledge: "Giá trị cốt lõi của SLSA Provenance không nằm ở việc có tệp JSON liệt kê commit và tham số, mà ở tính không thể giả mạo (non-falsifiable provenance) theo các cấp độ SLSA Build: nền tảng điều phối build phải độc lập với người dùng để tự tạo, ký xác thực và bảo vệ attestation trong môi trường cô lập. Nếu chính script do lập trình viên sửa được tự tạo metadata hoặc dùng runner tài khoản chung, attestation chỉ có giá trị tham khảo tự khai báo chứ không chống được can thiệp nội bộ hay chuỗi cung ứng."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Nhầm lẫn giữa **Provenance tự khai báo (Self-reported / SLSA Build L1)** với **Provenance không thể giả mạo (Non-falsifiable / SLSA Build L2–L3)**:
+            1. **Build Script tự ghi Provenance:** Nếu chính file `build.sh` hoặc bước `run: cat <<EOF > provenance.json` trong repo mà developer sửa được tạo ra attestation, một kẻ tấn công (hoặc dev sửa nhánh) có thể build mã độc rồi tự ghi `"commit": "clean-commit-sha"` vào file JSON!
+            2. **Shared Runner / Shared Signing Key:** Tài khoản dùng chung trên runner có quyền truy cập vào khóa ký hoặc chỉnh sửa metadata sau bước build, phá vỡ hoàn toàn tính cô lập (Isolation) của **SLSA Build Level 3**.
+          - **Phản ví dụ kiến trúc:** Cho bước `build` tự sinh file JSON provenance bằng `jq` rồi gọi `cosign attest` bằng khóa/quyền nằm trong cùng shell với mã ứng dụng.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Bảng Đối chiếu Khoảng cách SLSA Build Levels (Hiện trạng L1 yếu vs Mục tiêu SLSA Build L3 cô lập):**
+
+          ```markdown
+          | Yêu cầu SLSA v1.0 | Hiện trạng (Self-reported Script) | SLSA Build L3 Chuẩn mực (Isolated Builder) |
+          |---|---|---|
+          | **Nguồn sinh Provenance** | Script do dev sửa được tự tạo JSON | **Control plane** của reusable trusted builder tự đọc trực tiếp từ Git/CI event |
+          | **Cô lập quá trình build** | Runner tài khoản chung, giữ trạng thái | Ephemeral isolated job; job build **không đọc được khóa ký provenance** |
+          | **Danh tính người ký (`builder.id`)** | Tài khoản chung hoặc chưa xác thực | Reusable trusted workflow (`slsa-github-generator` / hosted builder) |
+          | **Mức tin cậy cho đối tác** | Không chống giả mạo (**Không đạt tự động hóa**) | **Non-falsifiable** -> đủ điều kiện cổng kiểm chứng tự động |
+          ```
+
+          **B. Workflow chuẩn SLSA Build Level 3 dùng Trusted Reusable Generator (`slsa-framework/slsa-github-generator`) tách hoàn toàn builder khỏi user build script:**
+
+          ```yaml
+          # .github/workflows/slsa-l3-release.yml
+          name: SLSA Level 3 Container Release
+          on:
+            push:
+              tags: ['v*.*.*']
+          permissions: read-all
+          jobs:
+            build:
+              permissions:
+                contents: read
+                packages: write
+              runs-on: ubuntu-latest
+              outputs:
+                image-digest: ${{ steps.push.outputs.digest }}
+              steps:
+                - uses: actions/checkout@v4
+                - id: push
+                  run: |
+                    # User chi duoc build artifact; KHONG duoc phep tu tao hay ky provenance!
+                    docker build -t ghcr.io/${{ github.repository }}:${{ github.ref_name }} .
+                    docker push ghcr.io/${{ github.repository }}:${{ github.ref_name }}
+                    echo "digest=$(docker inspect --format='{{index .RepoDigests 0}}' ghcr.io/${{ github.repository }}:${{ github.ref_name }} | cut -d@ -f2)" >> "$GITHUB_OUTPUT"
+
+            # Reusable Trusted Generator chay o job/context co lap doc lap de sinh & ky SLSA L3 provenance
+            provenance:
+              needs: [build]
+              permissions:
+                actions: read
+                id-token: write
+                packages: write
+              uses: slsa-framework/slsa-github-generator/.github/workflows/generator_container_slsa3.yml@v2.0.0
+              with:
+                image: ghcr.io/${{ github.repository }}
+                digest: ${{ needs.build.outputs.image-digest }}
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Xác minh đúng bằng chứng SLSA L3 (cả Provenance lẫn Builder Identity độc lập) bằng `slsa-verifier`:**
+            ```bash
+            slsa-verifier verify-image ghcr.io/<ORG>/<REPO>@sha256:<DIGEST> \
+              --source-uri github.com/<ORG>/<REPO> \
+              --source-tag v1.0.0
+            ```
+            `slsa-verifier` sẽ từ chối ngay nếu attestation được ký bởi một workflow tự chế không phải trusted SLSA L3 builder (`generator_container_slsa3.yml`)!
+          - **Case biên tự thử:** Đọc nội dung decoded của SLSA Provenance (`buildDefinition.externalParameters` vs `resolvedDependencies`): kiểm chứng xem `source` URI và `digest.gitCommit` trong provenance có được hệ thống GitHub OIDC claims bảo chứng tự động (chứ không phải string truyền vào từ biến môi trường có thể giả mạo) hay không.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Một tổ chức ký container image theo digest bằng cơ chế ký không cần khóa dài hạn và lưu chứng cứ về danh tính workflow phát hành; khi đồng bộ artifact sang registry vùng dự phòng, công cụ triển khai không còn tìm thấy chữ ký hoặc attestation đi kèm dù tag image vẫn hiện diện. Một nhóm đề nghị chỉ kiểm tra chữ ký hợp lệ, nhóm khác yêu cầu kiểm tra danh tính người ký, repository nguồn và workflow đã được phê duyệt; môi trường dự phòng đôi lúc không truy cập được dịch vụ xác minh trực tuyến. Nhóm cần phân tích bằng chứng tin cậy và các tình huống xác minh thiếu dữ liệu trước khi cho phép chạy image."
         resolve: "Khắc phục lỗi đồng bộ bằng cách thay lệnh sao chép image thông thường sang công cụ hỗ trợ đầy đủ đồ thị OCI referrers (như cosign copy hoặc oras copy) để chuyển toàn bộ cả image digest lẫn các đối tượng chữ ký (.sig) và attestation (.att) đi kèm sang registry dự phòng. Ở bước xác minh trước triển khai, không chấp nhận việc chỉ kiểm tra chữ ký hợp lệ chung chung mà phải đối chiếu đầy đủ các trường danh tính OIDC trong chứng chỉ (đúng issuer, tổ chức/repository nguồn và workflow phát hành trên nhánh bảo vệ); đồng thời cấp phát kèm bản cập nhật định kỳ gói tin cậy ngoại tuyến (offline trusted root / TUF metadata và Rekor inclusion proof đi kèm trong chữ ký) để cụm dự phòng vẫn xác minh đầy đủ khi mất kết nối Internet thay vì bỏ qua kiểm tra."
         knowledge: "Trong hệ sinh thái ký không khóa dài hạn (keyless signing như Sigstore Cosign), chữ ký và attestation tồn tại dưới dạng các đối tượng OCI gắn liên kết theo digest của image nên dễ bị rơi rớt nếu đồng bộ registry chỉ sao chép tag ứng dụng. Ngoài ra, chữ ký hợp lệ về mặt toán học chỉ chứng minh có ai đó đã ký, còn chính sách tin cậy phải xác thực đúng danh tính workflow/repository phát hành và dùng bằng chứng chứng thực ngoại tuyến (inclusion proof + trusted root) để giữ an toàn khi môi trường dự phòng bị cô lập mạng."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:**
+            1. **Rơi rớt OCI Referrers khi đồng bộ:** Lệnh `docker pull && docker tag && docker push` hoặc `skopeo copy` mặc định chỉ sao chép manifest của image ứng dụng, bỏ lại toàn bộ các đối tượng liên kết theo digest (`sha256-<hex>.sig`, `.att` hoặc OCI `referrers`) ở registry gốc!
+            2. **Kiểm tra chữ ký hợp lệ mà bỏ qua Identity (`--certificate-identity`):** Trong mô hình Keyless Sigstore, chứng chỉ Fulcio chỉ xác nhận danh tính OIDC — nếu policy không khóa chặt `issuer`, `repository`, và `workflow_ref`, bất kỳ ai có tài khoản GitHub công khai đều có thể tự ký một image giả bằng chính workflow của họ và chữ ký toán học vẫn báo "Valid"!
+            3. **Lỗi xác minh khi môi trường dự phòng mất Internet:** Công cụ xác minh mặc định cố kết nối ra `rekor.sigstore.dev` và `tuf-repo-cdn.sigstore.dev` trực tuyến; khi mất mạng ở site DR nếu fallback sang bỏ qua kiểm tra sẽ mở lỗ hổng hoàn toàn.
+          - **Phản ví dụ cấu hình sai:** Dùng `docker push` đồng bộ sang DR registry, hoặc chạy `cosign verify --insecure-ignore-tlog` / không chỉ định `--certificate-identity-regexp`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Đồng bộ đầy đủ Image + Signature + Attestation bằng `cosign copy` / `oras copy` & Đóng gói Sigstore Bundle cho Xác minh Ngoại tuyến:**
+
+          ```bash
+          # 1. Dong bo tron ven image digest KEM theo toan bo .sig, .att (khong dung docker pull/push!)
+          cosign copy \
+            registry-primary.internal/pay/gateway@sha256:<DIGEST> \
+            registry-dr.internal/pay/gateway@sha256:<DIGEST>
+          # Hoac voi OCI 1.1 Referrers chuan:
+          # oras copy --recursive registry-primary.internal/pay/gateway@sha256:<DIGEST> registry-dr.internal/pay/gateway@sha256:<DIGEST>
+
+          # 2. Tren moi truong co mang, dong goi san Trusted Root (TUF) de dong bo dinh ky vao cum DR air-gapped:
+          cosign initialize --mirror=https://tuf-repo-cdn.sigstore.dev --root=root.json
+          # Copy ~/.sigstore/root/ (trusted_root.json) sang he thong luu tru noi bo cua cum DR
+          ```
+
+          **B. Lệnh & Chính sách Xác minh đầy đủ Danh tính Workflow + Hoạt động Ngoại tuyến (Offline Bundle Verification):**
+
+          ```bash
+          # Xac minh NGOAI TUYEN (khong can Internet ra Rekor/Fulcio) bang Sigstore Bundle & Trusted Root noi bo,
+          # BAT BUOC khop chinh xac OIDC Issuer + Org/Repo + Workflow tren nhanh main/release:
+          cosign verify \
+            --offline \
+            --trusted-root /etc/sigstore/trusted_root.json \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            --certificate-identity-regexp "^https://github\.com/my-org/pay-gateway/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$" \
+            registry-dr.internal/pay/gateway@sha256:<DIGEST>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra đủ OCI artifacts đã sang Registry DR:**
+            ```bash
+            oras discover -o tree registry-dr.internal/pay/gateway@sha256:<DIGEST>
+            # Hoac kiem tra tag .sig / .att trong cosign:
+            cosign tree registry-dr.internal/pay/gateway@sha256:<DIGEST>
+            ```
+            Xác nhận hiển thị cả node `Signatures` (`.sig`) và `Attestations` (`.att`) trước khi cho cụm DR chạy image.
+          - **Case biên tự thử:**
+            1. Thử ký image bằng một nhánh feature (`@refs/heads/feat-test`) hoặc repo cá nhân khác rồi chạy lại lệnh `cosign verify` có `--certificate-identity-regexp` ở trên: kiểm chứng Cosign từ chối ngay với lỗi `expected identity ... got ...`.
+            2. Đảm bảo quy trình sinh chữ ký mới dùng **Cosign New Bundle Format (`--new-bundle-format` / OCI Referrers)** để nhúng sẵn Rekor **SignedEntryTimestamp (SET) / Inclusion Proof** vào chính bundle đi kèm image, giúp chế độ `--offline` hoạt động 100% không cần gọi API Rekor lúc triển khai.
         readmeRelated:
           anchorList: []
       - index: 3
         situation: "Hai lần build từ cùng commit Git và bộ dependency đã khóa tạo ra các JAR có checksum khác nhau; pipeline thứ nhất dùng JDK được đóng gói sẵn, pipeline thứ hai dùng runner khác và plugin sinh file manifest chứa thời điểm build. Một kỹ sư cho rằng checksum không khớp chứng tỏ artifact đã bị chỉnh sửa, còn người duy trì khẳng định đây chỉ là sai khác môi trường, trong khi không có bản ghi công cụ build hoặc lệnh tạo gói ở thời điểm phát hành. Nhóm phát hành cần đánh giá khả năng tái lập, giới hạn của việc đối chiếu checksum và loại bằng chứng có thể giúp phân biệt sai khác hợp lệ với hành vi can thiệp."
         resolve: "Sử dụng công cụ so sánh nội dung gói nhị phân có cấu trúc (như diffoscope hoặc phân tích từng mục trong tệp JAR/bytecode) để kiểm tra cụ thể xem khác biệt chỉ nằm ở dấu thời gian trong MANIFEST.MF và siêu dữ liệu JDK hay có mã lệnh thực thi bị chèn thêm, thay vì kết luận ngay chỉ từ mã checksum khác nhau. Để khắc phục triệt để cho các lần phát hành kế tiếp, áp dụng chuẩn Reproducible Builds (cố định thuộc tính outputTimestamp, chuẩn hóa thứ tự nén tệp, ghim chặt image container chứa đúng phiên bản JDK và plugin build theo digest), đồng thời xuất kèm SLSA provenance ghi đầy đủ định danh builder, phiên bản công cụ và lệnh đóng gói để chứng minh mọi sai khác môi trường một cách minh bạch."
         knowledge: "Khi quy trình đóng gói chưa đạt tính tái lập hoàn toàn (Reproducible Builds), hai lần build sạch từ cùng mã nguồn vẫn tạo ra checksum khác nhau do dấu thời gian, thứ tự mục nén hoặc khác biệt nhỏ của trình biên dịch; do đó đối chiếu checksum đơn thuần không phân biệt được nhiễu môi trường với hành vi can thiệp mã nguồn. Kết hợp tái lập bản build (chuẩn hóa timestamp và môi trường build bất biến) với provenance ghi nhận đầy đủ ngữ cảnh công cụ cung cấp bằng chứng xác thực để kiểm chứng nguồn gốc nhị phân."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** File `.jar` thực chất là định dạng nén `.zip`. Hai lần build sạch từ cùng mã nguồn thường xuyên cho SHA-256 khác nhau vì 4 yếu tố phi độc hại:
+            1. **Zip entry timestamps & ordering:** Thời gian sửa đổi từng `.class` bên trong JAR thay đổi theo giờ đồng hồ máy build.
+            2. **`META-INF/MANIFEST.MF`:** Các plugin Maven/Gradle ghi `Built-By`, `Build-Jdk`, `Created-By` và `Build-Time`.
+            3. **Khác biệt phiên bản JDK / `javac` minor patch** giữa hai runner.
+            - Vì vậy, **so sánh SHA-256 toàn file đơn thuần là phép kiểm tra quá thô**: nếu không có bản ghi môi trường build (SLSA provenance) và không giải nén đối chiếu cấu trúc (`diffoscope`), không thể kết luận khác checksum là do bị chèn mã độc hay chỉ do timestamp!
+          - **Phản ví dụ phản ứng:** Khẳng định chắc chắn "đã bị hack" hoặc bỏ qua luôn không kiểm tra chỉ vì "build JAR luôn khác checksum".
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Điều tra phân biệt Sai khác Hợp lệ vs Can thiệp Bytecode bằng `diffoscope` / `javap`:**
+
+          ```bash
+          # 1. So sanh sau tung entry ben trong hai tep JAR (bo qua nhieu nen zip, chi ra tung dong khac biet)
+          diffoscope build1/app-1.0.0.jar build2/app-1.0.0.jar
+
+          # 2. Neu khong co diffoscope, kiem tra checksum cua TUNG file ben trong hai JAR:
+          unzip -v build1/app-1.0.0.jar | awk '{print $7, $8}' | sort > jar1_crc.txt
+          unzip -v build2/app-1.0.0.jar | awk '{print $7, $8}' | sort > jar2_crc.txt
+          diff -u jar1_crc.txt jar2_crc.txt
+          # Neu chi khac MANIFEST.MF / pom.properties va cac .class CRC32 trung khop 100% -> sai khac metadata!
+          # Neu mot .class khac CRC32 -> dung javap -c -p giai ma bytecode de kiem tra!
+          ```
+
+          **B. Cấu hình Reproducible Builds chuẩn cho Gradle (`build.gradle.kts`) & Maven (`pom.xml`) + Ghim Hermetic Builder Image theo `@sha256:`:**
+
+          ```kotlin
+          // build.gradle.kts: Chuan hoa thu tu va timestamp cho tat ca JAR/ZIP tasks
+          tasks.withType<AbstractArchiveTask>().configureEach {
+              isPreserveFileTimestamps = false
+              isReproducibleFileOrder = true
+              dirPermissions { unix("0755") }
+              filePermissions { unix("0644") }
+          }
+          ```
+
+          ```xml
+          <!-- pom.xml (Maven Reproducible Builds) -->
+          <properties>
+              <!-- Dat co dinh bang git commit timestamp (vd SOURCE_DATE_EPOCH) -->
+              <project.build.outputTimestamp>2026-11-30T00:00:00Z</project.build.outputTimestamp>
+          </properties>
+          ```
+
+          ```yaml
+          # Ghim dung JDK + Gradle builder container theo digest bat bien trong CI
+          jobs:
+            reproducible-build:
+              runs-on: ubuntu-latest
+              container:
+                image: gradle:8.10.2-jdk21-jammy@sha256:1111111111111111111111111111111111111111111111111111111111111111
+              env:
+                SOURCE_DATE_EPOCH: "1796000000"
+              steps:
+                - uses: actions/checkout@v4
+                - run: ./gradlew clean build --no-daemon && sha256sum build/libs/*.jar
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng Reproducible Build thực nghiệm:** Chạy build hai lần liên tiếp ở hai thư mục hoặc hai runner khác nhau trên cùng `container@sha256:...` và `SOURCE_DATE_EPOCH` của commit:
+            ```bash
+            ./gradlew clean assemble --no-daemon && sha256sum build/libs/app.jar
+            sleep 5
+            ./gradlew clean assemble --no-daemon && sha256sum build/libs/app.jar
+            # Ky vong: ca hai lan cho ra DUNG 1 ma SHA-256 giong nhau tung bit!
+            ```
+          - **Case biên tự thử:** Kiểm tra `MANIFEST.MF` nếu dùng `spring-boot-maven-plugin` hoặc `maven-jar-plugin` có thuộc tính custom ghi `Build-Time` — gỡ bỏ trường thời gian động này (hoặc gán theo `project.build.outputTimestamp`), đồng thời dùng SLSA provenance lưu kèm danh sách `resolvedDependencies` + `builder.image@sha256` để bất kỳ bên thứ ba nào cũng tái dựng và kiểm chứng lại được chính xác byte-for-byte.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -61,20 +559,220 @@ caseStudy:
         situation: "Một doanh nghiệp muốn áp dụng chính sách chỉ triển khai image đã qua kiểm thử staging, được ký bởi workflow phát hành chính thức và có provenance gắn với commit từ nhánh được bảo vệ. Tuy nhiên pipeline hiện build lại image khi chuyển sang production, một số tag có thể bị ghi đè và Kubernetes admission policy chỉ so sánh tên image cùng nhãn phiên bản. Sau một đợt triển khai, pod thực tế có digest khác image trong báo cáo kiểm thử dù cả hai cùng ghi `3.1.0`; nhóm cần đánh giá dữ liệu mà cổng kiểm chứng phải đối chiếu và cách truy vết quyết định chấp nhận artifact."
         resolve: "Sửa pipeline loại bỏ hoàn toàn bước build lại khi chuyển lên production để thực thi mô hình build một lần và thăng hạng chính xác image digest (sha256) đã hoàn tất kiểm thử ở staging, kết hợp khóa bất biến tag trên registry để 3.1.0 không thể bị ghi đè. Nâng cấp Kubernetes Admission Controller (như Kyverno hoặc Policy Controller) để từ chối triển khai theo tag động (buộc phân giải sang digest bất biến) và đối chiếu trực tiếp trên chính mã digest đó đủ ba bằng chứng: chữ ký hợp lệ của workflow phát hành chính thức, SLSA provenance gắn với commit từ nhánh bảo vệ và attestation xác nhận kiểm thử staging đạt; đồng thời đẩy toàn bộ nhật ký quyết định cho phép/từ chối của cổng admission kèm digest về hệ thống kiểm toán tập trung."
         knowledge: "Kiểm chứng chỉ dựa vào tên image và nhãn tag phiên bản tại cổng Kubernetes Admission dễ bị qua mặt bởi lỗ hổng thay đổi giữa lúc kiểm tra và lúc chạy (TOCTOU) khi pipeline build lại hoặc có người ghi đè tag 3.1.0. Cổng kiểm chứng trước triển khai chỉ bảo đảm tính toàn vẹn chuỗi cung ứng khi neo vào định danh bất biến image@sha256 và xác thực đồng thời chữ ký, provenance nguồn gốc lẫn attestation kiểm thử của chính digest đó."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:**
+            1. **Anti-pattern "Rebuild per Environment":** Job staging build image A (`3.1.0`, digest `sha256:aaa`), test xong lại kích hoạt job production build lại từ nguồn tạo image B (cũng gán tag `3.1.0`, digest `sha256:bbb`)! Kết quả là image chạy trên production **chưa từng được kiểm thử**, đồng thời tạo lỗ hổng **TOCTOU (Time-of-Check to Time-of-Use)** nếu kẻ tấn công ghi đè tag `3.1.0` trên registry.
+            2. **Admission Policy kiểm tra theo `image:tag` thay vì `image@sha256`:** Chỉ khớp chuỗi `:3.1.0` không phát hiện được tag bị tráo đổi sau khi pass staging.
+          - **Phản ví dụ cấu hình sai:** Pipeline `deploy-prod` chạy `docker build` lại từ nhánh chính hoặc admission policy dùng `image: "registry.internal/app:3.*"` mà không `mutateDigest: true` và không xác minh attestation.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Chính sách Kubernetes Admission (Kyverno `ClusterPolicy`) ép dùng Digest bất biến + Xác minh đủ 3 bằng chứng (Chữ ký Workflow chính thức + SLSA Provenance trên `main` + Attestation Test Staging đạt):**
+
+          ```yaml
+          apiVersion: kyverno.io/v1
+          kind: ClusterPolicy
+          metadata:
+            name: verify-prod-supply-chain-gate
+          spec:
+            validationFailureAction: Enforce
+            background: false
+            rules:
+              - name: require-signed-provenance-and-staging-pass
+                match:
+                  any:
+                    - resources:
+                        kinds: ["Pod"]
+                        namespaces: ["production"]
+                verifyImages:
+                  - imageReferences:
+                      - "registry.internal/apps/*"
+                    mutateDigest: true       # Tu dong phan giai tag -> @sha256 bat bien luc admission
+                    verifyDigest: true
+                    required: true
+                    attestors:
+                      - entries:
+                          - keyless:
+                              subject: "https://github.com/my-org/*/release.yml@refs/heads/main"
+                              issuer: "https://token.actions.githubusercontent.com"
+                    attestations:
+                      - type: https://slsa.dev/provenance/v1
+                        attestors:
+                          - entries:
+                              - keyless:
+                                  subject: "https://github.com/slsa-framework/slsa-github-generator/*"
+                                  issuer: "https://token.actions.githubusercontent.com"
+                        conditions:
+                          - all:
+                              - key: "{{ buildDefinition.externalParameters.workflow.ref }}"
+                                operator: Equals
+                                value: "refs/heads/main"
+                      - type: https://example.com/attestations/staging-qa/v1
+                        attestors:
+                          - entries:
+                              - keyless:
+                                  subject: "https://github.com/my-org/*/staging-verify.yml@refs/heads/main"
+                                  issuer: "https://token.actions.githubusercontent.com"
+                        conditions:
+                          - all:
+                              - key: "{{ status }}"
+                                operator: Equals
+                                value: "PASSED"
+          ```
+
+          **B. Pipeline "Build Once, Promote by Digest" (tuyệt đối không build lại khi lên Production):**
+
+          ```yaml
+          # Staging Pass -> gan Staging Attestation len DUNG image@sha256 -> Prod deploy DUNG digest do
+          staging-verify:
+            steps:
+              - run: |
+                  echo '{"status":"PASSED","env":"staging","tested_at":"2026-11-30T10:00:00Z"}' > qa-predicate.json
+                  cosign attest --yes --predicate qa-predicate.json \
+                    --type https://example.com/attestations/staging-qa/v1 \
+                    "${{ env.STAGING_IMAGE_DIGEST }}"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh Policy Kyverno & kiểm tra audit log quyết định admission trên cluster:**
+            ```bash
+            kubectl apply --dry-run=server -f verify-prod-supply-chain-gate.yaml
+            # Xem quyet dinh Allow/Deny va digest thuc te trong Kyverno PolicyReport / K8s Audit Log:
+            kubectl get policyreport -n production -o wide
+            ```
+          - **Bật Immutability trên OCI Registry:** Kích hoạt *Immutable Tags* trên Harbor / AWS ECR / Artifact Registry để ngay cả quản trị viên CI cũng không thể push đè lên tag `3.1.0` đã phát hành.
+          - **Case biên tự thử:** Thử triển khai `kubectl run test --image=registry.internal/apps/api:3.1.0 -n production` đối với một image mới build lại (chưa có staging QA attestation): kiểm chứng Kyverno chặn pod ngay tại API Server trước khi kubelet kéo image!
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một nhà cung cấp SDK đã phát hành bản `4.2.1` kèm SBOM và chữ ký hợp lệ, nhưng hai tuần sau cơ sở dữ liệu advisory công bố lỗ hổng nghiêm trọng trong dependency gián tiếp của phiên bản đó. Nhiều khách hàng đã đóng gói SDK vào image ứng dụng và sao chép image sang registry riêng, còn bản vá mới cần thay đổi API không tương thích; đội sản phẩm muốn đánh dấu toàn bộ artifact đã ký là an toàn vì phát hành đúng quy trình. Nhóm DevSecOps cần phân tích khác biệt giữa tính toàn vẹn, nguồn gốc và mức độ an toàn trước lỗ hổng mới, đồng thời đánh giá thông tin cần theo dõi sau khi phát hành."
         resolve: "Phản bác quan điểm coi artifact đã ký hợp lệ là an toàn vĩnh viễn và phát hành ngay thông báo bảo mật minh bạch về lỗ hổng mới trong dependency gián tiếp của bản 4.2.1; cân nhắc phát hành bản vá tương thích ngược trên nhánh 4.2.x (nếu có thể) song song với lộ trình nâng cấp lên phiên bản MAJOR mới đã vá lỗi và tài liệu VEX (Vulnerability Exploitability eXchange) làm rõ liệu lỗ hổng đó có thực sự bị kích hoạt trong SDK hay không. Dựa trên kho lưu trữ SBOM theo từng phiên bản phát hành và nhật ký tích hợp để cảnh báo đúng các khách hàng đang nhúng 4.2.1 (kể cả những bên đã sao chép sang registry riêng), đồng thời thiết lập hệ thống quét đối chiếu liên tục SBOM lưu trữ với các nguồn CVE/advisory mới hằng ngày sau khi phát hành."
         knowledge: "Chữ ký số và provenance xác nhận tính toàn vẹn (không bị sửa đổi) và nguồn gốc hợp lệ tại thời điểm phát hành, nhưng không ngăn được việc một thành phần bên thứ ba bên trong bị phát hiện lỗ hổng bảo mật mới (CVE/zero-day) sau đó. Quản trị an toàn chuỗi cung ứng đòi hỏi theo dõi liên tục hậu phát hành bằng cách lưu giữ SBOM gắn chặt từng phiên bản để truy vết ảnh hưởng tức thì và phát hành VEX truyền đạt chính xác trạng thái khai thác thực tế."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Đội sản phẩm đánh đồng **3 khái niệm độc lập** trong bảo mật chuỗi cung ứng:
+            1. **Tính toàn vẹn & Nguồn gốc (Signature + SLSA Provenance):** Chỉ chứng minh tại thời điểm phát hành `4.2.1`, artifact thật sự đến từ nhà cung cấp và chưa bị sửa đổi trên đường truyền.
+            2. **Thành phần cấu tạo (SBOM):** Liệt kê mọi thư viện trực tiếp và gián tiếp nằm trong `4.2.1` (tính tại thời điểm build).
+            3. **Trạng thái lỗ hổng theo thời gian (Vulnerability Status):** Thay đổi **hằng ngày** sau phát hành khi CVE/Zero-day mới được công bố! Một file JAR/image đã ký hợp lệ hôm nay vẫn có thể trở thành "có lỗ hổng nghiêm trọng" vào 2 tuần sau.
+          - **Phản ví dụ xử lý sai:** Tuyên bố artifact "đã ký đạt chuẩn nên an toàn" hoặc không phát hành VEX/advisory cho khách hàng đang copy image sang registry nội bộ air-gapped.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Tài liệu OpenVEX JSON công bố kèm bản phát hành `4.2.1` (truyền đạt minh bạch cho khách hàng: trạng thái `affected` kèm biện pháp giảm thiểu, hoặc `not_affected` kèm lý do kỹ thuật chính xác nếu hàm lỗi không thể bị gọi):**
+
+          ```json
+          {
+            "@context": "https://openvex.dev/ns/v0.2.0",
+            "@id": "https://vendor.example/vex/2026-11-30-sdk-4.2.1",
+            "author": "Vendor PSIRT <security@vendor.example>",
+            "timestamp": "2026-11-30T10:00:00Z",
+            "version": 1,
+            "statements": [
+              {
+                "vulnerability": {
+                  "name": "CVE-2026-99102",
+                  "description": "Unsafe deserialization in transitive helper library"
+                },
+                "products": [
+                  {
+                    "@id": "pkg:maven/com.vendor/payments-sdk@4.2.1",
+                    "subcomponents": [
+                      { "@id": "pkg:maven/org.thirdparty/helper-codec@1.8.0" }
+                    ]
+                  }
+                ],
+                "status": "affected",
+                "action_statement": "Nang cap len 4.2.2 (ban va tuong thich nguoc) hoac 5.0.0; tam thoi tat tinh nang parseLegacyPayload trong cau hinh SDK."
+              }
+            ]
+          }
+          ```
+
+          **B. Pipeline Quét Hậu Phát hành Hằng ngày (Continuous SBOM Re-Scanning bằng Dependency-Track / Grype không cần build lại code):**
+
+          ```yaml
+          # .github/workflows/daily-post-release-sbom-scan.yml
+          name: Daily Post-Release SBOM CVE Monitoring
+          on:
+            schedule:
+              - cron: '0 2 * * *'   # Quet lai toan bo SBOM cac phien ban dang ho tro luc 02:00 moi ngay
+          jobs:
+            rescan-published-sboms:
+              runs-on: ubuntu-latest
+              steps:
+                - name: Fetch Archived SBOMs & Scan Against Fresh Advisory DB
+                  run: |
+                    # Quet lai SBOM cua tung phien ban dang ho tro (vd 4.2.1) ma khong can access registry cua khach hang
+                    for sbom in sbom-archive/*.cdx.json; do
+                      echo "=== Scanning $sbom ==="
+                      grype "sbom:${sbom}" --fail-on critical --output json > "reports/$(basename "$sbom").vuln.json" || true
+                    done
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng tức thì phạm vi ảnh hưởng trên phía khách hàng (dùng cả SBOM lẫn VEX để lọc nhiễu):**
+            ```bash
+            # Ket hop SBOM da luu voi tai lieu VEX cua nha cung cap de kiem tra anh huong:
+            grype sbom:final-merged-sbom.cdx.json --vex sdk-4.2.1.openvex.json
+            ```
+          - **Truy vết khách hàng copy sang registry riêng:** Nhà cung cấp phải lưu trữ **Product Release Catalog** (mapping `SDK version + SHA-256 + SBOM`) và **Customer Advisory Subscription / Webhook** gắn với tài khoản tải về từ Maven/Registry để gửi cảnh báo chủ động (PSIRT Bulletin + VEX + backport patch `4.2.2`) cho cả khách hàng chạy air-gapped.
+          - **Case biên tự thử:** Đánh giá tình huống thư viện gián tiếp bị CVE chỉ nằm trong một chức năng mà SDK **không bao giờ nạp/gọi tới** (`vulnerable_code_not_in_execute_path`): khi đó cập nhật VEX thành `"status": "not_affected", "justification": "vulnerable_code_not_in_execute_path"` để khách hàng không bị chặn deploy oan bởi máy quét CVE tự động!
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Trong cuộc điều tra sự cố, nhóm phát hiện token dùng để ký và xuất bản artifact của dịch vụ thanh toán có thể đã bị lộ trong một job CI; nhiều image được ký trong cùng khoảng thời gian, nhưng chỉ một số còn provenance thể hiện commit và danh tính builder. Một số cụm đang chạy image bằng digest, số khác theo tag, và việc thu hồi toàn bộ artifact có thể gây gián đoạn dịch vụ thiết yếu. Đội ứng cứu cần xác định phạm vi các bản phát hành có thể bị tác động, giá trị của các bằng chứng còn tin cậy và tiêu chí lựa chọn hành động với artifact đang triển khai."
         resolve: "Thu hồi ngay lập tức token ký/xuất bản bị nghi lộ và vô hiệu hóa cơ chế/khóa ký cũ bị ảnh hưởng, sau đó khoanh vùng đánh giá từng image được ký trong khung thời gian sự cố dựa trên các bằng chứng độc lập còn tin cậy (SLSA provenance gắn với danh tính builder chưa bị xâm phạm, nhật ký CI gốc và kiểm chứng build lại từ commit nguồn đã review). Đối với cụm đang chạy image thiếu provenance hoặc không khớp mã nguồn sạch — đặc biệt ưu tiên các cụm đang triển khai theo tag động dễ bị tráo đổi — tiến hành dựng lại khẩn cấp từ môi trường CI sạch với thông tin xác thực mới và triển khai thay thế cuốn chiếu theo digest bất biến để duy trì dịch vụ thanh toán liên tục trước khi thu hồi triệt để các artifact cũ bị nghi vấn."
         knowledge: "Khi thông tin xác thực ký phát hành bị lộ, chữ ký đơn thuần trên các artifact sinh ra trong cửa sổ rủi ro mất giá trị bảo chứng; lúc này provenance từ hệ thống điều phối build độc lập, nhật ký commit và khả năng tái dựng từ mã nguồn sạch là căn cứ phân loại mức độ tin cậy của từng bản phát hành. Việc thay thế có kiểm soát bằng digest bất biến mới dựng lại từ môi trường sạch trước khi thu hồi artifact cũ giúp vừa loại bỏ nguy cơ mã độc vừa bảo vệ tính liên tục của dịch vụ thanh toán thiết yếu."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:**
+            1. **Phản ứng thu hồi mù quáng (Blind Mass Revocation):** Xóa ngay toàn bộ các image đã ký trong cửa sổ nghi lộ trên registry khi các cụm thanh toán đang chạy theo `:tag` hoặc `imagePullPolicy: Always` -> làm sập tức thì dịch vụ thanh toán thiết yếu (`ImagePullBackOff` khi scale/restart pod!).
+            2. **Giá trị chữ ký sụp đổ khi lộ khóa:** Trong khoảng thời gian `[T_leak, T_revoke]`, mọi chữ ký được tạo bởi token/khóa bị lộ đều **vô hiệu về mặt bảo chứng**, bởi vì chính kẻ tấn công cũng tạo được chữ ký hợp lệ cho image giả mạo!
+            3. **Chỉ còn các bằng chứng độc lập để phân loại:** SLSA Provenance do tầng control plane sạch sinh ra, Git commit log đã review trên nhánh bảo vệ và đối chiếu build lại sạch (`re-build & diff`).
+          - **Phản ví dụ ứng phó:** Không thu hồi ngay token bị lộ, hoặc ngược lại xóa sạch registry trước khi deploy thay thế cuốn chiếu, hoặc tin tưởng tag động trên cụm đang chạy mà không kiểm tra digest thực tế trong Pod.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Playbook Ứng phó Sự cố Chuỗi cung ứng (Triage Matrix & Lệnh kiểm kê Digest đang chạy trên các Cụm Thanh toán):**
+
+          ```bash
+          # T+0m (Ngăn chảy máu): Thu hồi ngay token xuất bản & khóa ký bị nghi lộ (revoke/rotate)
+          # Sau đó kiểm kê CHÍNH XÁC image@sha256 đang chạy trên tất cả cụm (bắt cả cụm đang khai báo theo tag!):
+          kubectl get pods -A -o jsonpath='{range .items[*]}{.metadata.namespace}{"\t"}{.metadata.name}{"\t"}{.spec.containers[0].image}{"\t"}{.status.containerStatuses[0].imageID}{"\n"}{end}' \
+            | grep "payment" | sort -u
+          ```
+
+          **B. Ma trận Phân loại Rủi ro & Quyết định Hành động theo Bằng chứng Độc lập (Triage Decision Matrix):**
+
+          ```markdown
+          | Nhóm Artifact trong cửa sổ `[T_leak, T_revoke]` | Bằng chứng còn lại | Mức rủi ro | Hành động có kiểm soát (Zero-Downtime) |
+          |---|---|---|---|
+          | **Nhóm 1:** Ký ngoài cửa sổ nghi lộ (`< T_leak`) | Chữ ký cũ an toàn + Provenance hợp lệ | Thấp | Theo dõi; có thể giữ lại hoặc xoay ký định kỳ sau |
+          | **Nhóm 2:** Trong cửa sổ nghi lộ, có **SLSA Provenance** từ builder sạch + khớp Git commit đã review | Độc lập tin cậy cao | Kiểm chứng đối chiếu lại digest/diff; lên lịch thay thế chuẩn hóa bằng khóa mới (không cần cắt khẩn cấp nếu xác nhận sạch) |
+          | **Nhóm 3:** Trong cửa sổ nghi lộ, **THIẾU Provenance** hoặc cụm đang chạy **Tag động** | **Không thể chứng minh sạch** | **Cực cao (Ưu tiên #1)** | **1.** Build lại từ commit `main` sạch trên runner mới + ký bằng **khóa/OIDC mới**<br>**2.** Rolling update toàn bộ cụm sang **`image@sha256:<NEW_CLEAN_DIGEST>`**<br>**3.** Sau khi 0 pod còn dùng digest cũ -> Cách ly & thu hồi digest cũ |
+          ```
+
+          **C. Nâng cấp dài hạn: Chuyển sang Keyless OIDC Signing ngắn hạn (không còn long-lived signing token có thể bị đánh cắp dài ngày):**
+
+          ```yaml
+          # Thay static COSIGN_PRIVATE_KEY bằng OIDC Keyless ephemeral token (hết hạn sau vài phút)
+          - name: Keyless Sign with Short-Lived OIDC
+            run: cosign sign --yes "registry.internal/payment/core@sha256:${DIGEST}"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Xác minh 100% các Pod thanh toán đã chuyển sang Clean Digest mới trước khi xóa/thu hồi image nghi vấn:**
+            ```bash
+            # Xac nhan khong con pod nao chay imageID thuoc danh sach nghi ngo trong cua so su co:
+            kubectl get pods -n payment-prod -o json | jq -r '.items[].status.containerStatuses[].imageID' | sort -u
+            ```
+          - **Case biên tự thử:** Đánh giá kịch bản **cụm đang chạy theo tag động (`payment-core:v4.5`)**: dù `kubectl describe pod` ghi tag `v4.5`, luôn phải lấy trường **`status.containerStatuses[].imageID`** để biết đúng mã `sha256` đang thực sự nạp trong container runtime (vì tag `v4.5` trên registry có thể đã bị tráo đổi sau khi pod đầu tiên kéo image!).
         readmeRelated:
           anchorList: []

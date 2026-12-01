@@ -5,27 +5,189 @@ interviewQuestion:
       - index: 0
         question: "Bạn sẽ giải thích cơ chế GitOps của Argo CD trong việc so sánh trạng thái mong muốn từ Git với tài nguyên thực tế trên Kubernetes như thế nào, và những thay đổi nào phải được đưa về Git để duy trì khả năng kiểm toán?"
         knowledge: "Nguyên lý GitOps dạng pull-based reconciliation loop trong Argo CD: xem Git là nguồn chân lý duy nhất (Single Source of Truth) cho cả định nghĩa ứng dụng và cấu hình vận hành; cơ chế đối soát liên tục giữa target state (manifest render từ Git) với live state trên Kubernetes API server để phát hiện OutOfSync; phạm vi các thay đổi khai báo (Deployment, ConfigMap, RBAC, phiên bản image) cần đưa qua Pull Request có rà soát để đảm bảo khả năng kiểm toán."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Argo CD vận hành theo mô hình **pull-based reconciliation loop**: lấy **Git làm nguồn chân lý duy nhất (Single Source of Truth)**, liên tục đối soát trạng thái mong muốn render từ Git (*target state*) với trạng thái thực tế trên Kubernetes API (*live state*) để phát hiện lệch cấu hình (`OutOfSync`) và đồng bộ lại; mọi thay đổi khai báo vận hành bắt buộc phải đi qua **Git Pull Request có duyệt** thay vì sửa tay bằng `kubectl`.
+
+          #### 2. Cơ chế đối soát GitOps & Phân loại thay đổi phải đưa về Git
+
+          - **Vòng lặp đối soát Pull-based (khác Push từ CI):** CI pipeline chỉ build artifact và mở PR cập nhật tag/digest lên Git repo cấu hình; bản thân **Argo CD nằm bên trong cụm (hoặc quản lý cụm đích)** chủ động kéo manifest về so sánh với API Server (mặc định mỗi 3 phút hoặc nhận Git webhook tức thì). Nhờ vậy cluster không cần mở quyền `kubeconfig` cho CI bên ngoài.
+          - **Cách tính sai lệch (`Synced` vs `OutOfSync`):** Argo CD loại bỏ một số metadata runtime của Kubernetes (như `status`, `resourceVersion`, `uid`) rồi so sánh từng trường khai báo trong manifest Git với live object trong etcd.
+          - **Những thay đổi bắt buộc phải đưa về Git để kiểm toán (Audit Trail):**
+            - Định nghĩa workload (`Deployment`, `StatefulSet`, `HPA`, `PDB`, tài nguyên CPU/RAM).
+            - Phiên bản image (`@sha256` hoặc tag) và cấu hình ứng dụng (`ConfigMap`, `Ingress`, `Service`, `NetworkPolicy`).
+            - Phân quyền `RBAC`, định nghĩa `CRD`/`Application` — giúp mọi thay đổi đều gắn `author`, `reviewer`, `timestamp` và có thể `git revert` minh bạch.
+
+          #### 3. Ví dụ luồng tách biệt CI và CD trong GitOps
+
+          ```text
+          Dev merge code app -> [CI Build] -> Push image@sha256:abc... -> Mở PR đổi digest trong gitops-repo
+            -> [Tech Lead Review & Merge PR]
+            -> [Argo CD Controller phát hiện Target != Live (OutOfSync)] -> Apply lên Kubernetes -> Synced!
+          ```
+
+          #### 4. Lưu ý thực tế / Bẫy phỏng vấn
+          - **Bẫy "Lưu Secret thô (plaintext) vào Git để giữ đúng GitOps":** Đưa thẳng Kubernetes `Secret` (chỉ mã hóa base64) lên Git làm lộ toàn bộ mật khẩu cho bất kỳ ai có quyền đọc repo! Giải pháp chuẩn là mã hóa trước khi commit (**Sealed Secrets / SOPS**) hoặc chỉ lưu tham chiếu **`ExternalSecret`** để **External Secrets Operator** kéo giá trị thật từ Vault/AWS Secrets Manager/Azure Key Vault tại runtime.
+          - **Phân biệt dữ liệu runtime động với khai báo tĩnh:** Không commit số replica hiện tại đang bị `HPA` tự co giãn hay dữ liệu trạng thái trong database vào Git — những giá trị thay đổi liên tục tại runtime cần được loại trừ khỏi đối soát (`ignoreDifferences`).
         readmeRelated: {anchorList: []}
       - index: 1
         question: "Trong kiến trúc Argo CD, application controller, repo server và API server phối hợp ra sao để lấy manifest, xác định sai lệch và thực hiện một yêu cầu đồng bộ ứng dụng?"
         knowledge: "Vai trò các thành phần lõi trong kiến trúc Argo CD: API Server (cổng gRPC/REST cho UI/CLI/webhook, xác thực/RBAC và tiếp nhận lệnh sync), Repo Server (clone/cache repository Git và render Helm/Kustomize/YAML thành Kubernetes manifest thuần), Application Controller (vòng lặp đối soát trạng thái live từ Kubernetes API, tính diff, đánh giá health và thực thi sync), cùng Redis làm lớp cache trạng thái và manifest."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Trong Argo CD, **API Server** đóng vai trò cổng tiếp nhận lệnh/UI/webhook và kiểm tra RBAC; **Repo Server** chịu trách nhiệm clone Git và render Helm/Kustomize thành YAML thuần; còn **Application Controller** là "bộ não" đối soát *target state* (từ Repo Server) với *live state* (từ Kubernetes API), đánh giá health và trực tiếp áp dụng thay đổi khi đồng bộ, với **Redis** làm lớp cache tăng tốc ở giữa.
+
+          #### 2. Bảng vai trò và sự phối hợp giữa 4 thành phần lõi
+
+          | Thành phần | Trách nhiệm chính | Dữ liệu đầu vào / đầu ra |
+          | --- | --- | --- |
+          | **API Server** (`argocd-server`) | Cổng gRPC/REST phục vụ Web UI, `argocd` CLI và nhận **Git Webhook**; kiểm tra xác thực SSO (Dex/OIDC) & RBAC rồi cập nhật annotation/lệnh sync vào `Application` CRD | Nhận lệnh người dùng → ghi yêu cầu sync / trả trạng thái đọc từ Cache & K8s API |
+          | **Repo Server** (`argocd-repo-server`) | Clone Git repo và thực thi `helm template`, `kustomize build` hoặc plugin (CMP) một cách **phi trạng thái (stateless)** để xuất ra danh sách YAML Kubernetes thuần | Đầu vào: `repoURL + path + revision` → Đầu ra: **Manifest YAML thuần** (lưu cache vào Redis theo commit SHA) |
+          | **Application Controller** (`argocd-application-controller`) | Chạy **reconciliation loop**: giữ watch cache tài nguyên trên các cluster đích, gọi Repo Server lấy target manifest, tính **diff**, tính **Health status**, và thực thi `kubectl apply`/prune khi chạy Sync | Đối chiếu **Live State ↔ Target Manifest** → cập nhật `status.sync` / `status.health` |
+          | **Redis** | Lưu cache manifest đã render theo Git commit SHA và cache trạng thái cây tài nguyên live để UI/Controller giảm tải gọi Git và K8s API liên tục | Giảm độ trễ đọc UI & tránh rate-limit Git provider |
+
+          #### 3. Ví dụ luồng xử lý khi có yêu cầu Sync từ CLI / Webhook
+
+          ```text
+          1. Git Webhook / CLI (`argocd app sync order-api`) -> API Server (check RBAC) -> gắn `operation` vào Application CRD
+          2. Application Controller nhận event -> hỏi Repo Server render manifest tại commit mới (trúng/trượt Redis cache)
+          3. Controller tính Diff (Target vs Live) -> chạy lần lượt Sync Phases (PreSync -> Sync -> PostSync) lên K8s API
+          4. Controller đánh giá lại Health của tài nguyên vừa apply -> cập nhật status lên Application CRD
+          ```
+
+          #### 4. Lưu ý thực tế / Bẫy phỏng vấn
+          - **Bẫy "Tưởng API Server là thành phần đi `apply` tài nguyên lên cluster":** Thực tế **Application Controller** mới là thành phần giữ kết nối tới các cluster đích và thực hiện vòng lặp đối soát + sync. Nếu tắt `argocd-server` (API Server), UI/CLI mất nhưng **Argo CD vẫn tự động sync và self-heal bình thường**!
+          - **Nút thắt hiệu năng phổ biến nhất nằm ở `Repo Server`:** Khi hàng trăm app dùng chung Helm chart nặng hoặc Kustomize tải base từ xa, `Repo Server` dễ nghẽn CPU/disk I/O khi render đồng loạt — xử lý bằng cách scale ngang `argocd-repo-server` replicas, tăng `--parallelism-limit` hợp lý và không tắt Redis cache.
         readmeRelated: {anchorList: []}
       - index: 2
         question: "Khi khai báo một Argo CD Application, bạn sẽ lựa chọn source, revision, destination và AppProject như thế nào để mỗi lần triển khai truy vết được đúng phiên bản cấu hình và image đang chạy?"
         knowledge: "Cấu trúc đặc tả CRD Application: spec.source (repoURL, path hoặc chart, targetRevision), spec.destination (cluster đích và namespace) và spec.project (ràng buộc bởi AppProject); sự khác biệt về khả năng truy vết giữa bám theo nhánh động (HEAD/main) so với ghim tag, phiên bản Helm chart cụ thể hoặc commit SHA, kết hợp ghi tường minh tag hoặc digest của container image trong Git thay vì dùng tag biến động."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Để truy vết chính xác từng bản phát hành trên production, tôi luôn khai báo rõ 4 trường cốt lõi trên `Application`: **`spec.project`** trỏ về `AppProject` cô lập theo nhóm, **`spec.destination`** ghi đích danh `server`/`name` cluster và `namespace`, **`spec.source`** chọn **`targetRevision` bất biến** (release tag hoặc commit SHA cho Helm chart/manifest cố định, hoặc nhánh `main` cho repo GitOps thuần mà bên trong repo đó đã ghim cứng **`image@sha256` digest**).
+
+          #### 2. Bảng lựa chọn chiến lược `targetRevision` & Truy vết phiên bản
+
+          | Trường hợp sử dụng | Khuyến nghị `spec.source.targetRevision` | Khả năng truy vết & Kiểm toán |
+          | --- | --- | --- |
+          | **Repo GitOps cấu hình môi trường (Kustomize/YAML)** | Bám theo nhánh bảo vệ (`main` hoặc `env/prod`) **nhưng mọi manifest bên trong phải ghim `image@sha256:...` digest** | Mỗi lần thay đổi image hay config đều tạo 1 commit mới trên GitOps repo; `Application.status.sync.revision` lưu chính xác **Git Commit SHA** đang chạy |
+          | **External Helm Chart / Release bất biến** | Ghim đúng **SemVer tag cố định (`1.8.4`)** hoặc **Git Commit SHA**, **KHÔNG dùng `HEAD`, `latest` hay range `*`** | Ngăn chart upstream tự cập nhật ngầm gây lệch môi trường khi Argo CD đồng bộ lại |
+          | **`spec.destination` & `spec.project`** | Dùng tên cluster tường minh (`prod-eu-1`) + `namespace` cố định + gán `project: payments` (không dùng `default`) | Bảo đảm Application chỉ được phép ghi vào đúng cluster/namespace cho phép trong `AppProject` |
+
+          #### 3. Ví dụ khai báo `Application` chuẩn truy vết đầy đủ
+
+          ```yaml
+          apiVersion: argoproj.io/v1alpha1
+          kind: Application
+          metadata:
+            name: order-api-prod
+            namespace: argocd
+          spec:
+            project: team-orders
+            source:
+              repoURL: https://git.example.test/platform/gitops-prod.git
+              targetRevision: main
+              path: apps/order-api/overlays/prod   # Bên trong file kustomization.yaml ghim image@sha256:...
+            destination:
+              name: prod-cluster-01
+              namespace: prod-orders
+          ```
+
+          #### 4. Lưu ý thực tế / Bẫy phỏng vấn
+          - **Bẫy "Dùng `targetRevision: main` cho Application trỏ thẳng vào Helm chart của vendor hoặc để tag `:latest` trong values":** Khi có một PR cập nhật chart nhưng chưa test hoặc registry ghi đè `:latest`, Argo CD có thể tự động áp phiên bản mới dù Git commit của app không đổi — mất hoàn toàn khả năng audit "vì sao pod lại đổi behavior".
+          - **Bẫy khai báo đồng thời cả `spec.destination.server` và `spec.destination.name`:** Trong Argo CD, mỗi `Application` chỉ được điền **một trong hai** (`server` URL hoặc `name` của cluster secret); điền cả hai cùng lúc sẽ bị Argo CD báo lỗi cấu hình không hợp lệ (`InvalidSpecError`).
         readmeRelated: {anchorList: []}
       - index: 3
         question: "Bạn sẽ tổ chức Helm values hoặc Kustomize overlays cho các môi trường staging và production như thế nào để tái sử dụng cấu hình chung, kiểm soát khác biệt và kiểm chứng manifest trước khi đồng bộ?"
         knowledge: "Mô hình tái sử dụng cấu hình trong GitOps: tách phần nền dùng chung (base trong Kustomize hoặc chart gốc trong Helm) khỏi cấu hình đặc thù từng môi trường (overlays với patch hoặc tệp values theo môi trường); kiểm soát tham số trực tiếp qua Application spec.source; quy trình kiểm chứng trước đồng bộ (render thử trong CI bằng kustomize build hoặc helm template, kiểm tra schema/policy và rà soát diff trước khi merge)."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi giữ **một cấu hình gốc duy nhất (Single Base / Single Chart)** để tái sử dụng toàn bộ manifest chung và chỉ tách phần khác biệt theo môi trường ra thành **Kustomize Overlays** (`overlays/staging`, `overlays/prod`) hoặc **Helm Values phân lớp** (`values.yaml` + `values-prod.yaml`), sau đó bắt buộc **render thử toàn bộ YAML trong CI trên mỗi PR** để kiểm tra schema, chính sách bảo mật và rà soát diff trước khi Argo CD nhìn thấy bản cập nhật.
+
+          #### 2. So sánh cách tổ chức Kustomize Overlays vs Helm Values và bước kiểm chứng CI
+
+          | Mô hình | Cấu trúc thư mục chuẩn | Cách kiểm soát khác biệt môi trường |
+          | --- | --- | --- |
+          | **Kustomize (Base + Overlays)** | `base/` (Deployment, Service gốc)<br>`overlays/staging/` & `overlays/prod/` (`kustomization.yaml` + patch) | Chỉ patch phần thực sự khác (`replicas`, `resources`, `images[].digest`, `Ingress host`). Không nhân bản toàn bộ file YAML giữa 2 môi trường |
+          | **Helm (Chart + Multi-values)** | Chart chung (`charts/order-api/` hoặc OCI chart)<br>`values-common.yaml`, `values-staging.yaml`, `values-prod.yaml` | Trên Argo CD khai báo mảng `spec.source.helm.valueFiles: [values-common.yaml, values-prod.yaml]` (thứ tự sau ghi đè thứ tự trước) |
+
+          **Quy trình kiểm chứng manifest trong CI trước khi merge vào nhánh Argo CD theo dõi:**
+          1. **Render thử:** Chạy `kustomize build overlays/prod` hoặc `helm template ... -f values-common.yaml -f values-prod.yaml`.
+          2. **Validate schema & policy:** Chạy `kubeconform` (đúng version Kubernetes cluster thật) + `kyverno test` / `conftest` (kiểm tra non-root, có resource limits, không `:latest`).
+          3. **Hiển thị Diff lên PR:** Cho reviewer thấy rõ chính xác từng dòng YAML cuối cùng sẽ thay đổi trên cụm Production.
+
+          #### 3. Ví dụ khai báo nhiều tệp `valueFiles` và ghim image trong Argo CD / Kustomize
+
+          ```yaml
+          # Trích spec.source dùng Helm multi-values (hoặc multi-source tách repo chart & repo values)
+          source:
+            repoURL: https://git.example.test/platform/gitops-config.git
+            targetRevision: main
+            path: charts/order-api
+            helm:
+              valueFiles:
+                - values-common.yaml
+                - values-prod.yaml
+          ```
+
+          #### 4. Lưu ý thực tế / Bẫy phỏng vấn
+          - **Bẫy "Copy-paste nguyên thư mục manifest sang `staging/` và `prod/`":** Ban đầu thấy nhanh, nhưng vài tháng sau cấu hình Staging và Production trôi lệch hoàn toàn (mất probe, sai SecurityContext trên Prod mà Staging vẫn chạy tốt).
+          - **Bẫy "Dùng `helm upgrade` trên Staging khác với cờ render của Argo CD":** Argo CD thực chất gọi `helm template` (không chạy Helm Tiller/release hook của Helm CLI mà tự biên dịch thành Argo hook), nên bước kiểm chứng trong CI phải render bằng **`helm template` cùng bộ `valueFiles`** thì mới phát hiện lỗi giống hệt Repo Server.
         readmeRelated: {anchorList: []}
       - index: 4
         question: "Nếu cần quản lý hàng chục ứng dụng trên nhiều cluster, bạn sẽ thiết kế ApplicationSet cùng các generator và template như thế nào để tự động tạo Application mà không vô tình triển khai nhầm môi trường?"
         knowledge: "Cơ chế tự động sinh Application của ApplicationSet controller từ bộ đôi generators (List, Cluster, Git, Matrix, Merge) và template tham số hóa; kiểm soát phạm vi triển khai an toàn bằng selector nhãn cluster (theo môi trường), bộ lọc đường dẫn Git và cấu hình preserveResourcesOnDeletion; kết hợp cấu hình syncPolicy thận trọng và chiến lược nâng cấp từng bước (progressive syncs) để tránh lỗi lan rộng đa cluster."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi dùng **`ApplicationSet`** kết hợp **Matrix Generator (`Git` + `Cluster`)** có **`matchLabels` theo môi trường** để tự động sinh ma trận `Ứng dụng × Cluster`, đồng thời bật **`preserveResourcesOnDeletion: true`** và **Progressive Syncs (RollingSync)** để vừa tránh triển khai nhầm cluster, vừa ngăn lỗi cấu hình lan tỏa đồng loạt hay vô tình xóa sạch workload khi sửa generator.
+
+          #### 2. Cơ chế thiết kế `ApplicationSet` an toàn đa cluster
+
+          - **Chọn đúng Generator tránh nhầm môi trường:**
+            - `Cluster Generator`: luôn lọc theo nhãn trên Cluster Secret (ví dụ `matchLabels: { env: prod, tier: app }`) — tuyệt đối **không để selector rỗng `{}`** nếu không muốn ứng dụng thử nghiệm bị đẩy nhầm lên cả cluster production và management!
+            - `Git Directory/Files Generator` + `Matrix Generator`: kết hợp danh sách app từ cấu trúc thư mục Git (`apps/*/overlays/prod`) với danh sách cluster mang nhãn `env: prod`.
+          - **Bảo vệ khi xóa/thay đổi Generator (`preserveResourcesOnDeletion`):** Mặc định nếu xóa 1 item khỏi `ApplicationSet` (hoặc gõ nhầm filter làm generator trả về rỗng), Argo CD xóa luôn `Application` và **xóa toàn bộ workload đang chạy trên cluster**! Đặt `strategy: ...` / `syncPolicy.preserveResourcesOnDeletion: true` (ở `spec.syncPolicy` của ApplicationSet) để nếu `Application` bị gỡ khỏi `ApplicationSet` thì tài nguyên Kubernetes thực tế vẫn được giữ lại an toàn.
+          - **Triển khai cuốn chiếu đa cluster (Progressive Syncs):** Chia cụm cluster thành từng wave (`canary-cluster` → `wave-1` → `wave-2`) thay vì sync toàn bộ 20 cluster cùng một giây.
+
+          #### 3. Ví dụ `ApplicationSet` lọc chặt Cluster theo nhãn `env` & bảo vệ xóa nhầm
+
+          ```yaml
+          apiVersion: argoproj.io/v1alpha1
+          kind: ApplicationSet
+          metadata:
+            name: core-services-prod
+            namespace: argocd
+          spec:
+            goTemplate: true
+            syncPolicy:
+              preserveResourcesOnDeletion: true
+            generators:
+              - matrix:
+                  generators:
+                    - git:
+                        repoURL: https://git.example.test/platform/gitops-config.git
+                        revision: main
+                        directories: [{ path: "apps/*" }]
+                    - clusters:
+                        selector:
+                          matchLabels: { env: prod }
+            template:
+              metadata:
+                name: "{{.path.basename}}-{{.name}}"
+              spec:
+                project: core-prod
+                source:
+                  repoURL: https://git.example.test/platform/gitops-config.git
+                  targetRevision: main
+                  path: "{{.path.path}}/overlays/prod"
+                destination:
+                  name: "{{.name}}"
+                  namespace: "{{.path.basename}}"
+          ```
+
+          #### 4. Lưu ý thực tế / Bẫy phỏng vấn
+          - **Bẫy "Xóa nhầm nhãn trên Cluster Secret làm sập toàn bộ Production":** Khi `preserveResourcesOnDeletion` đang là `false` (mặc định), chỉ cần ai đó sửa nhầm label `env: prod` trên Cluster Secret hoặc sửa sai `path` regex trong Git generator khiến generator không match nữa, Argo CD lập tức xóa `Application` kéo theo toàn bộ `Deployment`/`Ingress` trên production bị xóa sạch!
+          - **Bẫy thiếu `goTemplate: true` khi xử lý tên trùng hoặc ký tự đặc biệt:** Cần bật `goTemplate: true` để tránh xung đột cú pháp `{{...}}` với Helm và xử lý chuỗi an toàn khi đặt tên `Application` (`<app>-<cluster>` phải hợp lệ chuẩn RFC 1123 DNS label).
         readmeRelated: {anchorList: []}
   - groupID: 2
     groupName: "Đồng bộ, Trạng thái Sync/Health và Phát hiện Drift"
@@ -33,22 +195,141 @@ interviewQuestion:
       - index: 0
         question: "Bạn sẽ cân nhắc bật automated sync, self-heal và prune trong Argo CD như thế nào cho môi trường production, đặc biệt khi một commit xóa nhầm tài nguyên hoặc quản trị viên sửa trực tiếp cấu hình trên cluster?"
         knowledge: "Ý nghĩa và tác động của ba tùy chọn trong syncPolicy.automated: automated (tự động đồng bộ khi Git thay đổi), selfHeal (tự động hoàn nguyên chỉnh sửa thủ công trên cluster về trạng thái Git) và prune (tự động xóa tài nguyên trên cluster không còn trong Git); đánh đổi rủi ro ở production khi commit xóa nhầm kết hợp với prune, cùng các lớp bảo vệ như syncOptions Prune=false, PruneLast hoặc kiểm soát phê duyệt PR."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Ở production, tôi thường bật **`automated` + `selfHeal: true`** để giữ cluster luôn đồng nhất và chống sửa tay lén lút, nhưng **cân nhắc rất kỹ với `prune: true`**: chỉ bật `prune` khi Git repo đã có **Branch Protection + CI diff gate + PruneLast**, còn với tài nguyên dữ liệu sống còn (PVC, StatefulSet, Namespace) bắt buộc gắn **`argocd.argoproj.io/sync-options: Prune=false`** để chặn xóa nhầm kể cả khi file trong Git bị xóa.
+
+          #### 2. Bảng phân tích 3 cờ `syncPolicy.automated` và Rủi ro trên Production
+
+          | Tùy chọn | Tác động thực tế | Rủi ro khi có sự cố & Biện pháp bảo vệ |
+          | --- | --- | --- |
+          | **`automated` (block tồn tại)** | Khi Git thay đổi commit mới, Argo CD tự động sync thay vì chờ người bấm nút | Rủi ro đẩy nhầm commit lỗi -> Bảo vệ bằng **PR review + CI render check** và `retry` giới hạn |
+          | **`selfHeal: true`** | Nếu có người sửa trực tiếp bằng `kubectl edit/patch` trên cluster, Argo CD tự động ghi đè hoàn nguyên về Git | **Rủi ro:** Lúc incident khẩn cấp, admin `kubectl scale` tăng replica để cứu hệ thống nhưng vài giây sau `selfHeal` kéo ngược về số cũ! -> Phải tạo **commit Git / tắt tạm `selfHeal` khi break-glass** |
+          | **`prune: true`** | Xóa khỏi Kubernetes mọi tài nguyên không còn xuất hiện trong manifest Git | **Rủi ro cao nhất:** Một commit sửa nhầm đường dẫn Kustomize hoặc xóa file có thể **xóa sạch Deployment/PVC** đang chạy! -> Bảo vệ bằng **`Prune=false`** trên PVC/DB, **`PruneLast=true`** và `allowEmpty: false` |
+
+          #### 3. Ví dụ `syncPolicy` cân bằng an toàn & bảo vệ tài nguyên trạng thái (Stateful)
+
+          ```yaml
+          # Trên Application spec: bảo vệ không xóa sạch toàn bộ khi render rỗng
+          spec:
+            syncPolicy:
+              automated:
+                prune: true
+                selfHeal: true
+                allowEmpty: false
+              syncOptions:
+                - PruneLast=true
+          ```
+
+          *(Kết hợp gắn `metadata.annotations["argocd.argoproj.io/sync-options"]: Prune=false` trực tiếp trên `PersistentVolumeClaim` hoặc `Namespace` quan trọng).*
+
+          #### 4. Lưu ý thực tế / Bẫy phỏng vấn
+          - **Bẫy "Tắt hoàn toàn `automated sync` trên Production với lý do an toàn":** Nếu không bật `automated`/`selfHeal`, cấu hình sửa tay tồn đọng âm thầm nhiều tháng cho đến ngày một người khác bấm Sync và gây sập đột ngột vì "gom" nhiều thay đổi cùng lúc. Mô hình an toàn hiện đại là **siết cổng ở Git PR** và cho phép Argo CD tự đối soát + tự chữa lành.
+          - **Hiểu nhầm `Prune=false` vs `PruneLast=true`:** `PruneLast=true` chỉ hoãn bước xóa tài nguyên cũ sang **cuối cùng** (sau khi tài nguyên mới sync xong và healthy), không phải cấm xóa; chỉ `Prune=false` ở cấp tài nguyên mới chặn hẳn lệnh delete.
         readmeRelated: {anchorList: []}
       - index: 1
         question: "Khi triển khai ứng dụng phụ thuộc vào CRD, controller và tài nguyên nghiệp vụ, bạn sẽ sử dụng sync phase, sync wave và hook của Argo CD như thế nào để xử lý thứ tự áp dụng và kiểm tra kết quả triển khai?"
         knowledge: "Cơ chế điều khiển trình tự triển khai của Argo CD qua sync phases (PreSync, Sync, PostSync, SyncFail), resource hooks (kèm hook-delete-policy để dọn dẹp tài nguyên chạy một lần) và annotation argocd.argoproj.io/sync-wave (sắp xếp thứ tự tăng dần giữa các wave); cách đặt CRD ở wave trước hoặc dùng Replace/ServerSideApply để tránh lỗi chưa có schema và dùng PostSync hook kiểm tra kết quả sau triển khai."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi dùng **Sync Phases (`PreSync → Sync → PostSync / SyncFail`)** để tách các tác vụ chạy một lần (như DB migration hoặc smoke test) ra khỏi tài nguyên chính, kết hợp **`sync-wave`** (thứ tự số nguyên tăng dần, mặc định `0`) để đặt **CRD/Namespace ở wave âm (như `-2`, `-1`) → Controller (`0`) → Custom Resource nghiệp vụ (`+1`)**, và dùng `PostSync` Hook để kiểm chứng kết quả triển khai.
+
+          #### 2. Bảng phối hợp Sync Phase, Sync Wave và Resource Hook
+
+          | Cơ chế Argo CD | Chức năng & Thứ tự thực thi | Trường hợp sử dụng chuẩn |
+          | --- | --- | --- |
+          | **Sync Phase (`PreSync`, `Sync`, `PostSync`, `SyncFail`)** | Chạy lần lượt theo pha; pha sau chỉ chạy khi toàn bộ tài nguyên pha trước đạt **Synced & Healthy** | `PreSync`: Job backup/DB migration.<br>`Sync`: Workload chính.<br>`PostSync`: Job smoke test / gửi thông báo.<br>`SyncFail`: Gửi cảnh báo khi sync thất bại |
+          | **`argocd.argoproj.io/sync-wave`** | Sắp xếp thứ tự áp dụng **bên trong mỗi Phase** từ số nhỏ đến lớn (ví dụ `-5` → `-1` → `0` → `1`) | `-2`: Namespace & CRD;<br>`-1`: Operator/Controller;<br>`0`: Service/Deployment;<br>`1`: Custom Resource (`IngressRoute`, `Issuer`) |
+          | **Hook Delete Policy** | Dọn dẹp các `Job` hook sau khi chạy (`HookSucceeded`, `HookFailed`, `BeforeHookCreation`) | Bắt buộc đặt `BeforeHookCreation` (hoặc `HookSucceeded`) để Job không bị lỗi `"already exists"` ở lần sync sau |
+
+          #### 3. Ví dụ khai báo DB Migration `PreSync` Hook + Thứ tự `sync-wave`
+
+          ```yaml
+          apiVersion: batch/v1
+          kind: Job
+          metadata:
+            name: order-db-migrate
+            annotations:
+              argocd.argoproj.io/hook: PreSync
+              argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+              argocd.argoproj.io/sync-wave: "-1"
+          ```
+
+          #### 4. Lưu ý thực tế / Bẫy phỏng vấn
+          - **Bẫy "CRD vừa apply ở wave `-2` nhưng Kubernetes API chưa kịp phục vụ schema khi Argo CD dry-run toàn bộ manifest":** Khi dry-run trước pha Sync, CRD chưa tồn tại nên CR ở wave `+1` bị từ chối validation! Giải pháp là gắn thêm `argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true` lên Custom Resource, và dùng `ServerSideApply=true` cho các CRD quá lớn vượt giới hạn 262 KB của annotation `last-applied-configuration`.
+          - **Bẫy quên `hook-delete-policy` trên `Job`:** `Pod`/`Job` trong Kubernetes có trường `spec.template` bất biến; nếu không dọn Job cũ (`BeforeHookCreation`), lần sync tiếp theo sẽ báo lỗi `Immutable field` và chặn đứng cả quá trình deploy!
         readmeRelated: {anchorList: []}
       - index: 2
         question: "Nếu một Application hiển thị trạng thái Synced nhưng sức khỏe Degraded, bạn sẽ phân biệt sync status với health status và điều tra các tài nguyên Kubernetes liên quan theo cách nào?"
         knowledge: "Phân biệt hai trục trạng thái độc lập của Argo CD: Sync Status (Synced/OutOfSync — mức độ khớp giữa manifest từ Git và cấu hình khai báo trên Kubernetes API) so với Health Status (Healthy, Progressing, Degraded, Missing — trạng thái vận hành thực tế của tài nguyên con như Pod CrashLoopBackOff, ReadinessProbe lỗi hay PVC chưa bind); quy trình khoanh vùng qua cây tài nguyên Application, conditions và log/event Kubernetes."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          **`Synced` + `Degraded`** không hề mâu thuẫn: **`Sync Status`** chỉ phản ánh việc manifest từ Git đã được áp dụng khớp hoàn toàn lên Kubernetes API Server hay chưa (`Synced`), còn **`Health Status`** đánh giá xem các workload đó **có thực sự chạy khỏe ở runtime hay không** (`Degraded` khi Pod `CrashLoopBackOff`, `ImagePullBackOff`, `PVC Pending` quá ngưỡng hoặc `Deployment` hết timeout `progressDeadlineSeconds`).
+
+          #### 2. Phân biệt 2 trục trạng thái & Quy trình điều tra tài nguyên Kubernetes
+
+          | Trục trạng thái | Ý nghĩa câu hỏi trả lời | Các giá trị chính |
+          | --- | --- | --- |
+          | **Sync Status** | *"Manifest trong etcd của Kubernetes có khớp với Git hiện tại không?"* | `Synced`, `OutOfSync`, `Unknown` |
+          | **Health Status** | *"Tài nguyên đang chạy trên cluster có khỏe mạnh để phục vụ không?"* | `Healthy`, `Progressing`, `Degraded`, `Suspended`, `Missing` |
+
+          **Quy trình khoanh vùng 3 bước khi gặp `Synced` + `Degraded`:**
+          1. **Đọc Resource Tree trong Argo CD:** Chạy `argocd app get <app-name>` (hoặc lọc trên UI các node không phải `Healthy`) để xác định chính xác resource con nào đang báo `Degraded` (`Deployment`, `StatefulSet`, `Ingress`, `Certificate` hay `PVC`).
+          2. **Kiểm tra điều kiện & sự kiện trên Kubernetes:** Chạy `kubectl describe` đối tượng gây lỗi (thường `ReplicaSet` hoặc `Pod` con) để xem `Conditions` (`ProgressDeadlineExceeded`, `FailedScheduling`, `Unhealthy` probe) hoặc lỗi kéo image (`ErrImagePull`).
+          3. **Đọc container log / secret / config liên quan:** Chạy `kubectl logs --previous` nếu container restart liên tục do thiếu biến môi trường, sai DB connection hay OOMKilled (`exitCode 137`), từ đó sửa manifest trong Git (không sửa tay trên cluster).
+
+          #### 3. Ví dụ bộ lệnh CLI khoanh vùng nhanh từ Argo CD xuống Kubernetes
+
+          ```bash
+          # 1. Xem tài nguyên con nào trong Application đang Degraded kèm Message
+          argocd app get order-api-prod
+          # 2. Đào xuống Pod/Event thực tế trong namespace đích
+          kubectl -n prod-orders get pods,events --sort-by='.lastTimestamp'
+          kubectl -n prod-orders logs deploy/order-api --previous --tail=50
+          ```
+
+          #### 4. Lưu ý thực tế / Bẫy phỏng vấn
+          - **Bẫy "Nghĩ rằng bấm nút Sync lại trên Argo CD sẽ làm app chuyển từ `Degraded` sang `Healthy`":** Vì trạng thái đã là `Synced` (Git đã khớp với cluster), bấm Sync lại chẳng thay đổi gì nếu nguyên nhân nằm ở **image tag không tồn tại**, **hết RAM node** hay **ứng dụng crash khi khởi động** — bắt buộc phải sửa nguyên nhân gốc rồi commit bản sửa lên Git (hoặc revert PR lỗi).
+          - **Custom Resource (CRD) báo `Progressing` / `Healthy` sai mặc định:** Argo CD chỉ có sẵn Lua health check cho resource chuẩn và một số CRD phổ biến; với CRD tự viết, cần viết custom Lua health script trong `argocd-cm` nếu muốn Argo CD đánh giá đúng tình trạng `Degraded`.
         readmeRelated: {anchorList: []}
       - index: 3
         question: "Khi Argo CD liên tục báo OutOfSync vì một admission webhook tự bổ sung trường vào tài nguyên, bạn sẽ kiểm chứng nguyên nhân và quyết định cấu hình ignoreDifferences như thế nào để không che khuất drift thực sự nguy hiểm?"
         knowledge: "Nguyên nhân phát sinh nhiễu OutOfSync từ mutating admission webhook, cơ chế điền giá trị mặc định của API server hoặc trường do controller khác quản lý (như replicas của HPA); cách kiểm chứng bằng đối chiếu live và desired diff cùng managedFields (Server-Side Diff); cấu hình spec.ignoreDifferences (jsonPointers, jqPathExpressions, managedFieldsManagers) ở phạm vi hẹp đúng Group/Kind và đúng trường hợp lệ để không che lấp drift bảo mật."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi xác minh nguồn gốc thay đổi bằng lệnh `argocd app diff` kết hợp kiểm tra **`metadata.managedFields`** trên live object (hoặc bật **Server-Side Diff**) để chắc chắn trường bị lệch do chính mutating webhook/controller hợp lệ chèn vào, sau đó cấu hình **`ignoreDifferences` ở phạm vi hẹp nhất có thể** (ưu tiên **`managedFieldsManagers`** hoặc đường dẫn **`jsonPointers` / `jqPathExpressions` chính xác tới từng trường** của đúng `group`/`kind`), tuyệt đối không bỏ qua cả mảng `containers` hay `spec`.
+
+          #### 2. Quy trình kiểm chứng và lựa chọn phạm vi `ignoreDifferences` an toàn
+
+          - **Bước 1 — Kiểm chứng nguyên nhân thật (Webhook vs Drift thủ công nguy hiểm):**
+            1. Chạy `argocd app diff <app-name>` để thấy chính xác field nào khác giữa Git và Live (ví dụ sidecar container của Istio/Vault Agent, hoặc `spec.replicas` bị HPA chỉnh).
+            2. Chạy `kubectl get <kind> <name> -o yaml --show-managed-fields` để kiểm tra **`manager`** nào đã ghi trường đó (ví dụ `istio-sidecar-injector`, `kube-controller-manager`, `vpa-recommender` — chứ không phải `kubectl-edit` do người dùng sửa tay!).
+          - **Bước 2 — Ưu tiên giải pháp sạch trước khi dùng `ignoreDifferences`:**
+            - Bật **`ServerSideDiff=true`** (từ Argo CD v2.10+): giả lập `dry-run` qua API Server để tính luôn các trường mặc định của schema/webhook trước khi so diff, giảm đáng kể nhiễu giả.
+            - Nếu chỉ là webhook chèn annotation/sidecar cụ thể, cấu hình `ignoreDifferences` hẹp đúng **Group + Kind + JSON Pointer / Manager**.
+
+          #### 3. Ví dụ cấu hình `ignoreDifferences` chính xác (HPA replicas + Webhook `managedFieldsManagers`)
+
+          ```yaml
+          apiVersion: argoproj.io/v1alpha1
+          kind: Application
+          metadata:
+            name: order-api-prod
+          spec:
+            ignoreDifferences:
+              - group: apps
+                kind: Deployment
+                jqPathExpressions:
+                  - .spec.replicas   # Chỉ bỏ qua số replicas khi đã giao cho HPA quản lý
+              - group: admissionregistration.k8s.io
+                kind: MutatingWebhookConfiguration
+                managedFieldsManagers:
+                  - cert-manager-cainjector   # Chỉ bỏ qua trường do cert-manager quản lý, KHÔNG che sửa tay bởi manager khác
+          ```
+
+          #### 4. Lưu ý thực tế / Bẫy phỏng vấn
+          - **Bẫy "Ignore cả đường dẫn lớn như `/spec/template/spec/containers` hoặc `/spec` vì lười viết selector chính xác":** Một người dùng sửa `image` hoặc nâng đặc quyền `securityContext.privileged: true` bằng `kubectl` cũng bị che khuất hoàn toàn khiến Argo CD báo `Synced` giả tạo!
+          - **Bẫy cấu hình `ignoreDifferences` nhưng quên tác động với `RespectIgnoreDifferences=true` khi Sync:** `ignoreDifferences` mặc định chỉ ảnh hưởng lúc **tính trạng thái diff**, khi chạy lệnh Sync Argo CD vẫn có thể ghi đè giá trị nếu không bật `syncOptions: [RespectIgnoreDifferences=true]` (nhất là với `.spec.replicas` của HPA).
         readmeRelated: {anchorList: []}
   - groupID: 3
     groupName: "Quản lý quyền, Rollback và Sự cố vận hành"
@@ -56,15 +337,96 @@ interviewQuestion:
       - index: 0
         question: "Bạn sẽ thiết kế AppProject, RBAC và quyền truy cập repository hoặc cluster như thế nào để các nhóm phát triển tự quản lý Application trong phạm vi được cấp mà không thể thay đổi tài nguyên của nhóm khác?"
         knowledge: "Mô hình phân quyền đa tầng của Argo CD: AppProject định nghĩa ranh giới tài nguyên (sourceRepos được phép, destinations gồm cluster/namespace, clusterResourceWhitelist và namespaceResourceBlacklist/Whitelist, cùng roles nội bộ project); cấu hình Argo CD RBAC (argocd-rbac-cm theo mô hình Casbin gán quyền tới từng project/application); giới hạn namespace được tạo Application (Application-in-any-namespace) và cô lập thông tin xác thực Git/cluster theo dự án."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi phân tách bảo mật đa nhóm (multi-tenancy) theo **3 tầng khóa chéo**: dùng **`AppProject`** để giới hạn "Application thuộc project này chỉ được lấy từ Git repo nào, deploy vào cluster/namespace nào và được phép tạo Kind tài nguyên gì"; dùng **`argocd-rbac-cm` (Casbin)** liên kết với nhóm SSO để giới hạn "kỹ sư nhóm nào chỉ thao tác được trên project của nhóm đó"; và **cô lập namespace chứa `Application` CRD + Project-scoped Repository/Cluster Credentials**.
+
+          #### 2. Thiết kế 3 tầng cách ly đa nhóm trên Argo CD
+
+          | Tầng kiểm soát | Cơ chế cụ thể | Nguy cơ được ngăn chặn |
+          | --- | --- | --- |
+          | **1. Ranh giới `AppProject`** (Rất quan trọng — không dùng project `default` cho dev team!) | - `sourceRepos`: chỉ định URL repo của đúng team.<br>- `destinations`: khóa đúng cặp `(cluster, namespace)` của team.<br>- `clusterResourceWhitelist`: chặn không cho team tạo `ClusterRole`, `Namespace`, `ClusterRoleBinding`, `CRD`.<br>- `namespaceResourceBlacklist`: có thể chặn tạo `ResourceQuota` tự nâng hạn mức | Ngăn team A trỏ Application của mình vào namespace team B để sửa/xóa workload nhóm khác hoặc leo thang đặc quyền toàn cụm (`ClusterRoleBinding`) |
+          | **2. Argo CD RBAC (`argocd-rbac-cm`)** | Ánh xạ nhóm Entra ID/OIDC sang quyền Casbin giới hạn theo project: `p, role:team-a, applications, sync, team-a/*, allow` và đặt `policy.default: role:readonly` (hoặc rỗng) | Ngăn lập trình viên team A xem log/exec hoặc bấm Sync nhầm lên Application của team B hoặc Production |
+          | **3. Quyền tạo `Application` & Cô lập Credentials** | Dùng tính năng **Applications in any namespace** (`--application-namespaces`) hoặc quản lý `Application` qua GitOps repo riêng do Platform review; gắn **Project-scoped Repository/Cluster Secret** (annotation `argocd.argoproj.io/project`) | Ngăn dev sửa trực tiếp `Application.spec.project` để nhảy sang project có quyền cao hơn hoặc dùng ké SSH key repo của nhóm khác |
+
+          #### 3. Ví dụ khai báo `AppProject` và chính sách `argocd-rbac-cm` cô lập Team Orders
+
+          ```yaml
+          apiVersion: argoproj.io/v1alpha1
+          kind: AppProject
+          metadata:
+            name: team-orders
+            namespace: argocd
+          spec:
+            sourceRepos: ["https://git.example.test/orders/*"]
+            destinations:
+              - { name: prod-cluster-01, namespace: prod-orders }
+              - { name: staging-cluster, namespace: staging-orders }
+            clusterResourceWhitelist: []   # Cấm hoàn toàn tài nguyên cấp Cluster
+          ```
+
+          #### 4. Lưu ý thực tế / Bẫy phỏng vấn
+          - **Bẫy "Cho phép dev tạo/sửa trực tiếp CRD `Application` trong chính namespace `argocd` chung":** Nếu dev có quyền `create/update` `Application` bên trong namespace `argocd` hoặc không chặn đổi trường `spec.project`, họ có thể tự chỉnh `spec.project` từ `team-orders` sang `default` (vốn mở toàn quyền `*`) để chiếm toàn bộ cluster! Bắt buộc khóa quyền ghi trên project `default` và tách quyền tạo `Application` qua GitOps hoặc *Apps-in-any-namespace* có ràng buộc `sourceNamespaces` trên `AppProject`.
+          - **Đừng quên RBAC trên dữ liệu nhạy cảm như `exec` và `logs`:** Trong `argocd-rbac-cm`, quyền `applications, *, team-orders/*, allow` sẽ mở luôn cả `exec` vào Pod trên Web UI — ở Production cần cấp chi tiết (`get`, `sync`, KHÔNG cấp `exec` hoặc `delete`).
         readmeRelated: {anchorList: []}
       - index: 1
         question: "Nếu một bản nâng cấp qua Git khiến ứng dụng production lỗi và automated sync vẫn đang bật, bạn sẽ tổ chức rollback bằng việc khôi phục trạng thái mong muốn như thế nào để tránh Argo CD tiếp tục áp dụng cấu hình gây lỗi?"
         knowledge: "Xung đột giữa lệnh argocd app rollback (hoặc sửa trực tiếp trên cluster) với cơ chế automated sync và self-heal đang bật (Argo CD sẽ đối soát và đồng bộ ngược về commit mới nhất trên Git); quy trình rollback chuẩn GitOps bằng git revert tạo commit mới đưa trạng thái mong muốn về bản ổn định (hoặc tạm tắt automated sync trong tình huống khẩn cấp có kiểm soát rồi đồng bộ commit revert về Git ngay sau đó)."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Khi `automated sync` (và đặc biệt là `selfHeal`) đang bật, việc chạy lệnh `argocd app rollback` hay `kubectl rollout undo` trên cluster sẽ **bị Argo CD ghi đè ngược trở lại commit lỗi mới nhất**; do đó quy trình rollback chuẩn GitOps là **`git revert` tạo commit mới trên Git** đưa trạng thái mong muốn về phiên bản ổn định (còn trong ca khẩn cấp cần cứu ngay dưới 1 phút mới tạm tắt `automated sync` để rollback trước rồi **bắt buộc đồng bộ commit revert lên Git ngay sau đó**).
+
+          #### 2. So sánh 2 phương án Rollback khi `automated sync` đang bật
+
+          | Phương án | Cơ chế hoạt động | Khi nào dùng & Lưu ý an toàn |
+          | --- | --- | --- |
+          | **1. GitOps Rollback chuẩn (`git revert`)** *(Ưu tiên số 1)* | Chạy `git revert <bad-commit-sha>` và merge nhanh (fast-track PR) lên nhánh production -> Argo CD tự nhận commit mới và đồng bộ toàn bộ cluster về bản cũ | **Mọi trường hợp chuẩn:** Giữ nguyên triết lý Single Source of Truth, không sinh config drift và không xung đột với `automated sync` / `selfHeal` |
+          | **2. Tạm tắt Automated Sync → Rollback khẩn → Đồng bộ lại Git** *(Break-glass)* | Khi CI/Git provider bị chậm hoặc cần cắt máu ngay trong vài giây: tắt `syncPolicy.automated` trên `Application` -> `argocd app rollback <app> <prev-history-id>` -> mở PR `git revert` -> bật lại `automated sync` | Chỉ dùng khi thực sự khẩn cấp; bắt buộc theo dõi không để `Application` bị bỏ quên ở trạng thái tắt `automated sync` (mất self-heal dài hạn) |
+
+          #### 3. Ví dụ thao tác đúng trình tự chuẩn GitOps vs Break-glass
+
+          ```bash
+          # Chuẩn GitOps (Argo CD tự sync lại bản cũ khi merge revert):
+          git revert --no-edit <BAD_COMMIT_SHA> && git push origin main
+
+          # Chỉ dùng nếu phải Break-glass khẩn cấp trong lúc chờ Git:
+          argocd app set order-api-prod --sync-policy none
+          argocd app rollback order-api-prod <GOOD_REVISION_ID>
+          ```
+
+          #### 4. Lưu ý thực tế / Bẫy phỏng vấn
+          - **Bẫy "Bấm nút Rollback trên Argo CD UI khi `automated sync` đang bật":** Argo CD thực tế **chặn hoặc báo cảnh báo** vì tính năng `argocd app rollback` được thiết kế cho chế độ manual sync — nếu tắt ép hoặc chỉnh tay `kubectl rollout undo`, `selfHeal` sẽ sync lại bản hỏng ngay ở chu kỳ kiểm tra tiếp theo!
+          - **Lưu ý với `ConfigMap` & Database Migration khi `git revert`:** `git revert` trên repo GitOps đồng bộ trả lại luôn cả `ConfigMap` lẫn `Deployment` (tốt hơn hẳn `kubectl rollout undo`), nhưng vẫn phải bảo đảm DB migration đã chạy trước đó tương thích ngược với mã phiên bản cũ.
         readmeRelated: {anchorList: []}
       - index: 2
         question: "Một Application không thể đồng bộ dù manifest đã hợp lệ; bạn sẽ phân biệt lỗi xác thực Git, kết nối cluster, quyền Kubernetes và lỗi áp dụng tài nguyên bằng những trạng thái, sự kiện hoặc log nào của Argo CD?"
         knowledge: "Phương pháp cô lập lỗi đồng bộ theo từng thành phần kiến trúc Argo CD: lỗi lấy hoặc render manifest từ Git (Repo Server log, trạng thái ComparisonError, kiểm tra SSH key/token/TLS repository); lỗi kết nối tới cluster đích (Application Controller log, cluster secret/CA/endpoint); lỗi thiếu quyền RBAC Kubernetes của ServiceAccount điều khiển hoặc lỗi admission/quota/CRD khi apply (SyncOperationResult, Application conditions/events và thông báo trên từng resource)."
-        answer: ""
+        answer: |
+          #### 1. Trả lời trực diện
+          Tôi khoanh vùng theo **đúng 4 chặng đường đi của vòng lặp đối soát Argo CD** thông qua `argocd app get` / `Application.status.conditions` kết hợp log của `argocd-repo-server` và `argocd-application-controller`, từ đó tách rạch ròi: **lỗi Git/Render (`ComparisonError` tại Repo Server)**, **lỗi kết nối Cluster**, **lỗi RBAC Kubernetes của Argo CD**, hay **lỗi Validation/Admission/Quota khi apply từng resource**.
+
+          #### 2. Bảng chẩn đoán phân biệt 4 nhóm lỗi dù Manifest hợp lệ
+
+          | Nhóm nguyên nhân | Dấu hiệu trên `Application.status` / `Conditions` | Nơi kiểm tra Log / Bằng chứng chính xác |
+          | --- | --- | --- |
+          | **1. Lỗi xác thực Git hoặc Render (`Repo Server`)** | `ComparisonError`: `rpc error ... authentication required`, `repository not found`, `x509: certificate signed by unknown authority`, `helm/kustomize error` | Xem **Repo Server log** (`kubectl -n argocd logs deploy/argocd-repo-server`), kiểm tra `argocd repo list` (SSH key/PAT hết hạn, thiếu TLS root CA tự ký trong `argocd-tls-certs-cm`) |
+          | **2. Lỗi kết nối tới Cluster đích** | `ComparisonError` hoặc `SyncError`: `dial tcp ... i/o timeout`, `connection refused`, `token expired` / `Unauthorized` tới API server đích | Xem **Application Controller log** (`kubectl -n argocd logs sts/argocd-application-controller`), kiểm tra **`argocd cluster list`** (Secret cụm đích trong namespace `argocd`: endpoint URL, CA data, Bearer token/IAM role) |
+          | **3. Lỗi quyền Kubernetes RBAC của ServiceAccount điều khiển** | `SyncOperation` thất bại (`SyncFailed`): `<resource> is forbidden: User "system:serviceaccount:argocd:argocd-application-controller" cannot create/patch ...` | Đọc **`status.operationState.syncResult.resources[].message`**; kiểm tra ClusterRole/Role của Argo CD controller trên cluster đích (hoặc lỗi `AppProject` whitelist chặn Kind/Namespace trước khi gọi K8s API) |
+          | **4. Lỗi khi Apply lên API Server (Quota / Admission / Webhook / CRD)** | Một số resource `Synced` còn resource cụ thể báo `SyncFailed`: `exceeded quota`, `admission webhook denied`, `no matches for kind` (thiếu CRD) | Đọc thông báo chi tiết trên chính resource lỗi trong `argocd app get <app>`, kết hợp `kubectl get events` tại namespace đích và log Admission Controller (Kyverno/OPA/Webhook) |
+
+          #### 3. Ví dụ chuỗi lệnh cô lập lỗi trong 2 phút
+
+          ```bash
+          # 1. Đọc Conditions, OperationState & chi tiết SyncResult của từng resource
+          kubectl -n argocd get application order-api-prod -o yaml | grep -A 25 -E "conditions:|operationState:"
+          argocd repo list && argocd cluster list
+
+          # 2. Xem log đúng component nghi vấn (Repo Server cho Git/Helm; Controller cho Cluster/Apply)
+          kubectl -n argocd logs deploy/argocd-repo-server --tail=100
+          kubectl -n argocd logs statefulset/argocd-application-controller --tail=100
+          ```
+
+          #### 4. Lưu ý thực tế / Bẫy phỏng vấn
+          - **Bẫy "Nhầm lỗi `AppProject` chặn (`is not permitted in project`) với lỗi `Kubernetes RBAC`":** Trước khi gửi request tới Kubernetes API Server, chính Application Controller kiểm tra giới hạn của `AppProject` (`sourceRepos`, `destinations`, `clusterResourceWhitelist`). Đọc kỹ thông điệp lỗi sẽ thấy rõ cụm từ *"not permitted in project"* để sửa ở `AppProject` thay vì đi sửa RBAC trên cụm đích.
+          - **Lỗi im lặng từ Mutating/Validating Webhook hoặc `ResourceQuota`:** Đôi khi `kubectl apply` không báo lỗi ở `Deployment` (Deployment lên `Synced`!), nhưng **ReplicaSet tạo Pod bên dưới bị `ResourceQuota` hoặc Kyverno chặn** khiến Application rơi vào trạng thái `Synced` nhưng **`Degraded`/`Progressing` mãi không lên Pod** — phải kiểm tra `Events` ở tầng `ReplicaSet` tại namespace đích.
         readmeRelated: {anchorList: []}

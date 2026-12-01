@@ -6,21 +6,208 @@ caseStudy:
         situation: "Một dự án Java sử dụng hai Maven hosted repository `maven-snapshots` và `maven-releases` trên Sonatype Nexus. Pipeline nhánh phát triển cố đẩy `order-service:2.4.0-SNAPSHOT` vào kho releases, trong khi job phát hành lại bị từ chối khi tải lên bản `2.4.0` đã có từ trước. Đội DevOps cần phân tích cấu trúc kho, chính sách phiên bản và luồng publish để ngăn nhầm lẫn giữa bản thử nghiệm và bản chính thức."
         resolve: "Cấu hình `<distributionManagement>` trong `pom.xml` (hoặc tham số deploy của CI pipeline) phân tách rõ `<repository>` trỏ tới `maven-releases` và `<snapshotRepository>` trỏ tới `maven-snapshots`, bảo đảm nhánh phát triển chỉ publish phiên bản có hậu tố `-SNAPSHOT` vào kho snapshots. Giữ nguyên chính sách Deployment Policy là `Disable redeploy` trên `maven-releases` để bảo vệ tính bất biến của bản phát hành; khi cần sửa lỗi cho bản `2.4.0` đã phát hành, bắt buộc tăng số phiên bản lên `2.4.1` thay vì ghi đè bản cũ."
         knowledge: "Trong Sonatype Nexus, mỗi Maven hosted repository gắn với một Version Policy (`Release`, `Snapshot` hoặc `Mixed`) và Deployment Policy (`Allow redeploy`, `Disable redeploy`, `Allow redeploy only once`). Kho Release mặc định từ chối artifact `-SNAPSHOT` và chặn ghi đè lại cùng tọa độ GAV (GroupId:ArtifactId:Version) đã xuất bản để đảm bảo build lặp lại và truy vết phát hành."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Hai lỗi xảy ra đồng thời trên Nexus bắt nguồn từ cấu hình bảo vệ của Maven Hosted Repository:
+          1. **Nhánh phát triển đẩy `2.4.0-SNAPSHOT` vào `maven-releases`:** kho `maven-releases` có `versionPolicy = RELEASE`, nên từ chối ngay mọi tọa độ có hậu tố `-SNAPSHOT` (HTTP `400 Bad Request: Repository version policy: RELEASE does not allow version: 2.4.0-SNAPSHOT`).
+          2. **Job phát hành đẩy lại `2.4.0`:** kho `maven-releases` có `writePolicy = DENY` (*Disable redeploy*), nên chặn ghi đè GAV đã tồn tại để giữ tính bất biến của bản phát hành.
+
+          **Phản ví dụ cấu hình `pom.xml` sai khiến cả snapshot lẫn release đều đẩy về một kho:**
+          ```xml
+          <distributionManagement>
+            <repository>
+              <id>nexus-releases</id>
+              <url>https://nexus.example.com/repository/maven-releases/</url>
+            </repository>
+            <!-- SAI: thiếu <snapshotRepository> hoặc trỏ nhầm vào maven-releases -->
+          </distributionManagement>
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Tách biệt `<repository>` và `<snapshotRepository>` trong `pom.xml` + `settings.xml`:**
+          ```xml
+          <!-- pom.xml -->
+          <distributionManagement>
+            <repository>
+              <id>nexus-releases</id>
+              <url>https://nexus.example.com/repository/maven-releases/</url>
+            </repository>
+            <snapshotRepository>
+              <id>nexus-snapshots</id>
+              <url>https://nexus.example.com/repository/maven-snapshots/</url>
+            </snapshotRepository>
+          </distributionManagement>
+          ```
+          ```xml
+          <!-- ~/.m2/settings.xml (nạp credential qua biến môi trường CI) -->
+          <settings>
+            <servers>
+              <server>
+                <id>nexus-releases</id>
+                <username>${env.NEXUS_RELEASE_USER}</username>
+                <password>${env.NEXUS_RELEASE_PASS}</password>
+              </server>
+              <server>
+                <id>nexus-snapshots</id>
+                <username>${env.NEXUS_SNAPSHOT_USER}</username>
+                <password>${env.NEXUS_SNAPSHOT_PASS}</password>
+              </server>
+            </servers>
+          </settings>
+          ```
+
+          **B. Cấu hình chuẩn Nexus Maven Hosted Repository qua REST API (`nexus-maven-repos.json`):**
+          ```json
+          // POST /service/rest/v1/repositories/maven/hosted (cho maven-releases)
+          {
+            "name": "maven-releases",
+            "online": true,
+            "storage": {
+              "blobStoreName": "default",
+              "strictContentTypeValidation": true,
+              "writePolicy": "DENY"
+            },
+            "maven": {
+              "versionPolicy": "RELEASE",
+              "layoutPolicy": "STRICT"
+            }
+          }
+          ```
+          *(Với `maven-snapshots`, đặt `"writePolicy": "ALLOW"` và `"versionPolicy": "SNAPSHOT"`.)*
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. **Kiểm tra cấu hình hiệu lực của Maven và trạng thái policy trên Nexus:**
+             ```bash
+             mvn help:effective-pom | grep -A 8 "<distributionManagement>"
+             curl -sf -u "<ADMIN_USER>:<EXAMPLE_SECRET>" \
+               https://nexus.example.com/service/rest/v1/repositories/maven/hosted/maven-releases
+             ```
+          2. **Case biên cần tự thử:**
+             - Khi cần vá lỗi nóng trên bản `2.4.0` đã xuất bản ở `maven-releases`, **tuyệt đối không** đổi `writePolicy` sang `ALLOW` để ghi đè `2.4.0` — phải tăng phiên bản lên `2.4.1` (hoặc dùng `maven-release-plugin` / CI tag) để tránh các máy build khác đang cache `2.4.0` cũ dùng nhầm mã cũ.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một thư viện vừa được công bố trên Maven Central nhưng các job Maven qua Nexus proxy vẫn nhận lỗi 404, dù truy cập trực tiếp kho nguồn đã tải được; trước thời điểm phát hành, các job từng yêu cầu đúng tọa độ thư viện đó. Các gói khác qua proxy vẫn hoạt động bình thường. Nhóm vận hành cần xác định nguyên nhân có thể nằm ở đâu và cách kiểm chứng trạng thái proxy mà không làm gián đoạn các build đang chạy."
         resolve: "Kiểm tra cơ chế Negative Cache (bộ nhớ đệm kết quả 404) trên proxy repository trỏ ra Maven Central trong Nexus, vì các yêu cầu trước thời điểm phát hành đã khiến Nexus lưu tạm trạng thái không tìm thấy cho tọa độ đó. Thực hiện xóa cache cục bộ cho đường dẫn/tọa độ artifact đó (hoặc chạy thao tác Invalidate cache trên proxy repository) và kiểm tra tham số Negative Cache TTL cùng Metadata Max Age thay vì tắt proxy hay ép build bỏ qua Nexus."
         knowledge: "Nexus proxy repository duy trì Negative Cache (Not Found Cache) để ghi nhớ tạm thời các đường dẫn từng trả về 404 từ kho nguồn (upstream), nhằm tránh gửi lặp lại các truy vấn thất bại ra Internet. Khi một phiên bản mới vừa được phát hành trùng với tọa độ từng bị hỏi trước đó, proxy sẽ tiếp tục trả 404 cho đến khi Negative Cache hết hạn (TTL) hoặc được xóa thủ công."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi job CI hỏi tọa độ `com/vendor/sdk/1.8.0/sdk-1.8.0.pom` **trước** lúc thư viện kịp đồng bộ lên Maven Central, kho nguồn trả HTTP `404`. Nexus proxy ghi nhận kết quả này vào **Negative Cache (Not Found Cache)** (mặc định `timeToLive = 1440` phút = 24 giờ!). Do đó, sau khi thư viện xuất hiện trên Central, mọi request qua Nexus proxy vẫn nhận `404` ngay lập tức mà Nexus không hỏi lại upstream.
+
+          **Lưu ý sai lầm thường gặp:** chạy `mvn -U` ở phía client chỉ ép cập nhật `maven-metadata.xml` / `-SNAPSHOT`, **không thể xóa được Negative Cache ở phía server Nexus** cho phiên bản release!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Kiểm tra trạng thái & Xóa Negative Cache trực tiếp qua Nexus REST API mà không cần restart hay tắt proxy (`invalidate-proxy-cache.sh`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          NEXUS_URL="https://nexus.example.com"
+          REPO="maven-central"
+
+          # 1. Kiểm tra cấu hình negativeCache hiện tại trên proxy repository
+          curl -sf -u "<ADMIN_USER>:<EXAMPLE_SECRET>" \
+            "${NEXUS_URL}/service/rest/v1/repositories/maven/proxy/${REPO}" | jq '.negativeCache, .storage, .proxy'
+
+          # 2. Vô hiệu hóa cache (gồm Negative Cache) của proxy repository mà không gián đoạn build khác
+          curl -sf -X POST -u "<ADMIN_USER>:<EXAMPLE_SECRET>" \
+            "${NEXUS_URL}/service/rest/v1/repositories/${REPO}/invalidate-cache"
+          ```
+
+          **B. Tinh chỉnh TTL Negative Cache hợp lý hơn trong cấu hình Proxy (`maven-central-proxy.json`):**
+          ```json
+          {
+            "name": "maven-central",
+            "online": true,
+            "proxy": {
+              "remoteUrl": "https://repo1.maven.org/maven2/",
+              "contentMaxAge": -1,
+              "metadataMaxAge": 60
+            },
+            "negativeCache": {
+              "enabled": true,
+              "timeToLive": 30
+            }
+          }
+          ```
+          *(Giảm `negativeCache.timeToLive` từ 1440 phút xuống `30` phút vừa bảo vệ upstream khỏi bão truy vấn 404, vừa tự hồi phục nhanh sau khi thư viện mới phát hành.)*
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. **Xác minh proxy tải thành công tọa độ mới ngay sau khi invalidate cache:**
+             ```bash
+             curl -I "https://nexus.example.com/repository/maven-central/com/vendor/sdk/1.8.0/sdk-1.8.0.pom"
+             # Kỳ vọng chuyển từ 404 Not Found sang 200 OK
+             mvn -U dependency:get -Dartifact=com.vendor:sdk:1.8.0
+             ```
+          2. **Case biên cần tự thử:** nếu một tổ chức có bật **Routing Rules** trên Nexus để chặn prefix nội bộ khỏi proxy `maven-central`, kiểm tra thêm xem tọa độ thư viện mới có vô tình khớp nhầm regex của Routing Rule đó không (vì Routing Rule chặn cũng trả `404` nhưng không phải do Negative Cache).
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Ứng dụng A dùng Maven group `maven-all` trong Nexus, bao gồm kho hosted nội bộ và proxy ra bên ngoài; ứng dụng B lại khai báo trực tiếp hosted. Cả hai cùng yêu cầu một tọa độ và phiên bản thư viện, nhưng bản JAR nhận về có checksum khác nhau do hai kho đang chứa thành phần trùng định danh. Nhóm nền tảng cần đánh giá rủi ro của cách ghép group, thứ tự nguồn và khả năng truy vết artifact trong lần phát hành sắp tới."
         resolve: "Kiểm tra thứ tự thành viên trong group `maven-all` (đảm bảo hosted repository nội bộ luôn đứng trước proxy repository) và tìm nguyên nhân xuất hiện hai artifact trùng tọa độ GAV ở hai kho (ví dụ nhóm tự build vá lỗi nhưng giữ nguyên version giống bản public trên Central). Chấm dứt ngay việc dùng chung tọa độ/phiên bản cho bản vá nội bộ bằng cách đổi groupId hoặc hậu tố phiên bản riêng, xóa bản trùng sai lệch khỏi hosted/proxy cache, và yêu cầu cả hai ứng dụng cùng trỏ qua một repository group chuẩn với bật kiểm tra checksum."
         knowledge: "Maven group repository phân giải artifact theo thứ tự từ trên xuống dưới trong danh sách thành viên (member order) và dừng ngay ở kho đầu tiên tìm thấy tọa độ yêu cầu. Việc tồn tại hai gói khác nội dung nhưng trùng GAV giữa kho nội bộ và kho ngoài (dependency confusion hoặc version collision) làm mất tính tái lập build và tạo rủi ro an ninh chuỗi cung ứng."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Trong Nexus, `maven-all` (type `group`) duyệt danh sách `memberNames` từ trên xuống dưới và **trả về artifact đầu tiên tìm thấy**.
+          - Nếu `maven-central` (proxy) nằm **trước** `maven-releases` (hosted) trong `maven-all`, Ứng dụng A nhận bản public từ Maven Central, còn Ứng dụng B trỏ thẳng `maven-releases` lại nhận bản tự build nội bộ cùng GAV → **hai ứng dụng nhận 2 file JAR khác checksum cho cùng một tọa độ**!
+          - Nghiêm trọng hơn, nếu có một `groupId` nội bộ bị đăng ký giả trên kho công khai (*Dependency Confusion*), thứ tự group sai sẽ kéo mã độc từ Internet thay vì gói nội bộ.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Sửa thứ tự thành viên Maven Group & Gắn Routing Rule chống Dependency Confusion (`nexus-group-and-routing.json`):**
+          ```json
+          // 1. PUT /service/rest/v1/repositories/maven/group/maven-all
+          {
+            "name": "maven-all",
+            "online": true,
+            "storage": { "blobStoreName": "default", "strictContentTypeValidation": true },
+            "group": {
+              "memberNames": [
+                "maven-releases",
+                "maven-snapshots",
+                "maven-central"
+              ]
+            }
+          }
+          ```
+          ```json
+          // 2. POST /service/rest/v1/routing-rules (Chặn package nội bộ com.acme.* rò ra proxy công cộng)
+          {
+            "name": "block-internal-group-from-public-proxies",
+            "description": "Prevent Dependency Confusion for com.acme packages",
+            "mode": "BLOCK",
+            "matchers": ["^/com/acme/.*"]
+          }
+          ```
+
+          **B. Chuẩn hóa `~/.m2/settings.xml` dùng duy nhất `maven-all` kèm kiểm tra checksum chặt (`strict`):**
+          ```xml
+          <settings>
+            <mirrors>
+              <mirror>
+                <id>nexus-group</id>
+                <mirrorOf>*</mirrorOf>
+                <url>https://nexus.example.com/repository/maven-all/</url>
+              </mirror>
+            </mirrors>
+          </settings>
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. **Đối chiếu checksum giữa `maven-releases`, `maven-central` và `maven-all` để phát hiện xung đột GAV còn sót:**
+             ```bash
+             curl -sf https://nexus.example.com/repository/maven-releases/com/vendor/lib/1.2.3/lib-1.2.3.jar.sha1
+             curl -sf https://nexus.example.com/repository/maven-central/com/vendor/lib/1.2.3/lib-1.2.3.jar.sha1
+             curl -sf https://nexus.example.com/repository/maven-all/com/vendor/lib/1.2.3/lib-1.2.3.jar.sha1
+             ```
+          2. **Case biên cần tự thử:** nếu bắt buộc giữ bản vá nội bộ cho thư viện mã nguồn mở `com.vendor:lib:1.2.3`, **không** dùng lại tọa độ `1.2.3` — hãy xuất bản lại với phiên bản `1.2.3-acme-1` hoặc đổi `groupId` thành `com.acme.patched:lib` để không bao giờ đụng độ với upstream.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -30,21 +217,184 @@ caseStudy:
         situation: "Thư viện npm nội bộ `@acme/design-system` đã xuất hiện trong Nexus npm hosted và cài được trên máy lập trình viên thông qua npm group. Tuy nhiên, lệnh `npm ci` trên runner CI lại truy vấn registry công khai theo địa chỉ trong lockfile rồi báo không tìm thấy phiên bản. Nhóm cần điều tra sự khác nhau giữa cấu hình registry, scope, thông tin khóa phụ thuộc và cách phân phối gói cho các môi trường."
         resolve: "Kiểm tra file `.npmrc` trên runner CI (đảm bảo trỏ `registry=` và `@acme:registry=` tới đúng URL của npm group trên Nexus kèm token xác thực hợp lệ) và rà soát `package-lock.json` xem trường `resolved` đang lưu địa chỉ registry công khai hay nội bộ. Tái tạo lockfile từ môi trường dùng thống nhất npm group của Nexus, hoặc cấu hình runner CI xóa/ghi đè cấu hình lockfile phù hợp kết hợp dùng một npm group repository duy nhất (chứa cả hosted nội bộ và proxy ra npmjs.org) cho mọi lập trình viên và CI."
         knowledge: "Lệnh `npm ci` ưu tiên tải gói chính xác từ URL `resolved` ghi trong `package-lock.json` (và kiểm tra `integrity`), nên nếu lockfile được tạo khi dev đang trỏ registry công khai hoặc chưa cấu hình scope `@acme` thống nhất, CI sẽ truy vấn nhầm ra ngoài và thất bại với gói nội bộ. Sử dụng Nexus npm group làm nguồn duy nhất giúp hợp nhất cả gói nội bộ lẫn gói công khai."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `npm ci` chạy trên CI runner và báo `404 Not Found` cho `@acme/design-system` dù gói vẫn hoạt động trên máy dev, nguyên nhân thường đến từ hai lỗi kết hợp:
+          1. **`package-lock.json` chứa URL `"resolved"` trỏ sai:** lập trình viên sinh lockfile khi `.npmrc` chưa trỏ thống nhất về `npm-group` của Nexus (nên gói công khai ghi `registry.npmjs.org`, hoặc scope `@acme` ghi URL khác). Lệnh `npm ci` đọc thẳng trường `resolved` trong lockfile và bỏ qua cấu hình registry mặc định nếu lockfile trỏ thẳng host khác!
+          2. **Runner CI thiếu `.npmrc` hoặc Nexus chưa bật `npm Bearer Token Realm`:** không có token/scope cho `@acme` nên yêu cầu rơi ra `registry.npmjs.org`.
+
+          **Phản ví dụ `package-lock.json` gây lỗi trên CI:**
+          ```json
+          "node_modules/@acme/design-system": {
+            "version": "1.4.0",
+            "resolved": "https://registry.npmjs.org/@acme/design-system/-/design-system-1.4.0.tgz"
+          }
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. File `.npmrc` chuẩn hóa dùng chung cho cả Dev lẫn CI Runner (trỏ 100% qua `npm-group` của Nexus):**
+          ```ini
+          # Hợp nhất cả gói public (proxy) lẫn gói nội bộ (hosted) qua 1 URL npm-group duy nhất
+          registry=https://nexus.example.com/repository/npm-group/
+          @acme:registry=https://nexus.example.com/repository/npm-group/
+          always-auth=true
+          //nexus.example.com/repository/npm-group/:_authToken=${NEXUS_NPM_TOKEN}
+          ```
+
+          **B. Script CI kiểm tra trước khi chạy `npm ci` (chặn lockfile trỏ lọt ra `registry.npmjs.org`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          if grep -q '"resolved": "https://registry.npmjs.org/' package-lock.json; then
+            echo "ERROR: package-lock.json contains public registry URLs instead of Nexus npm-group!" >&2
+            exit 1
+          fi
+          npm ci --prefer-offline
+          ```
+
+          **C. Bật `npm Bearer Token Realm` trên Nexus qua REST API (bắt buộc cho `_authToken`):**
+          ```bash
+          curl -sf -X PUT -u "<ADMIN_USER>:<EXAMPLE_SECRET>" \
+            -H "Content-Type: application/json" \
+            -d '["NexusAuthenticatingRealm","NpmToken"]' \
+            https://nexus.example.com/service/rest/v1/security/realms/active
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. **Tái tạo lại `package-lock.json` sạch từ môi trường trỏ chuẩn `.npmrc` Nexus và kiểm chứng trên CI:**
+             ```bash
+             npm config list
+             rm -rf node_modules package-lock.json && npm install
+             grep -m 3 '"resolved"' package-lock.json
+             ```
+          2. **Case biên cần tự thử:** nếu công ty cho phép chạy `npm publish` gói `@acme/*` trong CI, nhớ tách URL publish (`publishConfig.registry` trong `package.json`) trỏ thẳng tới `npm-hosted` (`https://nexus.example.com/repository/npm-hosted/`), vì **Nexus không cho phép publish trực tiếp vào `npm-group`**!
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Nhóm triển khai Docker hosted registry bằng Nexus phía sau reverse proxy. Lệnh đăng nhập registry của pipeline thành công và image có lớp nhỏ được đẩy lên bình thường, nhưng các image mới có một lớp dữ liệu lớn liên tục lỗi HTTP 413; thao tác kéo image cũ vẫn thành công. Người vận hành cần khoanh vùng điểm giới hạn trong đường truyền tải lên và xác định những thông tin cần thu thập trước khi điều chỉnh hệ thống."
         resolve: "Kiểm tra cấu hình giới hạn kích thước thân yêu cầu HTTP tại reverse proxy (như `client_max_body_size` trong Nginx hoặc giới hạn tương đương trên HAProxy/Ingress/ALB) trước khi chỉnh tham số của Nexus, đồng thời kiểm tra log lỗi của reverse proxy và thời gian chờ (`proxy_read_timeout`/`proxy_request_buffering`) khi push layer dung lượng lớn. Thu thập kích thước chính xác của layer gây lỗi 413, cấu hình proxy hiện tại và mã phản hồi từ access log của proxy lẫn `request.log` của Nexus để nâng ngưỡng kích thước cho phép phù hợp."
         knowledge: "Lỗi HTTP 413 (Payload Too Large) khi đẩy layer Docker lớn qua reverse proxy thường phát sinh tại lớp proxy biên (ví dụ Nginx mặc định giới hạn `client_max_body_size 1m`) trước khi gói tin kịp tới Nexus Docker registry. Docker registry truyền dữ liệu theo từng chunk hoặc blob lớn qua HTTPS nên reverse proxy đứng trước phải cho phép kích thước body đủ lớn và tắt hoặc tối ưu buffering để không nghẽn đường truyền tải lên."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `docker login` và push layer nhỏ thành công, còn layer lớn bị HTTP **`413 Payload Too Large`**, thủ phạm gần như chắc chắn là **reverse proxy (Nginx / Ingress Nginx) đứng trước Nexus** chứ không phải Nexus:
+          - Mặc định Nginx đặt `client_max_body_size 1m;` (1 MB). Docker client upload các blob/layer bằng lệnh `PATCH`/`PUT` vượt 1 MB sẽ bị Nginx chặn trả 413 ngay tại biên, thậm chí trong `request.log` của Nexus **không hề có bản ghi request lỗi đó**.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Bộ lệnh thu thập bằng chứng khoanh vùng trước khi sửa (kiểm tra kích thước layer + log Proxy vs log Nexus):**
+          ```bash
+          # 1. Xem kích thước từng layer trong image đang bị lỗi push
+          docker history --no-trunc registry.example.com/app:new
+          # 2. Kiểm tra log Nginx (thấy dòng "client intended to send too large body") vs Nexus request.log
+          grep "413" /var/log/nginx/error.log /var/log/nginx/access.log
+          grep "/v2/" /nexus-data/log/request.log | tail -n 20
+          ```
+
+          **B. Cấu hình Nginx Reverse Proxy chuẩn cho Nexus Docker Registry (`/etc/nginx/conf.d/nexus-docker.conf`):**
+          ```nginx
+          server {
+              listen 443 ssl;
+              server_name docker.nexus.example.com;
+
+              # Cho phép push các layer Docker kích thước lớn (0 = không giới hạn hoặc đặt trần an toàn ví dụ 10G)
+              client_max_body_size 0;
+              chunked_transfer_encoding on;
+
+              # Tắt buffering khi upload blob lớn để không tràn đĩa tạm của Nginx và giảm timeout
+              proxy_request_buffering off;
+              proxy_buffering off;
+              proxy_read_timeout 900s;
+              proxy_send_timeout 900s;
+
+              location / {
+                  proxy_pass http://127.0.0.1:8082; # Cổng connector HTTP của Nexus Docker Hosted
+                  proxy_set_header Host $host;
+                  proxy_set_header X-Real-IP $remote_addr;
+                  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+                  proxy_set_header X-Forwarded-Proto "https";
+              }
+          }
+          ```
+          *(Nếu chạy sau Kubernetes Ingress Nginx, dùng annotation: `nginx.ingress.kubernetes.io/proxy-body-size: "0"` và `nginx.ingress.kubernetes.io/proxy-request-buffering: "off"`.)*
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. **Kiểm tra cú pháp Nginx và thử tải lại image có layer lớn:**
+             ```bash
+             nginx -t && systemctl reload nginx
+             docker push docker.nexus.example.com/app:new
+             ```
+          2. **Case biên cần tự thử:** nếu gặp lỗi HTTP 401 khi push dù `docker login` thành công, kiểm tra xem Nexus đã kích hoạt `Docker Bearer Token Realm` chưa và header `X-Forwarded-Proto "https"` đã được proxy truyền chuẩn xuống Nexus chưa (nếu thiếu, Nexus trả URL redirect `http://` làm Docker client từ chối gửi token!).
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Quy trình phát hành dịch vụ thanh toán tải container image lên Nexus Docker hosted sau khi vượt qua kiểm thử staging; bản production lại chọn image theo tag `stable` từ một Docker group, và tag này vừa được pipeline khác cập nhật sang digest mới. Hồ sơ phê duyệt chỉ lưu tên tag nên không chứng minh được production đang chạy đúng image đã kiểm thử. Nhóm cần phân tích cách nhận diện, lưu trữ và promotion artifact qua các môi trường sử dụng Nexus."
         resolve: "Thay đổi quy trình promotion và triển khai sang nhận diện bất biến bằng SHA256 digest (`image@sha256:...`) thay vì chỉ lưu và kéo theo tag `stable` có thể bị ghi đè. Tách riêng kho lưu trữ theo môi trường (ví dụ `docker-staging` và `docker-prod` dạng hosted với `Disable redeploy`/chặn ghi đè tag sản xuất), thực hiện promotion bằng cách sao chép/gắn tag đúng digest đã qua kiểm thử từ staging sang kho production, và buộc hồ sơ phê duyệt ghi nhận chính xác digest."
         knowledge: "Docker tag là nhãn tham chiếu khả biến (mutable) có thể bị trỏ sang một image khác bất kỳ lúc nào, trong khi image digest (`sha256`) mới là định danh nội dung bất biến (immutable). Kéo image qua Docker group chứa nhiều nguồn hoặc dùng chung tag động làm mất khả năng truy vết giữa bản đã kiểm thử ở staging và bản đang chạy ở production."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Việc để production kéo `docker-group/payment:stable` mắc hai lỗ hổng kiểm toán nghiêm trọng:
+          1. **Tag `stable` khả biến:** một pipeline khác push đè tag `stable` lên `docker-staging` (hoặc kho thành viên đứng trước trong `docker-group`) sẽ lặng lẽ thay đổi mã nguồn production nhận được khi pod scale/restart.
+          2. **Hồ sơ phê duyệt chỉ ghi tên tag:** không thể chứng minh image đang chạy ở production trùng 100% với image đã vượt qua UAT/security scan ở staging.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Tách kho Docker Hosted theo môi trường + Khóa bất biến `docker-prod` (`nexus-docker-promotion.json`):**
+          ```json
+          // POST /service/rest/v1/repositories/docker/hosted (cho docker-prod)
+          {
+            "name": "docker-prod",
+            "online": true,
+            "storage": {
+              "blobStoreName": "docker-blob",
+              "strictContentTypeValidation": true,
+              "writePolicy": "ALLOW_ONCE"
+            },
+            "docker": {
+              "v1Enabled": false,
+              "forceBasicAuth": true,
+              "httpPort": 8083
+            }
+          }
+          ```
+          *(Chính sách `ALLOW_ONCE` cho phép push tag mới duy nhất như `v2.4.1-a9f31c2` và cấm ghi đè tag đã tồn tại trên `docker-prod`.)*
+
+          **B. Script Promotion bất biến theo SHA-256 Digest từ Staging sang Prod bằng `crane` (`promote-image.sh`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          STAGING_REF="docker-staging.nexus.example.com/payment:rc-2.4.1-a9f31c2"
+          PROD_REPO="docker-prod.nexus.example.com/payment"
+
+          # 1. Lấy SHA-256 digest bất biến đã được kiểm thử & phê duyệt ở Staging
+          APPROVED_DIGEST=$(crane digest "$STAGING_REF")
+          IMMUTABLE_SRC="docker-staging.nexus.example.com/payment@${APPROVED_DIGEST}"
+
+          # 2. Sao chép chính xác digest đó sang docker-prod (kèm tag release duy nhất)
+          crane copy "$IMMUTABLE_SRC" "${PROD_REPO}:v2.4.1-a9f31c2"
+          echo "Promoted immutable image: ${PROD_REPO}@${APPROVED_DIGEST}"
+          ```
+
+          **C. Triển khai Production Kubernetes bắt buộc ghim Digest:**
+          ```yaml
+          containers:
+            - name: payment-service
+              image: docker-prod.nexus.example.com/payment:v2.4.1-a9f31c2@sha256:9f86d081884c...
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. **Xác minh digest trên `docker-prod` khớp tuyệt đối với digest đã phê duyệt ở `docker-staging` và kiểm tra chặn ghi đè:**
+             ```bash
+             crane digest "docker-prod.nexus.example.com/payment:v2.4.1-a9f31c2"
+             # Thử push lại cùng tag v2.4.1-a9f31c2 vào docker-prod -> Nexus phải từ chối do writePolicy=ALLOW_ONCE
+             ```
+          2. **Case biên cần tự thử:** nếu phát hành multi-arch (`amd64` + `arm64`), dùng `crane copy` (hoặc `skopeo copy --all`) để giữ nguyên **Manifest List Digest** thay vì chỉ copy riêng một kiến trúc.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -54,14 +404,138 @@ caseStudy:
         situation: "Một tài khoản kỹ thuật dùng chung cho các job Maven, npm và Docker trong Nexus đang có quyền quản trị mọi repository; thông tin đăng nhập của tài khoản xuất hiện trong log một pipeline và sau đó có gói lạ được tải lên kho release. Nhóm vận hành phải đánh giá phạm vi ảnh hưởng, dấu vết cần kiểm tra và cách phân quyền truy cập theo từng loại tác vụ CI/CD để hạn chế nguy cơ tái diễn."
         resolve: "Thu hồi hoặc đổi mật khẩu/token ngay cho tài khoản kỹ thuật bị lộ và kiểm tra nhật ký kiểm toán (`audit.log` và lịch sử tạo/cập nhật component trên Nexus) để xác định mọi gói lạ được đẩy từ thời điểm lộ thông tin, đồng thời cách ly hoặc xóa bỏ gói không hợp lệ sau khi xác minh checksum. Thay tài khoản dùng chung bằng các tài khoản/token tách biệt theo từng pipeline và loại artifact (Maven, npm, Docker) sử dụng Content Selector hoặc Privilege chi tiết để chỉ cấp quyền ghi vào đúng repository được phép (ngăn ghi vào `maven-releases` từ nhánh không phải release), kèm che giấu bí mật trong log CI."
         knowledge: "Mô hình phân quyền trong Sonatype Nexus dựa trên Privilege -> Role -> User kết hợp Content Selector để giới hạn hành động (read, edit, delete) theo định dạng và đường dẫn kho cụ thể. Cấp quyền quản trị toàn cục cho một tài khoản CI chung vi phạm nguyên tắc đặc quyền tối thiểu, làm lộ thông tin một pipeline có thể dẫn tới đầu độc toàn bộ kho artifact phát hành."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Việc cấp quyền quản trị (`nx-admin`) cho một tài khoản CI dùng chung giữa Maven, npm và Docker tạo ra rủi ro leo thang toàn chuỗi cung ứng: chỉ cần một job dev vô tình in biến môi trường ra log CI, kẻ tấn công không chỉ tải gói lạ vào `maven-releases` mà còn có thể xóa/sửa cấu hình repository, đổi `writePolicy` từ `DENY` sang `ALLOW` để ghi đè artifact cũ, hoặc xóa nhật ký kiểm toán.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Ứng cứu khẩn cấp: Thu hồi tài khoản lộ & Truy vết `audit.log` / REST API (`ir_nexus_leak.sh`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          NEXUS_URL="https://nexus.example.com"
+          LEAKED_USER="ci-shared-admin"
+
+          # 1. Vô hiệu hóa ngay tài khoản bị lộ
+          curl -sf -X PUT -u "<ADMIN_USER>:<EXAMPLE_SECRET>" -H "Content-Type: application/json" \
+            -d '"disabled"' "${NEXUS_URL}/service/rest/v1/security/users/${LEAKED_USER}/change-password" || true
+          # (Hoặc cập nhật status: "disabled" qua PUT /service/rest/v1/security/users/${LEAKED_USER})
+
+          # 2. Kiểm tra audit.log và tìm mọi component mới tạo trong maven-releases sau thời điểm lộ
+          grep -E "created|updated|policy" /nexus-data/log/audit.log | tail -n 50
+          curl -sf -u "<ADMIN_USER>:<EXAMPLE_SECRET>" \
+            "${NEXUS_URL}/service/rest/v1/search?repository=maven-releases&sort=version" | jq '.items[] | {name, version, assets: [.assets[].checksum.sha256]}'
+          ```
+
+          **B. Thiết kế phân quyền đặc quyền tối thiểu dùng Content Selector + Role riêng từng tác vụ CI (`nexus-least-privilege.json`):**
+          ```json
+          // 1. POST /service/rest/v1/security/content-selectors
+          {
+            "name": "acme-maven-namespace",
+            "description": "Chi cho phep ghi vao groupId com.acme",
+            "expression": "format == \"maven2\" and path =^ \"/com/acme/\""
+          }
+          ```
+          ```json
+          // 2. POST /service/rest/v1/security/privileges/repository-content-selector
+          {
+            "name": "priv-acme-releases-add",
+            "description": "Chi cho phep doc va them moi (khong xoa) trong com.acme cua maven-releases",
+            "actions": ["READ", "BROWSE", "ADD"],
+            "format": "maven2",
+            "repository": "maven-releases",
+            "contentSelector": "acme-maven-namespace"
+          }
+          ```
+          ```json
+          // 3. POST /service/rest/v1/security/roles (Gan rieng cho pipeline release tag, tach biet voi snapshot & docker)
+          {
+            "id": "role-ci-maven-release",
+            "name": "CI Maven Release Publisher",
+            "privileges": ["priv-acme-releases-add"]
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. **Kiểm tra cấu hình JSON và xác minh quyền user mới tách riêng không mang `nx-admin`:**
+             ```bash
+             python3 -m json.tool nexus-least-privilege.json > /dev/null
+             curl -sf -u "<ADMIN_USER>:<EXAMPLE_SECRET>" \
+               "${NEXUS_URL}/service/rest/v1/security/users?userId=ci-maven-release" | jq '.[].roles'
+             ```
+          2. **Case biên cần tự thử:**
+             - Thử dùng token của `ci-maven-release` đẩy vào đường dẫn ngoài `/com/acme/` (ví dụ `/org/springframework/...`) hoặc gửi lệnh `DELETE`: Nexus phải trả HTTP `403 Forbidden`.
+             - Trong CI (GitHub Actions/GitLab CI), bật mask secret tự động và tách `NEXUS_RELEASE_PASS` vào **Protected Environment (`production`/`release`)** để các nhánh PR thông thường không thể đọc được credential ghi vào `maven-releases`.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Ổ đĩa blob store của Nexus sắp đầy sau nhiều tháng lưu Maven snapshots, npm tarball và Docker image; đội vận hành kích hoạt cleanup policy rồi thấy số component giảm nhưng dung lượng trống hầu như chưa tăng. Cùng lúc, đội hỗ trợ yêu cầu giữ những phiên bản production đang dùng để có thể rollback. Nhóm cần phân tích quan hệ giữa quy tắc lưu giữ, tiến trình dọn dẹp, khả năng thu hồi dung lượng và nhu cầu phục hồi bản phát hành."
         resolve: "Giải thích cho đội vận hành rằng cleanup policy chỉ đánh dấu xóa mềm (soft-delete) component khỏi cơ sở dữ liệu chỉ mục chứ chưa giải phóng không gian vật lý trên đĩa, nên cần chạy tác vụ `Admin - Compact blob store` sau khi cleanup hoàn tất để thu hồi dung lượng trống. Trước khi dọn dẹp sâu hơn, kiểm tra lại tiêu chí của cleanup policy (đặt điều kiện giữ lại số phiên bản release gần nhất hoặc loại trừ kho `releases`/`docker-prod` khỏi chính sách xóa tự động) nhằm bảo toàn đầy đủ các bản production phục vụ rollback."
         knowledge: "Trong Nexus, quá trình giải phóng đĩa gồm hai bước tách biệt: Cleanup Policy xóa tham chiếu metadata của component đạt ngưỡng tuổi/lần tải và chuyển các blob liên quan sang trạng thái đánh dấu xóa, sau đó Scheduled Task `Compact blob store` mới thực sự xóa các tệp blob mồ côi khỏi hệ thống tệp (đồng thời xử lý tham chiếu chia sẻ như các layer Docker dùng chung)."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi chạy **Cleanup Policy** xong nhưng `df -h` gần như không đổi, đó là hành vi bình thường của kiến trúc lưu trữ hai bước trong Nexus:
+          1. **Cleanup Policy** chỉ xóa component khỏi chỉ mục DB và ghi dòng `deleted=true` vào tệp `.properties` của blob (**soft-delete**) — chưa xóa file `.bytes` trên đĩa!
+          2. Nếu chưa chạy **`Admin - Compact blob store`** (và với Docker còn cần **`Docker - Delete unused manifests and images`** trước đó để gỡ tham chiếu tag/layer mồ côi), dung lượng đĩa sẽ không được giải phóng.
+          3. Nguy hiểm hơn, nếu áp dụng Cleanup Policy theo tuổi (`publishedBefore`) lên kho `maven-releases` hoặc `docker-prod`, một dịch vụ ổn định 6 tháng không có release mới có thể bị xóa mất bản đang chạy production khi cần rollback!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Thiết kế Cleanup Policy an toàn (chỉ dọn `snapshots`/`staging`, giữ bản `releases` phục vụ rollback) (`nexus-cleanup-and-compact.json`):**
+          ```json
+          // 1. Cleanup Policy cho maven-snapshots (xóa bản > 30 ngày không tải, giữ lại lịch sử gần đây)
+          {
+            "name": "cleanup-snapshots-30d",
+            "format": "maven2",
+            "notes": "Apply ONLY to maven-snapshots; NEVER attach to maven-releases or docker-prod",
+            "criteria": {
+              "lastDownloaded": 30,
+              "isPrerelease": true
+            }
+          }
+          ```
+          ```json
+          // 2. Cleanup Policy cho Docker staging (giữ N bản mới nhất theo Component Retention / tuổi > 14 ngày)
+          {
+            "name": "cleanup-docker-staging-14d",
+            "format": "docker",
+            "criteria": {
+              "lastBlobUpdated": 14,
+              "lastDownloaded": 14,
+              "regex": "^(?!v-prod-).*"
+            }
+          }
+          ```
+
+          **B. Chuỗi Scheduled Tasks bắt buộc để thực sự thu hồi dung lượng đĩa (`schedule-compact-tasks.sh`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          # Kiểm tra số lượng blob đang ở trạng thái soft-deleted trước khi compact
+          grep -rl "deleted=true" /nexus-data/blobs/default/content/ | wc -l
+
+          # Thứ tự chạy Scheduled Tasks hàng đêm (cách nhau đủ thời gian):
+          # 01:00 -> Repository - Cleanup (chạy Cleanup Policy đã cấu hình)
+          # 02:00 -> Docker - Delete unused manifests and images (gỡ layer mồ côi của Docker)
+          # 03:00 -> Admin - Compact blob store (xóa vật lý các blob đã soft-delete khỏi đĩa)
+          curl -sf -u "<ADMIN_USER>:<EXAMPLE_SECRET>" \
+            https://nexus.example.com/service/rest/v1/tasks | jq '.items[] | {id, name, type, currentState}'
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. **Chạy thử chế độ `Preview` của Cleanup Policy trước khi bật xóa thật, rồi đối chiếu `df -h` trước và sau `Compact blob store`:**
+             ```bash
+             df -h /nexus-data/blobs/default
+             # Sau khi task Admin - Compact blob store hoàn tất, kiểm tra lại dung lượng trống
+             ```
+          2. **Case biên cần tự thử:**
+             - Đối với kho **Docker**, nếu chỉ chạy Cleanup Policy + `Compact blob store` mà quên task `Docker - Delete unused manifests and images`, các layer `.bytes` chung vẫn còn tham chiếu nội bộ nên phần lớn dung lượng Docker không thu hồi được.
+             - Với kho `maven-releases` nếu cần dọn phiên bản quá cũ, chỉ dùng chính sách **giữ lại tối thiểu `N` phiên bản gần nhất** (ví dụ `retain: 5`) và đánh dấu bảo vệ các bản đang chạy trên cluster production.
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -71,13 +545,129 @@ caseStudy:
         situation: "Sau sự cố máy chủ, Nexus được khôi phục từ bản sao cơ sở dữ liệu lúc 01:00 và bản sao blob store lúc 04:00; giao diện vẫn liệt kê nhiều component Maven và Docker nhưng một số lượt tải về trả lỗi do không tìm thấy nội dung. Nhóm phụ trách cần xác định nguyên nhân dữ liệu không nhất quán, đánh giá tác động tới pipeline và xây dựng yêu cầu sao lưu, khôi phục, kiểm chứng phù hợp cho hệ thống repository."
         resolve: "Xác định nguyên nhân gốc là sự lệch pha thời điểm (skew) giữa bản sao lưu cơ sở dữ liệu metadata (01:00) và bản sao lưu blob store (04:00), khiến chỉ mục DB tham chiếu tới các blob chưa tồn tại hoặc đã bị xóa/thay đổi ở thời điểm khác, hoặc ngược lại. Trước mắt, đối chiếu các gói lỗi qua task kiểm tra/sửa chữa dữ liệu (như Reconcile/Rebuild repository metadata) hoặc khôi phục lại cặp bản sao đồng bộ cùng một mốc thời gian nếu có. Thiết lập lại quy trình sao lưu bắt buộc bằng task `Admin - Export databases for backup` đồng thời với snapshot blob store tại cùng một thời điểm nhất quán, và kiểm thử khôi phục định kỳ bằng cách tải thử artifact thực tế."
         knowledge: "Kiến trúc Nexus lưu siêu dữ liệu (metadata/index) trong cơ sở dữ liệu nội bộ và lưu nội dung tệp nhị phân thực tế trong Blob Store (hệ thống tệp hoặc S3). Vì hai lớp này tham chiếu chéo lẫn nhau theo mã định danh blob, sao lưu và khôi phục lệch mốc thời gian sẽ phá vỡ tính toàn vẹn tham chiếu (dangling metadata hoặc orphan blobs)."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Nexus tách rời **chỉ mục/metadata** (lưu trong DB nội bộ: OrientDB/H2/PostgreSQL) và **dữ liệu nhị phân thực tế** (lưu trong Blob Store). Khôi phục bản sao DB lúc `01:00` ghép với Blob Store lúc `04:00` gây ra lệch pha tham chiếu nghiêm trọng trong 3 giờ:
+          - **Orphan blobs:** các gói đẩy lên từ `01:00` đến `04:00` có file `.bytes` trên đĩa nhưng DB không có bản ghi → UI và pipeline không thấy!
+          - **Dangling metadata (lỗi tải về):** các gói bị xóa hoặc ghi đè giữa `01:00`–`04:00` vẫn còn dòng trong DB `01:00` nhưng file `.bytes` đã bị xóa ở bản Blob Store `04:00` → UI vẫn liệt kê component nhưng tải về báo `404` / `Missing blob`!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Quy trình sao lưu đồng bộ cùng một mốc thời gian (`sync_nexus_backup.sh`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          BACKUP_DATE=$(date -u +%Y%m%dT%H%M%SZ)
+          NEXUS_URL="https://nexus.example.com"
+
+          # 1. Đặt Nexus ở trạng thái chỉ đọc tạm thời (hoặc tạm dừng write task / bảo trì) nếu cần nhất quán tuyệt đối
+          # 2. Kích hoạt task 'Admin - Export databases for backup' đồng thời với snapshot Blob Store
+          TASK_ID=$(curl -sf -u "<ADMIN_USER>:<EXAMPLE_SECRET>" "${NEXUS_URL}/service/rest/v1/tasks" \
+            | jq -r '.items[] | select(.type=="db.backup") | .id')
+          curl -sf -X POST -u "<ADMIN_USER>:<EXAMPLE_SECRET>" "${NEXUS_URL}/service/rest/v1/tasks/${TASK_ID}/run"
+
+          # Chờ task db.backup hoàn tất, sau đó chụp LVM/EBS/S3 snapshot Blob Store ngay tại cùng cửa sổ thời gian
+          echo "DB backup triggered at ${BACKUP_DATE}; pair strictly with Blob Store snapshot ${BACKUP_DATE}"
+          ```
+
+          **B. Khắc phục lệch pha sau sự cố & Kiểm thử phục hồi bằng REST API (`reconcile_and_verify.sh`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          # 1. Chạy các task đối chiếu lại metadata từ Blob Store cho vùng bị lệch:
+          #    - Repair - Reconcile component database from blob store (khôi phục metadata từ blob còn trên đĩa)
+          #    - Repair - Rebuild Maven repository metadata (maven-metadata.xml)
+          curl -sf -u "<ADMIN_USER>:<EXAMPLE_SECRET>" \
+            https://nexus.example.com/service/rest/v1/tasks | jq '.items[] | select(.type | test("reconcile|rebuild")) | {id, name, type}'
+
+          # 2. Kiểm chứng khôi phục thực tế bằng tải trọn vẹn artifact đại diện cả 3 định dạng (Maven, npm, Docker):
+          curl -sfI "https://nexus.example.com/repository/maven-releases/com/acme/order-svc/2.4.0/order-svc-2.4.0.jar"
+          curl -sfI "https://nexus.example.com/repository/npm-hosted/@acme/design-system/-/design-system-1.4.0.tgz"
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. **Diễn tập khôi phục định kỳ lên môi trường staging cách ly (gắn nhãn chung cặp `backup_id` cho cả DB dump và Blob Store snapshot):**
+             ```bash
+             # Không chỉ check HTTP 200 ở UI mà phải check curl -f -o /dev/null tải thực tế nội dung blob
+             curl -sf -o /dev/null -w "%{http_code} %{size_download}\n" \
+               "https://nexus-dr.example.com/repository/maven-releases/com/acme/order-svc/2.4.0/order-svc-2.4.0.jar"
+             ```
+          2. **Case biên cần tự thử:** nếu dùng **Nexus 3 với PostgreSQL** + **S3 Blob Store** (phiên bản hỗ trợ External DB), kích hoạt S3 Versioning để có thể Point-in-Time Recovery (PITR) cho cả PostgreSQL và S3 object cùng về đúng một mốc giây sự cố, giảm tối đa cửa sổ sai lệch.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Trong giờ cao điểm chạy CI, việc tải gói từ Maven group trên Nexus thường xuyên trả 502 hoặc 504, trong khi truy cập các artifact từ Maven hosted vẫn nhanh; giám sát ghi nhận độ trễ tăng ở proxy upstream và tài nguyên máy Nexus cũng sát ngưỡng. Nhóm trực vận hành cần thiết kế hướng chẩn đoán theo từng tầng để phân biệt sự cố tại Nexus, reverse proxy, kết nối upstream hay tài nguyên hệ thống trước khi quyết định biện pháp khắc phục."
         resolve: "Khoanh vùng theo từng tầng: vì Maven hosted vẫn nhanh, loại trừ lỗi mạng nội bộ thuần túy và tập trung vào tầng upstream proxy (kiểm tra thời gian phản hồi từ kho nguồn, cấu hình HTTP connection pool/timeout của Nexus outbound proxy) và tài nguyên máy chủ Nexus (CPU, JVM heap, GC pause, số luồng HTTP thread pool đang bị các kết nối chờ upstream chiếm giữ). Tạm thời điều chỉnh tăng `Metadata Max Age` và kiểm tra tính năng chống nghẽn/ngắt mạch proxy (auto-blocking/negative cache) để tránh Nexus đẩy dồn truy vấn sang upstream chậm, đồng thời tăng timeout hợp lý ở reverse proxy và mở rộng tài nguyên heap/CPU cho Nexus nếu GC hoặc thread pool bão hòa."
         knowledge: "Khi một repository group gồm cả hosted và proxy, yêu cầu tìm kiếm metadata hoặc artifact chưa được cache sẽ làm luồng xử lý trên Nexus phải mở kết nối chờ phản hồi từ proxy upstream; nếu nhiều job CI cùng chờ upstream chậm, các HTTP worker thread của Nexus nhanh chóng bị chiếm kín và gây lỗi lan truyền 502/504 ở reverse proxy. Phân tách lưu lượng hosted với proxy, giám sát JVM GC/thread pool và cấu hình chính sách cache/timeout giúp cô lập nghẽn cổ chai."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Sự khác biệt rõ rệt — **`maven-hosted` vẫn nhanh** còn **`maven-group` trả `502`/`504`** vào giờ cao điểm — chỉ ra rằng lỗi không nằm ở mạng LAN hay ổ đĩa nội bộ của Nexus, mà nằm ở **hiệu ứng nghẽn dây chuyền từ upstream proxy**:
+          - Khi nhiều job CI cùng yêu cầu kiểm tra `maven-metadata.xml` hoặc artifact chưa cache trong `maven-group`, các luồng Jetty HTTP worker của Nexus bị **treo chờ socket tới upstream chậm**.
+          - Khi thread pool Jetty cạn sạch (cộng thêm JVM GC pause dài do RAM sát ngưỡng), toàn bộ request vào `maven-group` bị xếp hàng quá thời hạn `proxy_read_timeout` của Nginx/ALB → trả **`504 Gateway Timeout`** hoặc **`502 Bad Gateway`**.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Runbook chẩn đoán 4 tầng khoanh vùng chính xác điểm nghẽn (`triage_nexus_502_504.sh`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          # Tầng 1: Reverse Proxy (Nginx/ALB) - phân biệt 502 (Nexus drop/chết) vs 504 (Nexus treo quá proxy_read_timeout)
+          tail -n 100 /var/log/nginx/error.log | grep -E "upstream timed out|connect\(\) failed"
+
+          # Tầng 2: JVM & Jetty Thread Pool của Nexus (xem luồng có đang BLOCKED/WAITING ở HttpClient outbound không)
+          NEXUS_PID=$(pgrep -f "org.sonatype.nexus.karaf.NexusMain")
+          jcmd "$NEXUS_PID" Thread.print | grep -E "qtp|http-outgoing|GC" | head -n 40
+          tail -n 50 /nexus-data/log/jvm.log # Kiểm tra Full GC pause kéo dài nhiều giây
+
+          # Tầng 3: Độ trễ thực tế tới Proxy Upstream trực tiếp từ máy chủ Nexus
+          curl -s -o /dev/null -w "upstream_connect=%{time_connect}s ttfb=%{time_starttransfer}s total=%{time_total}s code=%{http_code}\n" \
+            https://repo1.maven.org/maven2/org/springframework/boot/spring-boot-starter-parent/maven-metadata.xml
+
+          # Tầng 4: Đối chiếu cô lập Hosted vs Proxy trực tiếp
+          curl -s -o /dev/null -w "hosted=%{time_total}s code=%{http_code}\n" \
+            https://nexus.example.com/repository/maven-releases/com/acme/order-svc/2.4.0/order-svc-2.4.0.pom
+          ```
+
+          **B. Biện pháp giảm tải tức thời & Tinh chỉnh lâu dài (`nexus-proxy-resilience.json` + `nexus.vmoptions`):**
+          ```json
+          // Giảm số lần hỏi lại upstream cho metadata khi upstream chậm & bật Auto-blocking chống bão thread
+          // PUT /service/rest/v1/repositories/maven/proxy/maven-central
+          {
+            "name": "maven-central",
+            "online": true,
+            "proxy": {
+              "remoteUrl": "https://repo1.maven.org/maven2/",
+              "contentMaxAge": -1,
+              "metadataMaxAge": 1440
+            },
+            "httpClient": {
+              "blocked": false,
+              "autoBlock": true,
+              "connection": {
+                "retries": 1,
+                "timeout": 15
+              }
+            }
+          }
+          ```
+          ```text
+          # /opt/nexus/bin/nexus.vmoptions (tách Xms=Xmx, đủ DirectMemory cho cache nội bộ)
+          -Xms4g
+          -Xmx4g
+          -XX:MaxDirectMemorySize=4g
+          -XX:+UseG1GC
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. **Xác nhận trạng thái `autoBlock` và theo dõi độ trễ `maven-group` giảm về bình thường sau khi tăng `metadataMaxAge` và đặt timeout outbound 15s:**
+             ```bash
+             curl -sf -u "<ADMIN_USER>:<EXAMPLE_SECRET>" \
+               https://nexus.example.com/service/rest/v1/repositories/maven/proxy/maven-central | jq '.httpClient'
+             ```
+          2. **Case biên cần tự thử:** nếu một pipeline CI chỉ cần tải artifact nội bộ mà upstream Maven Central đang chập chờn diện rộng, cấu hình cho pipeline đó trỏ tạm trực tiếp tới nhóm `maven-internal-group` (chỉ gồm `maven-releases` + `maven-snapshots`, không chứa proxy ngoài) để CI nội bộ không bị ảnh hưởng bởi sự cố Internet/upstream.
         readmeRelated:
           anchorList: []

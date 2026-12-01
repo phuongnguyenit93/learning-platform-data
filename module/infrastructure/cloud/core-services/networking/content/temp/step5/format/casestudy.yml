@@ -6,21 +6,213 @@ caseStudy:
         situation: "Một tập đoàn kết nối trung tâm dữ liệu tại chỗ với hai VPC để chuyển hệ thống kế toán lên đám mây, nhưng mạng chi nhánh và VPC mới đều đang dùng dải 10.20.0.0/16; các phiên kết nối qua VPN đến máy chủ kế toán lúc thành công lúc đi sai đích. Đội hạ tầng phải xây dựng phương án địa chỉ CIDR và kết nối giữa các môi trường trong khi hệ thống ERP tại chỗ chưa thể đổi địa chỉ IP."
         resolve: "Cấp lại dải CIDR không chồng lấn (ví dụ 10.21.0.0/16 và 10.22.0.0/16) cho hai VPC mới trước khi đưa hệ thống kế toán vào vận hành chính thức, vì hệ thống ERP tại chỗ chưa thể đổi IP. Nếu chưa thể tái cấu trúc VPC ngay trong giai đoạn chuyển tiếp, triển khai lớp dịch địa chỉ (Private NAT/CGNAT hoặc proxy/PrivateLink) ở ranh giới để ánh xạ dải trung gian không trùng sang 10.20.0.0/16 và chỉ quảng bá tuyến dải trung gian qua VPN. Phương án dịch địa chỉ chỉ dùng tạm thời vì làm tăng độ phức tạp vận hành và che giấu IP nguồn thật."
         knowledge: "Định tuyến IP yêu cầu các dải CIDR trong cùng miền định tuyến (VPC peering, Transit Gateway, VPN hybrid) phải tách biệt và không chồng lấn. Khi hai mạng trùng tiền tố 10.20.0.0/16, bảng định tuyến ưu tiên tuyến cục bộ (local route) hoặc tuyến cụ thể hơn (longest prefix match), khiến gói tin trả về đi sai đích hoặc bị nuốt tại mạng nội bộ."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Mạng chi nhánh tại chỗ và hai VPC mới trên đám mây đều sử dụng chung dải **`10.20.0.0/16`**. Trong bảng định tuyến VPC, mục **`10.20.0.0/16 -> local`** có độ ưu tiên tuyệt đối (hoặc xung đột ngang với tuyến quảng bá qua VPN), khiến gói tin trả lời từ máy chủ kế toán gửi về IP `10.20.x.y` của chi nhánh bị **nuốt ngược vào mạng cục bộ của VPC** thay vì đi ra VPN Gateway (hoặc đi nhầm sang VPC thứ hai nếu trùng subnet con).
+          - **Phản ví dụ cấu hình:** Cố gắn thêm tuyến tĩnh `/24` đè lên nhau giữa hai mạng trùng `/16` mà không cấp lại CIDR — chỉ cần thêm một subnet mới là vỡ định tuyến trở lại; hoặc giữ nguyên cấu hình chồng lấn trong khi hệ thống kế toán chưa go-live (thời điểm dễ re-CIDR nhất).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Quy hoạch CIDR không chồng lấn + Phương án chuyển tiếp Private NAT)
+          **Phương án dài hạn (Khuyến nghị thực hiện ngay cho 2 VPC mới trước khi go-live):**
+          ```hcl
+          # Phân bổ không gian IPAM tập trung không chồng lấn giữa On-prem và 2 VPC Cloud
+          # On-prem Branch + ERP: 10.20.0.0/16 (giữ nguyên)
+          # VPC Kế toán Prod:     10.21.0.0/16
+          # VPC Kế toán Staging:  10.22.0.0/16
+          resource "aws_vpc" "accounting_prod" {
+            cidr_block           = "10.21.0.0/16"
+            enable_dns_support   = true
+            enable_dns_hostnames = true
+            tags                 = { Name = "vpc-accounting-prod" }
+          }
+
+          resource "aws_vpc" "accounting_staging" {
+            cidr_block           = "10.22.0.0/16"
+            enable_dns_support   = true
+            enable_dns_hostnames = true
+            tags                 = { Name = "vpc-accounting-staging" }
+          }
+
+          # Quảng bá tuyến sạch 10.21.0.0/16 và 10.22.0.0/16 về On-prem qua Transit Gateway / VPN
+          resource "aws_ec2_transit_gateway_route" "to_onprem_erp" {
+            destination_cidr_block         = "10.20.0.0/16"
+            transit_gateway_attachment_id  = var.vpn_tgw_attachment_id
+            transit_gateway_route_table_id = var.tgw_route_table_id
+          }
+          ```
+
+          **Phương án chuyển tiếp (Chỉ dùng tạm nếu một VPC cũ chưa thể đổi CIDR ngay):** Đặt **Private NAT Gateway** ở một dải trung gian không trùng (`100.64.10.0/24` RFC 6598) hoặc **NLB + PrivateLink** để dịch địa chỉ khi đi qua ranh giới VPN/Transit Gateway:
+          ```hcl
+          resource "aws_nat_gateway" "overlap_bridge_nat" {
+            connectivity_type = "private" # Dịch IP nội bộ không đi ra Internet
+            subnet_id         = var.non_overlapping_bridge_subnet_id # Ví dụ nằm trong dải phụ 100.64.10.0/24
+            tags              = { Name = "temp-private-nat-erp-bridge" }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng:**
+            ```bash
+            terraform init -backend=false && terraform validate
+            # Kiểm tra toàn bộ route tables trên VPC và Transit Gateway xác nhận không có dải 10.20.0.0/16 chồng lấn
+            aws ec2 describe-route-tables --filters Name=vpc-id,Values=<PROD_VPC_ID> \
+              --query "RouteTables[].Routes[].[DestinationCidrBlock,GatewayId,TransitGatewayId]" --output table
+            # Kiểm tra kết nối hai chiều qua VPN sau khi chuyển sang 10.21.0.0/16
+            traceroute -n <ERP_ONPREM_IP>
+            ```
+          - **Case biên cần tự thử:**
+            1. Thiết lập **AWS VPC IPAM (IP Address Manager)** làm sổ cái cấp phát CIDR duy nhất cho cả On-prem và Cloud để tự động từ chối bất kỳ yêu cầu tạo VPC/Subnet nào trùng với dải `10.20.0.0/16` đã đăng ký.
+            2. Trong phương án tạm *Private NAT*, kiểm tra nhật ký kiểm toán ERP xem phần mềm kế toán có cần **IP nguồn thật của client** không (vì Private NAT che giấu IP thật thành IP của NAT — nếu cần, phải truyền header `X-Forwarded-For` qua HTTP proxy hoặc `PROXY protocol` qua NLB).
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một website thương mại điện tử đặt tầng web trong subnet công khai 10.40.1.0/24, tầng ứng dụng trong subnet riêng 10.40.10.0/24 và cơ sở dữ liệu trong subnet riêng 10.40.20.0/24 của cùng VPC. Kiểm thử cho thấy máy chủ web có thể truy cập trực tiếp cổng cơ sở dữ liệu, còn tầng ứng dụng lại không gọi được dịch vụ ngoài để xác thực đơn hàng; nhóm cần phân tích bảng định tuyến và chính sách truy cập giữa ba tầng trước khi mở bán."
         resolve: "Thu hẹp quy tắc Security Group và Network ACL của tầng cơ sở dữ liệu (10.40.20.0/24) để chỉ cho phép lưu lượng đến cổng DB từ Security Group hoặc dải 10.40.10.0/24 của tầng ứng dụng, loại bỏ hoàn toàn quyền truy cập từ 10.40.1.0/24 hay cả VPC. Đồng thời kiểm tra bảng định tuyến gắn với subnet 10.40.10.0/24 để bổ sung tuyến mặc định 0.0.0.0/0 qua NAT Gateway nằm ở subnet công khai, và xác minh quy tắc outbound cho phép cổng HTTPS/API cần thiết. Giải pháp này tách biệt vùng tin cậy trước khi mở bán mà không cần cấp IP công khai cho tầng ứng dụng."
         knowledge: "Trong kiến trúc ba tầng, phân tách mạng dựa trên bảng định tuyến riêng cho từng loại subnet kết hợp kiểm soát truy cập nhiều lớp: Security Group (stateful) lọc theo cặp tầng nguồn/đích và cổng, còn Network ACL (stateless) kiểm soát ở biên subnet cả chiều vào lẫn chiều ra. Subnet riêng muốn gọi ra Internet bắt buộc đi qua NAT Gateway ở subnet công khai có tuyến ra Internet Gateway, đồng thời không được nhận kết nối khởi tạo từ Internet."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc 1 (Web chạm thẳng DB):** Security Group của tầng DB đang mở cổng `5432`/`3306` cho cả VPC (`10.40.0.0/16`) hoặc cho subnet public (`10.40.1.0/24`), vi phạm cô lập 3 tầng — nếu máy chủ web bị xâm nhập, kẻ tấn công đọc thẳng dữ liệu DB bỏ qua toàn bộ tầng kiểm tra nghiệp vụ ở App tier.
+          - **Nguyên nhân gốc 2 (App không gọi được API ngoài):** Subnet `10.40.10.0/24` dùng route table mặc định chỉ có tuyến `local` (hoặc trỏ nhầm thẳng `igw` dù app không có Public IP -> gói đi ra IGW bị rơi ngay!), thiếu tuyến `0.0.0.0/0 -> NAT Gateway` đặt ở public subnet `10.40.1.0/24` (hoặc NACL chặn cổng tạm thời `1024-65535` chiều trả về).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Terraform 3-Tier Route Tables + Stateful Security Groups + Stateless NACL)
+          ```hcl
+          # 1. NAT Gateway đặt ở Public Subnet (nơi có route 0.0.0.0/0 -> IGW)
+          resource "aws_nat_gateway" "web_nat" {
+            allocation_id = var.nat_eip_id
+            subnet_id     = var.public_subnet_id # 10.40.1.0/24
+          }
+
+          # 2. Route Table cho App Private Subnet (10.40.10.0/24): cho phép gọi API ngoài qua NAT
+          resource "aws_route_table" "app_private_rt" {
+            vpc_id = var.vpc_id
+            route {
+              cidr_block     = "0.0.0.0/0"
+              nat_gateway_id = aws_nat_gateway.web_nat.id
+            }
+          }
+
+          # 3. Route Table cho DB Private Subnet (10.40.20.0/24): KHÔNG có route 0.0.0.0/0 ra Internet!
+          resource "aws_route_table" "db_isolated_rt" {
+            vpc_id = var.vpc_id
+          }
+
+          # 4. Security Group DB: CHỈ nhận port 5432 từ Security Group của tầng App (loại bỏ Web & VPC CIDR)
+          resource "aws_security_group" "db_sg" {
+            name   = "ecommerce-db-sg"
+            vpc_id = var.vpc_id
+
+            ingress {
+              description     = "PostgreSQL from App SG only"
+              from_port       = 5432
+              to_port         = 5432
+              protocol        = "tcp"
+              security_groups = [var.app_sg_id]
+            }
+          }
+
+          # 5. Network ACL phòng thủ lớp 2 cho DB Subnet (10.40.20.0/24): chỉ cho phép từ App 10.40.10.0/24
+          resource "aws_network_acl" "db_nacl" {
+            vpc_id     = var.vpc_id
+            subnet_ids = [var.db_subnet_id]
+
+            ingress {
+              rule_no    = 100
+              protocol   = "tcp"
+              action     = "allow"
+              cidr_block = "10.40.10.0/24" # Chặn triệt để 10.40.1.0/24
+              from_port  = 5432
+              to_port    = 5432
+            }
+            egress {
+              rule_no    = 100
+              protocol   = "tcp"
+              action     = "allow"
+              cidr_block = "10.40.10.0/24"
+              from_port  = 1024 # Ephemeral ports cho chiều phản hồi stateless NACL
+              to_port    = 65535
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng:**
+            ```bash
+            terraform validate
+            # Từ máy Web (10.40.1.x): kết nối tới DB phải timeout/bị chặn
+            nc -zv -w 3 <DB_IP> 5432
+            # Từ máy App (10.40.10.x): gọi API xác thực ngoài thành công và kết nối tới DB:5432 thành công
+            curl -I --max-time 5 https://fraud-verify.example.test/health && nc -zv -w 3 <DB_IP> 5432
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử bật lại quy tắc NACL cho `10.40.10.0/24` nhưng **quên rule `egress` cổng `1024-65535`** để quan sát tại sao NACL *stateless* làm đứt chiều trả về SYN-ACK dù `ingress` đã mở đúng cổng 5432!
+            2. Đảm bảo triển khai thêm bản sao subnet và NAT Gateway ở **ít nhất 2 AZ** trước khi mở bán chính thức.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Một dịch vụ xử lý đơn hàng chạy trong các subnet riêng ở ba vùng sẵn sàng, phải gọi API của đối tác và tải bản vá bảo mật mà không có địa chỉ IP công khai. Sau khi lưu lượng tăng, hóa đơn NAT và truyền dữ liệu giữa các vùng tăng đột biến, đồng thời việc mất một vùng khiến nhiều lệnh gọi ra ngoài thất bại; nhóm vận hành cần đánh giá thiết kế đường ra Internet theo chi phí, độ sẵn sàng và khả năng kiểm soát đích truy cập."
         resolve: "Triển khai NAT Gateway độc lập tại mỗi vùng sẵn sàng và cấu hình bảng định tuyến của từng subnet riêng trỏ tới NAT Gateway cùng vùng để loại bỏ lưu lượng xuyên vùng (cross-AZ) và tránh điểm lỗi đơn khi một vùng gặp sự cố. Với các bản vá bảo mật, kho gói hệ điều hành hoặc dịch vụ đám mây nội bộ, chuyển sang dùng VPC Endpoint (Gateway/Interface Endpoint) hoặc kho mirror nội bộ thay vì đi qua NAT. Nếu cần giới hạn đích truy cập theo tên miền ra đối tác, kết hợp egress firewall/proxy có lọc FQDN khi yêu cầu tuân thủ cao hơn chi phí vận hành."
         knowledge: "NAT Gateway thường tính phí theo giờ, dung lượng dữ liệu xử lý và cộng thêm cước truyền dữ liệu liên vùng nếu bảng định tuyến trỏ sang NAT ở vùng sẵn sàng khác. Thiết kế chuẩn là mô hình zonal (mỗi AZ một subnet riêng kèm một bảng định tuyến tới NAT tại chính AZ đó) kết hợp VPC Endpoint để giữ lưu lượng dịch vụ đám mây trong mạng nội bộ và giảm chi phí egress."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Cả 3 AZ cùng dùng chung **một Route Table duy nhất** trỏ `0.0.0.0/0` về **một NAT Gateway ở AZ-a**:
+            1. Gây **SPOF cấp AZ**: mất AZ-a làm mất đường ra Internet của cả AZ-b và AZ-c.
+            2. Phát sinh **phí Cross-AZ Data Transfer (`~$0.02/GiB`)** cộng chồng lên **phí xử lý NAT Gateway (`~$0.045/GiB`)** cho mọi gói tin từ AZ-b/c vòng qua AZ-a!
+            3. Tải bản vá OS / kéo container image / gọi S3, DynamoDB cũng chui qua NAT Gateway tốn tiền theo từng GiB thay vì đi đường nội bộ miễn phí/rẻ hơn.
+          - **Phản ví dụ cấu hình:** Dùng `for_each` tạo 3 private subnets ở 3 AZ nhưng gắn chung một `aws_route_table` trỏ vào `aws_nat_gateway.main[0].id`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Zonal NAT Gateway per AZ + VPC Endpoints + FQDN Egress Control)
+          ```hcl
+          locals {
+            azs = ["ap-southeast-1a", "ap-southeast-1b", "ap-southeast-1c"]
+          }
+
+          # 1. Mỗi AZ có EIP, NAT Gateway và Route Table riêng -> 0 phí cross-AZ, 0 SPOF cấp AZ
+          resource "aws_eip" "nat_eip" {
+            for_each = toset(local.azs)
+            domain   = "vpc"
+          }
+
+          resource "aws_nat_gateway" "zonal_nat" {
+            for_each      = toset(local.azs)
+            allocation_id = aws_eip.nat_eip[each.key].id
+            subnet_id     = var.public_subnet_ids[each.key]
+          }
+
+          resource "aws_route_table" "private_zonal_rt" {
+            for_each = toset(local.azs)
+            vpc_id   = var.vpc_id
+            route {
+              cidr_block     = "0.0.0.0/0"
+              nat_gateway_id = aws_nat_gateway.zonal_nat[each.key].id
+            }
+          }
+
+          resource "aws_route_table_association" "private_assoc" {
+            for_each       = toset(local.azs)
+            subnet_id      = var.private_subnet_ids[each.key]
+            route_table_id = aws_route_table.private_zonal_rt[each.key].id
+          }
+
+          # 2. VPC Gateway Endpoint cho S3 (MIỄN PHÍ hoàn toàn phí dữ liệu -> cắt lưu lượng tải bản vá/artifact qua NAT!)
+          resource "aws_vpc_endpoint" "s3_gateway" {
+            vpc_id            = var.vpc_id
+            service_name      = "com.amazonaws.ap-southeast-1.s3"
+            vpc_endpoint_type = "Gateway"
+            route_table_ids   = [for rt in aws_route_table.private_zonal_rt : rt.id]
+          }
+          ```
+          Để **kiểm soát đích truy cập theo tên miền (FQDN allowlist)** (chỉ cho gọi đúng `api.partner.example.test` và kho bản vá), chèn thêm **AWS Network Firewall** (hoặc Squid/Envoy egress proxy cụm nhỏ) trên tuyến egress trước khi ra NAT/IGW.
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng:**
+            ```bash
+            terraform validate
+            # Xác nhận mỗi private route table ở từng AZ trỏ tới NAT Gateway nằm trong ĐÚNG AZ đó + có route pl-... (S3 Gateway Endpoint)
+            aws ec2 describe-route-tables --filters Name=vpc-id,Values=<VPC_ID> \
+              --query "RouteTables[].{ID:RouteTableId,Routes:Routes[].[DestinationCidrBlock,DestinationPrefixListId,NatGatewayId,GatewayId]}"
+            ```
+          - **Case biên cần tự thử:**
+            1. Với kho bản vá OS (apt/yum/dnf): trên AWS nhiều repo chuẩn (Amazon Linux/Ubuntu cloud mirrors) đặt ngay trong **S3 nội bộ của Region** — khi gắn `S3 Gateway Endpoint`, toàn bộ lưu lượng `apt/dnf update` và kéo layer ECR lớn đi qua S3 endpoint miễn phí thay vì đốt cước NAT!
+            2. Tính cân bằng chi phí ở môi trường **Dev/Staging** (chỉ cần 1 NAT để tiết kiệm giờ thuê) vs **Production** (bắt buộc 1 NAT/AZ để loại cross-AZ egress và đảm bảo HA).
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -30,14 +222,110 @@ caseStudy:
         situation: "Một công ty logistics kết nối mạng văn phòng 172.20.0.0/16 với VNet 10.60.0.0/16 qua hai đường VPN dự phòng có trao đổi tuyến động. Sau thay đổi định tuyến tại chi nhánh, máy chủ tại chỗ khởi tạo được kết nối đến ứng dụng đám mây nhưng phản hồi thường bị mất, dù trạng thái hai đường hầm vẫn báo hoạt động; đội mạng phải lần theo tuyến đi và tuyến về mà vẫn duy trì kết nối riêng cho dữ liệu vận đơn."
         resolve: "Kiểm tra bảng định tuyến BGP tại cả thiết bị biên chi nhánh và cổng VPN trên đám mây để phát hiện tình trạng định tuyến bất đối xứng (chiều đi qua hầm A nhưng chiều về chọn hầm B), vốn thường bị tường lửa stateful tại biên chặn do không thấy phiên khởi tạo trước đó. Đồng nhất thuộc tính chọn đường như AS Path Prepending và MED/Local Preference để ép cả hai chiều ưu tiên cùng một hầm chính và chỉ chuyển sang hầm dự phòng khi có sự cố, hoặc dùng định tuyến đối xứng với ECMP nếu thiết bị biên hỗ trợ đồng bộ trạng thái phiên. Chỉ áp dụng giải pháp giữ kết nối qua VPN riêng để bảo vệ dữ liệu vận đơn."
         knowledge: "Khi dùng hai kết nối VPN chạy BGP song song, mỗi phía quyết định đường ra độc lập dựa trên bảng định tuyến động. Nếu chiều đi và chiều về đi qua hai đường hầm qua hai thiết bị kiểm soát trạng thái khác nhau (asymmetric routing), thiết bị tường lửa stateful ở đường về sẽ loại bỏ gói phản hồi vì không khớp bảng trạng thái kết nối, dù trạng thái liên kết tunnel vẫn hiển thị hoạt động."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Hiện tượng **Định tuyến bất đối xứng (Asymmetric Routing)** trên hai đường hầm VPN chạy BGP song song: sau thay đổi cấu hình chi nhánh, thiết bị biên chi nhánh gửi gói `SYN` (`172.20.x.y -> 10.60.a.b`) qua **Hầm A** (qua Firewall A), nhưng cổng VPN trên đám mây lại học tuyến về `172.20.0.0/16` tốt hơn qua **Hầm B** và gửi `SYN-ACK` qua Firewall B. Firewall B không thấy gói `SYN` khởi tạo trong state table liền **drop sạch gói phản hồi** dù cả 2 tunnel đều báo `UP`!
+          - **Phản ví dụ xử lý:** Tắt chế độ kiểm tra trạng thái (stateful inspection) trên tường lửa biên để gói đi qua tự do, hoặc cấu hình tuyến tĩnh tạm trỏ ra Internet công khai để né VPN (làm lộ dữ liệu vận đơn).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Đồng nhất thuộc tính BGP AS-Path Prepending & Local Preference cho Active/Standby đối xứng)
+          Cấu hình đồng nhất cả hai đầu để **cả chiều đi và chiều về cùng đi qua Hầm 1 (Active)**, chỉ chuyển sang Hầm 2 (Standby) khi Hầm 1 đứt BGP:
+
+          ```cisco
+          ! Cấu hình BGP trên Router biên chi nhánh (On-prem, ASN 65010 -> Cloud ASN 65000)
+          router bgp 65010
+           neighbor 169.254.10.1 remote-as 65000
+           neighbor 169.254.10.1 description TUNNEL-1-PRIMARY
+           neighbor 169.254.10.1 route-map PREFER-TUNNEL-1-IN in
+           neighbor 169.254.10.1 route-map PREFER-TUNNEL-1-OUT out
+
+           neighbor 169.254.20.1 remote-as 65000
+           neighbor 169.254.20.1 description TUNNEL-2-BACKUP
+           neighbor 169.254.20.1 route-map BACKUP-TUNNEL-2-IN in
+           neighbor 169.254.20.1 route-map BACKUP-TUNNEL-2-OUT out
+
+          ! 1. Chiều đi (On-prem -> Cloud): Local Preference cao hơn trên Hầm 1 (200 > 100)
+          route-map PREFER-TUNNEL-1-IN permit 10
+           set local-preference 200
+          route-map BACKUP-TUNNEL-2-IN permit 10
+           set local-preference 100
+
+          ! 2. Chiều về (Cloud -> On-prem): AS-Path Prepending trên Hầm 2 để ép Cloud chọn Hầm 1!
+          route-map PREFER-TUNNEL-1-OUT permit 10
+          route-map BACKUP-TUNNEL-2-OUT permit 10
+           set as-path prepend 65010 65010 65010
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng:**
+            ```bash
+            # Kiểm tra bảng tuyến học được qua BGP ở cả hai phía (xác nhận best-path cùng chọn Tunnel 1)
+            vtysh -c "show ip bgp 10.60.0.0/16"
+            az network vnet-gateway list-learned-routes -g logistics-rg -n vnet-vpn-gw -o table
+            # Kiểm tra bộ đếm packet drop ở firewall nhánh B không còn tăng khi gửi lưu lượng liên tục qua Hầm 1
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử ngắt có chủ đích Hầm 1 (`shutdown` BGP peer): kiểm chứng BGP hold-timer / BFD hội tụ sang Hầm 2 đồng bộ cả 2 chiều trong vài giây rồi chuyển ngược lại khi Hầm 1 phục hồi.
+            2. Nếu cần chạy **Active-Active (ECMP)** tăng gấp đôi băng thông qua cả 2 hầm: bắt buộc dùng kiến trúc 2 router chạy giao thức đồng bộ state (HA cluster) hoặc đặt tường lửa ở phía sau điểm hợp nhất lưu lượng trên Cloud/On-prem.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một hệ thống quản lý nhân sự dùng tên hr.noibo.example cho cả nhân viên làm việc từ xa và ứng dụng chạy trong VPC; DNS công khai trỏ tới cổng truy cập bên ngoài, còn bộ phân giải nội bộ dự kiến trả về địa chỉ riêng. Người dùng qua VPN có lúc phân giải ra IP công khai và bị chặn, trong khi máy chủ ở subnet riêng phân giải bình thường; nhóm cần điều tra luồng truy vấn DNS, phạm vi vùng tên và cách phân giải giữa mạng tại chỗ với đám mây."
         resolve: "Kiểm tra máy chủ DNS mà máy khách VPN đang nhận từ cấu hình cấp phát (DHCP/VPN profile), vì nếu máy khách vẫn dùng DNS công khai hoặc DNS cục bộ ngoài trước, truy vấn hr.noibo.example sẽ trả về IP công khai thay vì bản ghi riêng tư. Cấu hình VPN đẩy DNS nội bộ làm resolver ưu tiên và thiết lập quy tắc chuyển tiếp có điều kiện (conditional forwarding) cho miền hr.noibo.example tới Inbound DNS Resolver của VPC/VNet, đồng thời đảm bảo Private Hosted Zone/Private DNS Zone được liên kết đúng với VPC mục tiêu. Cách này giữ mô hình Split-Horizon DNS nhất quán cho cả người dùng từ xa và máy chủ trong mạng riêng."
         knowledge: "Split-Horizon DNS (Split-View DNS) cho phép cùng một tên miền trả về IP công khai khi truy vấn từ Internet và trả về IP riêng tư khi truy vấn từ mạng nội bộ thông qua Private DNS Zone. Để người dùng hybrid VPN phân giải đúng bản ghi nội bộ, luồng truy vấn DNS phải đi vào mạng riêng qua DNS Forwarder/Inbound Resolver thay vì bị rò ra bộ phân giải công khai của nhà mạng."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Mô hình **Split-Horizon DNS** bị rò truy vấn DNS (**DNS Leak / Sai thứ tự Resolver**) ở phía máy khách VPN từ xa:
+            1. Máy chủ trong VPC gọi thẳng tới `VPC+2` DNS Resolver nên đọc đúng **Private Hosted Zone** trả về IP riêng (`10.x.x.y`).
+            2. Máy khách qua VPN (đặc biệt Split-Tunnel VPN hoặc Windows/macOS giữ DNS `8.8.8.8`/ISP ở card Wi-Fi với metric cao hơn) gửi truy vấn `hr.noibo.example` ra **Public DNS**, nhận về IP công khai rồi đi vòng hoặc bị chặn ở chính sách chặn truy cập từ VPN/IP nội bộ!
+            3. Hoặc DNS nội bộ văn phòng chưa có quy tắc **Conditional Forwarding** chuyển miền `noibo.example` vào **Route 53 Inbound Endpoint** trong VPC.
+          - **Phản ví dụ xử lý:** Chỉnh sửa tệp `/etc/hosts` thủ công trên máy tính từng nhân viên (không mở rộng được khi IP thay đổi) hoặc xóa bản ghi công khai gây mất truy cập cho người dùng bên ngoài hợp lệ.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Private DNS Zone + Route 53 Inbound Resolver + VPN Split-DNS Profile)
+          ```hcl
+          # 1. Private Hosted Zone trong VPC cho tên miền nội bộ (Split-Horizon)
+          resource "aws_route53_zone" "internal_hr_zone" {
+            name = "noibo.example"
+            vpc { vpc_id = var.vpc_id }
+          }
+
+          resource "aws_route53_record" "hr_private_a" {
+            zone_id = aws_route53_zone.internal_hr_zone.zone_id
+            name    = "hr.noibo.example"
+            type    = "A"
+            ttl     = 60
+            records = ["10.50.10.25"] # IP Private ALB nội bộ
+          }
+
+          # 2. Inbound DNS Resolver Endpoint đặt trong 2 AZ để nhận truy vấn từ On-prem DNS / Client VPN
+          resource "aws_route53_resolver_endpoint" "inbound_dns" {
+            name               = "hybrid-inbound-dns"
+            direction          = "INBOUND"
+            security_group_ids = [var.dns_inbound_sg_id] # Mở UDP/TCP port 53 từ On-prem & VPN CIDR
+
+            ip_address { subnet_id = var.private_subnet_az_a_id }
+            ip_address { subnet_id = var.private_subnet_az_b_id }
+          }
+          ```
+          ```ini
+          # 3. Cấu hình đẩy DNS nội bộ & Split-DNS Match Domain trên VPN Profile (ví dụ Client VPN / OpenVPN / WireGuard)
+          # Đẩy IP Inbound Resolver (hoặc On-prem DNS forwarder) làm DNS ưu tiên cho miền noibo.example:
+          dhcp-option DNS 10.50.1.53
+          dhcp-option DOMAIN-SEARCH noibo.example
+          ```
+          *(Trên DNS Server văn phòng BIND/Windows DNS/Unbound: thêm Conditional Forwarder cho `noibo.example` trỏ tới 2 IP của `inbound_dns`.)*
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng:**
+            ```bash
+            terraform validate
+            # Từ máy khách đang bật VPN: xác nhận phân giải ra 10.50.10.25 thay vì IP công khai
+            nslookup hr.noibo.example
+            # Kiểm tra trên macOS/Windows danh sách resolver đang gắn đúng cho domain noibo.example
+            scutil --dns | grep -A 5 "noibo.example" || resolvectl status
+            ```
+          - **Case biên cần tự thử:**
+            1. Trường hợp doanh nghiệp dùng **Client VPN không ép toàn bộ traffic (Split-Tunnel)**: kiểm chứng rằng hệ điều hành máy khách không tự gửi song song truy vấn `hr.noibo.example` ra `8.8.8.8` ở card Wi-Fi khi resolver nội bộ chậm quá vài trăm ms (cần bật quy tắc NRPT trên Windows hoặc Match-Domain trên macOS/Linux `systemd-resolved`).
+            2. Nếu ứng dụng trong VPC cần phân giải ngược tên miền nội bộ văn phòng tại chỗ, triển khai thêm **Outbound Resolver Endpoint + Forwarding Rule** theo chiều ngược lại từ VPC về On-prem DNS.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -47,14 +335,135 @@ caseStudy:
         situation: "Một ứng dụng đặt lịch triển khai bộ cân bằng tải công khai trước các máy chủ ứng dụng nằm ở hai vùng sẵn sàng. Sau khi nhóm bảo mật siết quy tắc mạng và đội phát triển thay đổi cổng kiểm tra sức khỏe, một nửa máy chủ bị đánh dấu không khỏe dù ứng dụng vẫn trả lời khi kiểm tra trực tiếp trong subnet; khách hàng gặp lỗi ngắt quãng và đội vận hành cần xác định điểm nghẽn từ cân bằng tải đến tuyến, cổng và chính sách truy cập."
         resolve: "Đối chiếu cấu hình target group của bộ cân bằng tải với cổng kiểm tra sức khỏe mới (health check port/path) và đảm bảo các nút ứng dụng lắng nghe đúng trên địa chỉ IP mạng thay vì chỉ loopback. Kiểm tra bảng định tuyến, Security Group và Network ACL ở cả hai vùng sẵn sàng để mở lưu lượng từ dải subnet của bộ cân bằng tải (hoặc SG của LB) tới đúng cổng kiểm tra mới, chú ý sự khác biệt cấu hình giữa hai vùng khiến một nửa cụm lỗi. Tránh mở rộng dải nguồn ra 0.0.0.0/0 trên máy chủ ứng dụng; chỉ cho phép lưu lượng từ lớp cân bằng tải."
         knowledge: "Bộ cân bằng tải định tuyến yêu cầu dựa trên kết quả health check từ các nút LB ở từng vùng sẵn sàng gửi tới máy chủ đích. Nếu Security Group hoặc NACL chỉ cho phép cổng phục vụ chính mà chặn cổng/dải IP của health check ở một AZ, hoặc target group chưa cập nhật cổng mới, nút đích sẽ bị đánh dấu unhealthy và bị loại khỏi nhóm nhận lưu lượng dù dịch vụ nội bộ vẫn chạy."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** "Đúng một nửa" số máy chủ (`1/2 AZ`) bị đánh dấu `Unhealthy` dù kiểm tra trong subnet vẫn sống chứng tỏ sự cố nằm ở **khác biệt cấu hình mạng giữa hai AZ** kết hợp thay đổi cổng health check:
+            1. Đội dev đổi cổng health check (ví dụ từ `8080` sang cổng quản trị `8081`), nhưng NACL gắn riêng cho subnet của AZ-b hoặc một SG chỉ mở cổng mới cho subnet LB của AZ-a (hoặc quên cập nhật `health_check.port` trên Target Group).
+            2. Hoặc tiến trình mới bind health endpoint trên `127.0.0.1:8081` (chỉ trả lời nội bộ máy) thay vì `0.0.0.0:8081`.
+          - **Phản ví dụ xử lý:** Mở cổng `8081` ra `0.0.0.0/0` trên Security Group máy chủ ứng dụng để "sửa nhanh", làm phơi bày endpoint nội bộ ra ngoài; hoặc tắt health check thực tế đổi về `TCP` cổng cũ (khiến LB đẩy traffic vào máy bị treo logic).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Target Group Health Check Port + SG tham chiếu LB SG + NACL đối xứng 2 AZ)
+          ```hcl
+          # 1. Target Group trỏ đúng cổng health check mới (8081) khác với cổng phục vụ traffic (8080)
+          resource "aws_lb_target_group" "booking_tg" {
+            name     = "booking-app-tg"
+            port     = 8080
+            protocol = "HTTP"
+            vpc_id   = var.vpc_id
+
+            health_check {
+              port                = "8081" # Khớp chính xác cổng health check mới (thay vì "traffic-port")
+              path                = "/internal/healthz"
+              protocol            = "HTTP"
+              matcher             = "200"
+              interval            = 10
+              healthy_threshold   = 2
+              unhealthy_threshold = 2
+            }
+          }
+
+          # 2. Security Group Backend: CHỈ cho phép traffic (8080) và health check (8081) từ chính SG của ALB
+          resource "aws_security_group" "booking_app_sg" {
+            name   = "booking-app-sg"
+            vpc_id = var.vpc_id
+
+            ingress {
+              description     = "App traffic from ALB SG only"
+              from_port       = 8080
+              to_port         = 8080
+              protocol        = "tcp"
+              security_groups = [var.alb_sg_id]
+            }
+
+            ingress {
+              description     = "Health check port from ALB SG only"
+              from_port       = 8081
+              to_port         = 8081
+              protocol        = "tcp"
+              security_groups = [var.alb_sg_id]
+            }
+          }
+
+          # 3. NACL áp dụng ĐỒNG BỘ cho subnet ứng dụng ở CẢ HAI AZ (mở cổng 8080 & 8081 từ dải LB subnets + ephemeral outbound)
+          resource "aws_network_acl_rule" "allow_alb_healthcheck_in" {
+            for_each       = toset(var.alb_subnet_cidrs) # Gồm cả CIDR subnet LB ở AZ-a lẫn AZ-b!
+            network_acl_id = var.app_nacl_id
+            rule_number    = 110 + index(var.alb_subnet_cidrs, each.key)
+            egress         = false
+            protocol       = "tcp"
+            rule_action    = "allow"
+            cidr_block     = each.key
+            from_port      = 8080
+            to_port        = 8081
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng:**
+            ```bash
+            terraform validate
+            # Kiểm tra bind socket trên máy chủ ở AZ lỗi (phải là 0.0.0.0:8081 hoặc :::8081, không phải 127.0.0.1:8081)
+            ss -tlnp | grep -E "8080|8081"
+            # Xác nhận lý do cụ thể của LB (RequestTimedOut vs HealthCheckPortMismatch) và toàn bộ target chuyển Healthy ở cả 2 AZ
+            aws elbv2 describe-target-health --target-group-arn <TG_ARN>
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử kiểm tra **Cross-Zone Load Balancing** và **Host-based firewall nội bộ (`iptables`/`ufw`/`firewalld`)**: đôi khi nhóm bảo mật bật `ufw` trong OS của riêng một AZ quên mở `8081` nên chỉ một nửa target chết!
+            2. Đảm bảo ALB nằm ở subnet có cả 2 AZ (`az-a`, `az-b`) và SG của ALB cũng mở **egress tới `booking_app_sg` trên cả 8080 lẫn 8081**.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một doanh nghiệp mở rộng từ hai lên mười hai VPC cho các nhóm sản phẩm, mỗi VPC có CIDR không chồng lấn và đều cần truy cập dịch vụ ghi log tập trung cùng hệ thống quản trị ở mạng riêng. Số kết nối peering và mục định tuyến tăng nhanh, một số nhóm bắt đầu vô tình tạo đường kết nối quá rộng; kiến trúc sư mạng phải lựa chọn mô hình kết nối, phân tách lưu lượng và kiểm soát chi phí khi số VPC còn tiếp tục tăng."
         resolve: "Chuyển từ mô hình kết nối điểm-điểm (VPC peering lưới) sang kiến trúc trung tâm (Hub-and-Spoke) sử dụng Transit Gateway hoặc Virtual WAN, trong đó VPC dịch vụ dùng chung (log, quản trị) đóng vai trò hub hoặc spoke được chia sẻ có kiểm soát. Tách bảng định tuyến theo miền (ví dụ tách bảng định tuyến cho môi trường sản xuất, thử nghiệm và shared-services) để các VPC sản phẩm chỉ thấy tuyến về hub chứ không liên thông ngang hàng mặc định, hoặc dùng PrivateLink cho riêng dịch vụ ghi log để tránh mở định tuyến tầng mạng rộng. So sánh chi phí xử lý dữ liệu qua hub với peering trực tiếp chỉ cho vài cặp VPC có lưu lượng cực lớn nhằm tối ưu ngân sách."
         knowledge: "Số kết nối peering lưới đầy đủ tăng theo công thức n(n-1)/2 khi số VPC tăng, gây bùng nổ mục định tuyến và khó kiểm soát quyền truy cập, lại không hỗ trợ định tuyến bắc cầu (non-transitive). Mô hình Hub-and-Spoke qua Transit Gateway tập trung quản lý định tuyến tại một điểm, hỗ trợ tách biệt miền định tuyến theo bảng route riêng, còn PrivateLink cung cấp kết nối một chiều ở tầng dịch vụ mà không cần nối mạng L3 toàn phần."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Dùng **VPC Peering dạng lưới (Full Mesh)** cho `12 VPC` đòi hỏi `12 × 11 / 2 = 66` kết nối peering (lên `30 VPC` sẽ là `435` kết nối!), bùng nổ mục định tuyến, không có tính bắc cầu (non-transitive) và dễ mở nhầm thông toàn bộ các VPC sản phẩm với nhau.
+          - **Phản ví dụ cấu hình:** Chuyển sang Transit Gateway nhưng **gắn tất cả 12 VPC vào một Default Route Table duy nhất** với tính năng *Default Association & Propagation* bật sẵn — làm tất cả VPC Dev, Staging, Prod tự động thông mạng L3 thẳng sang nhau (*flat network*), phá vỡ cô lập bảo mật!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Segmented Hub-and-Spoke Transit Gateway + PrivateLink cho Logging)
+          ```hcl
+          # 1. Transit Gateway TẮT tự động liên thông mặc định để cô lập miền bảo mật
+          resource "aws_ec2_transit_gateway" "enterprise_tgw" {
+            description                     = "Hub-and-Spoke Enterprise TGW"
+            default_route_table_association = "disable"
+            default_route_table_propagation = "disable"
+          }
+
+          # 2. Tách 2 TGW Route Tables: Spoke Prod & Shared-Services (Spokes KHÔNG thấy route sang nhau!)
+          resource "aws_ec2_transit_gateway_route_table" "spokes_rt" {
+            transit_gateway_id = aws_ec2_transit_gateway.enterprise_tgw.id
+          }
+          resource "aws_ec2_transit_gateway_route_table" "shared_hub_rt" {
+            transit_gateway_id = aws_ec2_transit_gateway.enterprise_tgw.id
+          }
+
+          # Spoke chỉ quảng bá tuyến về Shared Hub; Shared Hub quảng bá về các Spoke -> CHẶN spoke-to-spoke!
+          resource "aws_ec2_transit_gateway_route_table_propagation" "shared_sees_spokes" {
+            for_each                       = var.spoke_attachment_ids
+            transit_gateway_attachment_id  = each.value
+            transit_gateway_route_table_id = aws_ec2_transit_gateway_route_table.shared_hub_rt.id
+          }
+
+          # 3. PrivateLink (Endpoint Service -> Interface Endpoint) cho dịch vụ Log tập trung:
+          # Cho phép 12 VPC đẩy log một chiều vào dịch vụ log qua NLB mà KHÔNG mở thông mạng L3 toàn VPC!
+          resource "aws_vpc_endpoint_service" "central_log_service" {
+            acceptance_required        = false
+            network_load_balancer_arns = [var.central_log_nlb_arn]
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng:**
+            ```bash
+            terraform validate
+            # Xác nhận bảng route `spokes_rt` CHỈ chứa CIDR của Shared-Services VPC (không chứa CIDR của 11 VPC Spoke khác!)
+            aws ec2 search-transit-gateway-routes --transit-gateway-route-table-id <SPOKES_RT_ID> \
+              --filters Name=state,Values=active
+            ```
+          - **Case biên cần tự thử:**
+            1. Tối ưu chi phí: So sánh phí dữ liệu qua **Transit Gateway (`~$0.02/GB`)** vs **Direct VPC Peering (`~$0.00` cùng AZ / `$0.01–$0.02/GB` khác AZ)** hoặc **PrivateLink (`~$0.01/GB`)** — với 1–2 cặp VPC trao đổi hàng trăm TB/tháng (như Data Lake <-> Analytics), đặt thêm **1 đường VPC Peering ngoại lệ** cho riêng cặp đó trong khi giữ toàn bộ quản trị chung qua TGW!
+            2. Chặn việc các nhóm tự ý tạo Peering ngoài luồng bằng IAM/SCP `Deny ec2:CreateVpcPeeringConnection` cho tài khoản sản phẩm.
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -64,20 +473,183 @@ caseStudy:
         situation: "Sau một đợt cập nhật tường lửa, ứng dụng trong subnet 10.80.12.0/24 không kết nối được cơ sở dữ liệu ở subnet 10.80.30.0/24, dù nhật ký luồng mạng phía nguồn ghi nhận gói tin được chấp nhận. Truy vấn DNS trả về đúng IP và kết nối chỉ lỗi ở một vùng sẵn sàng; đội trực ca phải đối chiếu nhật ký hai chiều, đường định tuyến và các lớp lọc gói để khoanh vùng sự cố mà không nới lỏng toàn bộ quy tắc an ninh."
         resolve: "Đọc flow log tại giao diện mạng phía cơ sở dữ liệu (10.80.30.0/24) trong vùng sẵn sàng bị lỗi để xác định gói tin SYN bị loại ở chiều vào hay gói SYN-ACK bị chặn ở chiều ra. Kiểm tra NACL gắn với subnet DB tại vùng lỗi (thường thiếu quy tắc cho dải cổng tạm thời ephemeral ports ở chiều outbound) và đối chiếu bảng định tuyến của riêng vùng đó xem có tuyến đè hướng lưu lượng qua tường lửa trung gian hoặc bị sai đích hay không. Sử dụng công cụ kiểm tra đường đi mạng (Reachability Analyzer) để xác nhận chính xác hop/quy tắc gây rớt gói trước khi sửa cục bộ mà không nới lỏng toàn bộ tường lửa."
         knowledge: "Flow log phía nguồn báo ACCEPT chỉ chứng minh tầng kiểm soát xuất phát cho phép gói tin rời đi, không đảm bảo gói tin vượt qua được định tuyến trung gian hoặc tường lửa phía đích. Vì NACL hoạt động không trạng thái (stateless) theo từng subnet và từng vùng sẵn sàng, lỗi chỉ xảy ra ở một AZ rất thường bắt nguồn từ bảng định tuyến hoặc NACL gắn riêng cho subnet ở AZ đó, đặc biệt là chiều phản hồi qua dải ephemeral ports."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Flow Log phía nguồn (`10.80.12.0/24`) ghi `ACCEPT` nghĩa là gói `SYN` đã rời ENI nguồn thành công, nhưng kết nối thất bại chỉ ở **một AZ** -> thủ phạm nằm ở **chốt chặn phía đích hoặc đường giữa trong riêng AZ đó**:
+            1. **Stateless NACL trên subnet DB (`10.80.30.0/24`) ở AZ bị lỗi:** Sau cập nhật, NACL mở `Inbound 5432` nhưng quên `Outbound 1024-65535` (ephemeral ports), làm gói `SYN` lọt vào DB rồi gói `SYN-ACK` trả về bị NACL chiều ra **DROP**!
+            2. Hoặc Security Group phía DB thiếu rule từ `10.80.12.0/24`, hoặc Route Table của AZ đó có tuyến đè `/24` chệch sang thiết bị tường lửa trung gian đang chặn cổng DB.
+          - **Phản ví dụ ứng phó:** Mở tạm toàn bộ Security Group / NACL thành `Allow All (0.0.0.0/0)` trên môi trường sản xuất để test (phá vỡ hàng rào bảo mật DB), thay vì đọc Flow Log phía ENI đích và dùng Reachability Analyzer.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Chẩn đoán Flow Log 2 chiều + Reachability Analyzer + Sửa cục bộ NACL)
+          **Bước A — Truy vấn Flow Log phía ENI đích & chạy Reachability Analyzer tìm chính xác Rule ID gây rớt gói:**
+          ```bash
+          # 1. Xem Flow Log gắn với ENI của DB tại AZ bị lỗi (lọc theo IP nguồn App và trạng thái REJECT)
+          aws logs filter-log-events --log-group-name /vpc/flow-logs \
+            --filter-pattern '[version, account, eni="<DB_ENI_ID>", srcaddr="10.80.12.*", dstaddr="10.80.30.*", ..., action="REJECT"]'
+
+          # 2. Chạy VPC Reachability Analyzer xác định chính xác hop nào (NACL rule hay SG hay Route) đang chặn
+          PATH_ID=$(aws ec2 create-network-insights-path --source <APP_ENI_ID> --destination <DB_ENI_ID> \
+            --protocol tcp --destination-port 5432 --query "NetworkInsightsPath.NetworkInsightsPathId" --output text)
+          aws ec2 start-network-insights-analysis --network-insights-path-id "${PATH_ID}"
+          ```
+
+          **Bước B — Khắc phục chính xác NACL chiều ra cho dải ephemeral ports mà không nới lỏng quy tắc bảo mật khác:**
+          ```hcl
+          # Bổ sung đúng rule Outbound ephemeral ports trả lời về App subnet 10.80.12.0/24 cho NACL của DB subnet ở AZ lỗi
+          resource "aws_network_acl_rule" "db_nacl_ephemeral_out" {
+            network_acl_id = var.db_az_error_nacl_id
+            rule_number    = 120
+            egress         = true
+            protocol       = "tcp"
+            rule_action    = "allow"
+            cidr_block     = "10.80.12.0/24"
+            from_port      = 1024
+            to_port        = 65535
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng:**
+            ```bash
+            terraform validate
+            # Chạy lại Reachability Analyzer: Status phải chuyển sang `NetworkPathFound = true` kèm danh sách từng hop (ENI -> SG -> NACL -> Route -> ENI)
+            aws ec2 describe-network-insights-analyses --network-insights-analysis-ids <ANALYSIS_ID> \
+              --query "NetworkInsightsAnalyses[0].{Found:NetworkPathFound,Explanations:Explanations[].ExplanationCode}"
+            nc -zv -w 3 10.80.30.10 5432
+            ```
+          - **Case biên cần tự thử:**
+            1. Chú ý thứ tự **`rule_number` trong NACL**: nếu có một rule `DENY` tổng quát ở số nhỏ hơn (ví dụ rule `50`), rule `ALLOW` thêm vào ở số `120` sẽ **không bao giờ được khớp** — luôn kiểm tra `aws ec2 describe-network-acls` theo thứ tự số quy tắc tăng dần!
+            2. Bật sẵn **VPC Flow Logs ghi cả `ACCEPT` lẫn `REJECT`** (lưu về CloudWatch Logs hoặc S3 Parquet) với custom format chứa `tcp-flags` (`SYN` = 2, `SYN-ACK` = 18) để phân biệt tức thì gói khởi tạo bị chặn hay gói trả về bị chặn.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một cổng thanh toán mở hỗ trợ IPv6 cho các dịch vụ nội bộ trong VPC dual-stack, trong khi hệ thống giám sát lưu lượng đi ra ngoài và danh sách đích được phép trước đây chỉ thiết kế cho IPv4 qua NAT. Sau khi bật IPv6, một số phiên gọi API đi theo tuyến khác với dự kiến và không xuất hiện trong báo cáo giám sát cũ; nhóm an ninh mạng cần đánh giá lộ trình IPv4/IPv6, điểm kiểm soát truy cập và khả năng quan sát trước khi mở rộng triển khai."
         resolve: "Rà soát toàn bộ bảng định tuyến của các subnet dual-stack để kiểm tra tuyến mặc định ::/0 (có thể đang đi thẳng qua Egress-Only Internet Gateway hoặc Internet Gateway thay vì qua thiết bị kiểm soát egress), vì IPv6 không đi qua NAT Gateway IPv4 truyền thống. Cập nhật danh sách đích được phép (allowlist), tường lửa tầng mạng/FQDN và cấu hình thu thập Flow Logs/DNS Logs để ghi nhận đồng thời cả phiên IPv4 và IPv6, hoặc tạm tắt tuyến/gán IPv6 ra ngoài tại những subnet chưa hỗ trợ kiểm soát và giám sát đầy đủ. Chỉ mở rộng triển khai dual-stack sau khi mọi luồng egress IPv6 đều đi qua cùng điểm kiểm soát an ninh và quan sát."
         knowledge: "Trong VPC dual-stack, ngăn xếp IPv4 và IPv6 có địa chỉ, bảng định tuyến (0.0.0.0/0 và ::/0) và cơ chế ra Internet tách biệt (NAT Gateway cho IPv4, Egress-Only Internet Gateway hoặc firewall egress cho IPv6). Khi ứng dụng hoặc DNS ưu tiên trả về bản ghi AAAA (IPv6) theo cơ chế Happy Eyeballs, lưu lượng sẽ rẽ sang tuyến IPv6 và vượt qua các chốt kiểm soát/giám sát chỉ gắn trên đường đi IPv4."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Trong VPC dual-stack, IPv4 và IPv6 dùng **hai mặt phẳng định tuyến và bảo mật tách biệt**:
+            1. Ứng dụng/HTTP client (theo thuật toán *Happy Eyeballs* RFC 8305) phân giải cả bản ghi `A` (IPv4) lẫn `AAAA` (IPv6) rồi ưu tiên chọn kết nối **IPv6**.
+            2. IPv6 **không đi qua NAT Gateway IPv4** (`0.0.0.0/0`), mà đi theo tuyến **`::/0 -> Egress-Only Internet Gateway (EIGW)` hoặc `Internet Gateway`** — **đi vòng hoàn toàn qua thiết bị kiểm soát egress/allowlist IPv4** và **lọt khỏi hệ thống giám sát đặt tại NAT/Proxy IPv4**!
+          - **Phản ví dụ xử lý:** Chặn cổng `443` trên `0.0.0.0/0` ở Security Group nhưng **quên rule `::/0`** (hoặc ngược lại trong NACL), khiến lưu lượng IPv6 vẫn tiếp tục thoát ra ngoài không kiểm soát!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Kiểm soát Egress Dual-Stack đồng bộ `::/0` + Dual-Stack Flow Logs & DNS Logs)
+          ```hcl
+          # 1. Tạm cô lập đường ra Internet IPv6 trên các private subnet thanh toán cho tới khi có Firewall dual-stack:
+          # Route Table CHỈ có local IPv6 của VPC (không thêm ::/0 -> EIGW/IGW); hoặc trỏ ::/0 qua AWS Network Firewall endpoint!
+          resource "aws_route_table" "payment_dualstack_rt" {
+            vpc_id = var.vpc_id
+
+            route {
+              cidr_block     = "0.0.0.0/0"
+              nat_gateway_id = var.nat_gateway_id # Hoặc firewall_endpoint cho IPv4
+            }
+            # Nếu đã triển khai Egress Firewall hỗ trợ IPv6:
+            route {
+              ipv6_cidr_block  = "::/0"
+              vpc_endpoint_id  = var.dualstack_firewall_endpoint_id # Đi qua CÙNG điểm kiểm soát an ninh!
+            }
+          }
+
+          # 2. Security Group kiểm soát chặt CẢ IPv4 lẫn IPv6 (chỉ mở tới CIDR đối tác cụ thể, không mở ::/0)
+          resource "aws_security_group" "payment_egress_dualstack" {
+            name   = "payment-dualstack-egress"
+            vpc_id = var.vpc_id
+
+            egress {
+              description      = "Partner API IPv4"
+              from_port        = 443
+              to_port          = 443
+              protocol         = "tcp"
+              cidr_blocks      = ["203.0.113.50/32"]
+            }
+            egress {
+              description      = "Partner API IPv6 (allowlist tường minh)"
+              from_port        = 443
+              to_port          = 443
+              protocol         = "tcp"
+              ipv6_cidr_blocks = ["2001:db8:abcd::/48"]
+            }
+          }
+
+          # 3. VPC Flow Logs + Route 53 Query Logging quan sát cả phiên IPv4 và IPv6
+          resource "aws_flow_log" "dualstack_flow" {
+            vpc_id          = var.vpc_id
+            traffic_type    = "ALL"
+            log_destination = var.flow_log_bucket_arn
+            log_format      = "$${version} $${interface-id} $${srcaddr} $${dstaddr} $${srcport} $${dstport} $${protocol} $${action}"
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng:**
+            ```bash
+            terraform validate
+            # Kiểm tra tuyến ::/0 trên toàn bộ VPC subnet và kiểm thử gọi API ngoài bằng cờ ép -4 và -6
+            aws ec2 describe-route-tables --filters Name=vpc-id,Values=<VPC_ID> \
+              --query "RouteTables[].Routes[?DestinationIpv6CidrBlock!=null]"
+            curl -6 -I --max-time 5 https://api.partner.example.test # Phải đi qua Firewall Endpoint & xuất hiện trong Flow Logs!
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử truy cập một địa chỉ ngoài allowlist qua `curl -6`: xác nhận cả Security Group (`ipv6_cidr_blocks`) lẫn Network Firewall đồng loạt chặn và ghi `REJECT` đầy đủ địa chỉ IPv6 trong Flow Log.
+            2. Kiểm tra chính phía **đối tác thanh toán**: đối tác đã hỗ trợ whitelist dải IPv6 của bạn chưa (nếu chưa, chỉ bật IPv6 nội bộ trong VPC và **không cấp đường ra `::/0`** để mọi cuộc gọi ra đối tác vẫn đi bằng IPv4 qua NAT Gateway cố định IP).
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Một nền tảng học trực tuyến đặt các nút ứng dụng tự động mở rộng trong subnet /27 của mỗi vùng sẵn sàng để tách biệt với mạng cơ sở dữ liệu. Trong mùa thi, số nút mới không thể khởi tạo dù tài nguyên tính toán vẫn còn, và việc bổ sung subnet có nguy cơ xung đột với dải CIDR đã quảng bá qua kết nối hybrid; nhóm hạ tầng cần xem xét quy hoạch địa chỉ, phân bố subnet và đường kết nối để mở rộng dịch vụ mà không làm gián đoạn kỳ thi."
         resolve: "Kiểm kê toàn bộ không gian IP còn trống trong VPC và danh sách tiền tố đang quảng bá qua kết nối hybrid để chọn dải phụ trợ (secondary CIDR) hoàn toàn không chồng lấn, hoặc tạo cụm subnet /24 mới dành riêng cho nhóm nút tự động mở rộng. Trước mắt trong kỳ thi nếu không kịp chuyển đổi nút đang chạy, triển khai nhóm tài nguyên mới ở các subnet có prefix rộng hơn đã cấp (hoặc subnet phụ trợ mới tạo) và chuyển dần lưu lượng qua bộ cân bằng tải theo kiểu cuốn chiếu để không gián đoạn phiên thi. Cập nhật thông báo tuyến BGP và quy hoạch sẵn dải dự phòng cho từng tầng trước các đợt cao điểm."
         knowledge: "Một subnet /27 chỉ có 32 địa chỉ IPv4, trừ đi các địa chỉ dành riêng của nhà cung cấp đám mây (thường 5 IP đầu/cuối) nên thực tế chỉ còn khoảng 27 IP khả dụng, rất dễ cạn kiệt khi dịch vụ tự động mở rộng hoặc chạy nhiều pod/container. Ngoài ra, không thể thay đổi trực tiếp kích thước CIDR của subnet đang tồn tại; việc mở rộng đòi hỏi tạo subnet mới từ không gian CIDR chưa dùng hoặc gắn secondary CIDR cho VPC mà vẫn bảo toàn tính không chồng lấn với mạng hybrid."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Subnet `/27` chỉ chứa `32` địa chỉ IPv4; sau khi trừ `5` IP dành riêng của đám mây (network, router, DNS, reserved, broadcast), chỉ còn **`27` IP khả dụng** cho mỗi AZ! Khi nền tảng học trực tuyến auto-scale trong mùa thi (đặc biệt nếu chạy container/EKS VPC CNI mỗi Pod ăn thêm IP), subnet nhanh chóng cạn sạch IP (`InsufficientFreeAddressesInSubnet`) làm nút mới không thể khởi tạo dù máy chủ và quota vCPU vẫn dư.
+          - **Phản ví dụ vận hành:** Cố tìm cách "sửa trực tiếp" `/27` thành `/24` bằng Terraform `cidr_block` (AWS/Cloud bắt buộc **xóa và tạo lại subnet**, gây sập toàn bộ kỳ thi đang chạy!), hoặc gắn đại một dải `/16` phụ vào VPC mà không đối chiếu bảng tuyến hybrid đang quảng bá qua VPN/Direct Connect.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Secondary Non-Overlapping VPC CIDR + Subnet `/24` mở rộng Zero-Downtime + Rolling ASG)
+          ```hcl
+          # 1. Gắn Secondary CIDR đã kiểm tra KHÔNG trùng với On-prem/Hybrid (ví dụ 10.92.0.0/20 = 4096 IPs)
+          resource "aws_vpc_ipv4_cidr_block_association" "exam_expansion_cidr" {
+            vpc_id     = var.vpc_id
+            cidr_block = "10.92.0.0/20"
+          }
+
+          # 2. Tạo các subnet /24 mới (251 IP khả dụng/AZ) trải đều 3 AZ dùng chung Route Table Private hiện có
+          resource "aws_subnet" "app_expanded_subnets" {
+            for_each          = { az_a = "10.92.1.0/24", az_b = "10.92.2.0/24", az_c = "10.92.3.0/24" }
+            vpc_id            = aws_vpc_ipv4_cidr_block_association.exam_expansion_cidr.vpc_id
+            cidr_block        = each.value
+            availability_zone = var.az_map[each.key]
+            tags              = { Name = "exam-app-expanded-${each.key}" }
+          }
+
+          resource "aws_route_table_association" "app_expanded_rt" {
+            for_each       = aws_subnet.app_expanded_subnets
+            subnet_id      = each.value.id
+            route_table_id = var.existing_app_private_rt_id[each.key] # Dùng chung NAT/TGW route theo từng AZ
+          }
+
+          # 3. Bổ sung các subnet /24 mới vào Auto Scaling Group ngay lập tức (KHÔNG xóa subnet /27 đang phục vụ thi!)
+          resource "aws_autoscaling_group" "exam_app_asg" {
+            name                = "edtech-exam-app-asg"
+            vpc_zone_identifier = concat(var.legacy_27_subnet_ids, [for s in aws_subnet.app_expanded_subnets : s.id])
+            target_group_arns   = [var.alb_target_group_arn]
+            min_size            = 12
+            max_size            = 200
+            # Các nút scale-out mới sẽ tự động chọn subnet /24 còn trống IP; sau kỳ thi mới loại bỏ dần subnet /27
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng:**
+            ```bash
+            terraform validate
+            # 1. Đối chiếu toàn bộ tuyến hybrid đang học qua BGP/TGW trước khi gắn 10.92.0.0/20 để chắc chắn 0% trùng lặp
+            aws ec2 search-transit-gateway-routes --transit-gateway-route-table-id <TGW_RT_ID> --filters Name=state,Values=active
+            # 2. Xác nhận các subnet mới có ~251 IP trống và được nhận vào ASG không rớt bất kỳ nút đang chạy nào
+            aws ec2 describe-subnets --filters Name=cidr-block,Values=10.92.* \
+              --query "Subnets[].{ID:SubnetId,AZ:AvailabilityZone,AvailableIPs:AvailableIpAddressCount}"
+            ```
+          - **Case biên cần tự thử:**
+            1. Đảm bảo cập nhật **Security Group & NACL của Database tier** cũng cho phép lưu lượng từ dải phụ `10.92.0.0/20` (hoặc dùng **Security Group referencing** theo SG ID của App tier thay vì hardcode CIDR `/27`, khi đó thêm subnet mới sẽ hoạt động ngay mà không phải sửa firewall DB!).
+            2. Nếu ứng dụng trên đường kết nối hybrid cần truy cập nút mới ở `10.92.0.0/20`, nhớ cập nhật danh sách tiền tố được quảng bá qua BGP/Direct Connect/VPN trước khi chuyển traffic vào dải mới.
         readmeRelated:
           anchorList: []

@@ -5,67 +5,312 @@ interviewQuestion:
       - index: 0
         question: "Bạn phân biệt user account, group và process identity trong cơ chế kiểm soát truy cập của hệ điều hành như thế nào?"
         knowledge: "Ba thực thể định danh trong kiểm soát truy cập OS: User account là danh tính lưu trữ tĩnh đại diện cho người dùng hoặc dịch vụ; Group là tập hợp các user account để gán quyền theo nhóm; Process identity là ngữ cảnh danh tính động gắn vào tiến trình đang chạy (UID/GID trên Linux hoặc Access Token trên Windows) mà kernel dùng trực tiếp để xét quyền."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          User account và group là định danh **tĩnh** lưu trong cấu hình hệ thống để quản lý người dùng và phân quyền nhóm, còn process identity là ngữ cảnh danh tính **động** gắn với từng tiến trình đang chạy mà kernel trực tiếp dùng để quyết định `Allow` hay `Deny`.
+
+          **2. Cơ chế & So sánh:**
+          | Thực thể | Bản chất | Nơi lưu / tồn tại | Vai trò kiểm soát truy cập |
+          |---|---|---|---|
+          | **User account** | Định danh tĩnh cho người/dịch vụ | `/etc/passwd` (Linux), SAM/AD (Windows) | Gốc sở hữu tài nguyên và xác thực đăng nhập |
+          | **Group** | Tập hợp các user account | `/etc/group` (Linux), AD/SAM Groups | Gom quyền truy cập chung, giảm gán quyền lẻ |
+          | **Process identity** | Ngữ cảnh danh tính động khi chạy | Kernel `cred` (`eUID/eGID`), Windows Access Token | Được kernel đối chiếu trực tiếp tại mỗi syscall |
+
+          **3. Ví dụ minh họa ngắn:**
+          Khi user `alice` chạy chương trình `/usr/bin/passwd` (có bit SUID thuộc `root`), tài khoản tĩnh vẫn là `alice`, nhưng process identity có `rUID=alice` và `eUID=0 (root)` để ghi được vào `/etc/shadow`:
+          ```bash
+          id alice                        # Tài khoản tĩnh: uid=1001(alice)
+          ps -eo pid,ruid,euid,comm       # Tiến trình đang chạy: ruid=1001, euid=0
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Thay đổi user hoặc group trong `/etc/group` không tự động cập nhật **process identity** của các tiến trình hay shell đã mở từ trước; tiến trình phải khởi tạo phiên mới mới nhận danh sách nhóm mới.
         readmeRelated: {anchorList: []}
       - index: 1
         question: "UID và GID trên Linux đại diện cho điều gì, và kernel sử dụng chúng khi kiểm tra quyền truy cập ra sao?"
         knowledge: "Bản chất số học của định danh trên Linux: kernel không lưu hay so khớp tên tài khoản chuỗi văn bản mà chỉ làm việc với số nguyên UID (User ID) và GID (Group ID); khi tiến trình mở tệp hay truy cập tài nguyên, kernel đối chiếu UID/GID hiệu lực của tiến trình với UID chủ sở hữu, GID nhóm sở hữu và các mục ACL số học của đối tượng."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          UID (User ID) và GID (Group ID) là **số nguyên** đại diện cho người dùng và nhóm ở tầng nhân Linux; kernel hoàn toàn không biết tên chuỗi như `alice` hay `devs` mà chỉ so khớp các giá trị số nguyên này khi xét quyền.
+
+          **2. Cơ chế kiểm tra quyền của kernel:**
+          - **Lưu trữ trên inode:** Mỗi tệp/thư mục lưu chủ sở hữu và nhóm dưới dạng số (`uid`, `gid`), không lưu tên văn bản.
+          - **Đối chiếu tại `open()`:** Kernel lấy `fsuid` (thường bằng `eUID`), `fsgid` và danh sách `supplementary GIDs` từ cấu trúc tiến trình, so sánh theo thứ tự `owner UID -> group GIDs -> others` (hoặc các entry số học trong POSIX ACL).
+          - **Ánh xạ hiển thị:** Các lệnh user-space như `ls -l`, `ps` dùng thư viện NSS để dịch từ số UID/GID sang tên dễ đọc cho con người.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```bash
+          stat -c "%u:%g %U:%G %a %n" /var/log/app.log
+          # Output: 1001:1002 appuser:appgroup 640 /var/log/app.log
+          # Nếu container mount tệp này mà trong container UID 1001 tên là "nginx", kernel vẫn coi là khớp chủ sở hữu.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy container/NFS:** Hai máy khác nhau có cùng tên user `app` nhưng khác số UID (`1000` vs `1001`) sẽ bị lỗi `Permission denied` vì kernel chỉ so sánh số `1000 != 1001`.
         readmeRelated: {anchorList: []}
       - index: 2
         question: "Bạn giải thích vai trò của các trường trong /etc/passwd và vì sao mật khẩu không nên được lưu trực tiếp trong tệp này như thế nào?"
         knowledge: "Cấu trúc 7 trường trong /etc/passwd (username:password_placeholder:UID:GID:GECOS:home:shell): tệp này cần quyền đọc cho mọi người dùng (644) để các lệnh như ls hay ps phân giải UID sang tên; do đó nếu lưu mật khẩu băm trực tiếp ở trường thứ hai sẽ khiến mọi tài khoản cục bộ đều đọc và bẻ khóa ngoại tuyến được, nên buộc phải chuyển sang /etc/shadow (đặt ký tự 'x')."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          `/etc/passwd` là cơ sở dữ liệu tài khoản cục bộ gồm 7 trường dùng để ánh xạ tên người dùng với UID/GID, thư mục home và shell; mật khẩu không được lưu ở đây vì tệp phải có quyền đọc công khai (`644`) cho mọi user.
+
+          **2. Cấu trúc 7 trường & Lý do tách mật khẩu:**
+          `username:password_placeholder:UID:GID:GECOS:home_dir:login_shell`
+          - **Trường 1 (`username`) & 3–4 (`UID:GID`):** Ánh xạ tên ↔ số định danh.
+          - **Trường 2 (`x`):** Trước đây chứa password hash, nay chỉ giữ ký tự `x` báo hiệu hash nằm ở `/etc/shadow`.
+          - **Trường 5–7 (`GECOS:home:shell`):** Thông tin mô tả, thư mục chính và shell đăng nhập (hoặc `/usr/sbin/nologin` với service account).
+          - **Vì sao không lưu hash ở đây:** Các công cụ thường dùng (`ls -l`, `ps`, `id`) chạy dưới user thường đều cần đọc `/etc/passwd` để dịch UID ra tên; nếu đặt password hash vào tệp `644`, bất kỳ tài khoản cục bộ nào cũng sao chép được hash để tấn công brute-force ngoại tuyến.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```text
+          alice:x:1001:1001:Alice Nguyen:/home/alice:/bin/bash
+          nginx:x:998:996:Nginx user:/var/cache/nginx:/usr/sbin/nologin
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu trường thứ 2 để **rỗng** (`alice::1001:...`), một số cấu hình PAM cho phép đăng nhập không cần mật khẩu; nếu thay bằng `*` hoặc `!` trong `/etc/shadow`, tài khoản bị khóa đăng nhập bằng mật khẩu.
         readmeRelated: {anchorList: []}
       - index: 3
         question: "Bạn mô tả cách /etc/shadow bảo vệ thông tin xác thực và những quyền truy cập nào cần áp dụng cho tệp này như thế nào?"
         knowledge: "Cơ chế bảo vệ mật khẩu của /etc/shadow: lưu mật khẩu dạng băm một chiều kèm salt ngẫu nhiên và thuật toán mạnh (như yescrypt/SHA-512) cùng chính sách hết hạn mật khẩu; tệp phải thuộc sở hữu root (nhóm shadow trên một số distro) với quyền hạn chế chặt (640 hoặc 000/600) để người dùng thường không thể đọc."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          `/etc/shadow` bảo vệ thông tin xác thực bằng cách tách chuỗi băm mật khẩu (kèm salt ngẫu nhiên và thuật toán băm chậm) cùng chính sách vòng đời mật khẩu sang một tệp riêng chỉ cho phép `root` (và nhóm `shadow` đọc nếu cần) truy cập.
+
+          **2. Cơ chế bảo vệ & Quyền truy cập chuẩn:**
+          - **Cấu trúc băm an toàn (`$id$salt$hash`):** Ví dụ `$y$` (yescrypt) hoặc `$6$` (SHA-512 crypt) kèm salt ngẫu nhiên chống rainbow table và làm chậm brute-force.
+          - **Chính sách vòng đời (9 trường):** Lưu ngày đổi gần nhất, số ngày tối thiểu/tối đa phải đổi, cảnh báo trước hết hạn, thời gian khóa sau hết hạn.
+          - **Quyền truy cập bắt buộc:**
+            - Trên Debian/Ubuntu: `root:shadow`, mode `0640` (`-rw-r-----`) để các trình kiểm tra mật khẩu SGID `shadow` (như `unix_chkpwd`) hoạt động mà không cần toàn quyền root.
+            - Trên RHEL/CentOS: `root:root`, mode `0000` (`----------`) — chỉ `root` (có `CAP_DAC_OVERRIDE`) đọc/ghi được.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```text
+          alice:$6$randomSalt99$hashedPayload...:19800:0:99999:7:::
+          svc_app:!:19800:0:99999:7:::    # Dấu '!' khóa đăng nhập bằng mật khẩu
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Dấu `!` hoặc `*` trong `/etc/shadow` chỉ khóa xác thực mật khẩu; người dùng vẫn đăng nhập được qua **SSH public key** trừ khi đặt thêm shell `nologin` hoặc hết hạn tài khoản (`usermod -e 1`).
         readmeRelated: {anchorList: []}
       - index: 4
         question: "Bạn phân biệt primary group và supplementary groups của một tài khoản Linux trong quá trình truy cập tài nguyên như thế nào?"
         knowledge: "Vai trò hai loại nhóm trên Linux: Primary group (lưu ở trường GID của /etc/passwd) là nhóm mặc định gắn làm nhóm sở hữu khi người dùng tạo tệp/thư mục mới (nếu không có setgid); Supplementary groups (khai báo trong /etc/group) là các nhóm bổ sung giúp người dùng hưởng thêm quyền truy cập các tài nguyên thuộc sở hữu của nhiều nhóm khác nhau."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Primary group là nhóm mặc định đại diện cho người dùng khi **tạo tệp/thư mục mới**, còn supplementary groups là các nhóm phụ bổ sung giúp người dùng **được hưởng quyền truy cập** của nhiều nhóm khác nhau cùng lúc.
+
+          **2. So sánh hai loại nhóm:**
+          | Tiêu chí | Primary Group | Supplementary Groups |
+          |---|---|---|
+          | **Nơi khai báo** | Trường GID thứ 4 trong `/etc/passwd` | Danh sách thành viên ở cuối dòng `/etc/group` |
+          | **Số lượng** | Đúng 1 nhóm cho mỗi user | 0 hoặc nhiều nhóm |
+          | **Tạo tệp mới** | Gắn làm group owner mặc định (nếu thư mục không bật `setgid`) | Không tự gắn khi tạo tệp |
+          | **Kiểm tra quyền truy cập** | Kết hợp cùng supplementary groups trong danh sách GID tiến trình | Mở rộng quyền vào tài nguyên thuộc các nhóm khác |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```bash
+          id alice
+          # uid=1001(alice) gid=1001(alice) groups=1001(alice),27(sudo),1005(devs)
+          touch note.txt && ls -l note.txt
+          # -rw-r--r-- 1 alice alice 0 ... note.txt  (mang primary group 'alice', vẫn đọc được file nhóm 'devs')
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Lỗi rất hay gặp khi dùng `usermod -G devs alice` (thiếu cờ `-a` append): lệnh sẽ **xóa sạch** toàn bộ supplementary groups cũ (như `sudo`, `docker`) và chỉ giữ lại `devs`. Luôn phải dùng `usermod -aG`.
         readmeRelated: {anchorList: []}
       - index: 5
         question: "Bạn giải thích NSS giúp Linux tra cứu người dùng và nhóm từ local files, LDAP hoặc nguồn danh tính khác như thế nào?"
         knowledge: "Cơ chế Name Service Switch (/etc/nsswitch.conf): cung cấp lớp trừu tượng cho thư viện chuẩn C (getpwnam, getgrgid) định tuyến thứ tự tra cứu cơ sở dữ liệu passwd/group qua các backend cấu hình (như files, sss/SSSD, ldap, winbind) mà không buộc từng ứng dụng phải biết danh tính lưu ở đâu."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          NSS (Name Service Switch) đóng vai trò **bộ định tuyến trừu tượng** trong `glibc`, giúp mọi lệnh và ứng dụng Linux tra cứu thông tin user/group từ nhiều nguồn (file cục bộ, SSSD/LDAP, Active Directory) theo thứ tự cấu hình trong `/etc/nsswitch.conf` mà không cần sửa code ứng dụng.
+
+          **2. Cơ chế hoạt động:**
+          - **Luồng gọi chuẩn:** Khi `ls`, `id`, `sshd` hoặc `sudo` gọi các hàm C như `getpwnam()` hay `getgrgid()`, `glibc` đọc `/etc/nsswitch.conf`.
+          - **Định tuyến theo thứ tự:** Ví dụ dòng `passwd: files sss` khiến `glibc` tải `libnss_files.so` đọc `/etc/passwd` trước; nếu không thấy mới gọi `libnss_sss.so` truy vấn daemon SSSD (kết nối LDAP/AD kèm cache cục bộ).
+          - **Tách biệt tra cứu với xác thực:** NSS chỉ trả về danh tính (UID, GID, home, shell); việc kiểm tra mật khẩu/token do PAM đảm nhận.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```ini
+          # /etc/nsswitch.conf
+          passwd:         files sss
+          group:          files sss
+          shadow:         files sss
+          ```
+          ```bash
+          getent passwd alice   # Kiểm tra tra cứu qua toàn bộ stack NSS (files + sss)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Không dùng `cat /etc/passwd` để kiểm tra user có tồn tại trên máy join AD/LDAP; phải dùng `getent passwd <user>` vì `cat` bỏ qua NSS.
+          - Tránh đặt `ldap` trực tiếp trước `files` để khi mất mạng vẫn đăng nhập được bằng tài khoản `root` hoặc local emergency user.
         readmeRelated: {anchorList: []}
       - index: 6
         question: "Bạn mô tả vai trò của PAM trong xác thực và quản lý phiên đăng nhập trên Linux như thế nào?"
         knowledge: "Kiến trúc module hóa Pluggable Authentication Modules (/etc/pam.d/): tách rời logic xác thực khỏi ứng dụng (ssh, sudo, login) thông qua bốn nhóm stack gồm auth (xác minh danh tính), account (kiểm tra hiệu lực/giờ đăng nhập), password (cập nhật mật khẩu) và session (dựng môi trường, mount thư mục, đặt limits/audit khi mở phiên)."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          PAM (Pluggable Authentication Modules) là kiến trúc middleware tách rời quy trình xác thực và thiết lập phiên khỏi mã nguồn từng dịch vụ (`sshd`, `sudo`, `login`), cho phép quản trị viên tùy biến chính sách qua các tệp cấu hình trong `/etc/pam.d/`.
+
+          **2. Bốn nhóm module (Management Groups) của PAM:**
+          - **`auth`:** Xác minh người dùng là ai (mật khẩu qua `pam_unix`, MFA/OTP, SSSD/Kerberos).
+          - **`account`:** Kiểm tra tài khoản có được phép vào lúc này không (hết hạn, bị khóa, giới hạn khung giờ hay nhóm cho phép).
+          - **`password`:** Xử lý đổi mật khẩu và kiểm tra độ phức tạp (`pam_pwquality`).
+          - **`session`:** Dựng và dọn môi trường khi mở/đóng phiên (tạo home directory `pam_mkhomedir`, đặt `ulimit` qua `pam_limits`, gán `loginuid` audit qua `pam_loginuid`).
+
+          **3. Ví dụ minh họa ngắn:**
+          ```text
+          # /etc/pam.d/sshd (trích đoạn)
+          auth       required     pam_faillock.so preauth silent deny=5 unlock_time=600
+          account    required     pam_nologin.so
+          session    required     pam_limits.so
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Hiểu rõ control flags (`required`, `requisite`, `sufficient`, `optional`): đặt sai `sufficient` lên trên một rule `required` bảo mật (như kiểm tra khóa tài khoản) có thể khiến user bị khóa vẫn vượt qua xác thực!
         readmeRelated: {anchorList: []}
       - index: 7
         question: "Bạn tạo, sửa, khóa và xóa tài khoản Linux bằng useradd, usermod, passwd và userdel theo quy trình nào?"
         knowledge: "Vòng đời quản trị tài khoản cục bộ trên Linux: tạo tài khoản bằng useradd (chỉ định -r cho system account, -m/-M, -s, -u/-g/-G); điều chỉnh thuộc tính hoặc nhóm bổ sung với usermod (-aG để không ghi đè nhóm cũ); khóa/đặt mật khẩu qua passwd -l / usermod -L; và xóa sạch tài khoản (kèm rà soát tệp sở hữu còn sót) bằng userdel."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Quản trị vòng đời tài khoản Linux cần thực hiện nhất quán từ khâu cấp phát tối thiểu (`useradd`), cập nhật không ghi đè nhóm (`usermod -aG`), khóa an toàn (`usermod -L` / `passwd -l`) cho tới xóa bỏ kèm dọn dẹp tệp sở hữu (`userdel`).
+
+          **2. Quy trình chuẩn theo từng giai đoạn:**
+          - **Tạo tài khoản (`useradd`):** Người dùng thường dùng `-m -s /bin/bash`; tài khoản dịch vụ dùng `-r -M -s /usr/sbin/nologin` (UID hệ thống, không tạo home, không shell).
+          - **Sửa tài khoản (`usermod`):** Thêm nhóm phụ luôn dùng `-aG` để bảo toàn nhóm hiện có; đổi shell/home khi cần.
+          - **Khóa tài khoản (`passwd -l` / `usermod -L`):** Thêm `!` vào hash trong `/etc/shadow` để chặn đăng nhập mật khẩu (kết hợp `-e 1` và đổi shell sang `nologin` nếu khóa toàn diện).
+          - **Xóa tài khoản (`userdel`):** Dùng `userdel -r` để xóa home/mail spool, sau đó quét tệp mồ côi trên toàn filesystem trước khi tái sử dụng UID.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```bash
+          useradd -r -M -s /usr/sbin/nologin -c "Payment Service" svc_pay
+          usermod -aG cert_readers svc_pay
+          usermod -L -e 1 -s /usr/sbin/nologin old_dev
+          find / -nouser -o -nogroup 2>/dev/null   # Kiểm tra tệp mồ côi sau userdel
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - `userdel` sẽ từ chối xóa nếu user còn tiến trình đang chạy (trừ khi dùng `-f` dễ gây hệ quả không mong muốn); cần dừng tiến trình và thu hồi SSH key trước.
         readmeRelated: {anchorList: []}
       - index: 8
         question: "Bạn lựa chọn UID và GID cho tài khoản người dùng, tài khoản hệ thống và service account dựa trên nguyên tắc nào?"
         knowledge: "Quy ước dải UID/GID theo chuẩn phân phối Linux (/etc/login.defs): UID 0 dành riêng cho root; dải thấp (thường < 1000, như 100–999) cấp cho tài khoản hệ thống và service account nhằm tách biệt rõ khỏi người dùng thường (>= 1000); trong môi trường nhiều máy/NFS/container cần đồng bộ UID/GID nhất quán để tránh lệch chủ sở hữu."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Việc chọn UID/GID tuân theo quy ước phân dải trong `/etc/login.defs` để tách biệt tài khoản hệ thống/dịch vụ khỏi người dùng tương tác, đồng thời đảm bảo tính nhất quán số học trên toàn bộ cụm máy chủ, NFS và container.
+
+          **2. Nguyên tắc phân dải UID/GID:**
+          | Đối tượng | Dải UID/GID chuẩn | Nguyên tắc thiết kế |
+          |---|---|---|
+          | **Siêu quản trị (`root`)** | `0` | Duy nhất cho `root`; không tạo thêm tài khoản thứ hai có UID 0 |
+          | **System / Service account** | `< 1000` (tĩnh `1–99` hoặc động `100–999`) | Tạo bằng `useradd -r`; mỗi dịch vụ một UID riêng để cô lập quyền |
+          | **Người dùng thường** | `>= 1000` (`1000–60000`) | Khai báo theo `UID_MIN`/`UID_MAX` trong `/etc/login.defs` |
+          | **Tài khoản domain / container** | Dải cao riêng (vd `100000+` hoặc AD RID mapping) | Tránh xung đột với UID cục bộ trên từng host |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```bash
+          grep -E "^(SYS_)?(UID|GID)_(MIN|MAX)" /etc/login.defs
+          # Cấp UID/GID cố định giữa các node dùng chung NFS share:
+          groupadd -g 950 app_shared && useradd -r -u 950 -g 950 -s /usr/sbin/nologin app_worker
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu chỉ dùng `useradd -r` tự động trên 3 server cài đặt theo thứ tự gói khác nhau, cùng một service `nginx` có thể nhận UID `997` ở máy A nhưng `998` ở máy B — gây lỗi quyền ngay khi mount shared storage!
         readmeRelated: {anchorList: []}
       - index: 9
         question: "Bạn xử lý rủi ro khi tái sử dụng UID của một tài khoản đã xóa nhưng các tệp cũ vẫn còn trên hệ thống như thế nào?"
         knowledge: "Nguy cơ thừa kế quyền ngoài ý muốn khi tái cấp UID: vì hệ thống tệp lưu quyền sở hữu bằng số UID chứ không lưu tên, tài khoản mới nhận lại UID cũ sẽ tự động làm chủ mọi tệp mồ côi mang UID đó trước đây; trước khi xóa hoặc tái cấp UID phải quét toàn bộ filesystem (find / -nouser) để chuyển quyền sở hữu hoặc xóa bỏ an toàn."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Do kernel lưu chủ sở hữu trên inode bằng **số UID** chứ không lưu tên, một tài khoản mới được cấp lại UID của tài khoản đã xóa sẽ lập tức thừa kế toàn bộ quyền làm chủ các tệp cũ còn sót; vì vậy tuyệt đối không tái cấp UID khi chưa quét và xử lý sạch các tệp mồ côi.
+
+          **2. Quy trình xử lý rủi ro an toàn:**
+          - **Bước 1 — Quét toàn hệ thống trước/sau khi xóa:** Tìm mọi tệp/thư mục mang UID cũ (`find / -uid <old_uid>` hoặc `find / -nouser -o -nogroup`).
+          - **Bước 2 — Chuyển giao hoặc tiêu hủy:** Xóa dữ liệu tạm không còn dùng, hoặc chuyển `chown` sang một người quản lý/service account mới có thẩm quyền.
+          - **Bước 3 — Không tái sử dụng UID:** Trong hệ thống tập trung (AD/LDAP/Ansible), đánh dấu UID đã cấp là *retired* để không bao giờ cấp lại cho người mới.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```bash
+          # Trước khi xóa user UID 1005: tìm tất cả file của user đó trên toàn hệ thống
+          find / -xdev -user 1005 -ls
+          # Hoặc sau khi đã lỡ xóa, quét tệp mồ côi và chuyển cho chủ mới:
+          find /data -nouser -exec chown -h archive_admin:archive_admin {} +
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Cẩn thận cả **cron job, at job, print spool, /tmp và Docker volumes**: nếu không quét các vùng này, nhân viên mới trùng UID có thể đọc được bí mật hoặc sửa script chạy tự động của người cũ.
         readmeRelated: {anchorList: []}
       - index: 10
         question: "Bạn phân biệt tài khoản người dùng tương tác với service account không cần shell đăng nhập như thế nào?"
         knowledge: "Nguyên tắc thu hẹp bề mặt tấn công cho Service Account: tài khoản người dùng tương tác có thư mục home, shell hợp lệ (/bin/bash) và mật khẩu/SSH key; service account dùng để chạy daemon nên tạo dạng tài khoản hệ thống với shell vô hiệu hóa (/usr/sbin/nologin hoặc /bin/false), khóa mật khẩu (passwd -l) và không cấp quyền đăng nhập SSH."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Tài khoản tương tác phục vụ con người đăng nhập và thao tác qua shell, còn service account chỉ cung cấp danh tính cho tiến trình nền hoạt động nên phải bị tước bỏ shell tương tác, mật khẩu và quyền đăng nhập từ xa.
+
+          **2. Bảng so sánh thiết kế:**
+          | Thuộc tính | Tài khoản tương tác (Human User) | Service Account (Daemon) |
+          |---|---|---|
+          | **Dải UID** | `>= 1000` | System UID (`< 1000`, `useradd -r`) |
+          | **Login shell** | `/bin/bash`, `/bin/zsh` | `/usr/sbin/nologin` hoặc `/bin/false` |
+          | **Mật khẩu / SSH** | Có mật khẩu / SSH key + MFA | Khóa mật khẩu (`!`), không `authorized_keys` |
+          | **Home directory** | `/home/<user>` cho phép ghi | Không có (`-M`) hoặc thư mục app chỉ đọc |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```bash
+          useradd -r -M -s /usr/sbin/nologin -d /nonexistent svc_metrics
+          passwd -l svc_metrics
+          # Nếu ai đó thử su/ssh vào svc_metrics: "This account is currently not available."
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy `su`:** Dù đặt shell `/usr/sbin/nologin`, quản trị viên vẫn chạy được lệnh dưới danh tính service account để debug bằng `sudo -u svc_metrics -s /bin/sh` hoặc `su -s /bin/sh svc_metrics` — nên khi kiểm tra quyền, không nhất thiết phải mở shell cho service account.
         readmeRelated: {anchorList: []}
       - index: 11
         question: "Bạn kiểm tra nhóm hiệu lực của một phiên đăng nhập và giải thích vì sao thay đổi group membership có thể chưa có hiệu lực ngay như thế nào?"
         knowledge: "Cơ chế khởi tạo danh sách nhóm cho phiên làm việc: dùng lệnh id hoặc groups để kiểm tra UID/GID và danh sách nhóm hiệu lực của tiến trình hiện tại; khi quản trị viên thêm user vào nhóm mới trong /etc/group, các tiến trình/phiên đã mở trước đó vẫn giữ bộ GID cũ trong kernel nên người dùng phải đăng nhập lại (hoặc chạy newgrp) để nạp danh sách mới."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Ta dùng lệnh `id` (hoặc `groups`) không truyền đối số để kiểm tra nhóm hiệu lực của phiên hiện tại; thay đổi trong `/etc/group` không có hiệu lực ngay vì danh sách `supplementary GIDs` chỉ được kernel nạp **một lần lúc khởi tạo phiên đăng nhập**.
+
+          **2. Cơ chế & So sánh lệnh kiểm tra:**
+          - **`id` (không đối số) vs `id <user>`:** `id` đọc trực tiếp bộ credential của tiến trình shell hiện tại trong kernel; còn `id alice` lại tra cứu file `/etc/group` qua NSS nên sẽ hiển thị nhóm mới dù shell đang mở của `alice` chưa nhận!
+          - **Kế thừa tiến trình:** Tiến trình con thừa kế bộ GID từ tiến trình cha, nên các shell hay service đang chạy từ trước vẫn giữ danh sách GID cũ cho tới khi đăng nhập lại hoặc restart service.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```bash
+          id                  # Phiên hiện tại: chưa thấy nhóm 'docker' mới thêm
+          id alice            # Tra cứu NSS: đã thấy nhóm 'docker'
+          newgrp docker       # Cách tạm thời mở subshell nạp GID 'docker' ngay lập tức không cần logout
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Khi thêm một tài khoản hệ thống (như `www-data`) vào nhóm mới để đọc socket/tệp, **bắt buộc phải `systemctl restart` dịch vụ đó** thì tiến trình daemon mới có GID mới trong kernel.
         readmeRelated: {anchorList: []}
       - index: 12
         question: "Bạn xác định cách khóa đăng nhập mà vẫn giữ lại quyền sở hữu tệp của một tài khoản cần ngừng hoạt động như thế nào?"
         knowledge: "Quy trình vô hiệu hóa an toàn không làm mất dấu vết sở hữu: thay vì chạy userdel ngay (làm các tệp biến thành orphaned UID không tên), cần khóa mật khẩu (usermod -L), đặt ngày hết hạn tài khoản (usermod -e 1), đổi shell sang /usr/sbin/nologin, thu hồi SSH authorized_keys và dừng mọi phiên đang chạy."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Để khóa hoàn toàn khả năng truy cập nhưng vẫn bảo toàn tên chủ sở hữu trên hệ thống tệp phục vụ kiểm toán và vận hành, ta giữ nguyên bản ghi user trong `/etc/passwd` và vô hiệu hóa toàn bộ các đường vào xác thực thay vì chạy `userdel`.
+
+          **2. Quy trình khóa toàn diện (Multi-vector Lockout):**
+          - **Khóa mật khẩu (`usermod -L`):** Chặn đăng nhập bằng password.
+          - **Đặt hết hạn tài khoản (`usermod -e 1`):** Đặt ngày hết hạn về quá khứ (1970-01-02) để PAM `account` chặn mọi hình thức đăng nhập kể cả SSH key hay Kerberos.
+          - **Vô hiệu hóa shell & SSH:** Đổi shell sang `/usr/sbin/nologin` và xóa/đổi tên `~/.ssh/authorized_keys`.
+          - **Ngắt phiên tồn lưu:** Chạy `pkill -u <user>` hoặc `loginctl terminate-user <user>` để chấm dứt mọi tiến trình hoặc SSH session đang mở sẵn.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```bash
+          usermod -L -e 1 -s /usr/sbin/nologin contractor_a
+          rm -f /home/contractor_a/.ssh/authorized_keys
+          loginctl terminate-user contractor_a
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy hay gặp:** Chỉ chạy `passwd -l` hoặc `usermod -L` thôi là **không đủ**, vì kẻ tấn công hoặc nhân viên cũ vẫn đăng nhập được qua **SSH public key** nếu chưa đặt `usermod -e 1` hoặc xóa `authorized_keys`.
         readmeRelated: {anchorList: []}
   - groupID: 2
     groupName: "Quyền POSIX, Bit Đặc Biệt và Linux Capabilities"
@@ -73,52 +318,237 @@ interviewQuestion:
       - index: 0
         question: "Bạn giải thích sự khác nhau giữa quyền owner, group và others trong mô hình permission POSIX như thế nào?"
         knowledge: "Thứ tự đánh giá phân cấp của POSIX DAC (Discretionary Access Control): kernel kiểm tra danh tính tiến trình theo thứ tự ưu tiên từ hẹp đến rộng — nếu eUID khớp owner của tệp thì chỉ áp dụng bộ 3 bit của owner (không rơi xuống group dù group có quyền rộng hơn); nếu không, kiểm tra GID/supplementary groups với bộ bit group; cuối cùng mới áp dụng bit others."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Mô hình POSIX DAC đánh giá quyền theo **thứ tự ưu tiên từ hẹp đến rộng** (`owner -> group -> others`), và chỉ dùng **duy nhất nhánh đầu tiên khớp danh tính** chứ không cộng gộp quyền như Windows NTFS.
+
+          **2. Cơ chế đánh giá phân cấp:**
+          - **Nhánh 1 — Owner (`u`):** Nếu `fsuid` (thường bằng `eUID`) khớp UID chủ tệp -> kernel chỉ xét 3 bit của owner rồi dừng, dù `group` hay `others` rộng hơn.
+          - **Nhánh 2 — Group (`g`):** Nếu không phải owner nhưng `fsgid` hoặc bất kỳ `supplementary GID` nào khớp GID của tệp -> chỉ xét 3 bit của group.
+          - **Nhánh 3 — Others (`o`):** Chỉ áp dụng khi tiến trình không khớp cả owner lẫn group.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```bash
+          # Tệp thuộc alice:devs với quyền 040 (---r-----)
+          # User alice (là owner và cũng nằm trong nhóm devs) đọc tệp:
+          cat secret.txt
+          # Kết quả: Permission denied! Vì kernel khớp nhánh Owner (---) và không rơi xuống Group (r--).
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đây là câu hỏi bẫy kinh điển: quyền `066` (`---rw-rw-`) chặn chính chủ sở hữu (`owner`) đọc/ghi nhưng lại cho phép người khác trong nhóm và `others` đọc/ghi.
         readmeRelated: {anchorList: []}
       - index: 1
         question: "Bạn diễn giải quyền đọc, ghi và thực thi đối với tệp thông thường và thư mục Linux khác nhau ra sao?"
         knowledge: "Ngữ nghĩa khác biệt của bộ bit r, w, x theo loại đối tượng: với tệp thông thường, r là đọc nội dung, w là sửa/cắt nội dung, x là cho phép thực thi chương trình/script; với thư mục, r là liệt kê tên mục trong thư mục, w là quyền tạo/xóa/đổi tên mục bên trong (khi có kèm x), còn x là quyền đi xuyên qua (traverse) để truy cập inode/tệp con bên trong."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Cùng ba ký hiệu `r`, `w`, `x`, nhưng trên **tệp thông thường** chúng chi phối nội dung và chạy mã, còn trên **thư mục** chúng chi phối danh sách ánh xạ tên-inode và khả năng đi xuyên qua thư mục.
+
+          **2. Bảng so sánh ngữ nghĩa:**
+          | Bit quyền | Trên Tệp thông thường (File) | Trên Thư mục (Directory) |
+          |---|---|---|
+          | **`r` (Read)** | Đọc nội dung byte bên trong tệp | Liệt kê tên các mục (`ls`), chưa đủ để đọc metadata inode (`ls -l`) |
+          | **`w` (Write)** | Sửa, ghi đè, cắt ngắn nội dung tệp | Tạo, xóa hoặc đổi tên tệp/thư mục con (**bắt buộc phải kèm `x`**) |
+          | **`x` (Execute)** | Chạy nhị phân/script như một tiến trình | Quyền duyệt (`traverse`/`cd`): đi qua thư mục và đọc metadata inode bên trong |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```bash
+          # Thư mục dropbox có quyền 711 (rwx--x--x):
+          # Others có thể truy cập thẳng /dropbox/public.txt nếu biết tên, nhưng lệnh 'ls /dropbox' bị từ chối vì thiếu 'r'.
+          # Ngược lại, thư mục quyền 444 (r--r--r--) liệt kê được tên file nhưng 'cat /dir/file' báo Permission denied vì thiếu 'x'.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Quyền `w` trên thư mục **không có tác dụng** nếu thiếu `x` trên chính thư mục đó; đồng thời `w` không cho phép sửa nội dung tệp con chỉ-đọc, nhưng lại cho phép xóa hẳn tệp đó!
         readmeRelated: {anchorList: []}
       - index: 2
         question: "Bạn chuyển đổi giữa symbolic mode và octal mode khi dùng chmod để cấp quyền cho tệp như thế nào?"
         knowledge: "Cơ chế mã hóa nhị phân của quyền POSIX: mỗi nhóm (u/g/o) tương ứng 3 bit r=4, w=2, x=1 cộng dồn thành một chữ số bát phân 0–7 (kèm chữ số đầu cho bit đặc biệt suid=4, sgid=2, sticky=1); symbolic mode (u+rwx,go-w) cho phép chỉnh sửa tăng/bớt từng bit tương đối mà không ghi đè các bit còn lại như octal mode tuyệt đối."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Octal mode mã hóa từng cụm quyền thành chữ số bát phân (`r=4, w=2, x=1`, bit đặc biệt `suid=4, sgid=2, sticky=1`) để **gán tuyệt đối**, còn symbolic mode (`u/g/o/a` với `+/-/=`) cho phép **tăng giảm từng bit tương đối** mà giữ nguyên các bit khác.
+
+          **2. Cách quy đổi & So sánh sử dụng:**
+          - **Bảng giá trị bit:** `r = 4`, `w = 2`, `x = 1`. Ví dụ `rwxr-x---` = `(4+2+1)(4+0+1)(0)` = `0750`.
+          - **Bit đặc biệt (chữ số đầu):** `4` = SUID, `2` = SGID, `1` = Sticky. Ví dụ `drwxrwsr-t` = `3775` (SGID=2 + Sticky=1 -> `3`).
+          - **Khi nào dùng Octal vs Symbolic:** Dùng Octal (`chmod 0640`) khi muốn chuẩn hóa toàn bộ bit về đúng trạng thái cố định; dùng Symbolic (`chmod g+s` hoặc `chmod -R a+rX`) khi chỉ muốn chỉnh một cờ mà không phá hỏng quyền sẵn có (như `X` chỉ bật `x` cho thư mục hoặc tệp đã có sẵn `x`).
+
+          **3. Ví dụ minh họa ngắn:**
+          ```bash
+          chmod 2750 /srv/project     # Tương đương: u=rwx,g=rxs,o= (bật setgid trên thư mục)
+          chmod -R u+rwX,go+rX,go-w /srv/web   # 'X' bật execute cho thư mục nhưng không biến file text thành executable
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Không dùng `chmod -R 755` bừa bãi lên thư mục chứa tệp dữ liệu vì sẽ biến toàn bộ file văn bản/cấu hình thành executable; hãy dùng `u+rwX,go+rX` hoặc `find ... -type d` / `-type f`.
         readmeRelated: {anchorList: []}
       - index: 3
         question: "Bạn phân tích cách quyền execute trên từng thư mục cha ảnh hưởng đến khả năng truy cập một đường dẫn đầy đủ như thế nào?"
         knowledge: "Điều kiện duyệt đường dẫn (path traversal) của kernel: để truy cập một đường dẫn /a/b/file, tiến trình bắt buộc phải có quyền execute (x) trên toàn bộ chuỗi thư mục cha (/, /a, /a/b) để phân giải từng thành phần sang inode; thiếu quyền x ở bất kỳ thư mục trung gian nào đều gây Permission denied dù tệp đích có quyền 777."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Để truy cập một đường dẫn đầy đủ như `/a/b/file`, kernel phải phân giải tuần tự từng thành phần từ `/` đến đích, nên tiến trình bắt buộc phải có quyền **execute (`x`) trên mọi thư mục cha** dọc theo đường dẫn đó.
+
+          **2. Cơ chế path traversal của kernel:**
+          - Khi gọi `open("/srv/app/config.yml")`, kernel lần lượt mở dentry của `/`, `/srv`, `/srv/app` để tìm inode kế tiếp.
+          - Nếu bất kỳ thư mục trung gian nào (ví dụ `/srv` là `700` thuộc `root`) không cấp `x` cho user/group của tiến trình, kernel lập tức trả `EACCES (Permission denied)` ngay cả khi `/srv/app/config.yml` có quyền `0777`.
+          - Ngược lại, **không cần quyền `r`** trên thư mục trung gian nếu tiến trình đã biết chính xác tên tệp/thư mục con.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```bash
+          namei -l /home/alice/public/index.html
+          # f: /home/alice/public/index.html
+          # drwxr-xr-x root  root  /
+          # drwxr-xr-x root  root  home
+          # drwx------ alice alice alice       <-- Nginx (www-data) bị chặn tại đây dù 'public' là 755!
+          # drwxr-xr-x alice alice public
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đây là nguyên nhân phổ biến nhất khiến Nginx/Apache không phục vụ được file tĩnh trong `/home/<user>/...` (vì thư mục home thường là `0700` hoặc `0750`): khắc phục bằng `chmod o+x` (hoặc ACL `u:www-data:x`) trên thư mục cha chứ không phải `chmod 777` lên tệp đích.
         readmeRelated: {anchorList: []}
       - index: 4
         question: "Bạn giải thích umask tác động đến quyền mặc định của tệp và thư mục mới được tạo như thế nào?"
         knowledge: "Cơ chế mặt nạ trừ quyền umask: khi tiến trình gọi syscall tạo mới với mode cơ sở mặc định (0666 cho tệp thường không bật x, 0777 cho thư mục), kernel thực hiện phép AND với phần bù bitwise của umask (base_mode & ~umask) để tước bỏ các bit không mong muốn (ví dụ umask 022 cho ra tệp 644 và thư mục 755; 027 cho ra 640 và 750)."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          `umask` (user file-creation mode mask) là mặt nạ bit **loại trừ** mà kernel áp dụng lên quyền cơ sở mặc định khi tiến trình tạo tệp (`0666`) hoặc thư mục (`0777`) mới theo công thức bitwise `base_mode & ~umask`.
+
+          **2. Cơ chế tính toán & Giá trị phổ biến:**
+          - **Lưu ý không phải phép trừ số học:** Là phép trừ bit (`AND NOT`). Ví dụ `0666 & ~0011` vẫn là `0666` (vì file vốn không có bit `1`, không phải `0666 - 0011 = 0655`!).
+          - **Các giá trị chuẩn:**
+            - `umask 022`: Tệp -> `644` (`rw-r--r--`), Thư mục -> `755` (`rwxr-xr-x`).
+            - `umask 027` (an toàn hơn cho server): Tệp -> `640` (`rw-r-----`), Thư mục -> `750` (`rwxr-x---`).
+            - `umask 002` (cộng tác nhóm): Tệp -> `664`, Thư mục -> `775`.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```bash
+          umask 027
+          touch data.csv && mkdir logs
+          ls -ld data.csv logs
+          # -rw-r----- ... data.csv   (0666 & ~0027 = 0640)
+          # drwxr-x--- ... logs       (0777 & ~0027 = 0750)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** `umask` không bao giờ tự thêm bit `x` cho tệp thường (trừ khi chương trình như trình biên dịch `gcc` chủ động truyền `0777` lúc gọi `open()`), và `umask` bị **bỏ qua** nếu thư mục cha có **Default ACL**.
         readmeRelated: {anchorList: []}
       - index: 5
         question: "Bạn phân biệt tác động của umask với default ACL khi tạo tệp trong một thư mục đã có ACL kế thừa như thế nào?"
         knowledge: "Ưu tiên giữa Default ACL và umask theo chuẩn POSIX ACL: khi thư mục cha KHÔNG có default ACL, quyền tạo mới chịu tác động trực tiếp của umask; khi thư mục cha CÓ default ACL, các mục default ACL sẽ chi phối quyền khởi tạo của tệp/thư mục con (kết hợp phép giao với mode yêu cầu của hàm tạo) và bỏ qua umask của tiến trình."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Theo chuẩn POSIX ACL, khi thư mục cha **không có Default ACL** thì `umask` của tiến trình quyết định quyền khởi tạo; ngược lại, khi thư mục cha **có Default ACL** thì Default ACL sẽ thay thế hoàn toàn `umask` để chi phối quyền của tệp và thư mục con mới tạo.
+
+          **2. So sánh cơ chế áp dụng:**
+          | Tình huống thư mục cha | Tác nhân chi phối | Cách tính quyền đối tượng mới |
+          |---|---|---|
+          | **Không có Default ACL** | `umask` của tiến trình | `requested_mode & ~umask` (tính theo quy tắc mỗi shell/daemon riêng) |
+          | **Có Default ACL (`d:...`)** | Default ACL của thư mục cha | Bỏ qua `umask`; lấy phép giao giữa `requested_mode` và các mục Default ACL (đồng thời gán ACL mask phù hợp) |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```bash
+          umask 077                             # Rất chặt, bình thường tạo file 600
+          setfacl -m d:u::rwX,d:g:devs:rwx,d:o::- /srv/shared
+          touch /srv/shared/report.txt
+          getfacl /srv/shared/report.txt        # Nhóm 'devs' vẫn nhận quyền rw- dù umask=077!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Khi thiết kế thư mục dùng chung cho nhiều service có `umask` khác nhau (ví dụ `022` và `027`), cấu hình **Default ACL** trên thư mục cha giúp đảm bảo mọi tệp sinh ra có quyền đồng nhất mà không cần chỉnh `UMask=` từng daemon.
         readmeRelated: {anchorList: []}
       - index: 6
         question: "Bạn sử dụng setgid trên thư mục để các tệp và thư mục con kế thừa group phù hợp trong môi trường cộng tác như thế nào?"
         knowledge: "Cơ chế cộng tác nhóm bằng bit SetGID trên thư mục (chmod g+s hoặc 2xxx): bình thường tệp mới mang primary group của người tạo; khi thư mục bật setgid, mọi tệp mới tạo bên trong tự động kế thừa GID của thư mục cha và mọi thư mục con mới cũng tự động kế thừa cả GID lẫn bit setgid (kết hợp umask 002/ACL để nhóm cùng đọc ghi)."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Bật bit `setgid` trên thư mục (`chmod g+s`) khiến mọi tệp mới tạo bên trong tự động mang **nhóm sở hữu của thư mục cha** (thay vì primary group của người tạo), còn thư mục con mới tự động kế thừa cả nhóm lẫn bit `setgid`.
+
+          **2. Cơ chế phối hợp trong môi trường cộng tác:**
+          - Bình thường, nếu `alice` (`gid=alice`) tạo tệp trong thư mục của nhóm `devs`, tệp mới mang `alice:alice`, làm `bob` (cùng nhóm `devs`) không sửa được.
+          - Khi bật `chmod 2770 /srv/devs` (`drwxrws---`, chủ `root:devs`): mọi tệp và thư mục con sinh ra tự động gắn nhóm `devs`.
+          - Cần kết hợp thêm `umask 002` hoặc **Default ACL** (`d:g:devs:rwx`) vì `setgid` chỉ kế thừa **tên nhóm (GID)** chứ không tự bật bit ghi `w` cho nhóm!
+
+          **3. Ví dụ minh họa ngắn:**
+          ```bash
+          chgrp devs /srv/project
+          chmod 2770 /srv/project
+          setfacl -d -m g:devs:rwx /srv/project   # Bảo đảm tệp mới có cả group 'devs' lẫn quyền ghi rwx
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy `mv` vs `cp`:** Nếu người dùng tạo tệp ở `/home/alice` rồi dùng **`mv`** vào thư mục có `setgid`, tệp giữ nguyên GID cũ (`alice`) vì `mv` trên cùng filesystem chỉ đổi con trỏ dentry; chỉ khi tạo mới hoặc `cp` mới kế thừa GID của `setgid`.
         readmeRelated: {anchorList: []}
       - index: 7
         question: "Bạn giải thích sticky bit hạn chế việc xóa hoặc đổi tên tệp trong thư mục dùng chung như /tmp như thế nào?"
         knowledge: "Vai trò bảo vệ của Sticky Bit (chmod +t hoặc 1xxx) trên thư mục ghi chung: bình thường chỉ cần quyền w+x trên thư mục là xóa được tệp của người khác; khi bật sticky bit, dù nhiều người cùng có quyền ghi vào thư mục, chỉ chủ sở hữu của tệp, chủ sở hữu của thư mục đó hoặc root mới được phép xóa hoặc đổi tên tệp."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Sticky bit (`+t` hoặc `1xxx`) trên một thư mục dùng chung ngăn người dùng có quyền ghi trên thư mục xóa hoặc đổi tên tệp của người khác; chỉ **chủ tệp**, **chủ thư mục** hoặc **`root`** mới thực hiện được thao tác đó.
+
+          **2. Cơ chế hoạt động:**
+          - Theo chuẩn POSIX thông thường, mọi user có quyền `w+x` trên `/tmp` đều có thể `rm` hoặc `mv` tệp của người khác dù tệp đó đặt quyền `600`.
+          - Khi bật sticky bit (`drwxrwxrwt`, mode `1777`), kernel kiểm tra thêm chủ sở hữu tại các syscall `unlink()` và `rename()` trong thư mục đó.
+          - Chữ cuối cùng hiển thị `t` nếu `others` có `x`, hoặc `T` hoa nếu thiếu `x`.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```bash
+          ls -ld /tmp
+          # drwxrwxrwt 12 root root 4096 ... /tmp   (mode 1777)
+          # User bob vẫn tạo được tệp riêng trong /tmp, nhưng 'rm /tmp/alice.lock' báo Operation not permitted.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Sticky bit **không ngăn ghi đè nội dung** tệp nếu bản thân tệp đó cấp `w` cho `others`, và cũng cần bật `fs.protected_regular=1` / `fs.protected_symlinks=1` trong `sysctl` để chống tấn công symlink/FIFO trong `/tmp`.
         readmeRelated: {anchorList: []}
       - index: 8
         question: "Bạn đánh giá rủi ro bảo mật của setuid và setgid executable, đồng thời xác định cách kiểm tra các tệp có bit đặc biệt ra sao?"
         knowledge: "Rủi ro leo thang đặc quyền của SUID/SGID: tệp thực thi gắn SUID/SGID chạy với eUID/eGID của chủ sở hữu tệp (thường là root) thay vì người gọi; bất kỳ lỗ hổng tràn bộ nhớ, command injection hay lỗi biến môi trường nào trong tệp đó đều dẫn tới chiếm quyền root; kiểm tra định kỳ toàn hệ thống bằng find / -perm /6000 -type f."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Tệp thực thi có SUID (`4000`) hoặc SGID (`2000`) là bề mặt leo thang đặc quyền trực tiếp vì tiến trình chạy dưới **`eUID`/`eGID` của chủ tệp (thường là `root`)** thay vì của người gọi; mọi lỗ hổng trong chương trình đó đều có thể biến thành quyền `root`.
+
+          **2. Rủi ro chính & Cách kiểm tra định kỳ:**
+          - **Rủi ro bảo mật:**
+            - Lỗi `PATH` tương đối, biến môi trường (`LD_PRELOAD`), đọc ghi tệp tùy ý hoặc shell escape bên trong binary SUID root dẫn tới root shell ngay lập tức.
+            - Trên Linux, kernel bỏ qua SUID trên script `#!` thông thường do race condition, nhưng nhị phân ELF bọc script hoặc custom binary vẫn chạy SUID bình thường.
+          - **Kiểm tra & giảm thiểu:** Quét định kỳ toàn bộ filesystem tìm SUID/SGID (`find / -xdev -perm /6000 -type f`), gỡ bỏ bit thừa (`chmod u-s`), gắn `nosuid` cho phân vùng `/tmp`, `/home`, `/var` và thay thế bằng **Linux Capabilities** hoặc **sudo** rule hẹp.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```bash
+          # Liệt kê toàn bộ tệp SUID (4000) hoặc SGID (2000) trên phân vùng root
+          find / -xdev -type f \( -perm -4000 -o -perm -2000 \) -ls 2>/dev/null
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu phát hiện bất kỳ binary quen thuộc nào như `python`, `find`, `vim`, `nmap`, `cp` bị gắn SUID root ngoài ý muốn, kẻ tấn công có thể leo thang thành root trong một dòng lệnh (kỹ thuật GTFOBins).
         readmeRelated: {anchorList: []}
       - index: 9
         question: "Bạn phân biệt Linux capabilities với quyền root toàn phần và lựa chọn capability tối thiểu cho một dịch vụ như thế nào?"
         knowledge: "Nguyên lý chia nhỏ đặc quyền root của Linux Capabilities: thay vì cấp toàn bộ quyền lực UID 0 (hoặc SUID root), kernel chia đặc quyền thành các đơn vị độc lập như CAP_NET_BIND_SERVICE (mở cổng < 1024), CAP_NET_RAW, CAP_SYS_TIME; dịch vụ nên bỏ toàn bộ capabilities mặc định rồi chỉ thêm đúng capability tối thiểu cần thiết (qua setcap hoặc systemd/container)."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Linux Capabilities chia nhỏ quyền lực tuyệt đối của `root` (UID 0) thành **từng năng lực đặc quyền độc lập**, giúp một tiến trình non-root hoặc service chỉ nhận đúng phần đặc quyền nó cần thay vì sở hữu toàn bộ quyền quản trị hệ thống.
+
+          **2. So sánh & Nguyên tắc chọn Capability tối thiểu:**
+          | Khía cạnh | Quyền `root` toàn phần (UID 0 / SUID) | Linux Capabilities |
+          |---|---|---|
+          | **Phạm vi quyền** | Toàn bộ (~40+ đặc quyền hệ thống) | Chỉ cấp từng capability rời rạc |
+          | **Tác động khi bị xâm nhập** | Chiếm quyền toàn bộ máy chủ | Giới hạn trong tác vụ hẹp (vd chỉ mở port 443) |
+          | **Cách cấu hình** | Chạy bằng UID 0 | `setcap`, systemd `AmbientCapabilities=`, K8s `capabilities` |
+
+          **Nguyên tắc lựa chọn:** Bắt đầu từ trạng thái **drop ALL** (`CapabilityBoundingSet=` rỗng hoặc `drop: ["ALL"]` trong K8s) rồi chỉ thêm capability tối thiểu đã kiểm chứng qua tài liệu/audit (ví dụ `CAP_NET_BIND_SERVICE` để bind port `80/443`, `CAP_NET_RAW` cho `ping`/`tcpdump`).
+
+          **3. Ví dụ minh họa ngắn:**
+          ```bash
+          # Cho phép binary non-root bind port 443 mà không cần chạy dưới UID 0:
+          setcap 'cap_net_bind_service=+ep' /usr/local/bin/edge-proxy
+          getcap /usr/local/bin/edge-proxy
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Một số capability có sức mạnh tương đương root nếu lạm dụng, như **`CAP_SYS_ADMIN`** (tương đương root mới), **`CAP_DAC_OVERRIDE`** (đọc/ghi mọi file bất chấp quyền) hoặc **`CAP_SYS_PTRACE`** (tiêm mã vào tiến trình khác) — không bao giờ cấp bừa bãi!
         readmeRelated: {anchorList: []}
   - groupID: 3
     groupName: "Extended ACL trên Linux"
@@ -126,37 +556,173 @@ interviewQuestion:
       - index: 0
         question: "Bạn đọc output của ls -l để nhận diện owner, group, permission bits và các ký hiệu ACL mở rộng như thế nào?"
         knowledge: "Phân tích trường chế độ 11 ký tự và các cột của ls -l: ký tự đầu chỉ loại đối tượng (-, d, l), 9 ký tự tiếp chia làm 3 cụm rwx cho owner/group/others (có thể thay x bằng s/S/t/T cho bit đặc biệt), ký tự thứ 11 là dấu '+' báo hiệu có Extended POSIX ACL (hoặc '.' với SELinux context đơn thuần), theo sau bởi link count, owner, group."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Chuỗi đầu tiên của `ls -l` gồm **10 hoặc 11 ký tự**: ký tự 1 chỉ loại đối tượng, 9 ký tự tiếp theo là quyền POSIX cho owner/group/others (kèm chữ `s/S/t/T` nếu có bit đặc biệt), và **ký tự thứ 11** (`+` hoặc `.`) cho biết tệp có gắn Extended POSIX ACL hay nhãn SELinux.
+
+          **2. Giải phẫu từng vị trí trong `ls -l`:**
+          - **Ký tự 1 (File type):** `-` (tệp thường), `d` (thư mục), `l` (symlink).
+          - **Ký tự 2–10 (3 cụm `rwx`):** `owner (2–4)`, `group (5–7)`, `others (8–10)`. Chữ thường `s/t` nghĩa là bit đặc biệt đi kèm `x`; chữ hoa `S/T` nghĩa là bật bit đặc biệt nhưng **thiếu `x`**.
+          - **Ký tự 11 (Extended security):** Dấu **`+`** báo hiệu tệp có **Extended POSIX ACL** (lúc này cụm bit giữa thực chất là **ACL mask**!); dấu **`.`** nghĩa là chỉ có SELinux context không có Extended ACL; khoảng trắng là chỉ có POSIX chuẩn.
+          - **Các cột kế tiếp:** `<hard_links> <owner> <group> <size> <mtime> <name>`.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```text
+          drwxrws---+ 2 root devs 4096 Nov 30 10:00 /srv/project
+          │└┬┘└┬┘└┬┘│   │    └── group owner (devs)
+          │ │  │  │ └── '+' = có Extended ACL (chạy getfacl để xem chi tiết)
+          │ │  │  └── others: ---
+          │ │  └── ACL mask / group: rws (s = setgid + x)
+          │ └── owner (root): rwx
+          └── 'd' = directory
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Khi thấy dấu `+` ở cuối chuỗi quyền, **tuyệt đối không chỉ nhìn `ls -l` để kết luận ai được phép truy cập**, vì danh sách các `named user/group` và mặt nạ `#effective:` chỉ hiện ra khi chạy `getfacl`.
         readmeRelated: {anchorList: []}
       - index: 1
         question: "Bạn sử dụng getfacl và setfacl để cấp quyền riêng cho một user hoặc group mà không thay đổi quyền POSIX cơ bản ra sao?"
         knowledge: "Thao tác với Extended POSIX ACL: khi cần cấp quyền chi tiết cho nhiều user hoặc nhiều group cụ thể trên cùng một tệp/thư mục (điều mà mô hình 3 lớp u/g/o không làm được), dùng setfacl -m u:alice:rx,g:devs:rwx <path> để thêm named entries và dùng getfacl <path> để kiểm tra đầy đủ mọi mục ACL cùng mặt nạ hiệu lực."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Ta dùng `setfacl -m` để thêm các mục quyền riêng cho từng user (`u:<user>:<perms>`) hoặc từng group (`g:<group>:<perms>`) bổ sung bên cạnh mô hình 3 lớp `u/g/o`, và dùng `getfacl` để kiểm tra toàn bộ các mục ACL cùng mặt nạ hiệu lực.
+
+          **2. Cơ chế thao tác `setfacl` & `getfacl`:**
+          - **Thêm/sửa mục ACL (`-m`):** Giữ nguyên `owner`, `group` sở hữu và `others` của tệp, chỉ bổ sung `named user` hoặc `named group` entry vào extended attributes (`system.posix_acl_access`) của inode.
+          - **Xóa mục ACL (`-x` / `-b`):** Dùng `-x u:alice` để gỡ một mục, hoặc `-b` để xóa sạch toàn bộ Extended ACL quay về POSIX cơ bản.
+          - **Kiểm tra (`getfacl`):** Hiển thị đầy đủ mọi entry, đặc biệt là dòng `mask::...` và chú thích `#effective:...` nếu quyền thực tế bị cắt bởi mask.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```bash
+          # Tệp config.yml thuộc root:app (640), cần cho riêng auditor đọc và nhóm ops đọc+ghi
+          setfacl -m u:auditor:r,g:ops:rw /etc/app/config.yml
+          getfacl --omit-header /etc/app/config.yml
+          # user::rw-  | user:auditor:r-- | group::r-- | group:ops:rw- | mask::rw- | other::---
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Lưu ý hệ thống tệp phải được mount hỗ trợ ACL (mặc định bật trên ext4/xfs hiện đại) và khi sao lưu/copy cần dùng cờ `-p` / `rsync -A` / `tar --acls`, nếu không sẽ mất toàn bộ Extended ACL!
         readmeRelated: {anchorList: []}
       - index: 2
         question: "Bạn phân biệt access ACL với default ACL trên thư mục và giải thích cách quyền được kế thừa cho đối tượng mới như thế nào?"
         knowledge: "Hai loại ACL trên thư mục Linux: Access ACL kiểm soát quyền truy cập trực tiếp ngay tại thời điểm hiện tại lên bản thân thư mục/tệp đó; Default ACL (cấu hình qua setfacl -m d:...) chỉ đặt được trên thư mục, không áp dụng lên chính thư mục cha mà đóng vai trò khuôn mẫu kế thừa tự động thành Access ACL (và Default ACL nếu là thư mục con) cho mọi đối tượng tạo mới bên trong."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          **Access ACL** quy định quyền truy cập trực tiếp lên chính tệp/thư mục hiện tại, còn **Default ACL** (`d:...`) chỉ đặt được trên thư mục để làm **khuôn mẫu kế thừa tự động** cho các tệp và thư mục con tạo mới bên trong sau này.
+
+          **2. Bảng so sánh Access ACL vs Default ACL:**
+          | Tiêu chí | Access ACL | Default ACL (`d:`) |
+          |---|---|---|
+          | **Áp dụng cho** | Cả tệp và thư mục | Chỉ thư mục |
+          | **Tác dụng trực tiếp** | Kiểm soát truy cập ngay trên chính đối tượng đó | Không kiểm soát truy cập lên chính thư mục cha |
+          | **Tính kế thừa** | Không tự truyền cho tệp mới tạo sau | Tự copy thành Access ACL (tệp/thư mục mới) + Default ACL (thư mục con mới) |
+          | **Tệp đã có sẵn** | Áp dụng ngay (hoặc đệ quy `-R`) | Không ảnh hưởng tệp cũ đã tồn tại từ trước |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```bash
+          # Đặt cả Access ACL cho hiện tại và Default ACL cho đối tượng tương lai
+          setfacl -R -m g:qa:rX /srv/reports
+          setfacl -R -m d:g:qa:rX /srv/reports
+          # Tệp mới tạo bên trong sẽ tự động có g:qa:r-- (nhờ viết hoa X chỉ bật x cho thư mục)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy rất phổ biến:** Quản trị viên chỉ chạy `setfacl -m d:u:bob:rw /srv/dir` mà quên set Access ACL (`u:bob:rx`), dẫn tới `bob` không thể đi qua thư mục cha `/srv/dir` để chạm tới các tệp mới kế thừa bên trong!
         readmeRelated: {anchorList: []}
       - index: 3
         question: "Bạn giải thích ACL mask giới hạn quyền hiệu lực của named user và group entry như thế nào?"
         knowledge: "Cơ chế trần quyền tối đa của ACL Mask (m::...): trên tệp có Extended ACL, mục mask đóng vai trò giới hạn trên (phép giao bitwise) cho tất cả named user entries, owning group và tất cả named group entries (không giới hạn owning user và others); bất kỳ quyền nào vượt quá mask đều hiển thị nhãn #effective:... bị cắt giảm trong getfacl."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          ACL Mask (`m::...`) đóng vai trò **trần quyền tối đa (upper bound)** áp dụng phép giao bitwise (`entry & mask`) lên toàn bộ **named users**, **owning group** và **named groups**, trong khi không ảnh hưởng đến **owning user** và **others**.
+
+          **2. Cơ chế cắt quyền hiệu lực:**
+          - Khi tính quyền cho một named user (như `user:alice:rwx`), kernel không cấp thẳng `rwx` mà tính **`user:alice & mask`**.
+          - Nếu `mask::r-x`, dù `user:alice` được cấu hình `rwx`, quyền hiệu lực thực tế chỉ còn `r-x` và `getfacl` hiển thị `#effective:r-x`.
+          - Các lệnh `setfacl -m ...` thông thường tự động tính lại `mask` bằng phép hợp (union) các quyền để không cắt nhầm, trừ khi dùng cờ `--no-mask` hoặc chạy `chmod`.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```text
+          # Kết quả getfacl khi mask đang là r--:
+          user::rw-
+          user:alice:rwx          #effective:r--
+          group::r--
+          group:devs:rw-          #effective:r--
+          mask::r--
+          other::---
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Khi thấy một user có `rwx` trong `getfacl` nhưng vẫn bị `Permission denied` lúc ghi, hãy nhìn ngay xem cuối dòng đó có `#effective:r--` hay không và nâng lại mask bằng `setfacl -m m::rwx <path>`.
         readmeRelated: {anchorList: []}
       - index: 4
         question: "Bạn phân tích vì sao chmod có thể làm thay đổi ACL mask và khiến quyền hiệu lực khác với giá trị hiển thị ban đầu như thế nào?"
         knowledge: "Tương tác dễ gây nhầm lẫn giữa chmod và POSIX ACL: khi tệp có Extended ACL, cụm 3 bit giữa trong ls -l (nhóm group) thực chất ánh xạ vào ACL mask chứ không chỉ riêng owning group; do đó chạy chmod g-w hoặc chmod 640 sẽ ghi đè trực tiếp lên mask và vô tình tước quyền ghi của các named user/group ACL đã cấp trước đó."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi một tệp có Extended ACL, 3 bit ở giữa (vị trí `group`) trong `ls -l` và lệnh `chmod` thực chất ánh xạ trực tiếp vào **ACL mask** chứ không chỉ owning group, nên chạy `chmod` (như `chmod 640` hay `chmod g-w`) sẽ âm thầm hạ mask và tước quyền của các named user/group ACL.
+
+          **2. Cơ chế tương tác:**
+          - Theo chuẩn POSIX.1e ACL, hệ thống phải giữ tương thích ngược với các chương trình cũ chỉ biết `chmod`/`stat()`.
+          - Vì thế trên tệp có `+` ACL, `stat()` trả `st_mode` với cụm bit giữa là giá trị của `mask`.
+          - Khi admin chạy `chmod 640 file` để giới hạn nhóm mặc định, `chmod` ghi đè `mask::r--`; ngay lập tức mọi entry `user:alice:rw-` hay `group:ops:rwx` đều bị bóp xuống `#effective:r--`.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```bash
+          setfacl -m u:alice:rw app.log   # mask tự lên rw-, alice ghi được
+          chmod 640 app.log               # Vô tình ép mask xuống r-- !
+          getfacl app.log                 # Xuất hiện: user:alice:rw-  #effective:r--
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Để chỉnh quyền của owning group mà **không phá mask**, không dùng `chmod g-...` mà phải dùng `setfacl -m g::r-- <file>` (lệnh này sửa riêng `group::` và giữ nguyên `mask`).
         readmeRelated: {anchorList: []}
       - index: 5
         question: "Bạn thiết kế ACL cho thư mục dự án để nhiều nhóm có quyền khác nhau mà vẫn duy trì quyền tối thiểu ra sao?"
         knowledge: "Mô hình phân quyền đa nhóm bằng POSIX ACL: đặt quyền cơ bản (owner/group/others) chặt chẽ với others là ---, bật setgid nếu cần đồng nhất nhóm cơ sở, áp dụng cả Access ACL (-m) cho cây hiện có và Default ACL (-m d:) cho tệp tương lai theo từng nhóm cụ thể (nhóm đọc chỉ r-x, nhóm ghi rwx), và kiểm soát mask không bị hạ nhầm."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Để phân quyền chi tiết cho nhiều nhóm trên một thư mục dự án theo nguyên tắc quyền tối thiểu, ta khóa chặt quyền POSIX nền (`others = ---`), tách bạch quyền từng nhóm bằng **Access ACL** cho dữ liệu hiện có và **Default ACL** cho dữ liệu mới tạo, kết hợp `rX` để không cấp nhầm bit `x` cho tệp thường.
+
+          **2. Thiết kế chuẩn theo 4 bước:**
+          1. **Khóa quyền nền:** Đặt `root:lead_group`, `chmod 2750` (bật `setgid` để đồng nhất nhóm cơ sở, cấm `others` hoàn toàn `---`).
+          2. **Cấp Access ACL cho cây hiện tại (`-R -m`):** Ví dụ nhóm `devs` được `rwX`, nhóm `qa` chỉ `rX`, tài khoản CI chỉ đọc `rX`.
+          3. **Cấp Default ACL cho tệp tương lai (`-R -m d:`):** Đồng bộ khuôn mẫu `d:g:devs:rwX,d:g:qa:rX,d:o::---` để mọi tệp/thư mục tạo mới kế thừa chuẩn xác.
+          4. **Giữ `mask` nhất quán:** Tránh dùng `chmod -R` sau khi đã gán ACL.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```bash
+          chown root:proj_admins /srv/proj && chmod 2750 /srv/proj
+          setfacl -R -m g:devs:rwX,g:qa:rX,o::--- /srv/proj
+          setfacl -R -m d:u::rwx,d:g:devs:rwX,d:g:qa:rX,d:o::--- /srv/proj
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Lưu ý chữ **`X` viết hoa** trong `rwX` / `rX`: `setfacl` chỉ bật bit `x` cho **thư mục** (để duyệt đường dẫn) hoặc tệp vốn đã có bit `x`, tránh biến các tệp tài liệu/config thông thường thành file thực thi.
         readmeRelated: {anchorList: []}
       - index: 6
         question: "Bạn kiểm tra quyền thực tế của một user khi POSIX mode bits và extended ACL cùng tồn tại bằng những lệnh nào?"
         knowledge: "Quy trình kiểm tra quyền thực hiệu lực trên Linux: chạy getfacl <path> (chú ý các dòng chú thích #effective: bên cạnh mục quyền bị mask giới hạn), đối chiếu với id <user> để biết toàn bộ UID/supplementary GID, kiểm tra các thư mục cha bằng namei -l <path>, hoặc kiểm chứng trực tiếp qua test -r/-w/-x dưới danh tính user đích."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Để biết chính xác quyền hiệu lực của một user khi có cả POSIX mode bits và Extended ACL, ta không thể chỉ dùng `ls -l` mà phải phối hợp 4 bước: **`id <user>`** (xác định nhóm), **`namei -l <path>`** (kiểm tra quyền duyệt cha), **`getfacl <path>`** (xem ACL + `#effective:`) và kiểm thử trực tiếp dưới danh tính user đích.
+
+          **2. Bộ lệnh kiểm tra từng lớp:**
+          - **`id <user>`:** Xem chính xác UID, primary GID và toàn bộ supplementary GIDs mà user thuộc về.
+          - **`namei -l <full_path>`:** Liệt kê quyền từng thư mục từ `/` tới đích; chú ý thư mục có dấu `+` cũng cần chạy thêm `getfacl` lên thư mục cha đó.
+          - **`getfacl <path>`:** Kiểm tra mục `user:<user>:...`, các mục `group:<g>:...` khớp với `id <user>`, và đặc biệt đọc phần **`#effective:...`** bị giới hạn bởi `mask`.
+          - **`sudo -u <user> test -r/-w/-x <path>`:** Kiểm thử thực nghiệm trực tiếp do kernel quyết định (bao gồm cả tác động của DAC lẫn SELinux/AppArmor).
+
+          **3. Ví dụ minh họa ngắn:**
+          ```bash
+          id alice
+          namei -l /srv/proj/secret.yml
+          getfacl /srv/proj/secret.yml
+          sudo -u alice test -w /srv/proj/secret.yml && echo "Writable" || echo "Denied"
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy thực tế:** Dùng `sudo -u alice test ...` kiểm tra theo `/etc/group` hiện hành; nếu tiến trình dịch vụ của `alice` đang chạy từ trước khi thêm nhóm, phải kiểm tra GID đang hiệu lực trong `/proc/<pid>/status` (dòng `Groups:`).
         readmeRelated: {anchorList: []}
   - groupID: 4
     groupName: "Sudo, Ủy quyền Quản trị và Kiểm toán Lệnh"
@@ -164,32 +730,148 @@ interviewQuestion:
       - index: 0
         question: "Bạn phân biệt sudo với su về danh tính thực thi, cách xác thực và khả năng kiểm toán như thế nào?"
         knowledge: "So sánh hai cơ chế chuyển danh tính trên Linux: su chuyển toàn bộ phiên shell sang tài khoản đích (thường là root) và đòi hỏi biết mật khẩu của tài khoản đích đó, khó kiểm soát từng lệnh; sudo cho phép chạy từng lệnh cụ thể dưới quyền đích bằng chính mật khẩu của người gọi (hoặc chính sách rule), giữ nguyên vết người gọi (SUDO_USER) trong log kiểm toán."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          `su` chuyển toàn bộ phiên shell sang tài khoản đích bằng **mật khẩu của tài khoản đích**, còn `sudo` ủy quyền thực thi **từng lệnh có kiểm soát** dưới quyền đích bằng **mật khẩu của chính người gọi** và ghi lại đầy đủ dấu vết kiểm toán.
+
+          **2. Bảng so sánh `sudo` vs `su`:**
+          | Tiêu chí | `su` (Substitute User) | `sudo` (Superuser Do) |
+          |---|---|---|
+          | **Phạm vi thực thi** | Mở cả phiên shell sang user đích | Chạy từng lệnh đơn lẻ (có thể giới hạn tham số) |
+          | **Mật khẩu xác thực** | Đòi hỏi mật khẩu của **tài khoản đích** (vd mật khẩu `root`) | Dùng mật khẩu của **chính người gọi** (hoặc SSH/policy) |
+          | **Chia sẻ bí mật** | Mọi admin phải biết chung mật khẩu `root` -> rủi ro lộ/khó thu hồi | Không cần chia sẻ mật khẩu `root`; thu hồi theo từng user |
+          | **Kiểm toán (Audit)** | Chỉ thấy đã chuyển sang `root`, không biết rõ ai gõ lệnh gì sau đó | Log ghi rõ `SUDO_USER`, TTY, PWD, target user và toàn bộ lệnh |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```bash
+          su -                             # Đòi hỏi mật khẩu root, mất ranh giới lệnh lẻ
+          sudo systemctl reload nginx      # Alice dùng mật khẩu của Alice; log ghi USER=root COMMAND=... bởi alice
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Trong môi trường hiện đại (Ubuntu/cloud images), tài khoản `root` thường bị khóa mật khẩu (`passwd -l root`) để ép mọi thao tác quản trị đi qua `sudo` nhằm bảo toàn audit trail.
         readmeRelated: {anchorList: []}
       - index: 1
         question: "Bạn chỉnh sửa sudoers bằng visudo và tổ chức tệp include để giảm nguy cơ lỗi cú pháp làm mất quyền quản trị ra sao?"
         knowledge: "An toàn cấu hình sudoers: luôn chỉnh sửa qua visudo (hoặc visudo -f /etc/sudoers.d/...) vì công cụ này khóa tệp chống ghi đồng thời và kiểm tra cú pháp trước khi lưu, ngăn lỗi cú pháp làm hỏng sudo toàn hệ thống; tách rule theo nhóm/dịch vụ thành các tệp nhỏ trong /etc/sudoers.d/ với quyền 0440."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Ta luôn chỉnh sửa cấu hình sudo qua `visudo` để khóa đồng thời và **kiểm tra cú pháp trước khi ghi**, đồng thời tách nhỏ các quy tắc theo từng vai trò/ứng dụng vào `/etc/sudoers.d/` với quyền `0440` thay vì sửa trực tiếp tệp gốc `/etc/sudoers`.
+
+          **2. Cơ chế an toàn của `visudo` & Drop-in Directory:**
+          - **Syntax & Lock check:** Nếu sửa thẳng `/etc/sudoers` bằng `vi/nano` và gõ sai cú pháp dù chỉ 1 dấu phẩy, `sudo` sẽ từ chối chạy trên toàn máy — khi mật khẩu `root` đang khóa thì bạn bị khóa cứng khỏi quyền quản trị! `visudo` sửa trên bản tạm, chạy parser kiểm chứng và báo lỗi nếu sai trước khi ghi đè.
+          - **Tách tệp trong `/etc/sudoers.d/`:** Mỗi nhóm/dịch vụ có một tệp riêng (`10-web-ops`, `20-backup-agent`), giúp Ansible/automation thêm/xóa gọn gàng không đụng `/etc/sudoers` chuẩn của OS.
+          - **Yêu cầu chặt của `/etc/sudoers.d/`:** Quyền phải là **`0440`**, chủ sở hữu **`root:root`**, và tên tệp **không được chứa dấu chấm `.` hay kết thúc bằng `~`** (nếu không `sudo` bỏ qua).
+
+          **3. Ví dụ minh họa ngắn:**
+          ```bash
+          visudo -f /etc/sudoers.d/10-nginx-ops
+          chmod 0440 /etc/sudoers.d/10-nginx-ops
+          visudo -c   # Kiểm tra cú pháp toàn bộ /etc/sudoers và /etc/sudoers.d/*
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Mẹo thực tế:** Khi sửa `sudoers` trên server từ xa qua SSH, luôn mở sẵn một terminal dự phòng đang giữ phiên root (`sudo -i`) trước khi thử nghiệm rule mới để tránh tự khóa mình ngoài máy chủ.
         readmeRelated: {anchorList: []}
       - index: 2
         question: "Bạn thiết kế sudoers rule chỉ cho phép một nhóm chạy một số lệnh cụ thể với tham số giới hạn như thế nào?"
         knowledge: "Nguyên tắc đặc quyền tối thiểu trong /etc/sudoers: khai báo theo nhóm (%group), chỉ định đường dẫn tuyệt đối của tệp thực thi, cố định đầy đủ các tham số cho phép (tránh wildcard * dễ lạm dụng, dùng dấu \"\" để cấm thêm đối số khi lệnh không nhận tham số), và đặt quy tắc rõ ràng thay vì mở rộng."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Để cấp quyền `sudo` theo đặc quyền tối thiểu cho một nhóm, ta khai báo theo `%group`, dùng **đường dẫn tuyệt đối** của binary, liệt kê chính xác từng lệnh kèm tham số được phép, và dùng `""` ở cuối lệnh không tham số để cấm truyền đối số lạ.
+
+          **2. Quy tắc thiết kế an toàn trong `sudoers`:**
+          - **Cố định đường dẫn tuyệt đối:** Luôn viết `/usr/bin/systemctl` chứ không viết `systemctl`.
+          - **Cấm wildcard `*` nguy hiểm:** Nếu viết `/usr/bin/systemctl restart *`, người dùng có thể gõ `systemctl restart evil.service` hoặc truyền thêm flag độc hại; phải liệt kê cụ thể từng dịch vụ (`nginx`, `app.service`).
+          - **Chặn tham số ẩn bằng `""`:** Viết `/usr/bin/id` cho phép chạy `id root` hoặc truyền thêm cờ; viết `/usr/bin/id ""` ép chỉ được chạy đúng `id` không đối số.
+          - **Thứ tự đánh giá:** Trong `sudoers`, rule **sau cùng khớp lệnh sẽ thắng (last match wins)**, nên đặt rule rộng (nếu có) trước và rule ngoại lệ/chặt ở sau.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```text
+          # /etc/sudoers.d/10-web-ops
+          %web-ops ALL=(root) /usr/bin/systemctl status nginx, \
+                              /usr/bin/systemctl reload nginx, \
+                              /usr/bin/nginx -t ""
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy khoảng trắng & path traversal trong tham số:** Nếu cho phép `/bin/cat /var/log/app/*`, người dùng có thể nhập `/var/log/app/../../etc/shadow`! Với xem log hoặc đọc file nhạy cảm, nên dùng script wrapper được kiểm soát tham số chặt hoặc `journalctl` cấu hình nhóm `systemd-journal`.
         readmeRelated: {anchorList: []}
       - index: 3
         question: "Bạn đánh giá rủi ro khi cấp quyền sudo ALL hoặc cho phép chạy shell, editor và lệnh có thể thực thi chương trình con như thế nào?"
         knowledge: "Nguy cơ bứt thoát lên root shell (GTFOBins) khi cấp sudo cho lệnh tương tác: các chương trình như vim, less, more, find, awk, python hoặc systemctl/journalctl chạy qua pager đều cho phép gọi shell con (!/bin/sh) với quyền root; nếu buộc phải cấp quyền sửa tệp hoặc xem log, cần dùng sudoedit (chạy editor dưới quyền thường) hoặc tắt tính năng shell escape (NOEXEC)."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Cấp `sudo ALL` hoặc cấp `sudo` cho các công cụ có khả năng mở shell con (như `vim`, `less`, `find`, `awk`, `python`, `systemctl`/`journalctl` qua pager) thực chất tương đương **trao toàn quyền `root` shell** cho người dùng.
+
+          **2. Cơ chế bứt thoát (Shell Escape) & Biện pháp thay thế:**
+          - **Vì sao nguy hiểm:** Khi `less` hay `vim` chạy dưới quyền root qua `sudo`, chỉ cần gõ `!/bin/bash` bên trong giao diện chương trình là người dùng nhận được shell `root` ngay lập tức (kỹ thuật GTFOBins). Kể cả `systemctl status` nếu màn hình dài sẽ mở `less` làm pager!
+          - **Cách khắc phục an toàn:**
+            1. **Thay `sudo vim <file>` bằng `sudoedit <file>`:** `sudoedit` copy tệp ra `/var/tmp`, mở editor dưới **quyền user thường**, rồi mới ghi đè lại bằng quyền root — chặn đứng shell escape bằng `root`.
+            2. **Gắn tag `NOEXEC`:** Chặn lệnh gọi `execve()` tạo tiến trình con (nhưng lưu ý có thể cản trở chính script hợp lệ nếu script cần gọi lệnh khác).
+            3. **Tắt pager cho systemctl:** Yêu cầu cấu hình `Defaults! /usr/bin/systemctl env_keep -= PAGER` hoặc dùng cờ `--no-pager`.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```text
+          # KHÔNG AN TOÀN: user gõ ':!/bin/sh' trong vim để thành root
+          %ops ALL=(root) /usr/bin/vim /etc/nginx/nginx.conf
+
+          # AN TOÀN: Dùng sudoedit (editor chạy dưới UID của chính user)
+          %ops ALL=(root) sudoedit /etc/nginx/nginx.conf
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn kinh điển:** Cấp `sudo /usr/bin/find /var/log -name ...` cho phép kẻ tấn công chạy `sudo find /var/log -exec /bin/sh \;` để leo thang lên root!
         readmeRelated: {anchorList: []}
       - index: 4
         question: "Bạn kiểm soát biến môi trường, PATH và quyền ghi vào executable khi cấu hình sudo để tránh privilege escalation ra sao?"
         knowledge: "Chống leo thang đặc quyền qua môi trường và tệp thực thi: giữ mặc định env_reset và secure_path trong sudoers để tránh nạp LD_PRELOAD, PYTHONPATH hay PATH giả từ người dùng; đảm bảo mọi tệp thực thi và thư mục cha được gọi qua sudo chỉ cho phép root ghi (không cho user thường sửa nội dung script/binary rồi chạy lại bằng sudo)."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Để ngăn leo thang đặc quyền gián tiếp qua `sudo`, ta phải khóa chặt hai bề mặt: **biến môi trường lúc khởi chạy** (dùng `env_reset` và `secure_path`) và **tính toàn vẹn tệp thực thi** (không cho user không đặc quyền ghi vào script/binary hoặc thư mục cha của nó).
+
+          **2. Cơ chế phòng chống theo 3 lớp:**
+          - **Làm sạch môi trường (`Defaults env_reset`):** Xóa bỏ toàn bộ biến môi trường nguy hiểm của user trước khi chạy lệnh root (đặc biệt là `LD_PRELOAD`, `LD_LIBRARY_PATH`, `PYTHONPATH`, `PERL5LIB`). Tuyệt đối tránh dùng `SETENV` bừa bãi hoặc `env_keep += "LD_*"`.
+          - **Cố định `PATH` (`Defaults secure_path=...`):** Ép `sudo` chỉ tìm binary trong `/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`, ngăn user đặt giả một script `systemctl` độc hại trong `/tmp` rồi đưa vào `$PATH`.
+          - **Khóa quyền ghi tệp & thư mục cha:** Mọi script/binary được khai báo trong `sudoers` (cùng toàn bộ thư mục cha chứa nó) phải thuộc `root:root` và chỉ `root` có quyền ghi (`0755` hoặc `0750`).
+
+          **3. Ví dụ minh họa ngắn:**
+          ```text
+          # Trong /etc/sudoers
+          Defaults env_reset
+          Defaults secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+          # Kiểm tra không cho phép user thường sửa script được sudo chạy:
+          # ls -ld /opt/scripts /opt/scripts/backup.sh  -> phải là root:root 755/750
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Ngay cả khi `backup.sh` đặt quyền `755` thuộc `root`, nếu thư mục cha `/opt/scripts` lại cho phép nhóm `devs` ghi (`775`), một thành viên `devs` vẫn có thể xóa/đổi tên `backup.sh` và tạo tệp giả thay thế để chiếm `root` khi `sudo` chạy!
         readmeRelated: {anchorList: []}
       - index: 5
         question: "Bạn sử dụng sudo logging và audit trail để xác định ai đã chạy lệnh quản trị, trên máy nào và vào thời điểm nào như thế nào?"
         knowledge: "Kiểm toán hoạt động quản trị qua sudo: theo dõi log mặc định ở /var/log/auth.log hoặc /var/log/secure (hoặc journald) ghi lại người gọi gốc, TTY, thư mục làm việc, tài khoản đích và toàn bộ tham số lệnh; tăng cường bằng I/O logging của sudo (log_input/log_output) kết hợp auditd ghi sự kiện execve kèm AUID gốc không thể giả mạo."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          `sudo` mặc định ghi nhận đầy đủ danh tính người gọi gốc, thời điểm, máy chủ, TTY, thư mục làm việc và lệnh thực thi vào syslog/journald; với hệ thống yêu cầu tuân thủ cao, ta bật thêm **sudo I/O logging** và **auditd `AUID`** rồi đẩy log về máy chủ SIEM tập trung.
+
+          **2. Các lớp dấu vết kiểm toán (Audit Trail):**
+          - **Sudo auth/command log:** Ghi vào `/var/log/auth.log` (Debian/Ubuntu), `/var/log/secure` (RHEL) hoặc `journalctl -t sudo`, chứa thông tin `USER=root ; PWD=... ; COMMAND=...` gắn với người gọi gốc.
+          - **Sudo Session I/O Logging (`log_input`, `log_output`):** Ghi lại toàn bộ dữ liệu nhập/xuất màn hình (hữu ích khi user được cấp `sudo -i` hoặc chạy shell tương tác).
+          - **Linux `auditd` (chống chối cãi cấp kernel):** Kernel gắn cố định **`AUID` (Audit UID / `loginuid`)** từ lúc PAM đăng nhập; ngay cả khi user chạy `sudo su -` để thành `uid=0`, `auid` vẫn giữ nguyên UID thật ban đầu trong mọi bản ghi syscall `execve`.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```text
+          # Bật log chi tiết & ghi lại I/O phiên sudo trong /etc/sudoers.d/00-audit
+          Defaults logfile="/var/log/sudo.log"
+          Defaults log_input, log_output
+          Defaults iolog_dir="/var/log/sudo-io/%{user}"
+          ```
+          ```bash
+          ausearch -m EXECVE -ua 1001 -i   # Truy vết mọi lệnh kể cả sau khi đã sudo sang root
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Log lưu cục bộ trên máy chủ có thể bị kẻ đã lấy được quyền `root` xóa sửa; vì vậy luôn phải cấu hình `rsyslog`/`auditd` đẩy log **ngay lập tức (real-time)** sang kho log tập trung append-only bên ngoài.
         readmeRelated: {anchorList: []}
   - groupID: 5
     groupName: "Danh tính Tiến trình, Filesystem và Chẩn đoán Lỗi Linux"
@@ -197,47 +879,220 @@ interviewQuestion:
       - index: 0
         question: "Bạn phân biệt real UID, effective UID, saved UID và filesystem UID trong quá trình một process Linux truy cập tài nguyên như thế nào?"
         knowledge: "Bốn trường UID gắn trên tiến trình Linux: Real UID (ruid) xác định người dùng gốc khởi chạy tiến trình; Effective UID (euid) được kernel dùng cho hầu hết kiểm tra quyền thực thi và tín hiệu; Saved set-user-ID (suid) lưu euid đặc quyền trước đó để tiến trình SUID có thể tạm hạ rồi khôi phục quyền; Filesystem UID (fsuid, thường bằng euid) được Linux dùng riêng khi xét quyền truy cập hệ thống tệp."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Linux gắn bốn trường UID vào mỗi tiến trình để tách biệt giữa **người khởi chạy gốc (`ruid`)**, **quyền đang hiệu lực (`euid`)**, **quyền lưu dự phòng để hạ/khôi phục (`suid`)** và **quyền kiểm tra riêng cho hệ thống tệp (`fsuid`)**.
+
+          **2. Bảng so sánh 4 trường UID:**
+          | Trường UID | Vai trò chính | Khi chạy binary SUID `root` bởi `alice (1001)` |
+          |---|---|---|
+          | **Real UID (`ruid`)** | Xác định ai là chủ thực sự tạo ra tiến trình | `1001 (alice)` |
+          | **Effective UID (`euid`)** | Kernel dùng cho hầu hết kiểm tra quyền (signal, capability, socket) | `0 (root)` |
+          | **Saved UID (`suid`)** | Lưu lại `euid` đặc quyền để tiến trình tạm hạ về `ruid` rồi khôi phục | `0 (root)` |
+          | **Filesystem UID (`fsuid`)** | Riêng cho kiểm tra quyền inode tệp/thư mục (mặc định bám theo `euid`) | `0` (có thể hạ riêng bằng `setfsuid()` không ảnh hưởng `euid`) |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```bash
+          grep "^Uid:" /proc/self/status
+          # Uid:    1001    1001    1001    1001  (thứ tự: ruid  euid  suid  fsuid)
+          ```
+          Ví dụ `sshd` hoặc `nfsd` dùng `fsuid` để tạm truy cập tệp dưới quyền user `1001` mà vẫn giữ `euid=0` để không bị user `1001` gửi tín hiệu `SIGKILL` phá tiến trình!
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Nguyên tắc thiết kế an toàn:** Chương trình SUID tốt sẽ gọi `seteuid(getuid())` ngay khi xong tác vụ đặc quyền để **hạ quyền (drop privileges)** tạm thời, hoặc `setresuid` hạ vĩnh viễn cả `ruid/euid/suid`.
         readmeRelated: {anchorList: []}
       - index: 1
         question: "Bạn giải thích kernel kiểm tra quyền tại thời điểm mở tệp và vì sao một file descriptor đang mở có thể tiếp tục sử dụng sau khi permission thay đổi như thế nào?"
         knowledge: "Cơ chế kiểm tra quyền theo thời điểm open(): kernel thực hiện xác thực POSIX ACL/DAC một lần khi tiến trình gọi open() và lưu chế độ truy cập (O_RDONLY/O_RDWR) vào cấu trúc open file description trong kernel; các lần read()/write() sau đó chỉ kiểm tra cờ trên file descriptor đã mở nên vẫn tiếp tục hợp lệ ngay cả khi chmod tệp về 000 hoặc unlink tên tệp khỏi thư mục."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Linux chỉ kiểm tra quyền POSIX/ACL **một lần tại thời điểm gọi `open()`** rồi ghi nhận chế độ được phép vào `file descriptor` (open file description) trong kernel; do đó mọi thao tác `read()`/`write()` tiếp theo trên file descriptor đã mở vẫn hợp lệ dù sau đó quyền tệp bị siết lại hay tệp bị xóa tên (`unlink`).
+
+          **2. Cơ chế trong Kernel VFS:**
+          - **Tại `open(path, O_RDWR)`:** Kernel duyệt đường dẫn, kiểm tra DAC/ACL/MAC, nếu đạt sẽ tạo cấu trúc `struct file` lưu cờ `f_mode` (`FMODE_READ`/`FMODE_WRITE`) và trỏ tới inode.
+          - **Tại `read(fd)` / `write(fd)`:** Kernel chỉ kiểm tra nhanh bit `f_mode` trên `struct file` để đảm bảo hiệu năng I/O cao chứ **không duyệt lại cây thư mục hay kiểm tra lại mode bits** của inode.
+          - **Kể cả khi `rm` (unlink):** Inode vẫn tồn tại trên đĩa chừng nào còn ít nhất 1 tiến trình giữ FD mở tới nó.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```bash
+          # Terminal 1 (alice): mở giữ FD 3 trỏ vào secret.txt
+          exec 3< secret.txt
+          # Terminal 2 (root): thu hồi toàn bộ quyền hoặc xóa tên tệp
+          chmod 000 secret.txt && rm secret.txt
+          # Terminal 1 (alice): vẫn đọc được dữ liệu từ FD đã mở sẵn!
+          cat <&3
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Tác động vận hành:** Khi xóa một tệp log lớn đang bị daemon giữ FD mở (`rm /var/log/app.log`), dung lượng đĩa **không được giải phóng** (`df -h` vẫn đầy) và daemon vẫn ghi được vào đó cho tới khi restart daemon hoặc `truncate -s 0`!
         readmeRelated: {anchorList: []}
       - index: 2
         question: "Bạn xác định sự khác nhau giữa quyền xóa tệp và quyền ghi lên chính tệp khi thao tác xóa hoặc đổi tên trong thư mục Linux như thế nào?"
         knowledge: "Quyền trên mục thư mục so với quyền trên nội dung inode: thao tác xóa (unlink) hay đổi tên tệp thực chất là sửa đổi bảng ánh xạ tên-inode nằm bên trong thư mục cha, nên phụ thuộc vào quyền w+x trên thư mục cha (cùng ràng buộc sticky bit nếu có) chứ KHÔNG cần quyền ghi (w) trên chính tệp đó."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Xóa (`rm`/`unlink`) hoặc đổi tên (`mv`) là thao tác thay đổi **bảng ánh xạ tên-inode của thư mục cha**, nên chỉ đòi hỏi quyền **`w + x` trên thư mục cha** (và không vi phạm sticky bit) chứ **không cần quyền ghi trên chính tệp đó**.
+
+          **2. Bảng so sánh hai loại thao tác:**
+          | Thao tác | Bị chi phối bởi quyền nào? | Ví dụ tệp `0444 (r--r--r--)` trong thư mục `0770` |
+          |---|---|---|
+          | **Sửa / ghi đè nội dung (`echo > file`)** | Quyền `w` trên **chính tệp** | **Bị từ chối** (`Permission denied`) |
+          | **Xóa hoặc đổi tên (`rm file`, `mv`)** | Quyền `w + x` trên **thư mục cha** (+ kiểm tra sticky bit) | **Thành công** (với `rm`, lệnh hỏi xác nhận tương tác nếu thiếu `w` nhưng `rm -f` xóa ngay) |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```bash
+          # Thư mục /srv/drop quyền 770 (root:devs), file config.json thuộc root:root quyền 0400
+          # Thành viên nhóm devs không sửa được config.json, nhưng vẫn 'rm -f /srv/drop/config.json' được!
+          # Nếu muốn bảo vệ file không bị xóa nhầm trong thư mục dùng chung: bật sticky bit (+t) hoặc chattr +i
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Mối nguy bảo mật:** Nếu user có quyền `w` trên thư mục chứa file cấu hình `root` chỉ đọc (`0644`), user có thể `rm` file gốc rồi tạo lại file giả mang tên đó — nên cấu hình dịch vụ đặt trong thư mục `/etc/...` phải do `root` nắm quyền ghi duy nhất (`0755`).
         readmeRelated: {anchorList: []}
       - index: 3
         question: "Bạn đánh giá ảnh hưởng của mount options nosuid, noexec và nodev đến quyền và hành vi truy cập trên filesystem như thế nào?"
         knowledge: "Bảo vệ ở cấp điểm gắn kết (mount options) chống lạm dụng tệp trên phân vùng người dùng/tạm (/tmp, /home, /var): nosuid vô hiệu hóa bit SUID/SGID (không thể leo thang đặc quyền khi chạy nhị phân trên phân vùng đó); noexec chặn thực thi trực tiếp binary/script (lưu ý vẫn có thể truyền vào trình thông dịch nếu không kiểm soát); nodev ngăn tạo và dùng device file đặc biệt."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Các tùy chọn mount `nosuid`, `noexec`, `nodev` áp đặt lớp bảo vệ **cấp toàn phân vùng (mount point)** độc lập với mode bits của từng tệp, nhằm ngăn kẻ tấn công lợi dụng các vùng cho phép user ghi (như `/tmp`, `/dev/shm`, `/home`) để leo thang đặc quyền hoặc chạy mã độc trực tiếp.
+
+          **2. Cơ chế từng tùy chọn:**
+          | Tùy chọn mount | Tác dụng ở tầng kernel | Khuyến nghị áp dụng |
+          |---|---|---|
+          | **`nosuid`** | Bỏ qua hoàn toàn bit SUID/SGID và file capabilities (`setcap`) trên phân vùng | Mọi phân vùng dữ liệu, `/tmp`, `/home`, `/var`, NFS/USB |
+          | **`noexec`** | Cấm syscall `execve()` thực thi trực tiếp nhị phân hoặc script trên phân vùng | `/tmp`, `/var/tmp`, `/dev/shm`, `/home` (nếu user không cần chạy binary riêng) |
+          | **`nodev`** | Không cho phép mở character/block device node (`mknod`) trên phân vùng | Mọi phân vùng ngoài `/dev` |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```text
+          # /etc/fstab (cứng hóa phân vùng tạm)
+          tmpfs   /tmp       tmpfs   defaults,rw,nosuid,nodev,noexec,mode=1777   0 0
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn kinh điển:** `noexec` chặn `./script.sh` và `./payload.bin`, nhưng **không chặn được `python3 /tmp/script.py` hay `sh /tmp/script.sh`** (vì trình thông dịch đọc script như dữ liệu `O_RDONLY`, không gọi `execve()` trực tiếp lên tệp trong `/tmp`); do đó `noexec` là lớp defense-in-depth chứ không thay thế quản lý quyền.
         readmeRelated: {anchorList: []}
       - index: 4
         question: "Bạn phân biệt quyền của symbolic link với quyền của đối tượng đích khi chẩn đoán lỗi truy cập trên Linux như thế nào?"
         knowledge: "Cơ chế kiểm tra quyền của Symlink: bản thân symbolic link thường hiển thị lrwxrwxrwx (777) nhưng quyền đó không quyết định truy cập; khi mở qua symlink, kernel kiểm tra quyền duyệt (x) trên cả thư mục chứa symlink lẫn toàn bộ đường dẫn tới đối tượng đích, rồi áp dụng quyền r/w/x của chính đối tượng đích (ngoại trừ các thao tác trên chính link như unlink)."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Quyền `lrwxrwxrwx (777)` hiển thị trên symbolic link **không phải quyền thật quyết định truy cập dữ liệu**; khi tiến trình truy cập qua symlink, kernel đi theo con trỏ tới đối tượng đích và kiểm tra quyền trên **toàn bộ thư mục cha đến đích** cùng **mode bits/ACL của chính đối tượng đích**.
+
+          **2. Cơ chế giải quyết quyền qua Symlink:**
+          - **Đọc/ghi/chạy tệp qua symlink:** Phụ thuộc vào quyền `x` trên thư mục chứa symlink + quyền `x` trên các thư mục cha dẫn tới file đích + quyền `r/w/x` của **file đích**.
+          - **Xóa hoặc đổi tên chính symlink (`rm link`):** Chỉ cần quyền `w + x` trên **thư mục chứa symlink** (không đụng tới tệp đích).
+          - **Chú ý với `chmod`/`chown`:** Lệnh `chmod` lên symlink luôn tác động vào **tệp đích** (không sửa symlink); lệnh `chown -h` mới đổi chủ của chính symlink.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```bash
+          ln -s /root/secret.txt /tmp/link_secret
+          ls -l /tmp/link_secret      # lrwxrwxrwx ... /tmp/link_secret -> /root/secret.txt
+          cat /tmp/link_secret        # Permission denied! (vì /root là 700 và secret.txt là 600)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy container & Web server:** Nginx/Apache có thể chặn follow symlink nếu chủ symlink khác chủ tệp đích (`disable_symlinks if_not_owner`), hoặc symlink trỏ ra đường dẫn `/etc/...` trên host sẽ trỏ vào không gian bên trong chroot/container chứ không phải file trên host.
         readmeRelated: {anchorList: []}
       - index: 5
         question: "Bạn điều tra lỗi Permission denied bằng cách kiểm tra từng thư mục cha, owner, group, mode bits và ACL theo trình tự nào?"
         knowledge: "Trình tự khoanh vùng lỗi Permission denied có hệ thống: xác định đúng danh tính eUID/eGID/supplementary groups thực tế của tiến trình đang chạy -> kiểm tra quyền duyệt (x) trên mọi thư mục cha từ gốc / tới tệp đích -> kiểm tra owner, group, mode bits và extended ACL (mask/#effective) tại đích -> kiểm tra mount options (ro, nosuid, noexec) và MAC (SELinux/AppArmor)."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi gặp `Permission denied`, ta chẩn đoán có hệ thống từ **danh tính tiến trình -> chuỗi đường dẫn cha -> quyền DAC/ACL tại đích -> mount options -> lớp MAC (SELinux/AppArmor)** để tránh đoán mò hay sửa sai bằng `chmod 777`.
+
+          **2. Trình tự 5 bước khoanh vùng:**
+          1. **Xác nhận danh tính tiến trình thực tế:** Xem `eUID`, `eGID`, `Groups` của tiến trình đang chạy (`/proc/<pid>/status` hoặc `ps -eo pid,user,group,supgid`), tránh nhầm với tài khoản admin đang SSH.
+          2. **Kiểm tra quyền duyệt (`x`) mọi thư mục cha:** Dùng `namei -l <full_path>` để tìm mắt xích thiếu `x` từ `/` đến tệp đích.
+          3. **Kiểm tra DAC & Extended ACL tại đích:** Đối chiếu owner, group, mode bits; nếu có dấu `+` phải chạy `getfacl` kiểm tra `mask` và `#effective:`.
+          4. **Kiểm tra Mount Options & Immutable flags:** Xem `findmnt -T <path>` (có `ro`, `noexec`, `nosuid` hay không) và `lsattr <path>` (có cờ bất biến `+i` hay `+a` không).
+          5. **Kiểm tra MAC & Sandboxing:** Kiểm tra SELinux (`getenforce`, `ls -Z`, AVC log), AppArmor (`aa-status`) hoặc systemd sandboxing (`ProtectSystem`, `ReadWritePaths`).
+
+          **3. Ví dụ minh họa ngắn:**
+          ```bash
+          ps -eo pid,euid,egid,supgid,comm | grep nginx
+          namei -l /var/data/app/cert.pem
+          getfacl /var/data/app/cert.pem
+          findmnt -T /var/data/app/cert.pem
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Khi `ls -l` báo mọi thứ hợp lệ mà `root` vẫn bị `Permission denied`, nguyên nhân thường nằm ở **`ro` mount** (Read-only file system), cờ **`chattr +i` (immutable)**, **NFS `root_squash`** hoặc **SELinux/AppArmor**!
         readmeRelated: {anchorList: []}
       - index: 6
         question: "Bạn sử dụng namei -l, stat, id và getfacl để xác định thành phần đường dẫn đang chặn quyền truy cập như thế nào?"
         knowledge: "Bộ lệnh kiểm tra tức thời từng mắt xích quyền trên Linux: id xác nhận UID/GID và danh sách nhóm hiệu lực; namei -l <full_path> phân giải lần lượt từng thành phần thư mục/symlink từ / đến đích kèm owner/group/mode bits để thấy ngay khâu thiếu quyền x; stat kiểm tra UID/GID số học và context; getfacl kiểm tra ACL mở rộng và mask."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Bộ bốn lệnh `id`, `namei -l`, `stat` và `getfacl` giúp phân rã tức thì toàn bộ chuỗi kiểm tra quyền của kernel từ danh tính user đến từng thành phần đường dẫn và mặt nạ ACL tại đích.
+
+          **2. Vai trò từng lệnh trong bộ công cụ chẩn đoán:**
+          - **`id <user>` (hoặc `cat /proc/<pid>/status`):** Xác nhận UID số học và danh sách nhóm thực tế.
+          - **`namei -l <full_path>`:** Phân giải từng tầng thư mục (và theo cả symlink nếu có) từ `/` xuống đích, in thẳng `mode owner group` trên một màn hình để bắt ngay thư mục cha thiếu `x`.
+          - **`stat <path>`:** Hiển thị UID/GID **dạng số** (`%u:%g`), octal mode (`%a`), thiết bị mount và inode (rất hữu ích khi tên user lệch UID giữa host/container/NFS).
+          - **`getfacl <path>`:** Hiển thị chi tiết named ACL entries, Default ACL và `#effective:` mask nếu `ls -l` hoặc `namei` có dấu `+`.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```bash
+          id www-data
+          namei -l /srv/app/uploads/avatar.png
+          stat -c "%u:%g (%U:%G) mode=%a" /srv/app/uploads/avatar.png
+          getfacl -p /srv/app/uploads /srv/app/uploads/avatar.png
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - `namei -l` giúp tiết kiệm rất nhiều thời gian so với chạy `ls -ld` thủ công từng cấp, đặc biệt khi đường dẫn có **symbolic link** nhảy sang một nhánh thư mục hoàn toàn khác!
         readmeRelated: {anchorList: []}
       - index: 7
         question: "Bạn phân biệt lỗi DAC do POSIX permission với quyết định từ SELinux hoặc AppArmor khi mode bits có vẻ cho phép truy cập như thế nào?"
         knowledge: "Hai lớp kiểm soát tuần tự DAC và MAC trên Linux: kernel kiểm tra DAC (POSIX/ACL) trước, nếu đạt mới kiểm tra tiếp MAC (SELinux type enforcement hoặc AppArmor profile); do đó nếu mode bits/ACL đều hợp lệ mà vẫn báo Permission denied, phải kiểm tra trạng thái MAC (getenforce/aa-status), nhãn context (ls -Z, ps -Z) và log từ chối (AVC denied trong audit.log/dmesg)."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Linux đánh giá **DAC (POSIX/ACL) trước, MAC (SELinux/AppArmor) sau**; vì vậy khi mode bits và ACL hoàn toàn cho phép nhưng tiến trình vẫn bị `Permission denied`, thủ phạm gần như chắc chắn là chính sách MAC đang ở chế độ `Enforcing`.
+
+          **2. So sánh & Cách phân biệt nhanh:**
+          | Yếu tố kiểm tra | Lỗi DAC (POSIX / ACL) | Lỗi MAC (SELinux / AppArmor) |
+          |---|---|---|
+          | **Kiểm tra trạng thái** | `namei -l`, `getfacl` thấy thiếu bit/mask | `getenforce` (`Enforcing`) hoặc `aa-status` |
+          | **Nhãn bảo mật** | Chỉ xem UID/GID/mode bits | SELinux kiểm tra `ls -Z` vs `ps -Z` (`type`); AppArmor kiểm tra profile đường dẫn |
+          | **Dấu vết log** | Mặc định không ghi trừ khi bật `auditd` | Ghi rõ **`avc: denied`** (SELinux) hoặc **`apparmor="DENIED"`** trong `audit.log`/`dmesg` |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```bash
+          # Kiểm tra log từ chối của SELinux (RHEL/CentOS/Fedora) hoặc AppArmor (Ubuntu/Debian)
+          ausearch -m avc -ts recent
+          dmesg -T | grep -iE "avc:.*denied|apparmor=\"DENIED\""
+          # Nếu Nginx (httpd_t) bị chặn đọc thư mục custom: sửa context chứ KHÔNG tắt SELinux:
+          semanage fcontext -a -t httpd_sys_content_t "/srv/web(/.*)?" && restorecon -Rv /srv/web
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Tuyệt đối không dùng `setenforce 0` lâu dài trên production**; có thể bật tạm `setenforce 0` vài giây (hoặc `semanage permissive -a httpd_t` riêng cho 1 domain) để xác nhận giả thuyết MAC, đọc log AVC rồi cấp đúng context/boolean và bật lại `Enforcing`.
         readmeRelated: {anchorList: []}
       - index: 8
         question: "Bạn dùng auditd hoặc audit rules để tìm tiến trình và thao tác dẫn tới sự kiện bị từ chối truy cập trên Linux như thế nào?"
         knowledge: "Truy vết sự kiện từ chối truy cập bằng Linux Audit Subsystem (auditd): cấu hình rule theo dõi tệp hoặc syscall (như -a always,exit -F arch=b64 -S openat -F exit=-EACCES hoặc -F exit=-EPERM hay watch -w <path>), sau đó dùng ausearch/aureport đọc log /var/log/audit/audit.log để thấy chính xác PID, exe, UID/eUID/AUID, syscall và đường dẫn bị chặn."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi cần truy vết chính xác tiến trình nào đang bị kernel từ chối truy cập (hoặc ai cố truy cập tệp nhạy cảm), ta dùng `auditd` bắt các syscall trả mã lỗi `-EACCES` / `-EPERM` (hoặc đặt watch `-w` lên tệp) rồi lọc bằng `ausearch`.
+
+          **2. Cơ chế & Quy trình truy vết bằng `auditd`:**
+          - **Bắt lỗi phân quyền toàn cục hoặc theo đối tượng:**
+            - Rule syscall `-F exit=-EACCES` bắt lỗi thiếu quyền DAC/MAC; `-F exit=-EPERM` bắt lỗi thiếu capability/ownership.
+            - Rule watch `-w /etc/app/secret.key -p rwxa -k secret_access` ghi mọi nỗ lực đọc/ghi/thực thi/đổi quyền trên tệp mục tiêu.
+          - **Đọc thông tin từ `audit.log`:** `ausearch -i` giải mã số học sang tên dễ đọc gồm `comm`/`exe` (tên chương trình), `pid`, `auid` (người dùng gốc), `uid/euid`, `syscall` và bản ghi `PATH` bị chặn.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```bash
+          # Thêm rule tạm trong runtime theo dõi lỗi EACCES/EPERM trên openat
+          auditctl -a always,exit -F arch=b64 -S openat -F exit=-EACCES -k perm_denied
+          auditctl -a always,exit -F arch=b64 -S openat -F exit=-EPERM -k perm_denied
+          # Xem chi tiết tiến trình và đường dẫn bị chặn:
+          ausearch -k perm_denied -ts recent -i
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Bật rule bắt `EACCES` toàn hệ thống sinh ra **rất nhiều log** vì nhiều chương trình hợp lệ hay thăm dò nhiều đường dẫn; trên production nên lọc hẹp theo `-F uid=<svc_uid>` hoặc theo đường dẫn `-F dir=/srv/app` và gỡ rule tạm (`auditctl -D` hoặc `-d`) sau khi debug xong.
         readmeRelated: {anchorList: []}
   - groupID: 6
     groupName: "Phân quyền cho Systemd Service và Container"
@@ -245,47 +1100,241 @@ interviewQuestion:
       - index: 0
         question: "Bạn cấu hình systemd service với User, Group và SupplementaryGroups để giới hạn danh tính tiến trình như thế nào?"
         knowledge: "Cô lập danh tính dịch vụ trong systemd unit file: khai báo User= và Group= trỏ tới tài khoản hệ thống riêng biệt (không dùng root) trong mục [Service], dùng SupplementaryGroups= để cấp thêm quyền đọc tệp nhóm phụ trợ (như nhóm đọc chứng chỉ hoặc socket), và dùng DynamicUser=yes nếu muốn systemd tự sinh UID tạm."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Trong systemd unit file, ta luôn hạ quyền tiến trình khỏi `root` bằng cách khai báo `User=` và `Group=` trỏ tới service account chuyên biệt trong mục `[Service]`, kết hợp `SupplementaryGroups=` nếu cần chia sẻ quyền đọc từ nhóm phụ trợ (như nhóm chứng chỉ TLS).
+
+          **2. Cơ chế & Lựa chọn danh tính:**
+          - **`User=` & `Group=`:** Đặt danh tính chính (tài khoản hệ thống tạo bằng `useradd -r -s /usr/sbin/nologin`).
+          - **`SupplementaryGroups=`:** Gắn thêm GID phụ trợ ngay khi systemd khởi chạy service (ví dụ thêm nhóm `ssl-cert` để đọc private key `0640` của nhóm mà không cần chạy dưới `root` hoặc sửa trực tiếp `/etc/group`).
+          - **`DynamicUser=yes`:** Cho dịch vụ stateless không cần UID cố định; systemd tự sinh cặp UID/GID tạm thời và tự dọn khi dừng, đồng thời ép chế độ bảo mật chặt (`ProtectSystem=strict`, `PrivateTmp=yes`).
+
+          **3. Ví dụ minh họa ngắn:**
+          ```ini
+          [Service]
+          User=svc_api
+          Group=svc_api
+          SupplementaryGroups=ssl-cert
+          StateDirectory=my-api
+          LogsDirectory=my-api
+          ExecStart=/usr/local/bin/my-api
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu tự đổi `User=` nhưng thư mục `/var/lib/my-api` hay `/var/log/my-api` trước đó từng được `root` tạo ra, dịch vụ sẽ lỗi ghi; dùng `StateDirectory=` / `LogsDirectory=` để systemd tự tạo và `chown` đúng cho `User=`!
         readmeRelated: {anchorList: []}
       - index: 1
         question: "Bạn lựa chọn systemd sandboxing options và Linux capabilities để giảm quyền của dịch vụ mà vẫn cho phép nó hoạt động như thế nào?"
         knowledge: "Cứng hóa tiến trình bằng systemd sandboxing: kết hợp NoNewPrivileges=yes (chặn leo thang qua SUID/SGID), ProtectSystem=strict, ProtectHome=true, PrivateTmp=true, giới hạn ghi bằng ReadWritePaths=, đồng thời tước sạch đặc quyền với CapabilityBoundingSet= và chỉ giữ lại AmbientCapabilities= tối thiểu (như CAP_NET_BIND_SERVICE)."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Để cứng hóa một systemd service theo chiều sâu, ta kết hợp **tước quyền leo thang & capabilities** (`NoNewPrivileges=yes`, `CapabilityBoundingSet=`, `AmbientCapabilities=`) với **cô lập hệ thống tệp** (`ProtectSystem=strict`, `ProtectHome=true`, `PrivateTmp=true`, `ReadWritePaths=`).
+
+          **2. Các nhóm chỉ thị Sandboxing cốt lõi:**
+          - **Chống leo thang & Capabilities:**
+            - `NoNewPrivileges=yes`: Chặn tiến trình và tiến trình con nhận thêm quyền qua bit SUID/SGID hay `execve`.
+            - `CapabilityBoundingSet=CAP_NET_BIND_SERVICE` và `AmbientCapabilities=CAP_NET_BIND_SERVICE`: Chỉ giữ đúng quyền bind port `< 1024` cho user non-root (nếu không cần thì để `CapabilityBoundingSet=` rỗng).
+          - **Khoanh vùng đọc/ghi hệ thống tệp:**
+            - `ProtectSystem=strict`: Mount toàn bộ cây thư mục OS thành **read-only**, sau đó chỉ mở ngoại lệ ghi bằng `ReadWritePaths=/var/lib/app` (hoặc `StateDirectory=`).
+            - `ProtectHome=true`: Ẩn hoàn toàn `/home`, `/root` khỏi tiến trình.
+            - `PrivateTmp=true`: Cấp `/tmp` riêng biệt, ngăn xung đột hoặc tấn công symlink trong `/tmp` chung.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```ini
+          [Service]
+          User=edge_proxy
+          NoNewPrivileges=yes
+          ProtectSystem=strict
+          ProtectHome=true
+          PrivateTmp=true
+          ReadWritePaths=/var/log/edge-proxy
+          CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+          AmbientCapabilities=CAP_NET_BIND_SERVICE
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Dùng công cụ tích hợp **`systemd-analyze security <unit>.service`** để chấm điểm phơi nhiễm (exposure score) và kiểm tra ngay các lỗ hổng sandboxing còn sót.
         readmeRelated: {anchorList: []}
       - index: 2
         question: "Bạn xử lý tình huống service chạy dưới tài khoản riêng không thể đọc secret hoặc ghi log dù người quản trị truy cập được như thế nào?"
         knowledge: "Chẩn đoán lệch quyền giữa admin và service account: kiểm tra danh tính thực tế trong systemctl show / ps -eo pid,user,group,supgid, kiểm tra quyền duyệt (x) trên toàn bộ thư mục cha tới tệp secret/log qua namei -l, kiểm tra các directive sandboxing của systemd (ProtectSystem, ReadWritePaths, DynamicUser) và nhãn SELinux/AppArmor."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Admin đọc/ghi được (thường vì đang dùng `root` hoặc `sudo`) không đồng nghĩa service account làm được; ta phải đối chiếu **danh tính tiến trình thực tế**, **chuỗi quyền POSIX/ACL từ gốc tới đích**, **chính sách systemd sandboxing** và **nhãn SELinux/AppArmor**.
+
+          **2. Quy trình 4 bước xử lý dứt điểm:**
+          1. **Kiểm tra danh tính tiến trình:** Dùng `systemctl show -p User,Group,SupplementaryGroups <svc>` và `ps -eo pid,euid,egid,supgid,comm` xác nhận dịch vụ đang chạy đúng tài khoản và đã restart để nạp nhóm mới chưa.
+          2. **Kiểm tra đường dẫn & quyền tệp:** Chạy `namei -l <secret_or_log_path>` tìm thư mục cha thiếu `x`, kiểm tra quyền tệp (`0640` cho secret thuộc `root:<svc_group>` thay vì `0600` thuộc `root:root`).
+          3. **Kiểm tra systemd sandboxing:** Nếu bật `ProtectSystem=strict` mà thiếu `ReadWritePaths=` / `LogsDirectory=` cho đường dẫn log, kernel sẽ báo `Read-only file system` dù mode bits là `777`! Nếu bật `ProtectHome=true` mà đặt secret trong `/root` thì tiến trình thấy thư mục trống.
+          4. **Kiểm tra SELinux/AppArmor:** Đọc `ausearch -m avc` để xem dịch vụ có bị chặn vì đặt tệp ở thư mục không chuẩn context không.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```bash
+          systemctl show -p User,Group,ProtectSystem,ReadWritePaths app.service
+          namei -l /etc/app/secrets/api.key
+          sudo -u svc_app test -r /etc/app/secrets/api.key && echo "OK" || echo "DENIED"
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Giải pháp chuẩn cho secret:** Không bao giờ `chmod 644` lên tệp secret; giữ `root:<svc_group> 0640` hoặc dùng `LoadCredential=` của systemd để systemd (chạy dưới root lúc khởi động) nạp secret an toàn vào `CREDENTIALS_DIRECTORY` chỉ đọc cho service account!
         readmeRelated: {anchorList: []}
       - index: 3
         question: "Bạn giải thích vì sao process trong container chạy với UID 0 chưa chắc có quyền root trên host khi user namespace được bật như thế nào?"
         knowledge: "Cơ chế User Namespace remapping (uid_map/gid_map): kernel ánh xạ UID 0 bên trong user namespace của container thành một UID không đặc quyền ở dải cao trên host (ví dụ UID 100000); do đó dù tiến trình có UID 0 trong container và thực hiện được một số thao tác nội bộ namespace, nó bị chặn hoàn toàn khi truy cập tài nguyên thuộc root thật trên host."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi **Linux User Namespace (`userns`)** được bật, kernel ánh xạ `UID 0` bên trong container thành một **UID không đặc quyền** ở dải cao trên host (ví dụ `100000`) qua bảng `uid_map`; vì vậy tiến trình chỉ có quyền quản trị cục bộ trong namespace của container chứ hoàn toàn không phải `root` thật trên host.
+
+          **2. Cơ chế ánh xạ `uid_map` / `gid_map`:**
+          - **Ánh xạ hai góc nhìn:** Trong `/proc/<pid>/uid_map` có dòng `0 100000 65536`: UID `0..65535` trong container tương ứng UID `100000..165535` ngoài host.
+          - **Kiểm tra quyền ngoài container:** Khi tiến trình thoát ra hoặc đụng vào tệp bind-mount thuộc `UID 0` thật trên host (hay gửi tín hiệu tới tiến trình host), kernel đối chiếu bằng **UID thật trên host (`100000`)** -> bị chặn hoàn toàn như một user thường!
+          - **Capabilities cục bộ:** Capabilities trong container cũng chỉ có hiệu lực đối với tài nguyên thuộc sở hữu của chính user namespace đó.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```bash
+          # Kiểm tra trên host hoặc trong container khi bật userns-remap / rootless container:
+          cat /proc/self/uid_map
+          #          0     100000      65536   (UID 0 trong container = UID 100000 trên host)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Ranh giới bảo mật:** `userns` giảm mạnh rủi ro container breakout, nhưng nếu cấu hình bind-mount tệp host có quyền `others` ghi được, hoặc container chạy ở chế độ `--privileged` / `--userns=host`, cơ chế cô lập này bị vô hiệu hóa!
         readmeRelated: {anchorList: []}
       - index: 4
         question: "Bạn cấu hình USER trong Docker image và quyền sở hữu volume để ứng dụng chạy non-root mà vẫn đọc ghi đúng dữ liệu như thế nào?"
         knowledge: "Thiết kế container image non-root: tạo user/group cố định trong Dockerfile, dùng chown -R cho các thư mục ứng dụng/log/work cần ghi trước khi chuyển sang chỉ thị USER <uid>:<gid> ở cuối Dockerfile (ưu tiên dùng số UID để Kubernetes xác minh được runAsNonRoot), và bảo đảm volume mount vào khớp quyền ghi với UID/GID đó."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Để chạy container an toàn dưới tài khoản non-root, ta tạo user/group có **UID/GID số cố định** trong `Dockerfile`, cấp quyền đọc cho mã nguồn và quyền ghi (`chown`) riêng cho các thư mục dữ liệu/tạm trước khi chuyển sang `USER <uid>:<gid>`, đồng thời đảm bảo volume mount vào khớp quyền với UID/GID đó.
+
+          **2. Nguyên tắc thiết kế Dockerfile & Volume:**
+          - **Dùng số UID trong `USER`:** Viết `USER 10001:10001` thay vì chỉ viết `USER appuser` để Kubernetes Admission / `runAsNonRoot: true` xác minh được tĩnh mà không phải lỗi `container has runAsNonRoot and image has non-numeric user`.
+          - **Tối thiểu quyền ghi trong image:** Giữ thư mục binary/code thuộc `root:root` (`0755`/`0644`, không cho `10001` tự sửa code của chính nó), chỉ `chown` thư mục cần ghi (`/app/tmp`, `/app/logs`).
+          - **Đồng bộ Volume:** Named volume mới của Docker sao chép ownership từ image; còn host bind mount hoặc PV phải khớp UID/GID (hoặc dùng `fsGroup`).
+
+          **3. Ví dụ minh họa ngắn:**
+          ```dockerfile
+          FROM eclipse-temurin:21-jre-jammy
+          RUN groupadd -g 10001 appgrp && useradd -u 10001 -g appgrp -r -s /usr/sbin/nologin appusr \
+              && mkdir -p /app/data && chown 10001:10001 /app/data
+          COPY --chown=root:root --chmod=0644 target/app.jar /app/app.jar
+          USER 10001:10001
+          ENTRYPOINT ["java", "-jar", "/app/app.jar"]
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy bloat layer trong Docker:** Nếu `COPY` file lớn ở một layer rồi mới `RUN chown -R` ở layer sau, Docker nhân đôi dung lượng file trong image history; hãy dùng luôn `COPY --chown=...` hoặc đặt quyền gọn trước khi copy.
         readmeRelated: {anchorList: []}
       - index: 5
         question: "Bạn phân tích lỗi permission denied khi container mount thư mục từ host có UID/GID không khớp và đề xuất cách xử lý ra sao?"
         knowledge: "Nguyên nhân lệch UID/GID tại điểm bind mount: kernel đối chiếu UID/GID số học của tiến trình container với metadata inode trên thư mục host; nếu container chạy UID 1000 nhưng thư mục host thuộc UID 1001 quyền 750 sẽ bị Permission denied; xử lý bằng cách đồng bộ UID/GID, cấp quyền theo group/ACL, dùng initContainer chỉnh quyền hoặc bật userns/idmap mount."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Lỗi `Permission denied` ở bind mount xảy ra vì container và host **dùng chung một nhân Linux** nên kernel so khớp **UID/GID số học** của tiến trình container trực tiếp với metadata inode trên thư mục host; mọi sai lệch số UID/GID (dù trùng tên user) đều bị chặn.
+
+          **2. Cách phân tích & 4 phương án xử lý chuẩn:**
+          - **Chẩn đoán:** Kiểm tra `id` trong container (`uid=10001`) so với `stat -c "%u:%g %a" /host/data` (`1000:1000 750`).
+          - **Giải pháp theo ngữ cảnh:**
+            1. **Đồng bộ UID/GID cố định:** Build image hoặc set `runAsUser`/`--user` khớp với UID/GID của thư mục host.
+            2. **Chia sẻ qua Group / POSIX ACL:** Đặt nhóm chung trên host (`setfacl -R -m u:10001:rwX /host/data`) mà không phá quyền chủ hiện tại trên host.
+            3. **InitContainer (Kubernetes):** Dùng initContainer (hoặc `fsGroup` cho block volume) chuẩn hóa quyền volume trước khi container chính khởi chạy.
+            4. **ID-mapped mounts / Rootless mapping:** Trên kernel Linux mới (>= 5.12), dùng Docker/mount idmap để ánh xạ UID giữa host và container linh hoạt.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```bash
+          # Trên host (thư mục đang thuộc UID 1000, container chạy UID 10001):
+          stat -c "%u:%g %a" /srv/host-data          # 1000:1000 750
+          setfacl -R -m u:10001:rwX,d:u:10001:rwX /srv/host-data
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Trên hệ điều hành bật **SELinux** (RHEL/Fedora), dù UID/GID đã khớp hoàn toàn, bind mount vẫn bị `Permission denied` nếu thiếu cờ relabel `:Z` / `:z` hoặc context `container_file_t`!
         readmeRelated: {anchorList: []}
       - index: 6
         question: "Bạn sử dụng runAsUser, runAsGroup, fsGroup và securityContext trong Kubernetes để cấp quyền tối thiểu cho workload như thế nào?"
         knowledge: "Các trường cốt lõi trong Pod/Container securityContext: đặt runAsNonRoot: true, runAsUser và runAsGroup tới UID/GID không đặc quyền cố định; dùng fsGroup để kubelet tự động gắn quyền sở hữu nhóm bổ sung lên các volume được mount cho container; kết hợp allowPrivilegeEscalation: false và capabilities: {drop: [ALL]}."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Trong Kubernetes, ta áp dụng `securityContext` ở cả cấp Pod và cấp Container theo chuẩn **Restricted Pod Security**: ép chạy non-root (`runAsNonRoot`, `runAsUser`, `runAsGroup`), gắn quyền nhóm cho volume qua `fsGroup`, chặn leo thang (`allowPrivilegeEscalation: false`) và xóa sạch capabilities (`drop: ["ALL"]`).
+
+          **2. Vai trò từng trường trong `securityContext`:**
+          - **`runAsNonRoot: true`:** Chặn kubelet khởi chạy container nếu image cố dùng UID 0.
+          - **`runAsUser` & `runAsGroup`:** Gán UID và primary GID cố định cho tiến trình container.
+          - **`fsGroup` (cấp Pod):** Kubelet tự động thêm GID này vào `supplementary groups` của các container trong Pod và đổi nhóm sở hữu + quyền ghi nhóm trên các volume được mount (như EBS/PD/`emptyDir`).
+          - **`allowPrivilegeEscalation: false` & `capabilities: {drop: ["ALL"]}`:** Gắn cờ `no_new_privs` trong kernel và tước toàn bộ Linux capabilities thừa; kết hợp `readOnlyRootFilesystem: true` để ngăn ghi sửa binary trong container.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```yaml
+          spec:
+            securityContext:
+              runAsNonRoot: true
+              runAsUser: 10001
+              runAsGroup: 10001
+              fsGroup: 10001
+              seccompProfile:
+                type: RuntimeDefault
+            containers:
+              - name: app
+                securityContext:
+                  allowPrivilegeEscalation: false
+                  readOnlyRootFilesystem: true
+                  capabilities:
+                    drop: ["ALL"]
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Lưu ý quan trọng:** `runAsUser`/`runAsGroup` và `fsGroup` trong Pod spec sẽ ghi đè cấu hình `USER` trong `Dockerfile`, nhưng chỉ `fsGroup` mới tự động xử lý quyền sở hữu nhóm trên volume mới mount từ PersistentVolume!
         readmeRelated: {anchorList: []}
       - index: 7
         question: "Bạn phân biệt tác động của fsGroup, volume ownership và CSI driver đến quyền truy cập persistent volume trong Kubernetes như thế nào?"
         knowledge: "Hành vi thay đổi quyền sở hữu volume của Kubernetes: fsGroup chỉ áp dụng với các loại volume hỗ trợ đổi quyền (block storage như EBS/PD, emptyDir) và có thể tốn thời gian đệ quy chmod/chown khi volume chứa hàng triệu tệp (tối ưu bằng fsGroupChangePolicy: OnRootMismatch); với NFS hoặc một số CSI driver không hỗ trợ fsGroup, quyền phụ thuộc hoàn toàn vào export server hoặc tham số CSI."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          `fsGroup` chỉ có tác dụng tự động `chgrp`/`chmod` khi loại volume và **CSI driver** hỗ trợ quản lý ownership cục bộ (như block storage EBS/GCE PD/`emptyDir`); còn với NFS hoặc CSI không hỗ trợ `fsGroup`, quyền truy cập phụ thuộc vào máy chủ lưu trữ bên ngoài hoặc cấu hình mount của CSI driver.
+
+          **2. Cơ chế tương tác & Ảnh hưởng hiệu năng:**
+          - **Block Volume / `emptyDir`:** Kubelet quét đệ quy đổi GID của tệp thành `fsGroup` và bật bit ghi nhóm trước khi start Pod. Nếu volume chứa hàng triệu tệp nhỏ, Pod có thể bị treo khởi động nhiều phút -> cần đặt **`fsGroupChangePolicy: OnRootMismatch`** để chỉ đệ quy khi quyền thư mục gốc chưa khớp!
+          - **NFS / EFS / Azure File (SMB) & Một số CSI Driver:** NFS export thường bật `root_squash` (không cho kubelet chạy dưới quyền root trên node thực hiện `chown`/`chgrp` qua mạng), hoặc CSI driver khai báo `volumeLifecycleModes` không hỗ trợ `fsGroup` (`fsGroupPolicy: None`). Lúc này phải khớp UID/GID trên NFS server, dùng EFS Access Point (`posixUser`) hoặc tham số `uid/gid` trong StorageClass `mountOptions`.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```yaml
+          spec:
+            securityContext:
+              runAsUser: 10001
+              fsGroup: 10001
+              fsGroupChangePolicy: OnRootMismatch   # Tránh đệ quy chậm hàng phút khi restart Pod
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy hay gặp khi chuyển từ single-pod block storage sang RWX (NFS/EFS):** Pod chạy ngon với EBS nhờ `fsGroup`, nhưng sang NFS lập tức `Permission denied` vì `fsGroup` không đổi được ownership trên NFS server!
         readmeRelated: {anchorList: []}
       - index: 8
         question: "Bạn kiểm tra tương tác giữa container user, read-only root filesystem, Linux capabilities và SELinux khi pod không truy cập được tệp như thế nào?"
         knowledge: "Kiểm tra đa lớp bảo vệ trên Kubernetes Pod: khi readOnlyRootFilesystem: true bật, mọi đường dẫn ứng dụng cần ghi (/tmp, cache, pid) phải được mount bằng emptyDir/volume riêng; nếu bật SELinux trên host (RHEL/OpenShift), kiểm tra seLinuxOptions và nhãn mount (:Z/:z hoặc MCS label); đồng thời rà soát việc drop capabilities có chặn tác vụ đặc thù như CAP_DAC_OVERRIDE không."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi một Pod đã cấu hình `securityContext` đầy đủ nhưng vẫn không đọc/ghi được tệp, lỗi thường nằm ở sự giao thoa giữa 4 lớp: **container UID**, **`readOnlyRootFilesystem`**, **Linux Capabilities bị drop** và **nhãn SELinux trên host**.
+
+          **2. Ma trận khoanh vùng 4 lớp tương tác:**
+          - **Lớp 1 — `readOnlyRootFilesystem: true`:** Trả lỗi `Read-only file system (EROFS)` dù tệp có quyền `777` -> cần mount `emptyDir` riêng cho mọi thư mục ứng dụng ghi tạm (`/tmp`, `/var/cache`, PID/socket file).
+          - **Lớp 2 — `capabilities: {drop: ["ALL"]}`:** Dù pod chạy với `runAsUser: 0`, nếu thiếu `CAP_DAC_OVERRIDE` và `CAP_DAC_READ_SEARCH`, tiến trình UID 0 vẫn bị từ chối đọc/ghi tệp có mode `0600` thuộc UID khác!
+          - **Lớp 3 — Container UID vs Volume ownership:** Tiến trình non-root không khớp UID/GID hoặc `fsGroup` trên volume -> trả `EACCES (Permission denied)`.
+          - **Lớp 4 — SELinux trên host (OpenShift/RHEL):** Nếu host bật SELinux Enforcing, container chỉ truy cập được volume mang đúng nhãn MCS (`seLinuxOptions.level` của Pod); volume hostPath thiếu nhãn `svirt_sandbox_file_t` sẽ bị kernel chặn ở tầng MAC.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```yaml
+          # Khắc phục lỗi EROFS khi bật readOnlyRootFilesystem: true
+          volumeMounts:
+            - name: tmp-vol
+              mountPath: /tmp
+          volumes:
+            - name: tmp-vol
+              emptyDir:
+                sizeLimit: 128Mi
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Phân biệt mã lỗi hệ thống để khoanh vùng tức thì: `EROFS` = do `readOnlyRootFilesystem` hoặc mount `ro`; `EPERM` = thường do thiếu **Capabilities** (vd bind port `< 1024`); `EACCES` = do **UID/GID, mode bits, ACL hoặc SELinux**!
         readmeRelated: {anchorList: []}
   - groupID: 7
     groupName: "Tài khoản Windows, SID, Access Token và UAC"
@@ -293,27 +1342,111 @@ interviewQuestion:
       - index: 0
         question: "Bạn phân biệt tên tài khoản Windows với Security Identifier (SID) và giải thích vì sao SID mới là định danh bảo mật được dùng trong access check như thế nào?"
         knowledge: "Bản chất bất biến của SID (Security Identifier) trên Windows: tên tài khoản chỉ là nhãn hiển thị thân thiện có thể đổi tên; mọi đối tượng bảo mật (user, group, computer) đều mang một SID duy nhất (S-1-5-21-...-RID) và toàn bộ ACE trong NTFS ACL cũng như Access Token đều lưu và so khớp bằng SID, nên xóa tài khoản tạo lại cùng tên vẫn có SID mới và mất quyền cũ."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Trên Windows, tên tài khoản chỉ là **nhãn hiển thị có thể đổi tên**, còn **SID (Security Identifier)** mới là định danh mật mã duy nhất bất biến mà hệ thống lưu trữ trong ACL, Access Token và dùng trực tiếp khi kiểm tra quyền truy cập.
+
+          **2. Cơ chế hoạt động của SID:**
+          - **Cấu trúc SID:** Ví dụ `S-1-5-21-<domain_id>-<RID>`: phần tiền tố định danh Authority/Domain (hoặc máy cục bộ), còn RID (Relative ID) định danh duy nhất user/group trong miền đó (`500` là Built-in Administrator).
+          - **Tại sao không dùng tên:** Đổi tên tài khoản `alice` thành `alice_new` vẫn giữ nguyên SID nên toàn bộ quyền cũ được bảo toàn. Ngược lại, **xóa tài khoản `alice` và tạo lại đúng tên `alice`** sẽ sinh ra một **RID/SID mới**, dẫn đến mất toàn bộ quyền trên các tệp cũ và trên GUI chỉ còn hiện chuỗi `S-1-5-21-...` (orphaned SID).
+
+          **3. Ví dụ minh họa ngắn:**
+          ```powershell
+          whoami /user
+          # Output: CORP\alice   S-1-5-21-3623811015-3361044348-30300820-1104
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Khi clone máy ảo Windows mà không chạy `sysprep`, các máy sẽ bị **trùng Machine SID**; trong môi trường Workgroup hoặc local account dễ gây nhầm lẫn kiểm soát truy cập nếu không tái tạo SID.
         readmeRelated: {anchorList: []}
       - index: 1
         question: "Bạn so sánh local account, domain account và managed service account trong môi trường Windows như thế nào?"
         knowledge: "Ba loại danh tính chính trong hệ sinh thái Windows: Local account lưu trong SAM cục bộ của từng máy (phạm vi chỉ trong máy đó); Domain account lưu trong Active Directory dùng xác thực tập trung đa máy (cần tự quản lý vòng đời mật khẩu nếu chạy service); gMSA (Group Managed Service Account) là tài khoản domain chuyên chạy service có mật khẩu dài ngẫu nhiên do AD tự động xoay vòng không gián đoạn."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Local account chỉ có giá trị trong phạm vi **một máy**, Domain account xác thực tập trung trên **nhiều máy qua Active Directory**, còn **gMSA (Group Managed Service Account)** là tài khoản domain chuyên dụng cho dịch vụ với mật khẩu tự động xoay vòng hoàn toàn.
+
+          **2. Bảng so sánh 3 loại tài khoản Windows:**
+          | Tiêu chí | Local Account | Domain User Account | gMSA (Group Managed Service Account) |
+          |---|---|---|---|
+          | **Nơi lưu trữ** | SAM cục bộ trên từng máy | Active Directory (AD) | Active Directory (AD) |
+          | **Phạm vi truy cập** | Chỉ tài nguyên trên máy đó | Tài nguyên toàn domain (SMB, SQL, IIS) | Đa máy chủ trong domain (web farm/cluster) |
+          | **Quản lý mật khẩu** | Quản trị viên tự đặt & đổi tay | Tự đặt & đổi tay (dễ quên hoặc gây downtime) | **AD tự tạo chuỗi 240-byte và xoay vòng tự động** |
+          | **Đăng nhập tương tác** | Có thể (nếu không chặn) | Có thể (bị lộ rủi ro nếu dùng chạy service) | Không cho phép con người đăng nhập tương tác |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```powershell
+          # Cài và kiểm tra gMSA trên máy chủ Windows đã join domain:
+          Install-ADServiceAccount -Identity svc_web_gmsa
+          Test-ADServiceAccount -Identity svc_web_gmsa
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Không dùng Domain User thông thường cho Windows Service vì thường bị cấu hình "Password never expires" (vi phạm tuân thủ) hoặc bị đổi mật khẩu làm sập dịch vụ hàng loạt; ưu tiên **gMSA** cho domain và **Virtual Account** cho dịch vụ cục bộ.
         readmeRelated: {anchorList: []}
       - index: 2
         question: "Bạn giải thích Windows access token chứa user SID, group SID và privilege, và được tạo hoặc cập nhật trong quá trình đăng nhập ra sao?"
         knowledge: "Cấu trúc và vòng đời Access Token của Windows: khi người dùng đăng nhập thành công, LSA tạo Access Token chứa User SID, danh sách Group SIDs (kèm Integrity Level và các đặc quyền Privileges); mọi tiến trình con thừa kế bản sao token từ cha, và thay đổi thành viên nhóm mới trong AD/local chỉ phản ánh vào token sau khi đăng nhập lại (hoặc làm mới Kerberos ticket/phiên)."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Windows Access Token là cấu trúc bảo mật gắn cho phiên đăng nhập và tiến trình, chứa **User SID, danh sách Group SIDs, Privileges và Integrity Level**; token được **LSA (Local Security Authority)** tạo tại thời điểm logon và không tự động cập nhật cho các phiên đang chạy khi admin sửa nhóm.
+
+          **2. Thành phần & Vòng đời Access Token:**
+          - **Thành phần bên trong token:**
+            - `User SID` (danh tính chính) + `Group SIDs` (tất cả nhóm cục bộ/AD + các well-known SID như `Authenticated Users`, `Interactive`).
+            - `Privileges` (các quyền hệ thống như `SeBackupPrivilege`, `SeTimeZonePrivilege` kèm cờ Enabled/Disabled).
+            - `Integrity Level` (`Medium`, `High`, `System`...) dùng cho UAC/MIC.
+          - **Vòng đời kế thừa:** Mọi tiến trình con khởi chạy đều sao chép Access Token từ tiến trình cha. Nếu admin mới thêm user vào nhóm `DB_Admins`, tiến trình hiện tại vẫn mang bản sao token cũ cho tới khi người dùng **logoff/logon lại** (hoặc `klist purge` + tạo phiên mới với dịch vụ/Kerberos).
+
+          **3. Ví dụ minh họa ngắn:**
+          ```powershell
+          whoami /all
+          # In ra đầy đủ: USER INFORMATION (SID), GROUP INFORMATION (tất cả SID), PRIVILEGES INFORMATION
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Với một **Windows Service** hay **Scheduled Task**, nếu mới thêm tài khoản service vào nhóm AD mới để đọc share SMB, bạn phải **restart service** (hoặc purge Kerberos ticket bằng `klist -li 0x3e7 purge` cho máy/phiên) để LSA tạo Access Token mới!
         readmeRelated: {anchorList: []}
       - index: 3
         question: "Bạn phân biệt quyền được gán trong access token với quyền được cấp bởi ACL trên một đối tượng Windows như thế nào?"
         knowledge: "Hai cơ chế quyền bổ trợ nhau trên Windows: Privileges (như SeBackupPrivilege, SeDebugPrivilege, SeServiceLogonRight) nằm trong Access Token cho phép thực hiện các hành động cấp hệ thống trên toàn máy; Access Rights (Read, Write, Modify) nằm trong DACL của từng đối tượng cụ thể (tệp, thư mục, registry key) quy định những SID nào được thao tác gì trên đối tượng đó."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          **Privileges (và Logon Rights)** gắn trong Access Token quy định các năng lực **hành động cấp hệ thống** trên toàn máy chủ, còn **Access Rights trong DACL** gắn trực tiếp lên từng **đối tượng cụ thể** (tệp, thư mục, registry key) để quy định SID nào được phép đọc/ghi đối tượng đó.
+
+          **2. Bảng so sánh Privileges (Token) vs Access Rights (Object ACL):**
+          | Tiêu chí | Privileges / User Rights (Access Token) | Access Rights (Object DACL) |
+          |---|---|---|
+          | **Vị trí lưu trữ** | Local Security Policy / GPO -> nạp vào Access Token lúc logon | Security Descriptor (DACL) của từng tệp/thư mục/registry |
+          | **Phạm vi tác động** | Toàn hệ thống (tắt máy, debug tiến trình, chạy service) | Riêng từng đối tượng được gán ACL |
+          | **Ví dụ điển hình** | `SeServiceLogonRight`, `SeDebugPrivilege`, `SeBackupPrivilege` | `Read`, `Write`, `Modify`, `FullControl` |
+
+          **3. Ví dụ minh họa ngắn:**
+          Một tài khoản được cấp quyền **`SeServiceLogonRight`** (cho phép chạy Windows Service) nhưng chưa được cấp NTFS **`Modify`** trên `C:\ProgramData\MyApp\logs`: kết quả là dịch vụ **khởi động được** nhưng ngay sau đó gặp `Access is denied` khi ghi log!
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Lưu ý bảo mật đặc biệt:** Một số privilege cực mạnh có thể **vượt qua DACL hoàn toàn**, ví dụ **`SeBackupPrivilege`** (đọc mọi tệp bất chấp NTFS Deny), **`SeRestorePrivilege`** (ghi đè mọi tệp) và **`SeTakeOwnershipPrivilege`** (chiếm quyền Owner mọi đối tượng).
         readmeRelated: {anchorList: []}
       - index: 4
         question: "Bạn mô tả User Account Control và split token của tài khoản administrator ảnh hưởng đến việc chạy ứng dụng elevated như thế nào?"
         knowledge: "Cơ chế Split Token của UAC (User Account Control): khi thành viên nhóm Administrators đăng nhập, Windows tạo hai token — một Filtered Standard Token (loại bỏ nhóm Administrators và các privileges cao, hạ về Medium Integrity Level) dùng cho mọi ứng dụng mặc định, và một Elevated Full Token (High Integrity Level) chỉ kích hoạt khi người dùng xác nhận hộp thoại Run as Administrator."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi một tài khoản thuộc nhóm `Administrators` đăng nhập với UAC bật, Windows tách phiên đó thành **Split Token**: mọi ứng dụng mặc định chạy bằng **Filtered Token (Medium Integrity)** đã bị lọc bỏ quyền Admin, chỉ khi người dùng chủ động xác nhận **Run as Administrator** thì tiến trình mới nhận **Elevated Token (High Integrity)**.
+
+          **2. Cơ chế Split Token của UAC:**
+          - **Filtered Standard Token (mặc định):** Loại bỏ SID của `BUILTIN\Administrators` (chuyển sang `Deny-only`), tước các privileges nhạy cảm (`SeDebugPrivilege`, `SeLoadDriverPrivilege`...) và gán mức **Medium Integrity Level**. Nhờ đó nếu trình duyệt hay trình đọc PDF bị khai thác, mã độc không sửa được `C:\Windows` hay `HKLM`.
+          - **Elevated Full Token (khi elevate):** Khôi phục đầy đủ nhóm `Administrators`, các privileges và nâng lên **High Integrity Level**, nhưng chỉ gắn riêng cho tiến trình được nâng quyền (và tiến trình con của nó).
+
+          **3. Ví dụ minh họa ngắn:**
+          ```powershell
+          # Mở PowerShell thường dưới tài khoản Admin -> thấy nhóm Administrators ở trạng thái "Group used for deny only"
+          whoami /groups | findstr Administrators
+          whoami /groups | findstr "Integrity Level"   # Medium Mandatory Level (thường) vs High (Run as Admin)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy vận hành thực tế:** Khi quản trị viên mở Command Prompt thường (không Run as Administrator) để sửa file cấu hình trong `C:\Program Files\...` vốn chỉ cho nhóm `Administrators` ghi, lệnh vẫn báo **`Access is denied`** — vì lúc đó tiến trình đang dùng **Filtered Token** chứ chưa elevate!
         readmeRelated: {anchorList: []}
   - groupID: 8
     groupName: "NTFS ACL, Kế thừa Quyền, SMB Share và Audit"
@@ -321,47 +1454,201 @@ interviewQuestion:
       - index: 0
         question: "Bạn phân biệt DACL và SACL trong NTFS security descriptor theo mục đích cấp quyền và kiểm toán truy cập như thế nào?"
         knowledge: "Hai danh sách kiểm soát truy cập trong Security Descriptor của Windows: DACL (Discretionary Access Control List) xác định những SID nào được phép (Allow) hay bị từ chối (Deny) truy cập đối tượng; SACL (System Access Control List) quy định những hành động truy cập thành công hoặc thất bại của SID nào sẽ được ghi log vào Windows Security Event Log phục vụ kiểm toán."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Trong một NTFS Security Descriptor, **DACL** dùng để quyết định **ai được phép hoặc bị từ chối truy cập** đối tượng, còn **SACL** dùng để cấu hình **việc ghi nhật ký kiểm toán (auditing)** các hành vi truy cập thành công hoặc thất bại vào Windows Security Event Log.
+
+          **2. Bảng so sánh DACL vs SACL:**
+          | Tiêu chí | DACL (Discretionary ACL) | SACL (System ACL) |
+          |---|---|---|
+          | **Mục đích** | Kiểm soát truy cập (`Allow` / `Deny`) | Kiểm toán truy cập (`Success` / `Failure` audit) |
+          | **Tác động lên tiến trình** | Chặn hoặc cho phép mở/đọc/ghi/xóa tệp | Không chặn truy cập; chỉ sinh Event Log (4656/4663) |
+          | **Quyền chỉnh sửa** | Chủ sở hữu (`WRITE_DAC`) hoặc Administrator | Đòi hỏi đặc quyền **`SeSecurityPrivilege`** (thường chỉ Admin/Auditors) |
+          | **Nơi xem trên GUI** | Tab `Security` -> `Permissions` | Tab `Security` -> `Advanced` -> `Auditing` |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```powershell
+          # Xem DACL và SACL (nhãn audit) bằng PowerShell Get-Acl
+          Get-Acl C:\Data\Payroll.xlsx | Format-List Owner, AccessToString, AuditToString
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Lưu ý phân biệt DACL rỗng vs không có DACL:** Nếu một đối tượng có DACL **rỗng** (0 ACE), không ai được truy cập (trừ Owner có quyền sửa DACL); còn nếu đối tượng có **NULL DACL** (không gán DACL), Windows cho phép **mọi người (Everyone) toàn quyền Full Control**!
         readmeRelated: {anchorList: []}
       - index: 1
         question: "Bạn giải thích ACE allow và deny được đánh giá theo thứ tự trong DACL, bao gồm ảnh hưởng của explicit và inherited ACE như thế nào?"
         knowledge: "Thứ tự ưu tiên chuẩn (canonical order) trong NTFS DACL: Explicit Deny -> Explicit Allow -> Inherited Deny -> Inherited Allow; trình kiểm tra quyền duyệt từ đầu danh sách và dừng ngay khi tích lũy đủ quyền hoặc gặp Deny khớp yêu cầu, nên Explicit Allow trên tệp con có thể vượt qua Inherited Deny từ cha nhưng Explicit Deny cùng cấp luôn thắng Allow."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Windows đánh giá DACL **tuần tự từ trên xuống dưới** theo thứ tự chuẩn (Canonical Order): **Explicit Deny -> Explicit Allow -> Inherited Deny -> Inherited Allow**, và dừng ngay khi tích lũy đủ quyền được yêu cầu hoặc gặp một `Deny` khớp bất kỳ quyền nào đang xin.
+
+          **2. Cơ chế đánh giá theo cấp độ:**
+          1. **Explicit Deny** (gán trực tiếp trên đối tượng): Chặn tuyệt đối mọi quyền tương ứng, thắng mọi Allow.
+          2. **Explicit Allow** (gán trực tiếp trên đối tượng): Được xét **trước** Inherited Deny của thư mục cha!
+          3. **Inherited Deny** (kế thừa từ cha): Thắng các Inherited Allow cùng cấp kế thừa.
+          4. **Inherited Allow** (kế thừa từ cha): Nếu duyệt hết DACL mà chưa đủ quyền yêu cầu (hoặc DACL rỗng) -> mặc định **Implicit Deny (Từ chối)**.
+
+          **3. Ví dụ minh họa ngắn:**
+          Giả sử thư mục cha `C:\Projects` đặt **Inherited Deny Write** cho nhóm `Interns`, nhưng trên tệp con `C:\Projects\sandbox.txt` admin gán **Explicit Allow Modify** cho `Interns`: vì Explicit Allow đứng trước Inherited Deny trong thứ tự chuẩn, `Interns` vẫn sửa được `sandbox.txt`!
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Nhiều người nói ngắn gọn *"Deny luôn thắng Allow"* — câu này **chỉ đúng khi cùng cấp** (Explicit vs Explicit, hoặc Inherited vs Inherited); nếu là **Explicit Allow vs Inherited Deny**, Explicit Allow sẽ thắng!
         readmeRelated: {anchorList: []}
       - index: 2
         question: "Bạn phân biệt quyền kế thừa từ thư mục cha với quyền được đặt trực tiếp trên tệp NTFS như thế nào?"
         knowledge: "Phân biệt Inherited ACE và Explicit ACE trong NTFS: Inherited ACE được truyền tự động từ thư mục cha xuống các thư mục/tệp con (hiển thị xám trên GUI và ký hiệu (I) trong icacls), tự động cập nhật khi sửa cha; Explicit ACE được gán trực tiếp trên chính đối tượng đó và có độ ưu tiên đánh giá cao hơn quyền kế thừa."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          **Inherited ACE** là quyền được truyền tự động xuống từ thư mục cha (tự cập nhật khi cha thay đổi), còn **Explicit ACE** là quyền được quản trị viên gán trực tiếp lên chính tệp/thư mục đó và luôn đứng trước Inherited ACE khi hệ thống xét quyền.
+
+          **2. Bảng so sánh Inherited ACE vs Explicit ACE:**
+          | Đặc điểm | Inherited ACE | Explicit ACE |
+          |---|---|---|
+          | **Nguồn gốc** | Kế thừa từ thư mục cha (`(OI)`, `(CI)`) | Gán trực tiếp trên đối tượng đích |
+          | **Dấu hiệu nhận biết** | Chữ ký hiệu **`(I)`** trong `icacls`, mờ xám trên GUI | Không có `(I)` trong `icacls`, in đậm trên GUI |
+          | **Độ ưu tiên trong DACL** | Xếp sau các mục Explicit | Đánh giá **trước** các mục Inherited |
+          | **Khả năng sửa trực tiếp** | Không sửa lẻ từng dòng; phải tắt kế thừa hoặc sửa ở cha | Sửa/xóa trực tiếp ngay trên đối tượng |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```powershell
+          icacls C:\App\config.json
+          # CORP\SvcApp:(R)           <-- Explicit ACE (gán trực tiếp)
+          # BUILTIN\Users:(I)(RX)     <-- Inherited ACE (có nhãn (I), kế thừa từ C:\App)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy `Move` vs `Copy` trên NTFS:** Khi **Copy** tệp sang thư mục mới (hoặc Move khác volume), tệp nhận toàn bộ **Inherited ACE của thư mục đích**; nhưng khi **Move** tệp trong **cùng một phân vùng NTFS**, mặc định tệp **mang theo ACL cũ (biến thành/giữ nguyên Explicit/old ACL)** chứ không tự nhận quyền kế thừa mới từ thư mục đích!
         readmeRelated: {anchorList: []}
       - index: 3
         question: "Bạn kiểm soát việc bật, tắt hoặc bảo vệ inheritance khi một thư mục con cần chính sách truy cập riêng như thế nào?"
         knowledge: "Quản trị tính kế thừa NTFS cho thư mục ngoại lệ: khi cần cô lập một thư mục con khỏi quyền rộng của thư mục cha, sử dụng tùy chọn Disable Inheritance (icacls /inheritance:d để sao chép các ACE kế thừa thành explicit rồi sửa/xóa bớt, hoặc /inheritance:r để xóa sạch mọi ACE kế thừa), tránh dùng Deny lan tràn gây khó bảo trì."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi một thư mục con cần chính sách bảo mật hẹp hơn thư mục cha (ví dụ `C:\Shared\HR_Payroll`), ta **tắt kế thừa (Disable Inheritance)** và chuyển/loại bỏ các ACE rộng thay vì lạm dụng `Deny` ACE vốn dễ xung đột và khó bảo trì.
+
+          **2. Ba chế độ quản lý kế thừa trong NTFS (`icacls /inheritance:`):**
+          - **Bật kế thừa (`/inheritance:e`):** Nhận lại toàn bộ Inherited ACE từ cha (trạng thái mặc định).
+          - **Tắt kế thừa & giữ bản sao (`/inheritance:d` — Convert inherited to explicit):** Chuyển toàn bộ quyền đang kế thừa thành Explicit ACE ngay trên thư mục con để admin giữ nguyên quyền của `SYSTEM`/`Administrators` và chỉ xóa bớt nhóm không mong muốn (như `Authenticated Users`). **Khuyến nghị dùng cách này** để tránh tự khóa mình khỏi thư mục!
+          - **Tắt kế thừa & xóa sạch (`/inheritance:r` — Remove all inherited):** Xóa trắng mọi Inherited ACE; phải cấp ngay Explicit ACE cho Admin/Owner kèm theo nếu không muốn mất quyền quản trị.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```powershell
+          # Cô lập C:\Data\Secrets: chuyển kế thừa thành explicit rồi gỡ quyền nhóm Users, chỉ thêm nhóm SecOps
+          icacls C:\Data\Secrets /inheritance:d
+          icacls C:\Data\Secrets /remove "BUILTIN\Users"
+          icacls C:\Data\Secrets /grant "CORP\SecOps:(OI)(CI)M"
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Không dùng **`Deny`** để vá lỗi quyền kế thừa rộng từ cha vì chỉ cần một Explicit Allow hoặc một nhóm khác lồng nhau là có thể lọt quyền, hoặc vô tình chặn luôn tài khoản admin kiêm thành viên nhóm bị Deny!
         readmeRelated: {anchorList: []}
       - index: 4
         question: "Bạn xác định effective permissions của một user Windows khi người đó thuộc nhiều group có các ACE khác nhau như thế nào?"
         knowledge: "Quy tắc tổng hợp quyền hiệu lực trên Windows: khác với POSIX (chọn nhánh hẹp nhất owner/group/others), NTFS cộng gộp (union) tất cả các Allow ACE áp dụng cho User SID và mọi Group SID có trong Access Token, nhưng áp dụng quy tắc Deny ghi đè lên các Allow cùng cấp hoặc thấp hơn; kiểm chứng bằng tab Effective Access hoặc đối chiếu icacls với whoami /groups."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Khác với POSIX chọn một nhánh duy nhất, Windows NTFS tính quyền hiệu lực bằng cách **cộng gộp (union) tất cả `Allow ACE`** của User SID và mọi Group SID có trong Access Token của user, nhưng bất kỳ **`Deny ACE`** nào khớp (ở cấp bằng hoặc cao hơn Allow) đều ghi đè và chặn quyền tương ứng.
+
+          **2. Quy trình xác định quyền hiệu lực thực tế:**
+          1. **Liệt kê mọi SID trong Access Token (`whoami /groups`):** Gồm User SID, tất cả nhóm trực tiếp lẫn nhóm lồng nhau (nested AD groups), và lưu ý UAC xem nhóm `Administrators` có bị đánh dấu `Deny-only` hay không.
+          2. **Thu thập các ACE áp dụng trong `icacls <path>`:** Cộng gộp toàn bộ Allow áp dụng cho các SID trên, trừ đi các quyền bị Deny theo thứ tự chuẩn (`Explicit Deny -> Explicit Allow -> Inherited Deny -> Inherited Allow`).
+          3. **Kiểm chứng bằng công cụ hệ thống:** Dùng tab **`Effective Access`** (Security -> Advanced -> Effective Access) chọn đúng user (và thiết bị nếu xét Share/CAP) để Windows tính chính xác kết quả cuối.
+
+          **3. Ví dụ minh họa ngắn:**
+          User `bob` thuộc cả `Sales_Readers` (được `Read & Execute`) và `Project_Editors` (được `Modify`), không có `Deny` nào -> quyền hiệu lực của `bob` là hợp của cả hai = **`Modify`**. Nếu `bob` bị thêm vào nhóm `Temp_Restricted` có Explicit Deny `Write` -> quyền hiệu lực tụt về **`Read & Execute`**.
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Tab `Effective Access` đôi khi hiển thị quyền của **tài khoản đó khi đã elevate** hoặc chưa tính giới hạn **UAC Split Token** hay **SMB Share Permissions** — luôn phải kiểm tra cả 2 yếu tố này khi kết luận thực tế!
         readmeRelated: {anchorList: []}
       - index: 5
         question: "Bạn phân biệt quyền chia sẻ SMB với quyền NTFS và xác định quyền truy cập cuối cùng khi truy cập tệp qua mạng như thế nào?"
         knowledge: "Giao điểm quyền khi truy cập qua mạng (SMB Share): người dùng truy cập từ xa chịu kiểm soát đồng thời của cả Share Permissions (lớp cổng mạng SMB) và NTFS Permissions (lớp hệ thống tệp cục bộ), và quyền hiệu lực cuối cùng luôn là phần giao hạn chế nhất (most restrictive) của hai lớp này (ví dụ Share Read + NTFS Full Control chỉ cho phép Read)."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          **Share Permissions** chỉ kiểm soát cổng kết nối qua mạng SMB (không có tác dụng khi đăng nhập cục bộ trên máy chủ), còn **NTFS Permissions** bảo vệ tệp/thư mục ở tầng hệ thống tệp mọi lúc; khi truy cập từ xa qua `\\server\share`, quyền cuối cùng luôn là **phần giao hẹp nhất (most restrictive)** của hai lớp.
+
+          **2. Bảng so sánh & Công thức giao điểm:**
+          | Tiêu chí | SMB Share Permissions | NTFS Permissions |
+          |---|---|---|
+          | **Phạm vi áp dụng** | Chỉ khi truy cập qua mạng (`\\server\share`) | Cả truy cập cục bộ lẫn truy cập qua mạng |
+          | **Mức độ chi tiết** | Chỉ 3 mức: `Read`, `Change`, `Full` trên toàn share | Rất chi tiết tới từng thư mục con/tệp, kế thừa, SACL |
+          | **Quy tắc kết hợp** | `Final Effective Access = Intersection(Effective Share Permission, Effective NTFS Permission)` |
+
+          **3. Ví dụ minh họa ngắn:**
+          - Share Permission: `Everyone = Read`
+          - NTFS Permission trên `C:\Shares\Docs`: `Developers = Modify`
+          - Khi `dev_a` mở `\\fileserver\Docs` qua mạng -> kết quả chỉ được **`Read`** (bị lớp Share cắt bớt quyền ghi!).
+          - **Best practice vận hành:** Đặt Share Permission là `Authenticated Users = Full Control` (hoặc `Change`) để tránh quản lý hai nơi, rồi kiểm soát chi tiết hoàn toàn bằng **NTFS ACL**.
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Rủi ro khi đặt `Everyone = Full Control` ở Share Permission:** Bất kỳ ai cũng kết nối được tới share ở tầng SMB, nhưng **vẫn bị NTFS ACL chặn** nếu NTFS không cấp quyền (tuy nhiên vẫn nên dùng `Authenticated Users` thay cho `Everyone` để chặn truy cập ẩn danh/null session).
         readmeRelated: {anchorList: []}
       - index: 6
         question: "Bạn sử dụng icacls để xem, cấp, thu hồi và kế thừa quyền NTFS trong một thư mục như thế nào?"
         knowledge: "Quản trị quyền NTFS qua dòng lệnh bằng icacls: chạy icacls <path> xem toàn bộ ACE kèm cờ kế thừa (OI - Object Inherit cho tệp, CI - Container Inherit cho thư mục, I - Inherited); cấp quyền bằng /grant[:r] <user>:(OI)(CI)M; xóa mục quyền bằng /remove; bật/tắt kế thừa bằng /inheritance:e|d|r; và sao lưu/khôi phục ACL hàng loạt bằng /save và /restore."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          `icacls` là công cụ dòng lệnh chuẩn trên Windows để kiểm tra, cấp/thu hồi ACE, kiểm soát cờ kế thừa `(OI)(CI)` và sao lưu/khôi phục hàng loạt NTFS ACL cho tự động hóa vận hành.
+
+          **2. Các cờ & thao tác cốt lõi của `icacls`:**
+          - **Cờ kế thừa quan trọng:** `(OI)` = Object Inherit (áp xuống tệp con), `(CI)` = Container Inherit (áp xuống thư mục con), `(IO)` = Inherit Only (chỉ truyền xuống con, không áp cho cha), `(I)` = đã được kế thừa từ cha.
+          - **Cấp quyền (`/grant` vs `/grant:r`):** `/grant` cộng thêm quyền vào ACE sẵn có; `/grant:r` (replace) thay thế hoàn toàn ACE explicit cũ của principal đó (an toàn hơn khi hạ quyền).
+          - **Thu hồi (`/remove`):** Gỡ mọi Explicit ACE (hoặc `/remove:g` / `/remove:d`) của user/group.
+          - **Sao lưu & Phục hồi (`/save` & `/restore`):** Luôn backup ACL trước khi thay đổi lớn trên cây thư mục.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```powershell
+          icacls C:\Apps\MySvc\acl_backup.txt /save C:\Apps\MySvc /t   # Hoặc: icacls C:\Apps\MySvc /save acl.txt /t
+          icacls C:\Apps\MySvc\logs /grant:r "NT SERVICE\MySvc:(OI)(CI)M"
+          icacls C:\Apps\MySvc\secrets /inheritance:d
+          icacls C:\Apps\MySvc\secrets /remove "BUILTIN\Users"
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy hay quên `(OI)(CI)`:** Nếu chỉ chạy `icacls C:\Logs /grant "AppSvc:M"` mà **thiếu `(OI)(CI)`**, tài khoản `AppSvc` chỉ có quyền trên đúng thư mục vỏ `C:\Logs` và **không kế thừa xuống các tệp log con** bên trong!
         readmeRelated: {anchorList: []}
       - index: 7
         question: "Bạn phân biệt owner của đối tượng NTFS với quyền đọc, ghi hoặc thay đổi ACL mà user đang có như thế nào?"
         knowledge: "Quyền đặc thù của NTFS Owner: người là Owner của tệp/thư mục không tự động có quyền đọc (Read) hay ghi (Write) nội dung nếu DACL không cấp cho họ; tuy nhiên Owner luôn mặc định có quyền đọc và thay đổi DACL (READ_CONTROL và WRITE_DAC) của chính đối tượng đó, tức là có thể tự cấp lại quyền cho mình nếu không bị giới hạn chính sách."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Trên NTFS, là **Owner** của tệp/thư mục **không tự động có quyền đọc hay ghi dữ liệu** nếu DACL không cấp cho họ, nhưng Owner mặc định luôn có quyền **`READ_CONTROL`** và **`WRITE_DAC`** — tức là có quyền tự sửa DACL để cấp lại quyền cho chính mình!
+
+          **2. Cơ chế đặc quyền của NTFS Owner:**
+          - **Đọc/ghi nội dung:** Vẫn phải đi qua kiểm tra DACL như bình thường; nếu DACL chỉ ghi `SYSTEM:F` thì Owner vẫn bị `Access is denied` khi mở đọc tệp.
+          - **Sửa quyền (`WRITE_DAC`):** Kernel mặc nhiên cấp `READ_CONTROL` + `WRITE_DAC` cho Owner của mọi đối tượng (trừ khi chính sách đặc biệt `OWNER RIGHTS` SID `S-1-3-4` bị gán trong DACL để thu hẹp quyền của Owner!).
+          - **Chiếm quyền Owner (`takeown`):** Thành viên nhóm `Administrators` (có `SeTakeOwnershipPrivilege`) luôn có thể đặt lại Owner thành chính mình để khôi phục quyền truy cập dữ liệu mồ côi.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```powershell
+          # Kiểm tra Owner hiện tại của tệp/thư mục:
+          icacls C:\Data\Archive /findsid *S-1-5-...
+          (Get-Acl C:\Data\Archive).Owner
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Lưu ý bảo mật:** Không để user không đáng tin cậy làm **Owner** của thư mục cấu hình hoặc thư mục dùng chung mà bạn muốn cấm họ sửa quyền — vì dù bạn gỡ hết Allow của họ trong DACL, họ vẫn dùng `WRITE_DAC` để tự cấp lại quyền cho mình (trừ khi cấu hình thêm **`CREATOR OWNER` / `OWNER RIGHTS`** giới hạn)!
         readmeRelated: {anchorList: []}
       - index: 8
         question: "Bạn cấu hình SACL và audit policy để ghi nhận truy cập thành công hoặc thất bại đối với tệp nhạy cảm như thế nào?"
         knowledge: "Hai điều kiện bắt buộc để kích hoạt kiểm toán truy cập tệp trên Windows: bật Audit Object Access (đặc biệt sub-category Audit File System Success/Failure qua Local Security Policy/GPO hoặc auditpol), đồng thời thêm các mục kiểm toán cụ thể (Principal, Success/Failure, loại thao tác như Write/Delete/Read) vào tab Auditing (SACL) của chính tệp/thư mục mục tiêu."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Để Windows ghi lại nhật ký truy cập tệp nhạy cảm (Event ID 4656/4663), bạn bắt buộc phải bật **cả hai điều kiện**: kích hoạt chính sách hệ thống **`Audit File System`** (Success/Failure) qua `auditpol`/GPO **và** cấu hình **SACL** trực tiếp trên chính tệp/thư mục cần theo dõi.
+
+          **2. Quy trình cấu hình 2 bước:**
+          - **Bước 1 — Bật chính sách Audit ở cấp OS (`auditpol` hoặc GPO `Advanced Audit Policy Configuration`):** Bật sub-category `Object Access -> Audit File System` (cả Success và Failure). Nếu chỉ bật chính sách này mà không đặt SACL lên tệp nào thì không có log sinh ra; ngược lại nếu đặt SACL mà chưa bật `Audit File System` thì Windows cũng không ghi log.
+          - **Bước 2 — Gắn SACL lên đối tượng mục tiêu:** Trong `Security -> Advanced -> Auditing` (hoặc PowerShell `Set-Acl`), chọn Principal (vd `Everyone`), loại sự kiện (`Success`, `Failure` hoặc `All`), phạm vi (`This folder, subfolders and files`) và quyền cần theo dõi (chỉ chọn `Write`, `Delete`, `Change Permissions` để tránh ngập log).
+
+          **3. Ví dụ minh họa ngắn:**
+          ```powershell
+          # Bước 1: Bật Audit File System cả Success và Failure bằng auditpol
+          auditpol /set /subcategory:"File System" /success:enable /failure:enable
+          auditpol /get /subcategory:"File System"
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy hiệu năng & tràn Security Log:** Tuyệt đối không bật audit `Read / List folder` lên toàn bộ ổ `C:\` cho `Everyone`, vì hàng nghìn thao tác đọc hệ thống mỗi giây sẽ làm đầy Security Event Log và mất các sự kiện bảo mật quan trọng; chỉ gắn SACL hẹp vào thư mục chứa secret/dữ liệu nhạy cảm.
         readmeRelated: {anchorList: []}
   - groupID: 9
     groupName: "Windows Service, Privileges và Chẩn đoán Access Denied"
@@ -369,37 +1656,164 @@ interviewQuestion:
       - index: 0
         question: "Bạn phân biệt Windows privileges như SeServiceLogonRight với quyền truy cập tệp được cấp qua NTFS ACL như thế nào?"
         knowledge: "Phân biệt Logon Rights / User Rights Assignments với Object ACL: SeServiceLogonRight là quyền cấp hệ thống (User Right trong Local Security Policy/GPO) cho phép một tài khoản được SCM đăng nhập chạy dưới dạng dịch vụ nền; nó không tự động cấp quyền đọc/ghi bất kỳ tệp hay registry nào, mà dịch vụ vẫn phải được cấp NTFS/Registry ACL riêng."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          `SeServiceLogonRight` là **User Right cấp hệ thống** cho phép một tài khoản được phép đăng nhập để chạy dịch vụ nền (Windows Service), còn **NTFS ACL** kiểm soát quyền thao tác trên **từng tệp, thư mục và registry cụ thể** — hai loại quyền này độc lập và không tự suy ra nhau.
+
+          **2. Bảng so sánh User Rights / Privileges vs Object ACL:**
+          | Tiêu chí | User Rights / Privileges (vd `SeServiceLogonRight`) | Object ACL (NTFS / Registry DACL) |
+          |---|---|---|
+          | **Nơi cấu hình** | `secpol.msc` / GPO (`User Rights Assignment`) | Security Descriptor của tệp, thư mục, khóa Registry |
+          | **Chức năng** | Cho phép *loại hình đăng nhập* hoặc *hành động cấp OS* | Cho phép *Read/Write/Modify* trên đối tượng cụ thể |
+          | **Lỗi khi thiếu** | Service fail lúc khởi động (`Error 1069: logon failure`) | Service khởi động được nhưng lỗi `Access is denied` khi mở tệp |
+
+          **3. Ví dụ minh họa ngắn:**
+          Khi cấu hình tài khoản `CORP\svc_api` chạy một dịch vụ .NET/Java:
+          - Phải có **`SeServiceLogonRight`** ("Log on as a service") để SCM khởi động được process.
+          - Phải có thêm **NTFS ACL** (`Read & Execute` trên `C:\Apps\Api`, `Modify` trên `C:\Apps\Api\logs`) để ứng dụng chạy không bị lỗi file.
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Khi cấu hình qua giao diện `services.msc`, Windows tự động cấp `SeServiceLogonRight` cục bộ cho tài khoản được chọn; nhưng nếu triển khai bằng PowerShell/CLI hoặc bị GPO miền ghi đè lại `Log on as a service`, service sẽ bật lỗi **`1069 (The service did not start due to a logon failure)`** ngay khi reboot!
         readmeRelated: {anchorList: []}
       - index: 1
         question: "Bạn lựa chọn service account, virtual account hoặc gMSA cho Windows service dựa trên yêu cầu danh tính và quản lý credential như thế nào?"
         knowledge: "Tiêu chí chọn tài khoản chạy Windows Service: Virtual Account (NT SERVICE\\<ServiceName>) phù hợp dịch vụ cục bộ đơn giản tự cách ly trên một máy không cần mật khẩu và dùng danh tính máy tính khi ra mạng; gMSA phù hợp môi trường Active Directory nhiều máy cần danh tính domain truy cập tài nguyên mạng/SQL mà vẫn tự động xoay vòng mật khẩu; hạn chế dùng LocalSystem toàn quyền."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Việc chọn danh tính cho Windows Service phụ thuộc vào phạm vi tài nguyên cần truy cập và gánh nặng quản lý mật khẩu: ưu tiên **Virtual Account** cho dịch vụ đơn máy cục bộ, chọn **gMSA** cho dịch vụ domain/multi-node cần định danh chung và tự động xoay vòng mật khẩu, và hạn chế tối đa `LocalSystem`.
+
+          **2. Bảng tiêu chí lựa chọn:**
+          | Loại tài khoản | Quản lý mật khẩu | Danh tính khi truy cập mạng (SMB/SQL) | Ngữ cảnh áp dụng tối ưu |
+          |---|---|---|---|
+          | **Virtual Account** (`NT SERVICE\MySvc`) | Tự động, không cần password | Dùng **Computer Account** (`DOMAIN\HOST$`) | Dịch vụ chạy độc lập trên 1 máy, tự cách ly NTFS ACL riêng |
+          | **gMSA** (`DOMAIN\svc_app$`) | **AD tự xoay vòng tự động** | Danh tính **domain tập trung** chung cho cả cụm | Web farm, IIS App Pool, SQL/SMB đa máy cần quyền domain |
+          | **Domain/Local User thường** | Quản trị viên tự quản lý thủ công | Danh tính riêng của tài khoản đó | Chỉ dùng khi hệ thống cũ không hỗ trợ gMSA |
+          | **LocalSystem** | Không cần | Computer Account (`HOST$`) | **Rủi ro cực cao** (toàn quyền OS); chỉ cho thành phần lõi hệ thống |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```powershell
+          # Cấp quyền NTFS trực tiếp cho Virtual Account của dịch vụ 'OrderWorker':
+          sc.exe sidtype OrderWorker unrestricted
+          icacls C:\Apps\OrderWorker\data /grant "NT SERVICE\OrderWorker:(OI)(CI)M"
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Lưu ý với Virtual Account (`NT SERVICE\<Name>`):** Dù chạy dưới tên `NT SERVICE\OrderWorker` trên máy cục bộ, khi kết nối qua mạng tới SQL Server hoặc SMB Share, nó xác thực bằng tài khoản **máy chủ (`CORP\WEB01$`)**, nên khó phân biệt nếu có 2 dịch vụ khác nhau trên cùng 1 máy cùng truy cập 1 DB! Khi đó cần dùng **gMSA**.
         readmeRelated: {anchorList: []}
       - index: 2
         question: "Bạn xác định quyền Log on as a service và quyền truy cập file, registry hoặc network resource cần thiết cho một Windows service như thế nào?"
         knowledge: "Bộ quyền tối thiểu cho Windows Service hoạt động đúng: gán quyền SeServiceLogonRight (thường tự động qua Services.msc hoặc GPO), cấp NTFS ACL vừa đủ trên thư mục thực thi (Read & Execute), thư mục dữ liệu/log (Modify), quyền đọc cấu hình HKLM Registry và chứng chỉ private key tương ứng, cùng quyền truy cập chia sẻ mạng/database bằng tài khoản đó."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Để một Windows Service vận hành ổn định theo nguyên tắc đặc quyền tối thiểu, ta cần xác định và cấp đủ **5 nhóm quyền tách biệt**: Logon Right (`SeServiceLogonRight`), NTFS ACL theo phân vùng đọc/ghi, Registry ACL, Private Key TLS và quyền tài nguyên mạng/DB.
+
+          **2. Checklist 5 lớp quyền tối thiểu cho Windows Service:**
+          1. **User Right (`SeServiceLogonRight`):** Gán qua `services.msc` hoặc GPO (`Computer Configuration -> Windows Settings -> Security Settings -> Local Policies -> User Rights Assignment`).
+          2. **NTFS ACL tách đọc/ghi:** Thư mục cài đặt/binary chỉ cấp `Read & Execute (RX)`; thư mục dữ liệu/log cấp riêng `Modify (M)` — không cấp `Full Control` hay quyền ghi vào thư mục binary (tránh hijacking).
+          3. **Registry ACL:** Nếu đọc cấu hình từ `HKLM\SOFTWARE\MyApp`, cấp quyền `Read` trên khóa đó thay vì chạy dưới `LocalSystem`.
+          4. **Chứng chỉ TLS (Private Key):** Khi service mở TLS server hoặc ký JWT, cấp quyền `Read` trên private key trong `C:\ProgramData\Microsoft\Crypto\...` (qua `certlm.msc -> Manage Private Keys`).
+          5. **Tài nguyên mạng / Database:** Cấp quyền SMB Share/NTFS trên file server hoặc SQL Login cho tài khoản gMSA/service tương ứng.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```powershell
+          icacls C:\Apps\BillingSvc\bin  /grant:r "CORP\svc_billing$:(OI)(CI)RX"
+          icacls C:\Apps\BillingSvc\logs /grant:r "CORP\svc_billing$:(OI)(CI)M"
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Rất nhiều sự cố deploy HTTPS trên Windows IIS/.NET service thất bại với lỗi bí ẩn không phải vì thiếu quyền đọc file `.exe`, mà vì service account thiếu quyền **Read trên Private Key** trong Windows Certificate Store!
         readmeRelated: {anchorList: []}
       - index: 3
         question: "Bạn điều tra lỗi Access is denied trên Windows bằng Security tab, Effective Access, icacls và access token như thế nào?"
         knowledge: "Quy trình chẩn đoán Access is denied trên Windows: kiểm tra access token thực tế của tiến trình/người dùng bằng whoami /all (xem SIDs, Groups, Privileges và Integrity Level có bị lọc bởi UAC không); đối chiếu icacls <path> hoặc tab Security > Advanced > Effective Access để tìm Explicit Deny hay thiếu Allow; kết hợp Process Monitor lọc kết quả ACCESS DENIED để thấy chính xác đối tượng bị chặn."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Để chẩn đoán dứt điểm lỗi `Access is denied` trên Windows, ta lần lượt đối chiếu **Access Token thực tế của tiến trình** (`whoami /all`), **DACL và thứ tự kế thừa** (`icacls` / `Effective Access`), và nếu tiến trình nền ẩn danh đường dẫn bị chặn thì dùng **Process Monitor (`ProcMon`)** bắt chính xác sự kiện `ACCESS DENIED`.
+
+          **2. Quy trình chẩn đoán 4 bước:**
+          1. **Kiểm tra Access Token (`whoami /all`):** Xác nhận user có nằm trong đúng nhóm mong muốn chưa (nếu mới thêm nhóm trong AD cần logon lại/restart service), kiểm tra xem nhóm `Administrators` có bị UAC lọc thành `Deny only` (`Medium Integrity`) không.
+          2. **Kiểm tra DACL bằng `icacls <path>`:** Soi kỹ có mục **`(D)` (Deny)** nào khớp User/Group SID không, kiểm tra cờ kế thừa `(OI)(CI)` xem tệp con có nhận quyền từ cha không.
+          3. **Kiểm tra tổng hợp bằng `Effective Access`:** Trong `Properties -> Security -> Advanced -> Effective Access`, chọn tài khoản đích để xem Windows tổng hợp mọi nhóm lồng nhau và chỉ ra quyền nào bị thiếu hay bị Deny/Share chặn.
+          4. **Truy vết động bằng Process Monitor (`ProcMon`):** Khi ứng dụng chỉ báo chung chung "Access denied" mà không nêu tên file hay registry key, lọc `Result is ACCESS DENIED` trong ProcMon để thấy ngay đường dẫn file/registry chính xác và danh tính tiến trình gọi!
+
+          **3. Ví dụ minh họa ngắn:**
+          ```powershell
+          whoami /all
+          icacls "C:\ProgramData\VendorApp\license.dat"
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đôi khi `icacls` cho thấy user có toàn quyền `F`, nhưng ứng dụng vẫn báo `Access is denied` vì **tệp đang bị một tiến trình khác khóa độc quyền (sharing violation)** hoặc bị **UAC Integrity Level / Controlled Folder Access (Defender)** chặn chứ không phải do DACL!
         readmeRelated: {anchorList: []}
       - index: 4
         question: "Bạn xác định vì sao user có quyền đọc tệp nhưng không thể truy cập qua SMB bằng cách kiểm tra share permission, NTFS ACL và danh tính phiên mạng như thế nào?"
         knowledge: "Khoanh vùng lỗi truy cập SMB qua ba lớp: kiểm tra Share Permissions (Get-SmbShareAccess) xem nhóm của user có bị giới hạn thấp hơn NTFS hay bị chặn không; kiểm tra NTFS ACL trên thư mục gốc share và tệp đích; kiểm tra danh tính phiên kết nối thực tế (Get-SmbSession) vì Windows có thể đang dùng cached credential sai hoặc chặn truy cập mạng cục bộ/UAC remote."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi user đọc được tệp cục bộ nhưng bị chặn qua mạng SMB (`\\server\share`), lỗi nằm ở một trong 3 lớp: **Share Permissions hạn chế hơn NTFS**, **NTFS ACL trên thư mục gốc share**, hoặc **danh tính phiên mạng SMB thực tế** không khớp tài khoản mong đợi.
+
+          **2. Kiểm tra tuần tự 3 lớp SMB:**
+          - **Lớp 1 — Share Permissions (`Get-SmbShareAccess`):** Quyền hiệu lực qua mạng là giao của Share và NTFS. Nếu Share chỉ cấp `Everyone: Read` hoặc thiếu nhóm của user, mọi thao tác ghi (hoặc đọc) qua mạng đều bị cắt dù NTFS là `Full Control`.
+          - **Lớp 2 — NTFS ACL trên gốc Share & Tệp đích (`icacls`):** Kiểm tra user có quyền `Read & Traverse` từ thư mục chia sẻ gốc xuống tệp đích hay có `Deny` đối với nhóm `Network` (`S-1-5-2`) không.
+          - **Lớp 3 — Danh tính phiên mạng thực tế (`Get-SmbSession` / `net use`):** Máy trạm có thể đang mở sẵn kết nối SMB tới server bằng **cached credential** hoặc tài khoản khác (Windows không cho 1 client dùng 2 user khác nhau tới cùng 1 SMB server cùng lúc!). Ngoài ra nếu dùng tài khoản **Local Admin** qua mạng trên máy workgroup, **UAC Remote Restrictions** mặc định lọc bỏ quyền Admin!
+
+          **3. Ví dụ minh họa ngắn:**
+          ```powershell
+          # Trên File Server:
+          Get-SmbShareAccess -Name "Reports"
+          Get-SmbSession | Select-Object ClientComputerName, ClientUserName, NumOpens
+          icacls "D:\Shares\Reports"
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy Access-Based Enumeration (ABE):** Khi bật ABE trên Windows File Server, nếu user thiếu quyền `Read` NTFS trên một thư mục con, thư mục đó **tàng hình hoàn toàn** qua SMB khiến user tưởng dữ liệu bị mất dù file vẫn nằm trên đĩa!
         readmeRelated: {anchorList: []}
       - index: 5
         question: "Bạn phân biệt integrity level với quyền DACL khi một tiến trình Windows bị ngăn ghi vào tài nguyên như thế nào?"
         knowledge: "Cơ chế Mandatory Integrity Control (MIC) trên Windows: bên cạnh DACL, tiến trình và đối tượng đều gắn Integrity Level (Untrusted, Low, Medium, High, System); theo chính sách No-Write-Up mặc định, một tiến trình ở mức thấp (như Medium khi chưa elevate UAC hoặc Low trong sandbox trình duyệt) không thể ghi vào đối tượng ở mức cao hơn (High/System) ngay cả khi User SID nằm trong DACL với quyền Full Control."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          **Integrity Level (Mandatory Integrity Control — MIC)** là lớp bảo vệ bắt buộc (MAC) kiểm soát khả năng ghi dựa trên mức độ tin cậy của tiến trình (`Low`, `Medium`, `High`, `System`), hoạt động **độc lập và có thể chặn tiến trình ghi dù DACL đã cấp `Full Control`**.
+
+          **2. Cơ chế hoạt động của MIC vs DACL:**
+          - **Nguyên tắc No-Write-Up:** Mặc định trong Windows, một tiến trình không được phép ghi (`Write`/`Modify`/`Delete`) vào đối tượng (tệp, registry, tiến trình khác) có **Integrity Level cao hơn** mình, và Windows **kiểm tra MIC trước khi xét DACL**!
+          - **Thứ bậc cấp độ:** `Untrusted (0)` < `Low (4096)` (trình duyệt sandbox) < `Medium (8192)` (app thường & Admin chưa elevate UAC) < `High (12288)` (Run as Administrator) < `System (16384)`.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```powershell
+          # Xem Integrity Level của tiến trình hiện tại và của thư mục/tệp:
+          whoami /groups | findstr "Mandatory Level"
+          icacls "C:\Windows\System32\drivers\etc\hosts" /setintegritylevel H   # Hoặc xem nhãn (H)/(M)/(L)
+          ```
+          Một trình duyệt chạy ở **Low Integrity** dù chạy dưới User SID là chủ sở hữu `C:\Users\alice\Documents` (có `Full Control` trong DACL, mức `Medium`) vẫn bị chặn ghi vào `Documents` vì `Low < Medium`!
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Hiểu sự kết hợp này giúp giải thích trọn vẹn tại sao một tiến trình chạy dưới chính tài khoản của bạn không thể sửa cấu hình hệ thống hay tiêm DLL vào tiến trình elevated (`UIPI` - User Interface Privilege Isolation cũng dựa trên Integrity Level).
         readmeRelated: {anchorList: []}
       - index: 6
         question: "Bạn sử dụng Event Viewer và Security audit events để xác định tài khoản, đối tượng và loại truy cập bị từ chối như thế nào?"
         knowledge: "Phân tích nhật ký từ chối truy cập trong Windows Event Viewer (Security Log): lọc theo Event ID 4656 (yêu cầu handle tới đối tượng) và Event ID 4663 (nỗ lực truy cập đối tượng thực tế) với từ khóa Audit Failure, đọc thông tin Subject (Account Name, Logon ID), Object Name, Process Name và Access Mask/Reasons để xác định chính xác tiến trình nào bị từ chối quyền gì."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Để truy vết sự cố từ chối truy cập trong Windows Event Viewer (`Security` log), ta lọc các sự kiện **`Audit Failure`** có **Event ID `4656`** (yêu cầu mở handle thất bại) và **`4663`** (nỗ lực truy cập đối tượng) rồi đọc các trường `Subject`, `Object Name`, `Process Name` và `Accesses`.
+
+          **2. Các Event ID & Trường thông tin cần đọc:**
+          - **Event ID `4656` (A handle to an object was requested):** Khi tiến trình bị chặn ngay lúc mở tệp/registry, sự kiện này ghi nhận `Audit Failure` với chi tiết:
+            - **`Subject -> Security ID / Account Name / Logon ID`:** Chính xác tài khoản và phiên logon nào thực hiện.
+            - **`Object -> Object Name`:** Đường dẫn đầy đủ tới tệp/thư mục/khóa registry bị chặn.
+            - **`Process Information -> Process Name`:** File `.exe` nào đã thực hiện cuộc gọi (giúp phân biệt app vs script).
+            - **`Access Request Information -> Accesses`:** Đang xin quyền gì (`WriteData`, `DELETE`, `ReadData`) và `Access Reasons` cho biết ACE nào đã từ chối hoặc không đủ quyền!
+          - **Event ID `4663` (An attempt was made to access an object):** Ghi nhận thao tác truy cập thực tế khi handle đã mở (hoặc phối hợp tương quan qua `Handle ID` với `4656`).
+
+          **3. Ví dụ minh họa ngắn:**
+          ```powershell
+          # Truy vấn nhanh 10 sự kiện từ chối truy cập tệp (Event ID 4656 Audit Failure) bằng PowerShell:
+          Get-WinEvent -FilterHashtable @{LogName='Security'; Id=4656; Keywords=4503599627370496} -MaxEvents 10 |
+            Select-Object TimeCreated, Message
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Điều kiện tiên quyết:** Event ID `4656`/`4663` **không tự sinh ra mặc định**; nếu vào Event Viewer không thấy gì, hãy kiểm tra lại xem đã bật **`Audit File System` (Failure)** trong `auditpol` **và** đã gắn **SACL Failure** lên đối tượng mục tiêu chưa!
         readmeRelated: {anchorList: []}
   - groupID: 10
     groupName: "Quản trị Least Privilege, Kiểm toán và Xử lý Sự cố Cross-Platform"
@@ -407,40 +1821,191 @@ interviewQuestion:
       - index: 0
         question: "Bạn so sánh cơ chế UID/GID và POSIX ACL của Linux với SID, access token và NTFS ACL của Windows như thế nào?"
         knowledge: "Đối chiếu kiến trúc bảo mật hai nền tảng: Linux dùng UID/GID số nguyên, mô hình đơn giản rwx phân tầng owner->group->others (mở rộng qua POSIX ACL + mask, tách biệt MAC qua SELinux/AppArmor); Windows dùng SID bất biến, Access Token mang nhiều Group SID/Privileges/Integrity Level và mô hình NTFS DACL cộng gộp nhiều ACE Allow với ưu tiên Deny."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Linux xây dựng phân quyền dựa trên **số nguyên UID/GID** và mô hình **POSIX phân tầng chọn nhánh đầu tiên** (mở rộng qua ACL + mask), còn Windows dựa trên **SID bất biến**, **Access Token** và mô hình **NTFS DACL cộng gộp nhiều Allow ACE kết hợp ưu tiên Deny**.
+
+          **2. Bảng đối chiếu kiến trúc Linux vs Windows:**
+          | Khía cạnh | Linux (POSIX / ACL) | Windows (SID / NTFS) |
+          |---|---|---|
+          | **Định danh bảo mật** | Số nguyên UID / GID (tái cấp được nếu không kiểm soát) | **SID** bất biến duy nhất (`S-1-5-...`) |
+          | **Ngữ cảnh tiến trình** | `rUID/eUID/sUID/fsuid`, `GIDs`, Capabilities | **Access Token** (User SID, Group SIDs, Privileges, Integrity Level) |
+          | **Đánh giá quyền tệp** | **First-match phân tầng** (`owner -> group -> others`) hoặc POSIX ACL + `mask` | **Union các Allow ACE** của token trừ đi **Deny ACE** (theo thứ tự Explicit -> Inherited) |
+          | **Quyền kế thừa** | Không mặc định; dùng `setgid` (group) hoặc Default ACL | Tích hợp sẵn qua cờ `(OI)(CI)` và trạng thái `Inherited (I)` |
+          | **Kiểm toán truy cập** | `auditd` + `sudo` log + syslog | **SACL** trên đối tượng + `auditpol` -> Security Event Log |
+
+          **3. Ví dụ minh họa ngắn:**
+          Cùng mục tiêu cấm một người dùng cụ thể trong nhóm `Devs`:
+          - **Trên Linux:** Không có từ khóa `Deny` trong POSIX ACL — phải dùng `setfacl -m u:bob:---` (nếu `bob` là named user thì thắng `group:devs`), hoặc tách nhóm.
+          - **Trên Windows:** Thêm `Explicit Deny` cho `bob` (nhưng cẩn thận thứ tự ưu tiên nếu dùng chung với Inherited ACE).
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng mang tư duy "chọn nhánh hẹp nhất" của POSIX sang Windows (nơi nhiều nhóm được **cộng gộp**), và ngược lại đừng nghĩ `owner` trên POSIX được cộng thêm quyền của `group` (nếu `owner` có quyền `000` còn `group` có `rwx`, owner vẫn bị chặn!).
         readmeRelated: {anchorList: []}
       - index: 1
         question: "Bạn thiết kế quy trình cấp quyền tối thiểu cho một dịch vụ chạy trên cả Linux và Windows mà vẫn giữ hành vi nhất quán như thế nào?"
         knowledge: "Chuẩn hóa thiết kế Least Privilege đa nền tảng: phân tách rõ ba nhóm đường dẫn cho mọi dịch vụ (nhị phân/cấu hình chỉ đọc, dữ liệu/log cho phép ghi, secret hạn chế tuyệt đối chỉ cho service identity); ánh xạ tương ứng sang system account + systemd/container securityContext trên Linux và Virtual Account/gMSA + NTFS ACL không kế thừa rộng trên Windows."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Để giữ hành vi bảo mật nhất quán trên cả Linux và Windows, ta chuẩn hóa **kiến trúc 3 vùng tài nguyên tách biệt** (chỉ đọc code/config, ghi dữ liệu/log, cô lập tuyệt đối secret) rồi ánh xạ tương đương sang các cơ chế định danh và ACL bản địa của từng hệ điều hành.
+
+          **2. Mô hình chuẩn hóa đa nền tảng:**
+          | Vùng tài nguyên / Thành phần | Nguyên tắc chung | Ánh xạ trên Linux | Ánh xạ trên Windows |
+          |---|---|---|---|
+          | **Danh tính chạy dịch vụ** | Tài khoản riêng, không đăng nhập tương tác | System account (`useradd -r -s nologin`), `User=` / `runAsUser` | **Virtual Account** (`NT SERVICE\...`) hoặc **gMSA** |
+          | **Binary & Config chung** | Chỉ đọc đối với dịch vụ (chống tự sửa mã) | `root:svc_grp` `0755/0640`, `ProtectSystem=strict` / `readOnlyRootFilesystem` | `Administrators:F`, `SvcAcct:RX` (không cấp `Modify`) |
+          | **Dữ liệu & Log** | Cho phép dịch vụ đọc/ghi, cấm `others` | `svc_user:svc_grp` `0750`, `ReadWritePaths=` / `fsGroup` | Tắt kế thừa rộng; cấp `SvcAcct:(OI)(CI)M` |
+          | **Secrets / Private Key** | Chỉ duy nhất service identity đọc được | `root:svc_grp` `0640` hoặc `LoadCredential=` / K8s Secret | Thư mục riêng `/inheritance:r`, chỉ `SYSTEM`, `Admins`, `SvcAcct:R` |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```text
+          /opt/my-service/bin    (Linux: 0755 root:root)  <--> C:\Apps\MySvc\bin    (Windows: Svc:RX)
+          /var/log/my-service    (Linux: 0750 svc:adm)    <--> C:\Apps\MySvc\logs   (Windows: Svc:M)
+          /etc/my-service/secret (Linux: 0640 root:svc)   <--> C:\Apps\MySvc\secret (Windows: /inheritance:r, Svc:R)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Nguyên tắc vận hành:** Tuyệt đối không đóng gói ứng dụng đòi hỏi ghi file cấu hình/log ngay vào cùng thư mục cài đặt binary (`/usr/bin` hoặc `C:\Program Files`) vì điều đó ép phải cấp quyền ghi lên thư mục chứa mã thực thi!
         readmeRelated: {anchorList: []}
       - index: 2
         question: "Bạn đánh giá rủi ro khi cấp quyền rộng cho thư mục dùng chung, thư mục triển khai hoặc thư mục chứa secret trong môi trường nhiều người vận hành như thế nào?"
         knowledge: "Hậu quả của quyền quá rộng (như chmod 777 hoặc cấp Everyone/Authenticated Users Full Control): cho phép bất kỳ tài khoản hoặc dịch vụ bị xâm nhập cục bộ nào đọc trộm secret/API key, chèn mã độc thay thế tệp thực thi triển khai (binary hijacking dẫn tới leo thang đặc quyền khi dịch vụ/admin chạy lại), hoặc xóa/sửa dữ liệu làm gián đoạn hệ thống và mất tính toàn vẹn kiểm toán."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Cấp quyền quá rộng (như `chmod 777` trên Linux hoặc `Everyone` / `Authenticated Users: Full Control` trên Windows) phá vỡ ranh giới cô lập giữa các tài khoản, dẫn đến 3 rủi ro nghiêm trọng: **lộ bí mật tức thì**, **leo thang đặc quyền qua binary/DLL hijacking** và **mất tính toàn vẹn kiểm toán**.
+
+          **2. Phân tích 3 nhóm rủi ro trực tiếp:**
+          - **Rò rỉ Secret & Lateral Movement:** Khi một dịch vụ ít quan trọng hoặc một tài khoản vận hành bị xâm nhập, kẻ tấn công đọc được toàn bộ API key, DB password, TLS private key của các dịch vụ cốt lõi khác nằm chung máy chủ.
+          - **Binary / Script / DLL Hijacking -> Leo thang đặc quyền:** Nếu thư mục triển khai (`/opt/app`, `C:\Apps\Svc`) hoặc thư mục chứa script cron/CI cho phép nhiều người ghi, kẻ tấn công thay thế tệp thực thi hoặc đặt DLL độc hại vào đó — lần tới khi `systemd` (`root`) hoặc Windows Service (`gMSA`/`LocalSystem`) khởi động lại, mã độc chạy với đặc quyền của dịch vụ đó!
+          - **Phá hoại dữ liệu & Mất dấu kiểm toán:** Mọi tài khoản đều xóa/ghi đè được dữ liệu hoặc tệp cấu hình, không quy trách nhiệm được thay đổi hợp lệ vs giả mạo.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```bash
+          # Tìm nhanh các thư mục/tệp nguy hiểm đang mở ghi toàn cục (world-writable) trên Linux:
+          find /opt /etc /srv -xdev -perm -0002 ! -type l -ls 2>/dev/null
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy tâm lý "chỉ là thư mục tạm/staging":** Ngay cả thư mục triển khai staging nếu có cấu hình CI/CD agent hoặc `rsync` chạy dưới quyền cao cũng là bàn đạp leo thang đặc quyền kinh điển (`unquoted service path` hoặc `writable service binary`).
         readmeRelated: {anchorList: []}
       - index: 3
         question: "Bạn tự động hóa việc cấp quyền theo nhóm và phát hiện permission drift bằng policy hoặc configuration management như thế nào?"
         knowledge: "Quản trị quyền dưới dạng mã (Infrastructure/Configuration-as-Code): khai báo tài khoản, nhóm, sudoers, systemd unit, NTFS ACL và chính sách GPO trong công cụ quản lý cấu hình (Ansible, Puppet, Chef, PowerShell DSC) để áp dụng lặp lại (idempotent), kết hợp chạy chế độ kiểm tra định kỳ (--check) hoặc công cụ quét tuân thủ phát hiện sai lệch quyền (permission drift)."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Để ngăn cấu hình quyền bị chỉnh tay rời rạc và trôi lệch theo thời gian (**permission drift**), ta quản trị toàn bộ user, group, `sudoers`, systemd unit và NTFS ACL dưới dạng **Code (IaC/Config Management)** có tính idempotent và chạy **kiểm tra tuân thủ tự động định kỳ**.
+
+          **2. Cơ chế tự động hóa & Phát hiện Drift:**
+          - **Khai báo chuẩn bằng nhóm (RBAC/Group-based):** Không cấp ACL cho từng cá nhân; cấu hình chỉ gắn với nhóm chức năng (`%web-ops`, `CORP\App_Devs`) trong Ansible/Puppet/Chef hoặc GPO/PowerShell DSC.
+          - **Idempotent Enforcement:** Playbook hoặc DSC định kỳ đảm bảo trạng thái cuối luôn khớp chuẩn (ví dụ `/etc/shadow` là `0640`, `/etc/sudoers.d/*` là `0440`, thư mục secrets không bật inheritance).
+          - **Phát hiện Drift sớm (Dry-run / Policy-as-Code):** Chạy `ansible-playbook --check --diff`, OpenSCAP/InSpec, hoặc Kyverno/OPA Gatekeeper (cho Kubernetes `securityContext`) trong pipeline để báo alert ngay khi có người `chmod`/`icacls` tay ngoài luồng.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```yaml
+          # Trích đoạn Ansible Playbook chuẩn hóa quyền thư mục secret và phát hiện drift với --check --diff
+          - name: Enforce secret directory least privilege
+            ansible.builtin.file:
+              path: /etc/app/secrets
+              state: directory
+              owner: root
+              group: svc_app
+              mode: "0750"
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Không dùng `recurse: yes` bừa bãi trong Ansible/DSC trên các cây thư mục dữ liệu khổng lồ hàng triệu tệp mà không lọc điều kiện, vì mỗi lần chạy định kỳ có thể gây quá tải I/O hoặc ghi đè nhầm cờ thực thi trên một số binary cụ thể.
         readmeRelated: {anchorList: []}
       - index: 4
         question: "Bạn tổ chức rà soát định kỳ user, group, sudoers, NTFS ACL và service account để thu hồi quyền không còn cần thiết ra sao?"
         knowledge: "Chu trình tái chứng nhận quyền định kỳ (Access Review): trích xuất tự động danh sách tài khoản hoạt động/không hoạt động, thành viên các nhóm đặc quyền (sudo/wheel, Administrators), quy tắc /etc/sudoers.d, tệp SUID/SGID và các service account/token lâu không sử dụng; đối chiếu với nhân sự/dịch vụ thực tế để khóa hoặc thu hồi quyền dư thừa kịp thời."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Tổ chức Access Review hiệu quả là một chu trình định kỳ (hàng quý hoặc theo sự kiện nhân sự nghỉ việc/chuyển bộ phận) gồm 3 bước: **thu thập tự động danh sách quyền thực tế**, **đối chiếu với chủ sở hữu nghiệp vụ/CMDB** và **thu hồi qua quy trình tự động hóa** để tránh "tích lũy đặc quyền" (privilege creep).
+
+          **2. Phạm vi rà soát cốt lõi trên cả 2 nền tảng:**
+          - **Tài khoản & Nhóm đặc quyền:** Rà soát tài khoản không đăng nhập > 90 ngày (`lastlog`), thành viên nhóm `sudo`/`wheel`/`docker` (Linux) và `Administrators`/`Domain Admins`/`Backup Operators` (Windows).
+          - **Quy tắc ủy quyền & SUID:** Kiểm tra `/etc/sudoers` + `/etc/sudoers.d/*` (loại bỏ `ALL`, lệnh GTFOBins), danh sách tệp SUID/SGID (`-perm /6000`) và Linux capabilities (`getcap -r /`).
+          - **Service Account & NTFS/Share ACL:** Đối chiếu các service account/gMSA với danh sách dịch vụ đang thực sự chạy (tìm tài khoản mồ côi của app đã ngừng), rà soát các Share/NTFS thư mục có `Everyone` hoặc `Authenticated Users` ghi được.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```bash
+          # Trích xuất nhanh tài khoản có shell hợp lệ và ngày đăng nhập cuối trên Linux
+          awk -F: '$7 !~ /(nologin|false)/ {print $1}' /etc/passwd | xargs -r lastlog -u
+          getent group sudo wheel docker
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Quy tắc thực tế khi thu hồi:** Với tài khoản người dùng hoặc service account nghi không còn dùng, hãy **vô hiệu hóa tạm (disable/expire) trước trong 14–30 ngày** để theo dõi xem có tác vụ ẩn nào báo lỗi không trước khi xóa hẳn `userdel` hay gỡ ACL vĩnh viễn.
         readmeRelated: {anchorList: []}
       - index: 5
         question: "Bạn thiết kế kiểm toán quyền truy cập để xác định ai đã cấp, thay đổi hoặc sử dụng quyền đặc biệt và lưu bằng chứng ở đâu như thế nào?"
         knowledge: "Kiến trúc ghi dấu kiểm toán không thể chối cãi: kích hoạt audit log cho cả việc sử dụng đặc quyền lẫn thay đổi chính sách quyền (sudo log + auditd theo dõi /etc/passwd, /etc/sudoers, chmod/chown trên Linux; Security Event ID 4672, 4670, 4728/4732 cùng SACL trên Windows), và đẩy tập trung log ngay tức thì sang SIEM/kho log chỉ-thêm (append-only) tách rời máy chủ nguồn."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Để trả lời được câu hỏi *"Ai đã cấp, sửa đổi hoặc sử dụng quyền đặc biệt vào lúc nào?"*, hệ thống kiểm toán phải ghi nhận đồng thời **hành vi sử dụng đặc quyền** và **hành vi thay đổi cấu hình quyền**, kèm **định danh gốc không thể giả mạo**, rồi đẩy ngay lập tức sang **SIEM/kho lưu trữ tách rời chỉ-thêm (append-only)**.
+
+          **2. Thiết kế sự kiện Audit trên Linux & Windows:**
+          | Nhóm sự kiện | Linux (`auditd` + `sudo`) | Windows (Security Event Log + SACL) |
+          |---|---|---|
+          | **Sử dụng quyền đặc biệt** | `sudo` log + `auditd` `EXECVE` gắn **`AUID`** gốc | Event ID **`4672`** (Special Privileges Assigned), `4648` |
+          | **Thay đổi user / group** | Watch `-w /etc/passwd -p wa`, `/etc/group`, `/etc/shadow` | Event ID **`4720`** (tạo user), **`4728`/`4732`** (thêm vào nhóm bảo mật) |
+          | **Thay đổi ACL / sudoers** | Watch `/etc/sudoers`, `/etc/sudoers.d/`, syscall `chmod`/`chown`/`setxattr` | Event ID **`4670`** (Permissions on an object were changed) + SACL |
+          | **Nơi lưu bằng chứng** | `rsyslog`/`auditd` đẩy real-time ra ngoài | Windows Event Forwarding (WEF) / SIEM agent (WORM/append-only) |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```text
+          # /etc/audit/rules.d/identity.rules
+          -w /etc/passwd -p wa -k identity_changes
+          -w /etc/group -p wa -k identity_changes
+          -w /etc/sudoers -p wa -k sudoers_changes
+          -w /etc/sudoers.d/ -p wa -k sudoers_changes
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Nguyên tắc sống còn của Audit Log:** Không bao giờ chỉ lưu bằng chứng kiểm toán trên chính đĩa cục bộ của máy chủ bị giám sát, vì người nắm quyền `root`/`SYSTEM` có thể xóa dấu vết trong `/var/log/audit`; bắt buộc phải ship log real-time sang SIEM độc lập và bảo vệ kênh truyền (TLS) cùng đồng bộ thời gian NTP!
         readmeRelated: {anchorList: []}
       - index: 6
         question: "Bạn xây dựng kịch bản kiểm thử cho permission denied trên tệp, thư mục, process, service và container để phân biệt lỗi cấu hình với lỗi ứng dụng như thế nào?"
         knowledge: "Ma trận kiểm thử cô lập lỗi phân quyền: tái hiện thao tác thất bại trực tiếp dưới đúng danh tính tiến trình (sudo -u <svc_user> hoặc chạy shell trong ngữ cảnh container/service token) để tách lỗi cấu hình OS/ACL khỏi bug logic trong code; kiểm thử cả ca âm (từ chối đúng tài khoản lạ/secret) lẫn ca dương (đọc/ghi đúng thư mục dữ liệu sau rollout/restart)."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Cách nhanh nhất để tách biệt **lỗi cấu hình hệ thống** với **lỗi logic ứng dụng** là dựng ma trận kiểm thử thực hiện thao tác tệp/mạng **trực tiếp bằng công cụ OS dưới đúng danh tính tiến trình** (không qua code ứng dụng), bao gồm cả **ca dương** (nên cho phép) lẫn **ca âm** (bắt buộc phải từ chối).
+
+          **2. Ma trận kiểm thử theo 5 đối tượng:**
+          - **Tệp & Thư mục (Ca dương + Ca âm):** Chạy `sudo -u <svc_user> test -r/-w/-x <path>` (Linux) hoặc PowerShell dưới token dịch vụ (Windows) để xác nhận service đọc được secret, ghi được log và **tài khoản lạ bị từ chối** đọc secret.
+          - **Process & Syscall:** Với tiến trình đang chạy hoặc binary khởi động lỗi, dùng `strace -e trace=file` (Linux) hoặc `ProcMon` (Windows) xem chính xác syscall nào nhận `EACCES`/`EROFS`/`ACCESS DENIED` và ở đường dẫn nào (ứng dụng đôi khi tự ghép sai đường dẫn tương đối thành `/root/...`!).
+          - **Systemd Service / Windows Service:** Khởi động qua `systemctl restart` / `Start-Service` để kích hoạt đầy đủ môi trường `ProtectSystem=`, `CapabilityBoundingSet=` hay `SeServiceLogonRight` (vì chạy tay bằng `sudo -u svc` bỏ qua lớp sandbox của systemd!).
+          - **Container / Kubernetes Pod:** Dùng `kubectl exec` kiểm tra `id`, `cat /proc/self/status`, thử `touch /data/.probe` để xác minh `runAsUser`, `fsGroup` và `readOnlyRootFilesystem`.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```bash
+          # Kiểm thử tích hợp cả dương và âm sau khi deploy systemd/container:
+          sudo -u svc_api test -r /etc/app/secret.key && echo "PASS: svc reads secret"
+          sudo -u nobody  test -r /etc/app/secret.key && echo "FAIL: secret exposed!" || echo "PASS: stranger denied"
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy rất hay gặp khi test:** Test bằng `sudo -u svc_user /bin/sh` cho kết quả **Thành công**, nhưng chạy bằng `systemctl start my.service` vẫn **Permission denied** — điều đó chứng tỏ bug không nằm ở POSIX/ACL hay code app, mà nằm ở **systemd sandboxing** (`ProtectSystem`, `PrivateDevices`, `NoNewPrivileges`) hoặc **SELinux process domain transition**!
         readmeRelated: {anchorList: []}
       - index: 7
         question: "Bạn xử lý sự cố một ứng dụng chỉ lỗi permission trong production dù chạy bình thường ở môi trường phát triển bằng cách đối chiếu danh tính, group, ACL, mount và security policy như thế nào?"
         knowledge: "Phương pháp đối chiếu sai lệch môi trường Dev vs Production: so sánh từng lớp từ danh tính tiến trình (root/user cá nhân ở dev so với non-root/service account hoặc UID container khác ở prod), danh sách supplementary groups/access token, đường dẫn thư mục cha và extended ACL/NTFS inheritance, tùy chọn mount phân vùng (ro, nosuid, noexec), cho tới chính sách bảo mật production (SELinux enforcing, AppArmor, systemd sandbox, UAC/GPO)."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện:**
+          Ứng dụng chạy được ở Dev nhưng lỗi quyền ở Production gần như luôn bắt nguồn từ việc môi trường Dev chạy dưới quyền rộng (`root`, Local Admin, Docker mặc định, SELinux tắt) trong khi Production áp đặt **cô lập chặt ở nhiều lớp**; ta xử lý bằng cách đối chiếu có hệ thống 5 lớp cấu hình giữa Dev và Prod.
+
+          **2. Bảng đối chiếu 5 lớp sai lệch Dev vs Production:**
+          | Lớp đối chiếu | Tình trạng thường thấy ở Dev | Điểm khác biệt gây lỗi ở Production | Lệnh kiểm tra đối chiếu |
+          |---|---|---|---|
+          | **1. Danh tính & Nhóm** | Chạy bằng user cá nhân / `root` / Admin | Chạy `svc_user`, UID `10001`, gMSA hoặc chưa restart nạp nhóm | `id`, `/proc/<pid>/status`, `whoami /all` |
+          | **2. Đường dẫn cha & ACL** | Thư mục local quyền `755`/`777` | Thư mục cha `700/750`, thiếu `(OI)(CI)`, ACL `mask` bị hạ bởi `chmod` | `namei -l`, `getfacl`, `icacls` |
+          | **3. Mount & Volume** | Đĩa local đơn giản (`rw,exec`) | Phân vùng gắn `noexec`/`nosuid`/`ro`, NFS `root_squash`, CSI không hỗ trợ `fsGroup` | `findmnt -T`, `kubectl describe pod` |
+          | **4. Systemd / Container** | Chạy trực tiếp ngoài CLI | Bật `ProtectSystem=strict`, `readOnlyRootFilesystem: true`, drop `ALL` capabilities | `systemctl show`, YAML `securityContext` |
+          | **5. MAC & OS Policy** | SELinux `Permissive/Disabled`, UAC tắt | SELinux `Enforcing`, AppArmor, Windows UAC/MIC hoặc GPO chặn | `getenforce`, `ausearch -m avc`, Event `4656` |
+
+          **3. Ví dụ minh họa ngắn:**
+          Một ứng dụng Java ở Dev giải nén thư viện `.so` (JNI/RocksDB) vào `/tmp` và load chạy bình thường; lên Production bị `java.lang.UnsatisfiedLinkError: ... failed to map segment from shared object: Operation not permitted` vì `/tmp` trên Prod được mount với **`noexec`** (khắc phục bằng cách trỏ `-Djava.io.tmpdir=/var/lib/app/tmp` trên vùng được cấp quyền thực thi an toàn hoặc cài thư viện chuẩn vào image read-only).
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Nguyên tắc vàng:** Không bao giờ hạ bảo mật Production xuống giống Dev (như tắt SELinux, đổi `runAsUser: 0`, hay `chmod 777`); hãy giữ bảo mật Production và tái hiện đúng cấu hình hardening đó ngay từ môi trường Staging/Dev container!
         readmeRelated: {anchorList: []}

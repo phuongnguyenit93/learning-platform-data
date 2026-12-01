@@ -6,14 +6,129 @@ caseStudy:
         situation: "Một dịch vụ Java kiểm tra tồn kho sắp được bàn giao từ nhóm phát triển sang đội vận hành 24/7. Tài liệu chỉ ghi tên kỹ sư từng triển khai, lịch trực chưa bao phủ cuối tuần, còn sự cố kết nối database có thể thuộc trách nhiệm cả nhóm ứng dụng và nhóm nền tảng; lần diễn tập gần nhất mất 40 phút chỉ để xác định người có quyền xử lý. Nhóm cần đánh giá bằng chứng về quyền sở hữu, ranh giới trách nhiệm, khả năng liên lạc và tuyến chuyển cấp trước khi chấp nhận vận hành production."
         resolve: "Chỉ chấp nhận bàn giao vào vận hành 24/7 sau khi hoàn thiện mô hình sở hữu cấp nhóm và kiểm chứng được thời gian phản ứng: thay tên cá nhân bằng định danh nhóm sở hữu chính thức trong danh mục dịch vụ kèm kênh liên lạc định tuyến tự động, hoàn tất lịch trực xoay vòng 24/7 bao phủ cả cuối tuần (primary/secondary on-call) và cấp sẵn quyền hạn vận hành tối thiểu cho kỹ sư trực. Lập ma trận phân định trách nhiệm rõ ràng (RACI) cho các vùng giao thoa như kết nối database (ứng dụng phụ trách connection pool và truy vấn, nền tảng phụ trách cụm DB và mạng) đi kèm tuyến chuyển cấp (escalation path) có SLA phản hồi từng tầng, rồi chứng minh qua bài diễn tập tìm người và kích hoạt quyền xử lý thành công trong vài phút thay vì 40 phút."
         knowledge: "Quyền sở hữu dịch vụ (service ownership) bền vững phải gắn với tập thể và vai trò trực ca thay vì phụ thuộc vào một cá nhân cụ thể để tránh điểm mù khi nghỉ phép hoặc luân chuyển nhân sự. Việc phân định rạch ròi ranh giới trách nhiệm chia sẻ (shared responsibility boundary) và thiết lập tuyến chuyển cấp tường minh (escalation policy) giúp triệt tiêu thời gian lãng phí cho khâu dò tìm người có thẩm quyền trong sự cố khẩn cấp. Mọi cam kết về trực vận hành chỉ có giá trị trong ORR khi được kiểm chứng bằng diễn tập thực tế."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Phản ví dụ 1 (Sở hữu gắn với tên cá nhân):** Tài liệu ghi "Liên hệ anh A khi lỗi" — khi anh A nghỉ phép hoặc đổi nhóm, đội trực mất **40 phút** dò hỏi xem ai hiểu code và ai có quyền thao tác production.
+          - **Phản ví dụ 2 ("Khoảng xám trách nhiệm" khi lỗi DB):** Lỗi `ConnectionTimeoutException` xảy ra — nhóm App đổ do hạ tầng DB lag, nhóm Platform đổ do App quên đóng transaction/rò rỉ HikariCP pool -> không có ma trận phân định ranh giới và tuyến chuyển cấp nên hai bên đùn đẩy nhau suốt sự cố.
+          - **Kết luận ORR:** **NO-GO (Chặn bàn giao)** cho tới khi hoàn thiện định danh sở hữu theo nhóm, lịch trực 24/7 bao phủ cuối tuần, RACI ranh giới DB và diễn tập phản ứng đạt `MTTA <= 5 phút`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Hồ sơ Service Catalog & Escalation Policy 24/7 (`service-ownership-orr.yml`):**
+
+          ```yaml
+          # service-ownership-orr.yml (Lưu tại Service Catalog / Backstage & đồng bộ PagerDuty/Opsgenie)
+          service_id: "inventory-check-service"
+          tier: "tier-1-critical"
+          ownership:
+            owning_team: "team-inventory-core" # Không dùng tên cá nhân!
+            slack_channel: "#inc-inventory-oncall"
+            oncall_schedule:
+              coverage: "24x7_including_weekends_and_holidays"
+              rotation_type: "weekly"
+              primary_pool: "team-sre-oncall-l1"
+              secondary_pool: "team-inventory-dev-l2"
+          escalation_policy:
+            - level: 1
+              target_role: "Primary SRE On-Call"
+              ack_sla_minutes: 5
+              permissions_verified: ["prod-k8s-readonly", "rollout-undo", "db-pool-metrics"]
+            - level: 2
+              target_role: "Secondary App Owner (Dev L2)"
+              escalate_after_minutes: 10
+            - level: 3
+              target_role: "Engineering Manager + Platform DB Lead"
+              escalate_after_minutes: 20
+          ```
+
+          **B. Ma trận Phân định Trách nhiệm Chung (Shared Responsibility RACI) cho Sự cố Kết nối Database:**
+
+          | Hạng mục kiểm tra khi lỗi DB Connection | Nhóm Ứng dụng (`team-inventory-core`) | Nhóm Nền tảng (`team-platform-db`) | Bằng chứng kiểm tra nhanh (< 3 phút) |
+          |---|---|---|---|
+          | Cấu hình HikariCP (`maximumPoolSize`, `leakDetectionThreshold`) & Slow SQL | **R / A** | **I** | Dashboard `hikaricp_connections_active`, `hikaricp_connections_pending` |
+          | Trạng thái cụm PostgreSQL/Oracle, CPU/IOPS ổ đĩa DB, `max_connections` server | **I** | **R / A** | DB metrics (`pg_stat_activity`), OS Disk IOPS |
+          | Network Policy / Firewall / DNS giữa App namespace và DB subnet | **C** | **R / A** | `nc -vz db-host 5432`, VCN/VPC Flow Logs |
+
+          **C. Kịch bản Diễn tập Kiểm chứng trước Handover (ORR Drill Gate):**
+          - Bắn một cảnh báo giả lập vào `escalation_policy` lúc **20:00 Thứ Bảy (ngoài giờ hành chính)**: đo thời gian từ lúc alert bắn đến lúc người trực **Acknowledge (<= 5 phút)**, truy cập đúng dashboard HikariCP/DB, và chạy thành công lệnh chẩn đoán read-only (`<= 10 phút` tổng cộng thay vì 40 phút).
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh cấu hình Ownership YAML & kiểm tra quyền sẵn có của vai trò trực ca trước bàn giao:**
+            ```bash
+            python3 -c "import yaml; d=yaml.safe_load(open('service-ownership-orr.yml')); assert d['ownership']['oncall_schedule']['coverage'].startswith('24x7')"
+            # Xác minh nhóm trực ca L1 thực sự có quyền thực thi rollback/xem log trước khi ký ORR:
+            kubectl auth can-i patch deployment/inventory-check-service --as=system:serviceaccount:ops:sre-oncall -n prod
+            ```
+          - **Case biên thực hành 1:** Một lỗi phổ biến ở **thời điểm chuyển giao ca (handoff gap)** là hai múi giờ hoặc giờ giao ca sáng Thứ Hai/khuya Thứ Sáu bị trống lịch 1–2 giờ trên công cụ on-call — luôn kiểm tra lịch phủ kín **100% khung giờ trong 30 ngày tới** trước khi ký ORR.
+          - **Case biên thực hành 2:** Đính kèm thẳng **liên kết Runbook + lệnh truy vấn lỗi phổ biến** ngay trong payload của cảnh báo Level 1 để kỹ sư trực không phải mở wiki tìm kiếm khi vừa tỉnh dậy lúc 2 giờ sáng.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Cổng thanh toán đặt mục tiêu 99,9% yêu cầu hợp lệ thành công trong chu kỳ 28 ngày và p95 độ trễ dưới 400 ms. Dashboard chỉ đo các request đi tới ứng dụng, bỏ qua yêu cầu bị gateway từ chối do timeout, còn số liệu từ client cho thấy nhiều khách hàng không hoàn tất giao dịch dù biểu đồ backend vẫn xanh. Trong Operational Readiness Review, nhóm cần xác định cách diễn giải SLI, phạm vi mẫu đo, SLO và bằng chứng phản ánh hành trình người dùng trước khi quyết định mở dịch vụ."
         resolve: "Yêu cầu điều chỉnh điểm thu thập SLI lên ranh giới gần người dùng nhất (tại API gateway/load balancer kết hợp telemetry từ phía client) trước khi phê duyệt ORR, bảo đảm bao phủ toàn bộ các request bị gateway từ chối hoặc timeout trước khi chạm tới ứng dụng. Chuẩn hóa định nghĩa mẫu số \"yêu cầu hợp lệ\" (tách lỗi nhập liệu 4xx của người dùng khỏi lỗi hệ thống 5xx/timeout), thống nhất cửa sổ đánh giá 28 ngày gắn với ngân sách lỗi (error budget) và yêu cầu cung cấp bằng chứng đối chiếu số liệu từ client với số liệu gateway dưới kịch bản tải mô phỏng hành trình thanh toán hoàn chỉnh."
         knowledge: "Theo nguyên lý thiết kế SLI lấy người dùng làm trung tâm (user-centric SLI), cảm biến đo lường phải đặt càng gần điểm tiếp xúc của khách hàng càng tốt để không bỏ sót lỗi mạng, từ chối kết nối hay timeout tại tầng gateway. Nếu chỉ đo ở tiến trình backend phía sau, hệ thống dễ rơi vào hiệu ứng \"dưa hấu\" (watermelon metrics: biểu đồ hệ thống xanh nhưng khách hàng thất bại), làm sai lệch đánh giá tuân thủ SLO 99,9% và p95 400 ms. Xác định chính xác tử số, mẫu số hợp lệ và điểm đo thống nhất là điều kiện nền tảng để SLO phản ánh đúng trải nghiệm thực."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Phản ví dụ ("Watermelon Metrics" — Đo tại Backend Process thay vì Edge/Gateway):** Backend chỉ đo các request *đã chui lọt qua API Gateway và vào tới Spring/Tomcat*. Khi Load Balancer/API Gateway bị quá tải, đóng kết nối TLS, hoặc ngắt **`504 Gateway Timeout`** trước khi backend trả về, metric backend **vẫn xanh 100%** trong khi khách hàng thực tế không thanh toán được!
+          - **Phản ví dụ (Mẫu số & Tử số mơ hồ):** Gộp cả `HTTP 400 Bad Request` (khách hàng gõ sai số thẻ) vào lỗi hệ thống làm sai lệch SLO; hoặc ngược lại loại bỏ cả `HTTP 429` / `504` tại gateway khỏi mẫu số khiến SLO đẹp giả tạo.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Đặc tả SLI/SLO Lấy Người dùng Làm Trung tâm (`payment-gateway-slo.yml` — chuẩn OpenSLO/Sloth):**
+
+          ```yaml
+          # payment-gateway-slo.yml
+          service: "payment-gateway"
+          rolling_window: "28d"
+          measurement_boundary: "edge_api_gateway + client_rum_correlation" # Đo tại điểm gần người dùng nhất!
+          slis:
+            availability:
+              target: 0.999 # 99.9% -> Error Budget trong 28 ngày = 0.1% (~40.3 phút downtime tương đương)
+              valid_requests_denominator: "All gateway requests EXCEPT client input errors (400, 401, 403, 404, 422) and synthetic bots"
+              good_requests_numerator: "Gateway requests returning 2xx or 3xx within valid set (excludes 500, 502, 503, 504, 429-shed)"
+            latency:
+              target: "p95 < 400ms"
+              measurement: "Gateway total request duration (from TLS/request accepted to last byte sent to client)"
+          orr_evidence_required:
+            - "Doi chieu ty le thanh cong giua Client SDK Telemetry va Edge Gateway logs (< 0.05% lech)"
+            - "Load test mo phong full checkout journey xac nhan SLO dat chuan tai tai dinh"
+          ```
+
+          **B. PromQL Chuẩn hóa Đo tại Edge API Gateway / Ingress (tách 4xx người dùng khỏi lỗi hệ thống 5xx/504):**
+
+          ```yaml
+          # prometheus-payment-slo-rules.yml
+          groups:
+            - name: payment-edge-sli
+              rules:
+                # Tỷ lệ thành công thực tế tại Edge Ingress/Gateway (loại bỏ 400/401/403/404/422 khỏi mẫu số lỗi)
+                - record: sli:payment_gateway_availability:ratio_rate5m
+                  expr: |
+                    sum(rate(gateway_http_requests_total{service="payment", status=~"2..|3.."}[5m]))
+                    /
+                    clamp_min(
+                      sum(rate(gateway_http_requests_total{service="payment", status!~"400|401|403|404|422"}[5m])),
+                      0.001
+                    )
+                # Độ trễ P95 đo tại Edge Gateway (bao gồm cả thời gian chờ backend + timeout!)
+                - record: sli:payment_gateway_latency_p95:seconds5m
+                  expr: |
+                    histogram_quantile(0.95, sum by (le) (rate(gateway_http_request_duration_seconds_bucket{service="payment", status!~"400|401|403|404|422"}[5m])))
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh Spec YAML & PromQL Recording Rules, và đối chiếu sai lệch Edge vs Client:**
+            ```bash
+            python3 -c "import yaml; yaml.safe_load(open('payment-gateway-slo.yml')); yaml.safe_load(open('prometheus-payment-slo-rules.yml'))"
+            # Trong kịch bản kiểm thử hành trình thanh toán:
+            # Gửi 1.000 request qua Edge Gateway trong khi giả lập backend treo -> xác nhận Edge ghi nhận giảm SLI xuống dưới 99.9% (chứ không còn xanh ảo!)
+            ```
+          - **Case biên thực hành 1:** Một bẫy hay gặp là **CORS / TLS handshake fail tại trình duyệt hoặc CDN** trước khi tới được API Gateway (vì thế số liệu Client RUM vẫn rớt trong khi Edge Gateway không có log!). Với giao dịch thanh toán quan trọng, dùng **Client-side RUM beacon** gửi tỷ lệ `checkout_init -> checkout_complete` để phát hiện lỗ hổng giữa Client và Edge Gateway.
+          - **Case biên thực hành 2:** Đối với cửa sổ **28 ngày (`99.9%` -> Error Budget = `0.1%`)**, thiết lập chính sách hành động theo **Error Budget**: nếu một đợt deploy đốt mất > 50% Error Budget của 28 ngày chỉ trong vài giờ, lập tức **đóng băng phát hành tính năng mới** và chuyển ưu tiên sang sửa độ tin cậy.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -23,14 +138,147 @@ caseStudy:
         situation: "Một API đặt lịch phát trung bình 35 cảnh báo CPU mỗi ngày, phần lớn tự hết trong hai phút, nên nhân viên trực bắt đầu tắt thông báo ngoài giờ. Trong một lần kiểm thử, chức năng tạo lịch thất bại liên tục 15 phút do hàng đợi đầy nhưng health check và CPU vẫn bình thường, không có cảnh báo nào được kích hoạt. Đội vận hành cần đánh giá mức hữu ích của cảnh báo, mối liên hệ với tác động người dùng, thông tin chẩn đoán và khả năng đội trực phản ứng đúng thời hạn."
         resolve: "Tái cấu trúc toàn bộ chính sách cảnh báo trước khi vận hành chính thức: loại bỏ hoặc chuyển các cảnh báo CPU ngắn hạn nhiễu cao (35 lần/ngày tự hết) sang báo cáo phân tích dung lượng để chấm dứt hiện tượng nhờn cảnh báo (alert fatigue) khiến kỹ sư tắt thông báo. Thay thế bằng bộ cảnh báo bám sát tác động người dùng và điểm nghẽn thực tế (tỷ lệ lỗi tạo lịch, độ dài/tuổi hàng đợi vượt ngưỡng, tốc độ tiêu hao error budget và deep health check kiểm tra kết nối hàng đợi), bảo đảm mỗi cảnh báo đánh thức đội trực đều gắn sẵn ngữ cảnh chẩn đoán ban đầu và liên kết runbook xử lý trong khung thời gian cam kết."
         knowledge: "Cảnh báo vận hành hiệu quả tuân theo nguyên tắc \"báo động theo triệu chứng, chẩn đoán theo nguyên nhân\" (alert on symptoms, diagnose on causes): chỉ gọi người trực khi trải nghiệm người dùng bị suy giảm hoặc tiến sát vi phạm SLO, đồng thời mọi paging alert phải có hành động xử lý rõ ràng (actionable). Cảnh báo tài nguyên tức thời gây nhiễu (false positives) làm xói mòn kỷ luật trực ca, trong khi kiểm tra sức khỏe nông và thiếu giám sát hàng đợi dẫn đến lỗi im lặng (silent failures) kéo dài mà đội vận hành không hay biết."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Phản ví dụ 1 (Alert on Causes nhiễu — 35 cảnh báo CPU/ngày):** CPU vọt lên 85% trong 90 giây khi GC hoặc nhận burst hợp pháp rồi tự hạ mà không ảnh hưởng người dùng -> `35 alerts/ngày` khiến đội trực **tắt thông báo ngoài giờ** (mất hoàn toàn khả năng phản ứng với sự cố thật).
+          - **Phản ví dụ 2 (Shallow Health Check & Mù hàng đợi):** `/health` chỉ trả `200 OK` cố định trong khi queue đặt lịch bị đầy 100%, mọi yêu cầu tạo lịch mới bị từ chối suốt 15 phút mà không một cảnh báo triệu chứng nào reo!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Bộ Alert Rules Prometheus sửa chuẩn: Xóa Paging CPU ngắn hạn, thay bằng Symptom Alert (Error Budget Burn-Rate + Queue Saturation) kèm Context & Runbook URL:**
+
+          ```yaml
+          # booking-slo-alerts.yml
+          groups:
+            - name: booking-actionable-pages
+              rules:
+                # 1. Paging Alert theo triệu chứng trải nghiệm người dùng (Multi-window SLO Error Budget Burn Rate)
+                - alert: BookingCreationFailureBurnRateHigh
+                  expr: |
+                    (
+                      sum(rate(http_server_requests_seconds_count{uri="/api/bookings",status=~"5..|429"}[5m]))
+                      /
+                      clamp_min(sum(rate(http_server_requests_seconds_count{uri="/api/bookings"}[5m])), 0.1)
+                    ) > 0.02
+                    and
+                    (
+                      sum(rate(http_server_requests_seconds_count{uri="/api/bookings",status=~"5..|429"}[1h]))
+                      /
+                      clamp_min(sum(rate(http_server_requests_seconds_count{uri="/api/bookings"}[1h])), 0.1)
+                    ) > 0.01
+                  for: 2m
+                  labels:
+                    severity: page
+                    team: team-booking
+                  annotations:
+                    summary: "API dat lich dang loi > 2% (tac dong truc tiep nguoi dung)"
+                    dashboard: "https://grafana.internal/d/booking-overview"
+                    runbook_url: "https://wiki.internal/runbooks/booking#queue-full"
+                    diagnostic_hint: "Kiem tra ngay queue depth & worker consumer lag!"
+
+                # 2. Paging Alert điểm nghẽn hàng đợi trước khi làm treo toàn bộ tạo lịch
+                - alert: BookingQueueSaturationCritical
+                  expr: booking_queue_utilization_ratio > 0.85 or booking_queue_oldest_message_age_seconds > 60
+                  for: 3m
+                  labels:
+                    severity: page
+                    team: team-booking
+                  annotations:
+                    summary: "Hang doi dat lich day > 85% hoac tin nhan cho > 60s"
+                    runbook_url: "https://wiki.internal/runbooks/booking#queue-full"
+          ```
+
+          **B. Tách Deep Readiness Probe (kiểm tra Broker/Queue) khỏi Shallow Liveness Probe (`application.yml` Spring Boot):**
+
+          ```yaml
+          # application.yml — Liveness chỉ check JVM; Readiness check kết nối RabbitMQ/Kafka & Queue health!
+          management:
+            endpoint:
+              health:
+                probes:
+                  enabled: true
+                group:
+                  liveness:
+                    include: livenessState
+                  readiness:
+                    include: readinessState, db, rabbit # Phát hiện mất kết nối hoặc nghẽn broker ngay!
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh Alert Rules YAML & diễn tập Chaos/Queue-Full test trước khi ký ORR:**
+            ```bash
+            python3 -c "import yaml; yaml.safe_load(open('booking-slo-alerts.yml')); yaml.safe_load(open('application.yml'))"
+            # Nếu có promtool: promtool check rules booking-slo-alerts.yml
+            ```
+          - **Case biên thực hành 1:** Chuyển thông tin CPU cao dài hạn thành **Ticket/Capacity Digest hàng tuần** (ví dụ `avg_over_time(cpu_usage[24h]) > 0.75` gửi email/Jira cho buổi sprint planning thay vì đánh thức người trực lúc 3 giờ sáng!).
+          - **Case biên thực hành 2:** Đừng đặt cảnh báo tỷ lệ lỗi tuyệt đối mà không có ngưỡng lưu lượng tối thiểu (`clamp_min` hoặc `sum(rate(...)) > 0.5 req/s`) — nếu ban đêm chỉ có 1 request bị lỗi 500 trên tổng số 1 request, tỷ lệ lỗi vọt lên 100% và lại gây nhiễu giả!
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Nhóm phát triển dịch vụ đối soát giao dịch đã viết runbook với bước khởi động lại Pod khi hệ thống xử lý chậm, nhưng chưa ghi cách phân biệt backlog thông thường với lỗi gọi đối tác, tiêu chí tạm dừng consumer hay cách nhận biết thao tác có thể xử lý trùng giao dịch. Kỹ sư trực mới không có quyền xem dashboard hàng đợi và diễn tập xử lý sự cố chỉ do tác giả runbook thực hiện. Nhóm cần đánh giá tính khả thi, an toàn và khả năng thực hành độc lập của runbook trước ngày bàn giao."
         resolve: "Chưa nghiệm thu runbook và yêu cầu chuẩn hóa lại để đảm bảo an toàn dữ liệu cùng khả năng thực thi độc lập: bổ sung sơ đồ phân nhánh chẩn đoán giúp phân biệt backlog tăng do lưu lượng bình thường với lỗi/timeout từ đối tác, định nghĩa rõ ngưỡng tiêu chí và lệnh tạm dừng consumer an toàn, đồng thời chỉ rõ cơ chế kiểm tra tính lũy đẳng (idempotency) hoặc trạng thái giao dịch đang dở trước khi cho phép khởi động lại Pod nhằm tránh xử lý trùng giao dịch đối soát. Cấp sẵn quyền truy cập dashboard hàng đợi theo vai trò cho toàn bộ kỹ sư trực mới và tổ chức diễn tập mù (cho kỹ sư không phải tác giả tự xử lý theo đúng tài liệu) để chứng minh tính khả dụng trước bàn giao."
         knowledge: "Runbook đạt chuẩn sẵn sàng vận hành phải hội tụ ba yếu tố: chính xác và an toàn về mặt nghiệp vụ (tránh thao tác mù quáng như restart gây hỏng trạng thái hoặc trùng lặp giao dịch), đầy đủ điều kiện tiên quyết về quyền truy cập công cụ quan sát cho vai trò trực ca, và đủ rõ ràng để người không viết mã nguồn vẫn thực thi được độc lập. Việc để chính tác giả runbook tự diễn tập thường che giấu các giả định ngầm (tribal knowledge); kiểm thử thực hành bởi kỹ sư trực mới là bằng chứng tin cậy nhất cho chất lượng tài liệu ứng phó."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Phản ví dụ 1 ("Restart Pod" như liều thuốc vạn năng trên dịch vụ tài chính có trạng thái):** Nếu consumer đang đối soát dở một giao dịch chưa commit offset hoặc thiếu khóa chống trùng (idempotency key), việc `kubectl delete pod` ép dừng ngang có thể làm **gửi trùng lệnh đối soát/hoàn tiền** khi pod mới đọc lại message chưa ack! Và nếu nguyên nhân là đối tác chậm, restart pod chỉ làm tình trạng tệ thêm (mất cache + tạo reconnection storm).
+          - **Phản ví dụ 2 ("Tribal Knowledge" & Thiếu quyền):** Chỉ tác giả runbook tự diễn tập thành công vì tác giả nhớ ngầm URL dashboard và lệnh nội bộ; kỹ sư trực mới thậm chí chưa có quyền xem dashboard hàng đợi!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Runbook Đối soát Giao dịch Chuẩn ORR (có Cây Quyết định, Điều kiện Tạm dừng Consumer, Kiểm tra Lũy đẳng trước Restart):**
+
+          ```markdown
+          ## Runbook: Xử lý Chậm / Tồn đọng Hàng đợi Đối soát (`reconciliation-worker`)
+
+          ### 0. Điều kiện tiên quyết (Xác minh trước ca trực)
+          - Quyền bắt buộc của vai trò `sre-oncall`: Viewer trên Grafana (`Queue & Partner Dashboard`), Read-only logs, quyền scale/pause deployment `reconciliation-worker`.
+
+          ### 1. Phân nhánh Chẩn đoán (< 3 phút)
+          - Kiểm tra metric `reconcile_queue_depth` và `partner_gateway_http_duration_p95`:
+            - **Nhánh A — Backlog tăng nhưng `partner_latency < 500ms` & `error_rate < 0.5%`:**
+              -> Tải hợp pháp tăng (batch đầu ngày/sau khuyến mại). **KHÔNG restart Pod!** Tăng số replica worker: `kubectl scale deploy/reconciliation-worker --replicas=6 -n fin-prod`.
+            - **Nhánh B — `partner_latency > 5s` hoặc `partner_5xx/429 > 20%`:**
+              -> Đối tác đang sự cố. Nếu retry gây tràn hàng đợi, thực hiện **Bước 2 (Tạm dừng Consumer an toàn)** và thông báo đối tác.
+            - **Nhánh C — `partner_latency` bình thường nhưng worker `cpu=0%`, `consumer_lag` đứng im > 5 phút (treo deadlock):**
+              -> Thu thập thread dump trước (`kubectl exec ... -- jcmd 1 Thread.print > /tmp/td.txt`), sau đó thực hiện **Bước 3 (Kiểm tra Idempotency & Restart an toàn)**.
+
+          ### 2. Lệnh Tạm dừng Consumer An toàn (khi đối tác hỏng > 10 phút)
+          - Tạm ngưng tiêu thụ message qua endpoint quản trị (cho phép giao dịch đang xử lý dở hoàn tất trước khi dừng):
+            `curl -sf -X POST http://reconciliation-worker.fin-prod.svc:8081/actuator/consumers/pause`
+
+          ### 3. Kiểm tra Lũy đẳng & Guardrail trước khi Restart Pod
+          - Xác minh bảng `reconcile_idempotency_locks` không có bản ghi `IN_PROGRESS` kẹt quá lâu cần dọn thủ công; kiểm tra tỷ lệ trùng giao dịch (`reconcile_duplicate_blocked_total`) đang hoạt động:
+            `psql "$READONLY_DB_URL" -c "SELECT status, count(*) FROM reconcile_transactions WHERE updated_at > NOW() - INTERVAL '15 minutes' GROUP BY status;"`
+          - Chỉ thực hiện rolling restart từng pod (giữ `terminationGracePeriodSeconds: 60` để flush message đang chạy):
+            `kubectl rollout restart deployment/reconciliation-worker -n fin-prod`
+          ```
+
+          **B. Biên bản Bằng chứng "Blind GameDay Drill" (Chứng minh người không phải tác giả chạy được độc lập):**
+
+          ```yaml
+          # blind-runbook-drill-evidence.yml
+          runbook_id: "RB-RECONCILE-001"
+          executor_role: "Junior SRE On-Call (NOT the author)"
+          scenario: "Simulated Partner 503 Storm + Stalled Worker"
+          prerequisites_verified:
+            - "Executor mo duoc Grafana Queue Dashboard bang tai khoan ca nhan: PASS"
+            - "Executor phan biet duoc Nhanh B (Pause) vs Nhanh C (Restart): PASS"
+            - "Khong phat sinh giao dich trung lap sau restart: PASS"
+          total_resolution_minutes: 11
+          signed_off_by: "sre-lead@company.example"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh YAML biên bản diễn tập & kiểm tra RBAC quyền xem dashboard/queue của đội trực mới:**
+            ```bash
+            python3 -c "import yaml; d=yaml.safe_load(open('blind-runbook-drill-evidence.yml')); assert 'NOT the author' in d['executor_role']"
+            ```
+          - **Case biên thực hành 1:** Nếu dịch vụ đối soát chưa có cơ chế **graceful consumer drain** khi nhận `SIGTERM`, tuyệt đối không bấm `rollout restart` khi worker đang xử lý lô tiền lớn — phải thêm trước cơ chế dừng kéo message mới (`pause()`) và chờ giao dịch in-flight commit xong trước khi pod thoát.
+          - **Case biên thực hành 2:** Đính kèm ngay link tới một lệnh copy-paste chạy được (`kubectl ...` có sẵn namespace và tên deployment đúng 100%) trong runbook thay vì viết chung chung "vào kiểm tra log của worker".
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -40,14 +288,170 @@ caseStudy:
         situation: "Ứng dụng đặt hàng dự kiến mở bán với đỉnh 3.500 request/giây, gấp hơn hai lần mức tải thường ngày; bài kiểm thử hiệu năng mới chỉ đạt 2.000 request/giây với p99 450 ms so với SLO 500 ms. HPA có thể tăng số Pod nhưng cụm Kubernetes gần chạm quota node, trong khi database giới hạn 400 kết nối và connection pool tăng theo mỗi replica. Nhóm ORR cần đánh giá mức sẵn sàng về dữ liệu tải, nút thắt, công suất dự phòng và giới hạn mở rộng trước khi cho phép chiến dịch."
         resolve: "Kết luận chưa đạt ngưỡng sẵn sàng mở bán ở mức 3.500 request/giây vì cả dữ liệu kiểm thử lẫn năng lực mở rộng hạ tầng đều chưa đáp ứng: tại 2.000 request/giây, p99 đã đạt 450 ms (chỉ còn biên 50 ms so với SLO 500 ms) và sẽ bùng phát độ trễ khi tăng tiếp lên 3.500 request/giây. Trước khi cấp phép chiến dịch, phải mở rộng quota node Kubernetes kèm dự phòng công suất, kiểm soát trần kết nối database dưới 400 bằng cách thu hẹp pool mỗi Pod hoặc đặt connection pooler trung gian (như PgBouncer) để HPA không làm nghẽn DB khi nhân bản replica, và chạy lại kiểm thử tải đầy đủ tới ngưỡng 3.500 request/giây có headroom xác nhận p99 vẫn nằm trong SLO."
         knowledge: "Trong Operational Readiness Review, năng lực chịu tải phải được chứng minh bằng thực nghiệm tại đúng mức tải đỉnh mục tiêu cộng biên dự phòng (headroom), tuyệt đối không suy diễn tuyến tính hay tin tưởng vào tự động mở rộng (HPA) khi có các trần cứng phía sau. Mở rộng tuyến tính số Pod ứng dụng sẽ nhân bội số kết nối mở tới cơ sở dữ liệu và nhanh chóng đâm vào giới hạn node quota hoặc connection limit của DB. Do đó đánh giá năng lực luôn phải kiểm tra đồng bộ cả lớp tính toán, giới hạn hạ tầng cloud và các tài nguyên có trạng thái."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Phản ví dụ 1 (Suy diễn tuyến tính từ 2.000 RPS -> 3.500 RPS):** Tại `2.000 RPS`, độ trễ `p99 = 450ms` đã sát trần SLO `500ms` (chỉ còn biên `50ms`). Theo lý thuyết hàng đợi phi tuyến tính (Queueing Theory), khi lưu lượng tăng lên `3.500 RPS` (+75%), độ trễ p99 sẽ không tăng 75% mà **bùng phát lên hàng giây** nếu chưa tăng headroom!
+          - **Phản ví dụ 2 ("Ảo tưởng HPA vô hạn"):**
+            - Cụm K8s gần chạm node quota -> HPA đòi tạo thêm Pod sẽ rơi vào trạng thái **`Pending` (`Insufficient cpu/memory`)**.
+            - Ngay cả khi tăng được từ `10` lên `30` Pods, nếu mỗi Pod giữ `maximumPoolSize = 20` kết nối DB -> `30 × 20 = 600 connections > 400` giới hạn cứng của PostgreSQL/DB -> **DB từ chối kết nối hàng loạt (`remaining connection slots reserved`)**!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Toán học & Cấu hình PgBouncer (Transaction Pooling) + K8s ResourceQuota/HPA kiểm soát trần 400 DB Connections:**
+
+          ```ini
+          ; pgbouncer.ini — Gom hàng nghìn kết nối ứng dụng từ HPA Pods vào tối đa 320 kết nối thật tới DB
+          [databases]
+          orders_db = host=orders-postgres.internal port=5432 dbname=orders
+
+          [pgbouncer]
+          listen_addr = 0.0.0.0
+          listen_port = 6432
+          auth_type = scram-sha-256
+          pool_mode = transaction
+          max_client_conn = 2000       ; Chịu được 40 Pods × 50 app connections (hoặc 40 × 15)
+          default_pool_size = 160      ; Mỗi DB pool giữ tối đa 160 server connections (< 400 trần DB!)
+          reserve_pool_size = 40
+          max_db_connections = 350     ; Chừa 50 connections cho admin/migration/monitoring
+          ```
+
+          ```yaml
+          # k8s-orders-capacity.yaml
+          apiVersion: autoscaling/v2
+          kind: HorizontalPodAutoscaler
+          metadata:
+            name: orders-api-hpa
+            namespace: prod
+          spec:
+            scaleTargetRef:
+              apiVersion: apps/v1
+              kind: Deployment
+              name: orders-api
+            minReplicas: 12 # Pre-warm đủ chịu tải mở bán ngay từ giây đầu
+            maxReplicas: 36 # Đã đối chiếu Node Quota + Cluster Autoscaler maxNodes!
+            metrics:
+              - type: Resource
+                resource:
+                  name: cpu
+                  target:
+                    type: Utilization
+                    averageUtilization: 60
+          ```
+
+          **B. Kịch bản Load Test `k6` bắt buộc đạt `3.500 RPS` + `20% Headroom` (`4.200 RPS`) trước khi ký ORR:**
+
+          ```javascript
+          // tests/orr-peak-3500.js
+          import http from "k6/http";
+          import { check } from "k6";
+
+          export const options = {
+            scenarios: {
+              flash_sale_peak: {
+                executor: "constant-arrival-rate",
+                rate: 4200, // Mục tiêu 3.500 RPS + 20% headroom!
+                timeUnit: "1s",
+                duration: "10m",
+                preAllocatedVUs: 400,
+                maxVUs: 1200,
+              },
+            },
+            thresholds: {
+              http_req_duration: ["p(99)<500"], // Phải giữ vững SLO 500ms tại 4.200 RPS
+              http_req_failed: ["rate<0.001"],
+            },
+          };
+
+          export default function () {
+            const res = http.post("https://staging-perf.example/api/orders", JSON.stringify({ itemId: 101, qty: 1 }), {
+              headers: { "Content-Type": "application/json" },
+            });
+            check(res, { "2xx": (r) => r.status >= 200 && r.status < 300 });
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh HPA YAML, tính toán Node Quota và chạy kiểm thử tải `k6` tại mức `4.200 RPS`:**
+            ```bash
+            python3 -c "import yaml; yaml.safe_load(open('k8s-orders-capacity.yaml'))"
+            kubectl describe resourcequota -n prod
+            k6 run tests/orr-peak-3500.js
+            ```
+          - **Case biên thực hành 1:** Khi chuyển sang PgBouncer chế độ `pool_mode = transaction`, lưu ý không sử dụng session-level state (như `SET LOCAL` ngoài transaction, `LISTEN/NOTIFY`, hoặc prepared statements có tên ở phiên bản PgBouncer cũ không hỗ trợ protocol-level prepared statements — PgBouncer 1.21+ đã hỗ trợ `max_prepared_statements`).
+          - **Case biên thực hành 2:** Đối với sự kiện **flash sale tăng tải đột ngột 10x trong 10 giây**, HPA phản ứng theo metric CPU mất `60–120 giây` mới scale đủ Pod — bắt buộc **pre-scale (`minReplicas` cao sẵn)** 30 phút trước giờ mở bán thay vì chỉ chờ HPA.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Dịch vụ xác thực người dùng phụ thuộc một nhà cung cấp đánh giá gian lận có giới hạn 600 request/giây và đôi lúc trả HTTP 429; quy trình thử nghiệm trước production chỉ kiểm tra các phản hồi thành công. Khi đối tác chậm 20 giây, các request nội bộ có thể chờ đồng loạt, còn đội sản phẩm chưa thống nhất có được tiếp tục đăng nhập nếu thiếu kết quả đánh giá hay không. Nhóm cần phân tích điều kiện sẵn sàng trước sự cố phụ thuộc, giới hạn tác động dây chuyền và bằng chứng kiểm chứng các hành vi suy giảm dịch vụ."
         resolve: "Yêu cầu bổ sung thiết kế chống lan truyền lỗi và chốt quyết định nghiệp vụ trước khi mở dịch vụ: thống nhất văn bản với đội sản phẩm và bảo mật về chế độ suy giảm khi thiếu phản hồi đánh giá gian lận (cho phép đăng nhập kèm giới hạn quyền theo cơ chế fail-open hay từ chối tạm thời theo fail-closed). Về mặt kỹ thuật, triển khai đặt timeout chặt thay vì chờ 20 giây, cô lập nhóm luồng gọi đối tác (bulkhead), bộ ngắt mạch (circuit breaker) và giới hạn tốc độ gọi ra dưới ngưỡng 600 request/giây (client-side rate limiting/backoff cho HTTP 429). Sau đó thực hiện kiểm thử tiêm lỗi (fault injection test mô phỏng HTTP 429 và độ trễ 20 giây) để cung cấp bằng chứng hệ thống xác thực không bị treo dây chuyền."
         knowledge: "Kiểm thử chỉ trên đường đi thành công (happy-path testing) không chứng minh được khả năng chịu lỗi khi dịch vụ phụ thuộc bên ngoài suy giảm hoặc từ chối lưu lượng (HTTP 429). Để ngăn sụp đổ dây chuyền (cascading failure) làm cạn kiệt thread pool của dịch vụ cốt lõi như xác thực, hệ thống cần kết hợp timeout ngắn, bulkhead, circuit breaker và rate limiter. Song song đó, chế độ ứng xử khi suy giảm (graceful degradation: fail-open vs. fail-closed) là quyết định đánh đổi giữa tính khả dụng và rủi ro nghiệp vụ phải được phê duyệt trước thay vì xử lý bị động khi sự cố xảy ra."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Phản ví dụ 1 ("Happy-path-only testing"):** Test trước prod chỉ mock HTTP `200 OK` trong `30ms`. Khi lên production, đối tác gian lận treo `20 giây` hoặc bắn `HTTP 429` (> 600 RPS): toàn bộ thread/connection của dịch vụ **Authentication** bị chiếm dụng chờ 20s -> người dùng không đăng nhập được dù mật khẩu đúng (**Cascading Failure**).
+          - **Phản ví dụ 2 (Chưa chốt Fail-Open vs Fail-Closed):** Khi đối tác sập lúc 2 giờ sáng, đội trực không biết nên cho user đăng nhập hay chặn toàn bộ user -> tranh cãi kéo dài sự cố hoặc gây rủi ro gian lận tài chính.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Văn bản Quyết định Chế độ Suy giảm (`degradation-policy.yml`) & Cấu hình Resilience4j (`timeout`, `bulkhead`, `circuitBreaker`, `rateLimiter` < 600 RPS):**
+
+          ```yaml
+          # fraud-dependency-resilience.yml (Đã ký giữa Product, Security & SRE trong ORR)
+          dependency: "fraud-scoring-provider"
+          rate_limit_contract_rps: 600
+          approved_degradation_mode: "CONDITIONAL_FAIL_OPEN_WITH_STEP_UP"
+          degradation_behavior:
+            normal_login: "Cho phep dang nhap (fail-open) nhung gan claim `risk_status=UNVERIFIED`"
+            high_risk_actions: "Chuyen tien lon / doi mat khau bat buoc yeu cau OTP Step-up (fail-closed cho giao dich nhay cam)"
+
+          resilience4j:
+            timelimiter:
+              instances:
+                fraudApi:
+                  timeoutDuration: 800ms # Cắt cứng ở 800ms thay vì chờ 20 giây!
+            bulkhead:
+              instances:
+                fraudApi:
+                  maxConcurrentCalls: 80 # Cô lập tối đa 80 slot, không ăn hết thread pool đăng nhập chính
+                  maxWaitDuration: 50ms
+            ratelimiter:
+              instances:
+                fraudApi:
+                  limitForPeriod: 540 # Tổng trên các pod < 600 RPS hợp đồng (chừa 10% headroom)
+                  limitRefreshPeriod: 1s
+                  timeoutDuration: 50ms
+            circuitbreaker:
+              instances:
+                fraudApi:
+                  slidingWindowSize: 50
+                  failureRateThreshold: 40
+                  slowCallDurationThreshold: 600ms
+                  slowCallRateThreshold: 50
+                  waitDurationInOpenState: 15s
+          ```
+
+          **B. Kịch bản Kiểm thử Tiêm lỗi (Fault Injection Test với WireMock/Toxiproxy mô phỏng `20s latency` và `HTTP 429`):**
+
+          ```bash
+          # Tạo proxy tiêm lỗi độ trễ 20.000ms tới mock fraud-provider trên Staging
+          toxiproxy-cli create -l 0.0.0.0:8444 -u fraud-mock:8443 fraud_proxy
+          toxiproxy-cli toxic add -t latency -a latency=20000 fraud_proxy
+
+          # Chạy k6 kiểm chứng dịch vụ Authentication vẫn trả < 900ms (fail-fast + fallback risk_status=UNVERIFIED)
+          # thay vì treo 20 giây hay sập toàn bộ login!
+          k6 run --vus 100 --duration 60s tests/auth-fault-injection.js
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh cấu hình Resilience4j YAML & xác minh giới hạn tổng `limitForPeriod × số pod < 600 RPS`:**
+            ```bash
+            python3 -c "import yaml; d=yaml.safe_load(open('fraud-dependency-resilience.yml')); assert d['resilience4j']['timelimiter']['instances']['fraudApi']['timeoutDuration'] == '800ms'"
+            ```
+          - **Case biên thực hành 1:** `RateLimiter` nội bộ (in-memory) chỉ giới hạn *trên từng Pod* (`540 / số Pod`)! Nếu hệ thống autoscale từ `3` lên `15` Pods, tổng lưu lượng gọi đối tác sẽ vọt lên gấp 5 lần và kích hoạt `HTTP 429` — phải chia đều hạn mức hoặc dùng **Redis Distributed Rate Limiter** / tính `per_pod_limit = 540 / maxReplicas`.
+          - **Case biên thực hành 2:** Tuyệt đối **không bật Retry tự động** trên lỗi `timeout` khi đối tác đang chậm 20s; retry chỉ làm tăng gấp đôi số lời gọi dội vào đối tác đang hấp hối. Chỉ retry `HTTP 429` khi có `Retry-After` và còn ngân sách thời gian.
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -57,14 +461,133 @@ caseStudy:
         situation: "Đợt phát hành đầu tiên của dịch vụ hóa đơn thay đổi schema để ghi trạng thái thanh toán theo định dạng mới, đồng thời dự kiến triển khai cuốn chiếu qua ba availability zone. Pipeline có thể khôi phục image ứng dụng cũ trong năm phút, nhưng bản cũ chưa được thử với dữ liệu do phiên bản mới ghi và hồ sơ triển khai chưa nêu điểm không thể quay lại. Hội đồng sẵn sàng vận hành cần đánh giá các điều kiện rollout, khả năng tương thích dữ liệu, kịch bản rollback và tín hiệu xác nhận sau triển khai."
         resolve: "Chưa cho phép rollout cuốn chiếu cho tới khi chứng minh được tính tương thích dữ liệu hai chiều và hoàn thiện kịch bản kiểm soát triển khai: yêu cầu áp dụng mẫu di trú lược đồ tương thích ngược (expand-and-contract để phiên bản cũ vẫn đọc hoặc bỏ qua an toàn dữ liệu do phiên bản mới ghi) và chạy diễn tập rollback trên staging với dữ liệu định dạng mới thực tế thay vì chỉ đo thời gian khôi phục image 5 phút. Bổ sung vào hồ sơ phát hành bộ tín hiệu xác nhận sau khi triển khai từng AZ (tỷ lệ lỗi đọc/ghi hóa đơn, cảnh báo schema mismatch, độ trễ xử lý) kèm tiêu chí tự động dừng và chỉ rõ mốc \"điểm không thể quay lại\" (point of no return) cùng kế hoạch tiến tới (roll-forward) nếu đã chuyển đổi dữ liệu hoàn toàn."
         knowledge: "Khả năng hoàn nguyên nhanh mã ứng dụng (fast image rollback) không đảm bảo khôi phục an toàn nếu tồn tại bất tương thích lược đồ dữ liệu (schema incompatibility) giữa phiên bản cũ và dữ liệu mới ghi. Trong triển khai cuốn chiếu đa vùng (rolling deployment), phiên bản cũ và mới luôn chạy song song trong giai đoạn chuyển tiếp, đòi hỏi tiến hóa dữ liệu phải tương thích tiến-lùi (backward/forward compatible). Một kế hoạch phát hành đạt chuẩn ORR luôn xác định rõ cổng xác nhận sau từng bước (post-deploy verification gates) và ranh giới giữa rollback với roll-forward."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Phản ví dụ 1 ("Image Rollback 5 phút" nhưng Data Incompatible):** Trong triển khai cuốn chiếu qua 3 AZ (AZ1 mới lên, AZ2/AZ3 vẫn chạy bản cũ), các pod ở AZ1 ghi trạng thái thanh toán dạng JSON/enum mới (`PAID_V2`). Ngay lập tức các pod ở AZ2/AZ3 (bản cũ) đọc phải bản ghi đó và nổ `IllegalArgumentException` / lỗi deserialize! Nếu bấm rollback AZ1 về bản cũ, toàn bộ 3 AZ đều không đọc được dữ liệu vừa ghi!
+          - **Phản ví dụ 2 (Thiếu `Point of No Return` & Per-AZ Gate):** Đẩy cuốn chiếu đồng loạt qua cả 3 AZ không có khoảng dừng xác nhận (bake gate) từng AZ, và không xác định ngưỡng thời điểm nào bắt buộc chuyển sang **Roll Forward** thay vì Rollback.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Kế hoạch Triển khai Cuốn chiếu Đa AZ có Cổng Kiểm chứng & Mốc Point-of-No-Return (`invoice-rollout-orr.yml`):**
+
+          ```yaml
+          # invoice-rollout-orr.yml
+          release: "invoice-service-v2.0.0"
+          schema_compatibility_rule: "Expand-and-Contract (N-1 backward & forward compatible)"
+          rollout_phases:
+            - phase: 1_expand_db_schema
+              action: "Them cot status_v2 (NULLABLE); giu nguyen cot status cu; trigger/app dual-write"
+              rollback_safe: true
+            - phase: 2_rollout_az1_only
+              target: "AZ-1 (10-33% replicas)"
+              bake_time: "15m"
+              verification_gates:
+                - "invoice_read_deserialize_errors_total == 0 (tren ca AZ1 moi lan AZ2/AZ3 cu!)"
+                - "invoice_write_error_rate < 0.1%"
+                - "p99_latency_ms < 400"
+              on_gate_fail: "AUTO_HALT & ROLLBACK AZ-1"
+            - phase: 3_rollout_az2_az3
+              needs: [2_rollout_az1_only]
+              bake_time: "30m"
+          point_of_no_return:
+            definition: "Khi pha Contract (xoa cot status cu hoac ngung dual-write > 15 phut) da bat dau"
+            recovery_mode_after_ponr: "ROLL_FORWARD_ONLY (Deploy ban va loi + chay script backfill doi soat)"
+          ```
+
+          **B. Script SQL Expand-and-Contract + Diễn tập N-1 Compatibility trên Staging trước ngày phát hành:**
+
+          ```sql
+          -- Pha 1 (Release hiện tại - tương thích ngược hoàn toàn với bản cũ):
+          ALTER TABLE invoices ADD COLUMN IF NOT EXISTS payment_state_v2 VARCHAR(32) NULL;
+          -- Ứng dụng mới ghi CẢ payment_state (cũ: PAID/PENDING) LẪN payment_state_v2 (mới)!
+          -- Nhờ đó, pod cũ ở AZ2/AZ3 hoặc khi rollback vẫn đọc bình thường từ payment_state cũ!
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh Rollout Spec YAML & diễn tập Rollback có Dữ liệu Mới trên Staging:**
+            ```bash
+            python3 -c "import yaml; d=yaml.safe_load(open('invoice-rollout-orr.yml')); assert 'point_of_no_return' in d"
+            # Quy trình diễn tập bắt buộc trên Staging cho ORR:
+            # 1) Deploy v2.0.0 -> 2) Tạo 100 hóa đơn định dạng mới -> 3) Rollback pod về v1.9.0 ->
+            # 4) Xác nhận v1.9.0 đọc/sửa 100 hóa đơn đó với 0 lỗi deserialize!
+            ```
+          - **Case biên thực hành 1:** Khi thiết kế **bản cũ đọc dữ liệu do bản mới ghi (Forward Compatibility)**, hãy đảm bảo JSON parser của bản cũ (ví dụ Jackson `@JsonIgnoreProperties(ignoreUnknown = true)`) bỏ qua an toàn các field/enum mới mở rộng thay vì ném `UnrecognizedPropertyException`.
+          - **Case biên thực hành 2:** Chỉ thực hiện pha **Contract** (xóa cột `payment_state` cũ) ở một bản release tách biệt sau khi phiên bản mới đã chạy ổn định ít nhất 7–14 ngày và không còn nhu cầu rollback về `v1.9.0`.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Dịch vụ lưu hồ sơ khách hàng phải phục hồi trong 45 phút và chấp nhận mất tối đa 15 phút dữ liệu theo mục tiêu RTO/RPO; hiện hệ thống có bản sao database ở vùng dự phòng và snapshot mã hóa mỗi đêm. Lần diễn tập chuyển vùng gần nhất hoàn tất sau 70 phút, chưa thử khôi phục từ snapshot, còn khóa giải mã được quản lý bởi một dịch vụ ở vùng chính. Nhóm ORR cần đánh giá mức độ đáp ứng mục tiêu khôi phục, phụ thuộc vào miền lỗi và bằng chứng thực nghiệm trước khi đưa dữ liệu thật vào hệ thống."
         resolve: "Xác định hệ thống chưa đạt yêu cầu RTO 45 phút / RPO 15 phút và chặn đưa dữ liệu khách hàng thật vào cho tới khi khắc phục ba điểm: (1) loại bỏ phụ thuộc chung miền lỗi bằng cách sao chép/quản lý độc lập khóa giải mã KMS tại vùng dự phòng để không bị kẹt giải mã khi vùng chính mất kết nối; (2) tự động hóa quy trình chuyển vùng (DNS, khởi tạo dịch vụ, chuyển quyền replica) và tối ưu lại các bước thủ công để đưa thời gian diễn tập thực tế từ 70 phút xuống dưới 45 phút; (3) đo lường độ trễ sao chép replica luôn dưới 15 phút (vì snapshot hàng đêm chỉ đạt RPO 24 giờ) đồng thời thực hiện diễn tập khôi phục thành công từ snapshot mã hóa để có bằng chứng thực nghiệm đầy đủ."
         knowledge: "Đánh giá sẵn sàng khôi phục thảm họa (Disaster Recovery readiness) đòi hỏi tính độc lập về miền lỗi (failure domain isolation) cho toàn bộ chuỗi phụ thuộc vận hành, bao gồm cả dịch vụ quản lý khóa mã hóa (KMS) và xác thực chứ không chỉ riêng bản sao dữ liệu. Mục tiêu RTO/RPO chỉ được công nhận khi chứng minh bằng diễn tập thực tế đầu-cuối (kể cả kiểm thử khôi phục từ snapshot, vì bản sao lưu chưa từng thử restore có rủi ro hỏng không thể phục hồi khi gặp sự cố thật). Bất kỳ phụ thuộc nào quay ngược về vùng chính đang lỗi đều phá vỡ toàn bộ kiến trúc dự phòng."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Dịch vụ **FAIL** hoàn toàn cổng ORR Disaster Recovery vì 3 lỗ hổng chí mạng:
+          1. **Vi phạm Failure Domain Isolation (Phụ thuộc KMS ở Region chính):** Khi Region chính mất điện/mạng hoàn toàn, bản sao DB & snapshot mã hóa nằm ở Region dự phòng vẫn còn nguyên, nhưng **không thể giải mã được** vì dịch vụ KMS giữ khóa lại nằm ở Region chính!
+          2. **RTO thực tế `70 phút > 45 phút`:** Quy trình chuyển vùng thủ công chậm hơn mục tiêu 25 phút — không thể tự hứa "lần sau làm nhanh hơn" nếu chưa tự động hóa và diễn tập đạt `< 45 phút`.
+          3. **Snapshot đêm (`RPO 24h`) chưa từng test Restore:** *"An untested backup is not a backup"* — không có bằng chứng bản snapshot mã hóa phục hồi được và replica có thật sự duy trì lag `< 15 phút` hay không.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Terraform HCL thiết lập Multi-Region KMS Key độc lập miền lỗi (Region DR tự giải mã được ngay cả khi Region chính sập) + Cảnh báo Replication Lag < 15 phút:**
+
+          ```hcl
+          # dr-kms-isolation.tf
+          resource "aws_kms_key" "primary_cmk" {
+            provider                = aws.primary
+            description             = "Multi-Region Primary CMK cho ho so khach hang"
+            multi_region            = true # Cho phép tạo bản sao khóa độc lập ở Region DR
+            enable_key_rotation     = true
+            deletion_window_in_days = 30
+          }
+
+          resource "aws_kms_replica_key" "dr_cmk_replica" {
+            provider                = aws.dr
+            description             = "Replica CMK doc lap tai Region DR (khong can goi ve Primary khi failover!)"
+            primary_key_arn         = aws_kms_key.primary_cmk.arn
+            deletion_window_in_days = 30
+          }
+          ```
+
+          **B. Runbook Failover Tự động (`dr-failover.sh` đưa RTO từ 70 phút xuống < 25 phút) + Kịch bản Kiểm chứng Khôi phục Snapshot Mã hóa:**
+
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          # Tự động hóa quy trình DR (loại bỏ các bước bấm tay mất 70 phút):
+          T_START=$(date +%s)
+
+          # 1. Promote Read Replica tại Region DR lên thành Standalone Primary (dùng Replica KMS Key cục bộ!)
+          aws rds promote-read-replica \
+            --region ap-northeast-1 \
+            --db-instance-identifier customer-profiles-dr
+
+          aws rds wait db-instance-available \
+            --region ap-northeast-1 \
+            --db-instance-identifier customer-profiles-dr
+
+          # 2. Chuyển DNS / Traffic Manager sang Region DR (TTL 30s) và scale cụm App DR lên 100%
+          kubectl --context dr-cluster scale deployment/profile-api --replicas=8 -n prod
+
+          T_END=$(date +%s)
+          echo "Actual Failover RTO = $(( (T_END - T_START) / 60 )) minutes (Target <= 45m)"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh Terraform Multi-Region KMS & diễn tập Restore từ Snapshot mã hóa trên môi trường DR Sandbox:**
+            ```bash
+            terraform fmt -check && terraform validate
+            # Diễn tập Restore từ Snapshot mã hóa bằng khóa DR độc lập (kiểm tra RPO & khả năng giải mã):
+            aws rds restore-db-instance-from-db-snapshot \
+              --region ap-northeast-1 \
+              --db-instance-identifier dr-snapshot-drill-test \
+              --db-snapshot-identifier "<DR_ENCRYPTED_SNAPSHOT_ID>"
+            ```
+          - **Case biên thực hành 1:** Ngoài **KMS**, kiểm tra toàn bộ các phụ thuộc ẩn khác có nguy cơ gọi ngược về Region chính khi failover: **Identity Provider / SSO**, **Container Image Registry (OCIR/ECR)** (phải nhân bản image sang DR!), **Terraform State Bucket**, và **Secrets Manager**.
+          - **Case biên thực hành 2:** Đo và cảnh báo liên tục **`ReplicaLag` (`< 300s` cảnh báo, `< 900s` là trần RPO 15 phút)** trên DR Replica; nếu tải ghi đột biến làm `ReplicaLag` vượt 15 phút thì bản sao không còn đáp ứng cam kết RPO dù hệ thống chưa gặp thảm họa.
         readmeRelated:
           anchorList: []
   - groupID: 5
@@ -74,13 +597,152 @@ caseStudy:
         situation: "Một dịch vụ quản lý tài khoản chuẩn bị tiếp nhận dữ liệu production, nhưng tài khoản dịch vụ dùng để triển khai vẫn có quyền sửa cấu hình của các namespace khác, thông tin truy cập khẩn cấp chỉ một quản trị viên nắm giữ và việc xem log chứa dữ liệu cá nhân chưa có nhật ký kiểm toán đầy đủ. Nhóm phát triển cho rằng kết quả kiểm thử chức năng đã đủ để bàn giao. Đội đánh giá vận hành cần xác định rủi ro liên quan quyền truy cập, bảo vệ dữ liệu, khả năng phản ứng khi sự cố và bằng chứng kiểm soát trước ngày mở dịch vụ."
         resolve: "Không chấp nhận bàn giao chỉ dựa trên kiểm thử chức năng vì dịch vụ đang vi phạm nghiêm trọng nguyên tắc kiểm soát vận hành và bảo vệ dữ liệu production. Yêu cầu hoàn tất bốn bằng chứng kiểm soát trước ngày mở dịch vụ: (1) thu hẹp quyền tài khoản triển khai theo đặc quyền tối thiểu chỉ trong phạm vi namespace của dịch vụ tài khoản để tránh ảnh hưởng chéo; (2) thay thế thông tin truy cập khẩn cấp do một cá nhân nắm giữ bằng quy trình break-glass phân quyền nhiều người hoặc cấp quyền tạm thời có kiểm soát (just-in-time) để không tắc nghẽn ứng cứu 24/7; (3) che giấu/loại bỏ dữ liệu cá nhân (PII masking) khỏi log và bật nhật ký kiểm toán truy cập (audit log) đầy đủ cho mọi thao tác xem dữ liệu nhạy cảm; (4) đính kèm kết quả rà soát quyền IAM/RBAC và kiểm thử truy xuất log trong hồ sơ ORR."
         knowledge: "Kiểm thử chức năng chỉ xác nhận hành vi nghiệp vụ mong muốn của phần mềm, hoàn toàn không thay thế cho kiểm soát an toàn vận hành và bảo mật trước khi tiếp nhận dữ liệu thật. Nguyên tắc đặc quyền tối thiểu (least privilege) giúp giới hạn bán kính ảnh hưởng khi pipeline triển khai bị lỗi hoặc xâm phạm, còn phân tán quyền khẩn cấp tránh rủi ro điểm lỗi đơn (single point of failure) về con người trong trực ca. Đối với dữ liệu định danh cá nhân (PII), yêu cầu chuẩn mực là ngăn rò rỉ tại nguồn log và duy trì dấu vết kiểm toán bất biến cho mọi truy cập vận hành."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Phản ví dụ 1 ("Functional QA Pass = Production Ready"):** Kiểm thử chức năng chỉ chứng minh tính năng đăng nhập/tài khoản hoạt động đúng logic; nó hoàn toàn bỏ qua 3 rủi ro vận hành nghiêm trọng:
+            1. **Over-privileged Deploy SA (`ClusterRole` xuyên namespace):** Nếu pipeline bị lỗi script hoặc bị tấn công chuỗi cung ứng, tài khoản triển khai có thể xóa/sửa cấu hình của các dịch vụ thanh toán, kho hàng ở namespace khác!
+            2. **Single-Point-of-Failure Break-Glass:** Chỉ 1 admin giữ mật khẩu khẩn cấp -> nếu admin đó không liên lạc được lúc 3 giờ sáng, đội trực tê liệt; ngược lại nếu admin bị lộ khóa -> toàn quyền không ai kiểm soát.
+            3. **Rò rỉ PII trong Log & Thiếu Audit Log:** Log in thẳng số CCCD/email/token khách hàng ra kho log chung mà không có audit log ghi nhận *ai đã truy vấn log nhạy cảm*.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Thu hẹp Quyền Deploy theo Least Privilege Namespace (`Role` + `RoleBinding`, xóa bỏ `ClusterRoleBinding`) & Chính sách Break-Glass Multi-Person JIT (`break-glass-policy.yml`):**
+
+          ```yaml
+          # k8s-account-deployer-rbac.yaml
+          apiVersion: rbac.authorization.k8s.io/v1
+          kind: Role
+          metadata:
+            name: account-service-deployer
+            namespace: account-prod # Giới hạn cứng chỉ trong namespace account-prod!
+          rules:
+            - apiGroups: ["apps"]
+              resources: ["deployments", "replicasets"]
+              verbs: ["get", "list", "watch", "create", "update", "patch"]
+            - apiGroups: [""]
+              resources: ["services", "configmaps"]
+              verbs: ["get", "list", "watch", "create", "update", "patch"]
+          ---
+          apiVersion: rbac.authorization.k8s.io/v1
+          kind: RoleBinding
+          metadata:
+            name: account-deployer-binding
+            namespace: account-prod
+          subjects:
+            - kind: ServiceAccount
+              name: ci-deployer
+              namespace: account-prod
+          roleRef:
+            kind: Role
+            name: account-service-deployer
+            apiGroup: rbac.authorization.k8s.io
+          ```
+
+          ```yaml
+          # break-glass-jit-policy.yml
+          break_glass_control:
+            mode: "Just-In-Time (JIT) Dual-Control"
+            rotation_pool: ["sre-lead-group", "security-oncall-group"] # Loại bỏ SPOF 1 cá nhân!
+            approval_required: "1 Incident Commander + 1 Peer SRE/Security"
+            max_session_ttl: "2h" # Tự động thu hồi quyền sau 2 giờ
+            mandatory_audit_destination: "s3://immutable-security-audit-<EXAMPLE_ACCOUNT_ID>/break-glass/"
+          ```
+
+          **B. Bộ lọc Che PII tại Nguồn Log (`fluent-bit-pii-redaction.conf`) + Kiểm tra Audit Trail:**
+
+          ```ini
+          # fluent-bit-pii-redaction.conf — Che email, số điện thoại, CCCD/token trước khi đẩy ra kho log
+          [FILTER]
+              Name          modify
+              Match         account-prod.*
+              Condition     Key_value_matches log (?i)(password|token|secret|authorization|cccd)
+              Set           pii_redacted true
+
+          [FILTER]
+              Name          lua
+              Match         account-prod.*
+              script        /fluent-bit/etc/mask_pii.lua
+              call          redact_sensitive_fields
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh RBAC/Policy YAML & xác minh quyền giới hạn thực tế trước ngày Go-Live:**
+            ```bash
+            python3 -c "import yaml; list(yaml.safe_load_all(open('k8s-account-deployer-rbac.yaml'))); yaml.safe_load(open('break-glass-jit-policy.yml'))"
+            # Xác nhận ci-deployer KHÔNG còn quyền sửa ở namespace khác (vd payment-prod):
+            kubectl auth can-i update deployment --as=system:serviceaccount:account-prod:ci-deployer -n account-prod  # -> yes
+            kubectl auth can-i update deployment --as=system:serviceaccount:account-prod:ci-deployer -n payment-prod  # -> no
+            ```
+          - **Case biên thực hành 1:** Một bẫy hay gặp là `ServiceAccount` giữ quyền đọc/sửa **`secrets`** rộng rãi hoặc `pods/exec` -> chỉ cấp `get` cho những tên `Secret` cụ thể (`resourceNames: ["account-db-creds"]`) thay vì cho cả namespace.
+          - **Case biên thực hành 2:** Diễn tập thực tế quy trình **Break-Glass JIT** trên staging (xin cấp quyền -> duyệt 2 người -> truy cập -> xác nhận quyền tự hết hạn sau TTL và log ghi đủ trong Audit Vault) để chứng minh không bị tắc khi sự cố thật lúc nửa đêm.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một hệ thống thông báo khách hàng được yêu cầu ra mắt trong bảy ngày; kiểm thử chức năng đã đạt nhưng biểu đồ SLO chỉ có dữ liệu giả lập, liên kết runbook trong hồ sơ bàn giao bị lỗi và chưa có người được chỉ định phê duyệt rủi ro cho lần trực đêm đầu tiên. Nhóm sản phẩm muốn ký Operational Readiness Review dựa trên cam kết sẽ hoàn thiện sau ra mắt, trong khi đội SRE chỉ nhận vận hành khi có bằng chứng đủ tin cậy. Hội đồng cần phân tích tiêu chí go/no-go, cách ghi nhận ngoại lệ, trách nhiệm phê duyệt và điều kiện bàn giao có thể kiểm chứng."
         resolve: "Áp dụng khung quyết định Go/No-Go dựa trên bằng chứng kiểm chứng được thay vì ký duyệt dựa trên lời hứa sau ra mắt: phân loại ba thiếu sót hiện tại (thiếu số liệu SLO thực tế, liên kết runbook hỏng, chưa có người phê duyệt rủi ro trực đêm) là các điều kiện chặn bàn giao vận hành cho SRE (No-Go cho handover). Trong trường hợp ban điều hành vẫn quyết định ra mắt theo mốc 7 ngày, phải sửa ngay liên kết runbook và thiết lập cơ chế ghi nhận ngoại lệ rủi ro chính thức (time-bound risk waiver) nêu rõ hạng mục chưa đạt, thời hạn hoàn thiện bắt buộc sau ra mắt, chữ ký của người có thẩm quyền chấp nhận rủi ro kinh doanh, đồng thời yêu cầu chính nhóm phát triển đảm nhận trực hỗ trợ đầu tiên (dev on-call) cho tới khi cung cấp đủ bằng chứng để SRE tiếp nhận."
         knowledge: "Operational Readiness Review (ORR) là cổng kiểm soát dựa trên bằng chứng thực nghiệm (evidence-based gate) nhằm bảo đảm dịch vụ có thể vận hành, giám sát và khắc phục sự cố an toàn trước khi giao cho đội trực 24/7. Hệ thống tiêu chí Go/No-Go phân tách điều kiện chặn tuyệt đối với các ngoại lệ được cấp phép có thời hạn (time-bound waivers), trong đó mọi ngoại lệ rủi ro phải do cấp lãnh đạo có thẩm quyền ký nhận trách nhiệm thay vì đẩy rủi ro ngầm sang kỹ sư trực đêm. Chỉ những tiêu chí có bằng chứng đo lường thực tế và tài liệu truy cập được mới hợp lệ cho việc bàn giao chính thức."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Phản ví dụ 1 ("Ký duyệt trên lời hứa — Will fix post-launch"):** Kinh nghiệm vận hành cho thấy *"sẽ hoàn thiện sau ra mắt"* thường bị đẩy lùi vô thời hạn ngay khi xuất hiện tính năng mới; nếu SRE nhận bàn giao một dịch vụ **chỉ có biểu đồ SLO giả lập và link runbook 404**, kỹ sư trực đêm sẽ mù thông tin ngay ở ca trực đầu tiên.
+          - **Phản ví dụ 2 ("Đẩy rủi ro xuống kỹ sư trực ca"):** Không có người có thẩm quyền ký chấp nhận rủi ro nghĩa là nếu sự cố đêm đầu xảy ra, trách nhiệm lại đổ lên nhân viên trực ca L1 thay vì người quyết định ra mắt đúng hạn 7 ngày.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Ma trận Quyết định ORR Go/No-Go & Hồ sơ Ngoại lệ Có Thời hạn (`orr-gate-and-waiver.yml`):**
+
+          ```yaml
+          # orr-gate-and-waiver.yml
+          service: "customer-notification-service"
+          target_launch_date: "2026-12-07"
+          orr_evidence_audit:
+            - check: "Live SLO/SLI metrics from staging load test or canary traffic"
+              status: "FAIL (hien chi co mock data)"
+              severity: "BLOCKER_FOR_SRE_HANDOVER"
+            - check: "Accessible & verified Runbooks (HTTP 200 + blind drill pass)"
+              status: "FAIL (broken link 404)"
+              severity: "HARD_BLOCKER_EVEN_FOR_LAUNCH" # Bắt buộc sửa ngay trước khi mở bất kỳ traffic nào!
+            - check: "Named Risk Approver & Night-1 On-Call Ownership"
+              status: "FAIL (unassigned)"
+              severity: "HARD_BLOCKER"
+
+          council_decision:
+            sre_24x7_handover: "NO_GO" # SRE từ chối tiếp nhận cho tới khi đủ bằng chứng SLO thật!
+            conditional_launch_option:
+              # Chỉ kích hoạt nếu Executive Sponsor ký Risk Waiver bên dưới VÀ đã sửa link Runbook 404:
+              preconditions_before_day_7:
+                - "Sua toan bo link Runbook va dien tap truy cap thanh cong"
+                - "Bat metric SLO that tu canary 5% truoc khi mo 100%"
+              interim_oncall_owner: "team-notification-dev (Dev giữ Primary On-Call cho tới khi đạt chuẩn bàn giao SRE)"
+              waiver_expiry_date: "2026-12-21" # Hạn chót 14 ngày sau launch để bàn giao đủ bằng chứng SLO thật
+              business_risk_approver: "VP_of_Product_Signed_<EXAMPLE_APPROVER>"
+          ```
+
+          **B. Script Kiểm tra Tự động Bằng chứng Hồ sơ ORR (`verify-orr-links.sh`) chặn các liên kết hỏng và thiếu dữ liệu thật trước buổi họp Hội đồng:**
+
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          # 1. Xác minh toàn bộ URL runbook & dashboard trong hồ sơ ORR trả về HTTP 200 (không 404!)
+          for url in $(grep -oE 'https?://[^" ]+' orr-gate-and-waiver.yml || true); do
+            code=$(curl -s -o /dev/null -w "%{http_code}" "$url" || echo "000")
+            if [ "$code" != "200" ]; then
+              echo "ORR BLOCKED: Broken evidence link ($code): $url" >&2
+              exit 1
+            fi
+          done
+          echo "All ORR evidence URLs verified HTTP 200."
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh Hồ sơ ORR YAML & xác minh điều kiện `HARD_BLOCKER`:**
+            ```bash
+            python3 -c "import yaml; d=yaml.safe_load(open('orr-gate-and-waiver.yml')); assert d['council_decision']['sre_24x7_handover'] == 'NO_GO'"
+            ```
+          - **Case biên thực hành 1:** Phân biệt rõ **2 quyết định độc lập**: (a) **Launch Decision** (Doanh nghiệp/Product có thể nhận rủi ro để chạy 5% traffic với chính Dev tự trực) và (b) **SRE Handover Decision** (SRE chỉ nhận trực 24/7 khi 100% tiêu chí bằng chứng kỹ thuật, SLO thật và Runbook đều XANH — giúp giữ vững kỷ luật chất lượng không bị áp lực tiến độ bẻ cong).
+          - **Case biên thực hành 2:** Sau `waiver_expiry_date` (14 ngày), nếu nhóm phát triển vẫn chưa hoàn thiện dữ liệu SLO thật để bàn giao, kích hoạt **chính sách đóng băng tính năng mới (Feature Freeze)** trên dịch vụ đó — mọi sprint tiếp theo chỉ được làm các hạng mục độ tin cậy cho tới khi hoàn tất bàn giao cho SRE.
         readmeRelated:
           anchorList: []

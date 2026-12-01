@@ -6,14 +6,223 @@ caseStudy:
         situation: "Một tập đoàn tổ chức các project Google Cloud phát triển, kiểm thử và sản xuất dưới những folder riêng, nhưng pipeline triển khai đang dùng một service account có vai trò Editor được cấp ở cấp folder. Sau khi nhà thầu kết thúc hợp đồng, Cloud Audit Logs ghi nhận thay đổi IAM ngoài lịch tại project sản xuất, trong khi nhóm phát triển vẫn cần phát hành hằng ngày; đội bảo mật phải xác định nguồn quyền kế thừa, phạm vi truy cập của các danh tính và yêu cầu tách quyền giữa môi trường."
         resolve: "Kiểm tra ngay Cloud Audit Logs (Admin Activity) để xác định danh tính nào đã cấp/sửa IAM ở project sản xuất và thu hồi quyền hoặc khóa truy cập của nhà thầu lẫn các thành viên liên quan. Tách riêng service account cho từng môi trường và cấp vai trò chi tiết theo nhu cầu thực tế (predefined/custom roles) ngay tại cấp project hoặc tài nguyên đích thay vì gắn vai trò cơ bản Editor ở cấp folder. Bắt buộc áp dụng quy trình phê duyệt thay đổi IAM sản xuất qua IaC và giới hạn quyền setIamPolicy chỉ cho nhóm quản trị bảo mật."
         knowledge: "Trong Google Cloud Resource Hierarchy (Organization -> Folder -> Project -> Resource), quyền IAM chỉ có tính cộng dồn kế thừa từ cấp cha xuống cấp con mà không thể dùng chính sách ở cấp con để phủ nhận quyền từ cha. Vai trò cơ bản Editor bao gồm hàng nghìn quyền rộng (kể cả sửa cấu hình triển khai và một số thao tác nhạy cảm), nên cấp ở cấp folder sẽ làm mở rộng bán kính rủi ro sang toàn bộ project sản xuất."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Trong cây phân cấp tài nguyên GCP (`Organization -> Folder -> Project -> Resource`), mọi **IAM Allow Policy** mang tính cộng dồn từ trên xuống dưới:
+          1. Gắn `roles/editor` cho một Service Account (`ci-deploy@...`) ở cấp **Folder cha** làm danh tính này tự động có quyền chỉnh sửa hầu hết tài nguyên trên **mọi project con** (kể cả project `prod`), và bản thân project `prod` **không thể tự xóa hoặc phủ nhận (deny) một binding kế thừa từ Folder** bằng Allow Policy thông thường.
+          2. Nếu nhà thầu cũ từng có quyền chạy pipeline hoặc mạo danh Service Account đó (`roles/iam.serviceAccountTokenCreator` / key JSON chưa thu hồi), họ có thể sửa cấu hình triển khai hoặc mở rộng truy cập sang `prod`.
+
+          **Phản ví dụ sai:** Thử chạy lệnh `gcloud projects remove-iam-policy-binding prod-prj ...` để gỡ `roles/editor` — lệnh báo không tìm thấy binding tại project vì quyền thực chất đang kế thừa từ **Folder cha**! Hoặc tạo key JSON dài hạn cho nhiều môi trường dùng chung.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runbook Audit Logs + Terraform Before -> After tách quyền IAM theo từng môi trường)
+
+          **Bước 1 — Truy vết thay đổi IAM trên Production qua Cloud Audit Logs & Quét quyền kế thừa (`asset search-all-iam-policies`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          ORG_ID="<EXAMPLE_ORG_ID>"
+          FOLDER_ID="<EXAMPLE_FOLDER_ID>"
+          PROD_PROJECT="<EXAMPLE_PROD_PROJECT_ID>"
+
+          # 1. Tìm toàn bộ sự kiện sửa IAM (SetIamPolicy) trong 7 ngày gần nhất trên project prod
+          gcloud logging read \
+            'logName="projects/'"${PROD_PROJECT}"'/logs/cloudaudit.googleapis.com%2Factivity" AND protoPayload.methodName="SetIamPolicy"' \
+            --project="${PROD_PROJECT}" \
+            --freshness=7d \
+            --format="table(timestamp, protoPayload.authenticationInfo.principalEmail, protoPayload.request.policy.bindings)"
+
+          # 2. Liệt kê mọi binding đang có hiệu lực (kể cả kế thừa từ Folder/Org) nhắm vào project prod
+          gcloud asset analyze-iam-policy \
+            --organization="${ORG_ID}" \
+            --full-resource-name="//cloudresourcemanager.googleapis.com/projects/${PROD_PROJECT}" \
+            --format="table(mainAnalysis.analysisResults.iamBinding.role, mainAnalysis.analysisResults.identityList.identities)"
+
+          # 3. Vô hiệu hóa ngay key JSON cũ (nếu có) và gỡ binding Editor quá rộng ở cấp Folder:
+          # gcloud iam service-accounts keys disable <KEY_ID> --iam-account="ci-deploy@<DEV_PROJECT>.iam.gserviceaccount.com"
+          # gcloud resource-manager folders remove-iam-policy-binding "${FOLDER_ID}" \
+          #   --member="serviceAccount:ci-deploy@<DEV_PROJECT>.iam.gserviceaccount.com" --role="roles/editor"
+          ```
+
+          **Bước 2 — Cấu hình Terraform chuẩn tách biệt Service Account từng môi trường & dùng Workload Identity Federation (không dùng key JSON):**
+          ```hcl
+          # BEFORE (Rủi ro): 1 Service Account gắn roles/editor tại Folder cha
+          # resource "google_folder_iam_member" "legacy_ci" {
+          #   folder = "folders/${var.shared_folder_id}"
+          #   role   = "roles/editor"
+          #   member = "serviceAccount:ci-deploy@${var.dev_project_id}.iam.gserviceaccount.com"
+          # }
+
+          # AFTER: Tách riêng Service Account và cấp Predefined Role tối thiểu ngay tại từng Project
+          resource "google_service_account" "deploy_dev" {
+            project      = var.dev_project_id
+            account_id   = "sa-deploy-dev"
+            display_name = "CI Deployer (Dev only)"
+          }
+
+          resource "google_service_account" "deploy_prod" {
+            project      = var.prod_project_id
+            account_id   = "sa-deploy-prod"
+            display_name = "CI Deployer (Prod only - Protected)"
+          }
+
+          # Dev được phép triển khai nhanh hằng ngày trong dev_project_id
+          resource "google_project_iam_member" "dev_run_admin" {
+            project = var.dev_project_id
+            role    = "roles/run.developer"
+            member  = "serviceAccount:${google_service_account.deploy_dev.email}"
+          }
+
+          # Prod chỉ cấp quyền triển khai hẹp (KHÔNG cấp Editor hay resourcemanager.projects.setIamPolicy!)
+          resource "google_project_iam_member" "prod_run_developer" {
+            for_each = toset(["roles/run.developer", "roles/artifactregistry.reader"])
+            project  = var.prod_project_id
+            role     = each.value
+            member   = "serviceAccount:${google_service_account.deploy_prod.email}"
+          }
+
+          # Gắn điều kiện IAM / ràng buộc bảo vệ không cho sửa IAM tùy ý trên prod: chỉ Security Admin qua IaC
+          resource "google_project_iam_member" "prod_sa_user_scoped" {
+            project = var.prod_project_id
+            role    = "roles/iam.serviceAccountUser"
+            member  = "serviceAccount:${google_service_account.deploy_prod.email}"
+            condition {
+              title       = "Only-Runtime-SA"
+              description = "Chi cho phep gan runtime SA cho app, khong gan SA quan tri"
+              expression  = "resource.name.endsWith('/serviceAccounts/app-runtime@${var.prod_project_id}.iam.gserviceaccount.com')"
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh kiểm chứng tĩnh & đối chiếu chính sách hiệu lực:**
+            ```bash
+            terraform fmt -check && terraform validate
+            # Xem tất cả quyền thực tế của sa-deploy-prod trên project prod:
+            gcloud projects get-ancestors-iam-policy "${PROD_PROJECT}" --format=json
+            # Kiểm tra Policy Analyzer xem còn user/nhà thầu nào giữ roles/owner hoặc setIamPolicy không:
+            gcloud asset search-all-iam-policies --scope="folders/${FOLDER_ID}" --query="policy:roles/editor OR policy:roles/owner"
+            ```
+          - **Case biên cần tự thử:**
+            1. Sử dụng **IAM Deny Policy** ở cấp Organization/Folder nếu muốn đặt lớp chặn cứng (guardrail) cấm hoàn toàn bất kỳ danh tính nào ngoài `security-breakglass@...` gọi `cloudresourcemanager.googleapis.com/projects.setIamPolicy` trên `prod` — khắc phục giới hạn không phủ nhận được từ Allow Policy!
+            2. Bật Organization Policy `constraints/iam.disableServiceAccountKeyCreation` trên toàn bộ Folder sản xuất để loại bỏ vĩnh viễn rủi ro rò rỉ file key JSON sau khi nhân sự hoặc nhà thầu nghỉ việc, thay thế bằng **Workload Identity Federation** (OIDC từ GitHub Actions / GitLab).
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một công ty logistics kết nối trung tâm dữ liệu tại chỗ với VPC của Google Cloud qua hai đường HA VPN và Cloud Router, còn các máy Compute Engine chạy không có IP công khai trong service project sử dụng Shared VPC. Sau khi đổi dải mạng một chi nhánh, phiên kết nối tới ứng dụng nội bộ thất bại dù trạng thái BGP vẫn hoạt động và một số máy vẫn phân giải tên dịch vụ ra địa chỉ cũ; nhóm mạng cần kiểm tra thông tin tuyến được quảng bá, phân giải DNS và chính sách tường lửa mà không làm gián đoạn các chi nhánh khác."
         resolve: "Kiểm tra tuyến được quảng bá trên Cloud Router ở host project (custom route advertisement) và cấu hình thiết bị tại chi nhánh xem dải IP mới của chi nhánh đã được quảng bá vào VPC chưa, đồng thời xác minh VPC firewall rules/hierarchical firewall policies trong host project đã cho phép dải mạng chi nhánh mới. Với lỗi phân giải tên cũ, kiểm tra Cloud DNS Private Zone và các bản ghi A hoặc chính sách chuyển tiếp inbound/outbound DNS forwarding giữa tại chỗ và Shared VPC, hạ TTL nếu cần trước khi cập nhật bản ghi. Thực hiện điều chỉnh đúng trên dải của chi nhánh thay đổi để không ảnh hưởng các chi nhánh khác."
         knowledge: "Trong kiến trúc Shared VPC, mạng lưới, Cloud Router, HA VPN và chính sách tường lửa được quản lý tập trung tại host project trong khi máy ảo Compute Engine nằm ở service project. Kết nối BGP ở trạng thái hoạt động chỉ xác nhận phiên điều khiển giữa hai router còn sống, không đảm bảo tiền tố mạng mới đã được cho phép qua bộ lọc quảng bá tuyến, tường lửa VPC hay được cập nhật trong Cloud DNS."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi chi nhánh đổi CIDR (ví dụ từ `10.40.0.0/22` sang `10.44.0.0/22`) trong mô hình **Shared VPC + HA VPN + Cloud Router**:
+          1. **BGP `ESTABLISHED` nhưng rớt gói tin:** Phiên BGP giữa on-prem router và Cloud Router ở **Host Project** chỉ chứng tỏ lớp điều khiển TCP port `179` thông suốt. Nếu router chi nhánh chưa quảng bá `10.44.0.0/22`, hoặc Cloud Router cấu hình `custom` route advertisement chỉ quảng bá subnet chọn lọc, hoặc **VPC Firewall Rule** trong Host Project vẫn chỉ `allow` dải cũ `10.40.0.0/22`, toàn bộ lưu lượng đều bị drop im lặng!
+          2. **Phân giải ra IP cũ:** Cloud DNS Private Zone (gắn với Shared VPC tại Host Project) hoặc Outbound Forwarding vẫn giữ bản ghi `A` cũ hoặc TTL cao khiến VM trong Service Project tiếp tục kết nối vào IP cũ.
+
+          **Phản ví dụ sai:** Tìm Cloud Router hoặc Firewall Rule bên trong **Service Project** (sẽ thấy trống rỗng vì hạ tầng Shared VPC nằm ở Host Project), hoặc mở `0.0.0.0/0` trên VPC firewall rule làm ảnh hưởng an toàn của tất cả chi nhánh khác!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runbook Triage Shared VPC + Terraform bổ sung tuyến, Firewall & Cloud DNS theo đúng CIDR mới)
+
+          **Bước 1 — Bộ lệnh kiểm tra tuyến BGP thực tế, Firewall & Cloud DNS trong Host Project:**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          HOST_PROJECT="<EXAMPLE_HOST_PROJECT>"
+          SERVICE_PROJECT="<EXAMPLE_SERVICE_PROJECT>"
+          REGION="asia-southeast1"
+          ROUTER_NAME="cr-shared-vpn"
+          NEW_BRANCH_CIDR="10.44.0.0/22"
+
+          # 1. Xem trạng thái BGP và danh sách prefix THỰC TẾ nhận được từ on-prem vs quảng bá vào VPC
+          gcloud compute routers get-status "${ROUTER_NAME}" \
+            --project="${HOST_PROJECT}" --region="${REGION}" \
+            --format="yaml(result.bgpPeerStatus[].{name:name,state:state,numLearnedRoutes:numLearnedRoutes,advertisedRoutes:advertisedRoutes}, result.bestRoutesForRouter)"
+
+          # 2. Kiểm tra bảng định tuyến hiệu lực trong Shared VPC (xác nhận có route tới 10.44.0.0/22 qua HA VPN tunnel chưa)
+          gcloud compute routes list \
+            --project="${HOST_PROJECT}" \
+            --filter="destRange=('${NEW_BRANCH_CIDR}') OR nextHopVpnTunnel:*"
+
+          # 3. Kiểm tra Firewall rules đang áp dụng cho VM nguồn/đích tại Service Project
+          gcloud compute firewall-rules list \
+            --project="${HOST_PROJECT}" \
+            --filter="sourceRanges:('10.40.0.0/22') OR sourceRanges:('${NEW_BRANCH_CIDR}')"
+
+          # 4. Kiểm tra bản ghi A và TTL trong Cloud DNS Private Zone
+          gcloud dns record-sets list \
+            --project="${HOST_PROJECT}" --zone="corp-internal-zone" \
+            --filter="name ~ 'branch04'"
+          ```
+
+          **Bước 2 — Cập nhật Terraform có kiểm soát tại Host Project (bổ sung song song dải mới trước khi gỡ dải cũ để không gián đoạn chi nhánh khác):**
+          ```hcl
+          # 1. Mở rộng VPC Firewall Rule trên Host Project cho đúng dải chi nhánh mới (giữ nguyên các chi nhánh khác)
+          resource "google_compute_firewall" "allow_branch04_to_internal_apps" {
+            project     = var.host_project_id
+            name        = "allow-branch04-internal-apps"
+            network     = var.shared_vpc_self_link
+            direction   = "INGRESS"
+            priority    = 1000
+            source_ranges = ["10.40.0.0/22", "10.44.0.0/22"] # Giữ cả cũ & mới trong giai đoạn cutover, xóa 10.40 sau
+            target_tags   = ["internal-app-vm"]
+
+            allow {
+              protocol = "tcp"
+              ports    = ["443", "8443"]
+            }
+
+            log_config {
+              metadata = "INCLUDE_ALL_METADATA"
+            }
+          }
+
+          # 2. Đảm bảo Cloud Router quảng bá đầy đủ cả subnet GKE/ILB mới trong Custom Mode (nếu dùng custom advertisement)
+          resource "google_compute_router" "shared_vpn_router" {
+            project = var.host_project_id
+            name    = "cr-shared-vpn"
+            region  = "asia-southeast1"
+            network = var.shared_vpc_self_link
+            bgp {
+              asn               = 64512
+              advertise_mode    = "CUSTOM"
+              advertised_groups = ["ALL_SUBNETS"]
+              advertised_ip_ranges {
+                range       = "10.128.0.0/16"
+                description = "Internal ILB & Private Service Connect range"
+              }
+            }
+          }
+
+          # 3. Cập nhật bản ghi Cloud DNS Private Zone với TTL thấp (60s) trong giai đoạn chuyển đổi
+          resource "google_dns_record_set" "branch04_service" {
+            project      = var.host_project_id
+            managed_zone = "corp-internal-zone"
+            name         = "erp.branch04.corp.internal."
+            type         = "A"
+            ttl          = 60
+            rrdatas      = ["10.44.10.25"]
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh kiểm chứng đường đi gói tin End-to-End bằng Network Intelligence Center (Connectivity Tests):**
+            ```bash
+            terraform validate
+            # Chạy kiểm tra giả lập gói tin từ IP chi nhánh mới tới VM không có Public IP trong Service Project:
+            gcloud network-management connectivity-tests create test-branch04-to-app \
+              --project="${HOST_PROJECT}" \
+              --source-ip-address="10.44.1.10" \
+              --destination-instance="projects/${SERVICE_PROJECT}/zones/asia-southeast1-a/instances/app-vm-01" \
+              --destination-port=443 --protocol=TCP
+            gcloud network-management connectivity-tests describe test-branch04-to-app --project="${HOST_PROJECT}"
+            ```
+          - **Case biên cần tự thử:**
+            1. Kiểm tra **Dynamic Routing Mode** của Shared VPC (`REGIONAL` vs `GLOBAL`): nếu Cloud Router đặt ở `asia-southeast1` nhưng VM nằm ở `us-central1`, ở chế độ `REGIONAL` các VM tại `us-central1` sẽ hoàn toàn không thấy tuyến đường tới chi nhánh!
+            2. Với **Cloud DNS Forwarding** từ on-prem vào GCP (`Inbound Server Policy`), các máy on-prem phải gửi truy vấn DNS tới đúng **Inbound Forwarding IP (`35.199.192.0/19` hoặc VPC interface IP)** của subnet trong Host Project và đảm bảo firewall tại chỗ lẫn GCP cho phép `TCP/UDP 53` từ CIDR mới `10.44.0.0/22`.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -23,21 +232,320 @@ caseStudy:
         situation: "Một website bán vé đặt ứng dụng trên regional managed instance group của Compute Engine trải qua ba zone, nhận lưu lượng từ external Application Load Balancer và tự mở rộng theo CPU trung bình. Trong đợt mở bán, CPU chỉ khoảng 30% nhưng độ trễ p99 tăng mạnh, hàng loạt phản hồi 502 xuất hiện và số instance mới được tạo không tương ứng với lượng yêu cầu; nhóm trực vận hành cần đối chiếu trạng thái backend, health check, phụ thuộc phía sau ứng dụng và tín hiệu autoscaling trước khi điều chỉnh năng lực phục vụ."
         resolve: "Kiểm tra nhật ký và trạng thái backend trên external Application Load Balancer để phân biệt lỗi 502 đến từ backend hết thời gian chờ/đóng kết nối sớm hay do health check đánh dấu instance không khỏe. Đối chiếu nút nghẽn ở tầng phụ thuộc phía sau (như kết nối cơ sở dữ liệu hoặc thread pool ứng dụng bị khóa chờ I/O khiến CPU chỉ đạt 30% dù nghẽn xử lý). Chuyển tín hiệu autoscaling của Managed Instance Group sang metric phản ánh tải thực như HTTP load balancing utilization (RPS/concurrency trên mỗi backend) hoặc chỉ số tùy chỉnh từ Cloud Monitoring, kết hợp nâng số instance tối thiểu trước khung giờ mở bán."
         knowledge: "Autoscale dựa thuần túy vào CPU trung bình thường phản ứng chậm hoặc không kích hoạt khi ứng dụng bị nghẽn I/O (chờ cơ sở dữ liệu, API ngoài) vì CPU vẫn thấp trong khi hàng đợi yêu cầu tăng và quá tải worker gây lỗi 502. Với external Application Load Balancer kết hợp Regional MIG, metric cân bằng tải (utilization/rate) và cấu hình health check đúng ngưỡng giúp mở rộng sớm hơn theo lưu lượng thực tế."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Trong đợt mở bán vé, ứng dụng web bị nghẽn ở tầng I/O hạ lưu (chờ DB/Redis/payment gateway):
+          1. Worker threads trên các VM đều nằm chờ I/O (`SLEEP`), nên **`CPU trung bình chỉ ~30%`** — dưới ngưỡng kích hoạt autoscaler (thường đặt 60–70%). MIG không hề scale thêm VM mới!
+          2. Khi hàng đợi kết nối/worker trên từng VM đầy, backend đóng kết nối sớm hoặc phản hồi quá `backend_service.timeout_sec`, đồng thời **Health Check** của External Application Load Balancer (ALB) bị quá tải phản hồi chậm nên đánh dấu toàn bộ backend `UNHEALTHY` -> ALB trả hàng loạt **`502 Bad Gateway` (`backend_connection_closed_before_data_sent_to_client` / `failed_to_pick_backend`)**.
+
+          **Phản ví dụ sai:** Hạ ngưỡng CPU autoscale xuống `20%` (dễ gây dao động scale giả lúc không có tải hoặc vẫn trễ khi traffic dựng đứng) hoặc tăng thời gian `timeout` của Health Check lên `60s` (làm ALB tiếp tục dội traffic vào các VM đã treo cứng!).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runbook Triage ALB 502 + Terraform MIG Autoscaling theo Load Balancing Utilization & Scheduled Scaling)
+
+          **Bước 1 — Đối chiếu trạng thái Backend, Health Check và nguyên nhân lỗi 502 trong Cloud Logging:**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          PROJECT_ID="<EXAMPLE_PROJECT_ID>"
+          BACKEND_SVC="ticket-web-backend"
+          MIG_NAME="ticket-web-rmig"
+          REGION="asia-southeast1"
+
+          # 1. Phân loại chính xác nguyên nhân 502 từ ALB log (jsonPayload.statusDetails)
+          gcloud logging read \
+            'resource.type="http_load_balancer" AND httpRequest.status=502' \
+            --project="${PROJECT_ID}" --freshness=30m \
+            --format="table(timestamp, jsonPayload.statusDetails, httpRequest.requestUrl, jsonPayload.backendTargetProjectNumber)" \
+            | head -n 25
+
+          # 2. Kiểm tra số instance HEALTHY vs UNHEALTHY thực tế theo từng zone
+          gcloud compute backend-services get-health "${BACKEND_SVC}" \
+            --project="${PROJECT_ID}" --global \
+            --format="yaml(status.healthStatus[].{instance:instance,healthState:healthState})"
+
+          # 3. Kiểm tra ngưỡng autoscaler hiện tại và lịch sử scale của Regional MIG
+          gcloud compute instance-groups managed describe "${MIG_NAME}" \
+            --project="${PROJECT_ID}" --region="${REGION}" --format="yaml(targetSize, autoscaler)"
+          ```
+
+          **Bước 2 — Terraform chuyển tín hiệu Autoscaling sang `load_balancing_utilization` (RPS/Capacity của Backend Service) + Lịch pre-warm trước giờ mở bán:**
+          ```hcl
+          # Backend Service với balancing_mode = RATE (theo RPS tối đa mỗi instance chịu được) và keepalive > ALB timeout (600s)
+          resource "google_compute_backend_service" "ticket_web" {
+            project               = var.project_id
+            name                  = "ticket-web-backend"
+            protocol              = "HTTP"
+            timeout_sec           = 30
+            load_balancing_scheme = "EXTERNAL_MANAGED"
+            health_checks         = [google_compute_health_check.ticket_hc.id]
+
+            backend {
+              group           = google_compute_region_instance_group_manager.ticket_rmig.instance_group
+              balancing_mode  = "RATE"
+              max_rate_per_instance = 250   # Mức RPS an toàn đã load-test cho 1 VM
+              capacity_scaler = 1.0
+            }
+          }
+
+          # AFTER: Autoscale dựa trên HTTP Load Balancing Utilization (tỷ lệ RPS thực / max_rate_per_instance) + pre-warm schedule
+          resource "google_compute_region_autoscaler" "ticket_autoscaler" {
+            project = var.project_id
+            name    = "ticket-web-autoscaler"
+            region  = "asia-southeast1"
+            target  = google_compute_region_instance_group_manager.ticket_rmig.id
+
+            autoscaling_policy {
+              min_replicas    = 6   # Tối thiểu 2 VM/zone x 3 zone cho khả năng chịu lỗi zone
+              max_replicas    = 60
+              cooldown_period = 90
+
+              # Tín hiệu chính: mở rộng ngay khi lưu lượng chạm 65% năng lực RPS thiết kế (dù CPU chỉ 30%!)
+              load_balancing_utilization {
+                target = 0.65
+              }
+
+              # Tín hiệu dự phòng: mở rộng theo chỉ số độ dài hàng đợi/active connections từ Cloud Monitoring (nếu có)
+              metric {
+                name   = "custom.googleapis.com/app/http_server_active_requests"
+                target = 80
+                type   = "GAUGE"
+              }
+
+              # Làm ấm trước khung giờ mở bán vé (ví dụ 08:45–10:30 thứ Sáu) để tránh độ trễ boot VM khi traffic dựng đứng
+              scaling_schedules {
+                name                  = "flash-sale-prewarm"
+                min_required_replicas = 24
+                schedule              = "45 8 * * 5"
+                time_zone             = "Asia/Ho_Chi_Minh"
+                duration_sec          = 6300
+              }
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh kiểm chứng cấu hình Terraform & tham số keepalive tránh 502:**
+            ```bash
+            terraform validate
+            # Trên ứng dụng web phía backend (Nginx/Gunicorn/Node/Tomcat), đảm bảo server keepalive_timeout > 620s
+            # (lớn hơn 600s cố định của Google External ALB để tránh race condition đóng socket tạo lỗi 502)!
+            ```
+          - **Case biên cần tự thử:**
+            1. Trong `jsonPayload.statusDetails` của ALB log: phân biệt `failed_to_pick_backend` (toàn bộ instance đều fail health check — cần cứu DB/app hoặc tách health check nhẹ `/healthz` không phụ thuộc DB nặng) với `backend_connection_closed_before_data_sent_to_client` (lỗi keepalive timeout giữa ALB và web server backend!).
+            2. Đảm bảo quy mô `min_replicas` trên Regional MIG 3 zone tối thiểu là `3` (hoặc `6`) và bật `distribution_policy_target_shape = "EVEN"` để khi mất 1 zone, 2 zone còn lại không bị quá tải tức thời.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một đội thương mại điện tử chạy các dịch vụ đặt hàng trên GKE theo nhiều zone và sử dụng rolling update để phát hành phiên bản mới. Trong đợt cập nhật nút, một số pod không thể di chuyển vì PodDisruptionBudget và số replica quá thấp, còn các pod được tạo mới liên tục không vượt qua readiness probe nên lượng yêu cầu thất bại tăng lên; nhóm nền tảng phải phân tích khả năng sẵn sàng của workload, quy tắc phân bố pod và ảnh hưởng của hoạt động bảo trì tới khách hàng."
         resolve: "Kiểm tra lý do pod mới không vượt qua readiness probe (kubectl describe/logs để xem sai cấu hình cổng, thiếu biến môi trường, hay lỗi kết nối dịch vụ phụ thuộc) và tạm dừng rollout nếu phiên bản mới gây lỗi hàng loạt. Trước khi tiếp tục nâng cấp nút, tăng số replica tối thiểu cho các deployment quan trọng lên ít nhất 2-3 bản sao và áp dụng topologySpreadConstraints trải đều qua nhiều zone để đáp ứng PodDisruptionBudget mà vẫn còn dư năng lực phục vụ khi drain nút. Giữ PDB hoạt động thay vì xóa bỏ để bảo toàn tính sẵn sàng trong mọi thao tác bảo trì."
         knowledge: "Trong GKE, readiness probe quyết định thời điểm pod được đưa vào Endpoints nhận lưu lượng; nếu pod mới không đạt readiness trong khi pod cũ bị rút dần theo maxUnavailable hoặc quá trình drain nút, tổng số pod phục vụ giảm mạnh dẫn đến lỗi khách hàng. PodDisruptionBudget chặn việc trục xuất pod cuối cùng khi số replica quá thấp để bảo vệ SLA, nên cần phối hợp số bản sao dư thừa với phân bố đa zone."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Hai sự cố xảy ra đồng thời trong đợt bảo trì/nâng cấp node GKE:
+          1. **Node Drain bị kẹt bởi PDB:** Deployment chỉ có `replicas: 1` (hoặc `replicas: 2` với `PDB minAvailable: 2` / `maxUnavailable: 0`) — nên GKE không thể trục xuất pod để nâng cấp node (`Cannot evict pod as it would violate the pod's disruption budget`), hoặc toàn bộ 2 pod dồn vào cùng 1 node/zone.
+          2. **Mất năng lực phục vụ khi Rolling Update + Readiness Probe fail:** Pod mới tạo chưa đạt `readinessProbe` (vẫn `0/1 Ready`, không vào Endpoints/NEG) trong khi quá trình rolling update hoặc drain node làm giảm số pod `Ready` đang chạy -> lượng traffic dồn lên số pod ít ỏi còn lại gây lỗi hàng loạt.
+
+          **Phản ví dụ sai:** Xóa bỏ `PodDisruptionBudget` để node upgrade chạy tiếp (làm rớt toàn bộ dịch vụ về 0 pod!) hoặc đặt `maxUnavailable: 50%` kèm `minAvailable: 100%` (mâu thuẫn), hay tắt `readinessProbe` để pod nhận traffic ngay khi chưa khởi động xong!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runbook Triage Rollout/PDB & GKE Multi-Zone Deployment + PDB chuẩn SLA)
+
+          **Bước 1 — Triage tức thời: Chẩn đoán `readinessProbe` lỗi, dừng rollout hỏng và kiểm tra PDB chặn drain:**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          NS="ecommerce"
+          DEPLOY="order-service"
+
+          # 1. Xem lý do pod mới không Ready (Events của Pod & log container)
+          kubectl -n "${NS}" get pods -l app="${DEPLOY}" -o wide
+          kubectl -n "${NS}" describe pods -l app="${DEPLOY}" | grep -A8 -E 'Readiness|Events:|Warning' | tail -n 30
+          kubectl -n "${NS}" logs -l app="${DEPLOY}" --tail=50
+
+          # 2. Nếu bản rollout mới bị lỗi hệ thống, tạm dừng hoặc rollback ngay lập tức:
+          # kubectl -n "${NS}" rollout undo deployment/"${DEPLOY}"
+          # Hoặc tạm dừng rollout để điều tra:
+          # kubectl -n "${NS}" rollout pause deployment/"${DEPLOY}"
+
+          # 3. Kiểm tra PDB đang có DisruptionsAllowed = 0 hay không
+          kubectl -n "${NS}" get pdb -o wide
+          ```
+
+          **Bước 2 — Manifest Deployment + PDB chuẩn Multi-Zone cho GKE (tối thiểu 3 replicas rải đều 3 zone, zero-downtime rollout & node drain):**
+          ```yaml
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: order-service
+            namespace: ecommerce
+          spec:
+            replicas: 3   # Đủ bản sao cho PDB minAvailable: 2 và còn dư năng lực khi drain 1 node/zone
+            strategy:
+              type: RollingUpdate
+              rollingUpdate:
+                maxSurge: 1
+                maxUnavailable: 0   # Không bao giờ rút pod cũ trước khi pod mới vượt qua readinessProbe!
+            selector:
+              matchLabels:
+                app: order-service
+            template:
+              metadata:
+                labels:
+                  app: order-service
+              spec:
+                terminationGracePeriodSeconds: 45
+                # Rải đều pod qua các Availability Zone và các Node khác nhau
+                topologySpreadConstraints:
+                  - maxSkew: 1
+                    topologyKey: topology.kubernetes.io/zone
+                    whenUnsatisfiable: DoNotSchedule
+                    labelSelector:
+                      matchLabels:
+                        app: order-service
+                  - maxSkew: 1
+                    topologyKey: kubernetes.io/hostname
+                    whenUnsatisfiable: ScheduleAnyway
+                    labelSelector:
+                      matchLabels:
+                        app: order-service
+                containers:
+                  - name: order-service
+                    image: asia-southeast1-docker.pkg.dev/<EXAMPLE_PROJECT_ID>/apps/order-service:v2.4.1
+                    ports:
+                      - containerPort: 8080
+                    # Tách startupProbe (chờ app boot chậm) khỏi readinessProbe (nhận/ngừng nhận traffic)
+                    startupProbe:
+                      httpGet: { path: /healthz/startup, port: 8080 }
+                      failureThreshold: 12
+                      periodSeconds: 5
+                    readinessProbe:
+                      httpGet: { path: /healthz/ready, port: 8080 }
+                      periodSeconds: 5
+                      failureThreshold: 2
+                    livenessProbe:
+                      httpGet: { path: /healthz/live, port: 8080 }
+                      periodSeconds: 10
+                      failureThreshold: 3
+                    lifecycle:
+                      # Chờ GKE Endpoint/NEG rút xong traffic trước khi đóng socket ứng dụng
+                      preStop:
+                        exec:
+                          command: ["sh", "-c", "sleep 10"]
+                    resources:
+                      requests: { cpu: "500m", memory: "512Mi" }
+                      limits:   { memory: "512Mi" }
+          ---
+          apiVersion: policy/v1
+          kind: PodDisruptionBudget
+          metadata:
+            name: order-service-pdb
+            namespace: ecommerce
+          spec:
+            # Với 3 replicas rải 3 zone, minAvailable: 2 cho phép GKE drain từng node an toàn
+            # mà luôn giữ tối thiểu 2 pod phục vụ!
+            minAvailable: 2
+            selector:
+              matchLabels:
+                app: order-service
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh kiểm chứng tĩnh YAML & mô phỏng phân bố trước khi nâng cấp node GKE:**
+            ```bash
+            kubectl apply --dry-run=client -f order-service-gke.yaml
+            # Sau khi áp dụng, xác nhận PDB cho phép ít nhất 1 disruption và pod nằm ở 3 zone khác nhau:
+            kubectl -n ecommerce get pdb order-service-pdb -o jsonpath='{.status.disruptionsAllowed}{"\n"}'
+            kubectl -n ecommerce get pods -l app=order-service -o custom-columns=POD:.metadata.name,NODE:.spec.nodeName,READY:.status.containerStatuses[0].ready
+            ```
+          - **Case biên cần tự thử:**
+            1. Trên GKE, khi nâng cấp node pool có sử dụng **Blue-Green Upgrade** (thay vì Surge Upgrade với `maxUnavailable`), cần lưu ý **Cluster Autoscaler / Node Pool** phải đủ quota IP subnet và CPU/RAM để tạo node mới đón pod thay thế trước khi drain node cũ nếu `maxUnavailable: 0`!
+            2. Đảm bảo **`readinessProbe`** chỉ kiểm tra trạng thái sẵn sàng của bản thân container + pool cốt lõi, **tránh gọi dây chuyền sang dịch vụ không thiết yếu**: nếu `readinessProbe` gọi tới một API phụ đang chậm 5s, toàn bộ pod đều bị rút khỏi Endpoints cùng lúc làm sập toàn bộ hệ thống!
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Một API tra cứu tồn kho chạy trên Cloud Run, truy cập Cloud SQL for PostgreSQL và có lượng yêu cầu tăng gấp tám lần trong những đợt livestream. Sau khi nâng concurrency và giới hạn số instance để giảm chi phí, độ trễ p95 tăng, một số yêu cầu hết thời gian chờ và cơ sở dữ liệu ghi nhận số kết nối gần mức tối đa; nhóm phải đánh giá hành vi mở rộng của Cloud Run, áp lực lên Cloud SQL và yêu cầu đáp ứng tải mà không dựa riêng vào số lượng request."
         resolve: "Giảm concurrency mỗi container xuống mức phù hợp với khả năng xử lý song song thực tế của ứng dụng để tránh tranh chấp CPU/I/O nội bộ gây tăng p95 và timeout, đồng thời điều chỉnh max-instances hợp lý dựa trên ngân sách kết nối của Cloud SQL. Triển khai connection pooling (như PgBouncer hoặc pool tích hợp kích thước nhỏ theo từng instance kết hợp Cloud SQL Auth Proxy) để tổng số kết nối không vượt quá max_connections của PostgreSQL khi Cloud Run mở rộng nhanh. Cân nhắc giữ min-instances >= 1 trong khung giờ livestream để triệt tiêu cold start và dùng bộ nhớ đệm (Memorystore/cache) giảm tải đọc trực tiếp xuống cơ sở dữ liệu."
         knowledge: "Cloud Run mở rộng theo số lượng request đồng thời (concurrency) trên mỗi instance; tăng concurrency quá cao khiến nhiều yêu cầu chia sẻ cùng CPU và mở thêm nhiều kết nối đồng thời tới Cloud SQL. Vì mỗi kết nối PostgreSQL tiêu tốn bộ nhớ và tài nguyên tiến trình đáng kể, cần giới hạn pool trên mỗi instance (max_instances * pool_size < DB max_connections) và dùng proxy/pooling thay vì chỉ nâng giới hạn request."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi traffic tra cứu tồn kho tăng gấp 8x trong livestream, việc tăng `concurrency` (ví dụ lên `200–500` request/container) và siết `max-instances` gây ra 2 hiệu ứng dây chuyền:
+          1. **Tranh chấp tài nguyên nội bộ container:** Với container `1–2 vCPU`, nhồi 200 request đồng thời làm tăng context switch, GC pause và tranh chấp thread pool -> độ trễ `p95` nhảy vọt và nhiều request vượt timeout.
+          2. **Bão kết nối tới Cloud SQL for PostgreSQL:** Nếu ứng dụng mở `pool_size = 20` trên mỗi instance và Cloud Run scale lên `30` instances (hoặc mỗi request tự mở connection khi pool đầy), tổng kết nối vọt lên `600+`, chạm trần `max_connections` của PostgreSQL (mỗi connection PostgreSQL sinh 1 backend OS process tốn ~5–10 MB RAM và gây tranh chấp lock).
+
+          **Phản ví dụ sai:** Chỉ nâng `max_connections` trên Cloud SQL lên `2000` mà không giảm `pool_size` hay dùng PgBouncer — làm PostgreSQL hết RAM hoặc sụp throughput do tranh chấp `ProcArray`/LWLock giữa hàng nghìn backend process!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Terraform Cloud Run + Memorystore Cache + Công thức ngân sách kết nối Cloud SQL & PgBouncer)
+
+          **Công thức tính ngân sách kết nối Cloud SQL (bắt buộc thỏa mãn ở đỉnh tải):**
+          ```text
+          (Cloud Run max_instances * app_pool_max_size) + admin/migration_reserve <= Cloud SQL max_connections
+          Ví dụ: PostgreSQL db-custom-4-15360 có max_connections = 200 (chừa 20 cho admin/proxy) -> ngân sách = 180.
+          - Không có PgBouncer: max_instances = 30 -> app_pool_max_size tối đa = 6!
+          - Có PgBouncer (transaction pooling): app mở tới 20 kết nối ảo/instance vào PgBouncer,
+            PgBouncer giữ pool_size = 80 kết nối vật lý tới Cloud SQL -> an toàn tuyệt đối!
+          ```
+
+          **Cấu hình Cloud Run Service YAML (Knative/Cloud Run v2) tối ưu cho đợt Livestream:**
+          ```yaml
+          apiVersion: serving.knative.dev/v1
+          kind: Service
+          metadata:
+            name: inventory-api
+            annotations:
+              run.googleapis.com/ingress: internal-and-cloud-load-balancing
+          spec:
+            template:
+              metadata:
+                annotations:
+                  # Giữ min-instances=2 trong khung giờ livestream để triệt tiêu cold start
+                  autoscaling.knative.dev/minScale: "2"
+                  # Khống chế maxScale khớp ngân sách kết nối Cloud SQL (hoặc PgBouncer)
+                  autoscaling.knative.dev/maxScale: "30"
+                  # Kết nối Cloud SQL qua Cloud SQL Auth Proxy tích hợp sẵn (Unix socket an toàn)
+                  run.googleapis.com/cloudsql-instances: "<EXAMPLE_PROJECT_ID>:asia-southeast1:inventory-pg"
+                  # Đi qua Direct VPC Egress để truy cập Memorystore for Redis trong cùng VPC
+                  run.googleapis.com/network-interfaces: '[{"network":"main-vpc","subnetwork":"run-subnet"}]'
+                  run.googleapis.com/vpc-access-egress: private-ranges-only
+                  run.googleapis.com/cpu-throttling: "false"   # Giữ CPU luôn cấp phát ổn định cho background pool/cache
+              spec:
+                # Hạ concurrency từ 250 xuống 40 để tránh tranh chấp CPU nội bộ và giữ p95 ổn định
+                containerConcurrency: 40
+                timeoutSeconds: 15
+                containers:
+                  - image: asia-southeast1-docker.pkg.dev/<EXAMPLE_PROJECT_ID>/apps/inventory-api:1.8.0
+                    resources:
+                      limits:
+                        cpu: "2"
+                        memory: "1Gi"
+                    env:
+                      # Ràng buộc pool kết nối nội bộ mỗi container tối đa 5 kết nối
+                      - name: DB_POOL_MAX_SIZE
+                        value: "5"
+                      - name: DB_POOL_ACQUIRE_TIMEOUT_MS
+                        value: "2000"
+                      - name: REDIS_HOST
+                        value: "10.120.0.15"   # Memorystore Redis giảm 80-90% lượt đọc tồn kho vào PostgreSQL
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh kiểm chứng triển khai Cloud Run & giám sát số kết nối Cloud SQL thực tế:**
+            ```bash
+            gcloud run services replace cloud-run-inventory.yaml --region=asia-southeast1
+            # Kiểm tra số lượng kết nối hiện tại trên Cloud SQL theo từng trạng thái (active vs idle):
+            gcloud sql instances describe inventory-pg --format="yaml(settings.databaseFlags, settings.tier)"
+            # Truy vấn trực tiếp PostgreSQL trong lúc load test (k6):
+            # SELECT state, count(*) FROM pg_stat_activity GROUP BY state;
+            ```
+          - **Case biên cần tự thử:**
+            1. Chú ý khi dùng **PgBouncer ở chế độ `transaction` pooling** với PostgreSQL JDBC / `pgx`: phải tắt **Prepared Statements** phía server (`prepareThreshold=0` trên JDBC) hoặc cấu hình `max_prepared_statements` phù hợp trên PgBouncer >= 1.21, nếu không sẽ gặp lỗi `prepared statement "..." already exists / does not exist` khi nhiều instance Cloud Run dùng chung kết nối vật lý!
+            2. Luôn đặt **`min-instances`** linh hoạt qua Cloud Scheduler trước và sau khung giờ livestream (ví dụ nâng lên `5` lúc 19:45 và hạ về `1` lúc 22:30) để vừa loại bỏ cold start lúc cao điểm, vừa tối ưu chi phí FinOps ngoài giờ.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -47,21 +555,281 @@ caseStudy:
         situation: "Một doanh nghiệp lưu chứng từ tài chính trong Cloud Storage với chính sách lưu giữ bảy năm đã khóa, nhưng cùng bucket còn chứa tệp trung gian từ quy trình xử lý dữ liệu chỉ cần dùng trong 30 ngày. Sau khi cấu hình lifecycle rule để xóa tệp cũ, chi phí lưu trữ vẫn tăng và các thao tác xóa một số đối tượng bị từ chối; đội quản trị cần làm rõ tác động của retention policy, yêu cầu truy xuất chứng từ và phương án tổ chức dữ liệu đáp ứng cả kiểm toán lẫn ngân sách."
         resolve: "Tách dữ liệu ngay bằng cách tạo bucket riêng không khóa retention policy cho tệp trung gian (gắn lifecycle rule tự động xóa sau 30 ngày), giữ nguyên bucket hiện tại cho chứng từ tài chính nhằm đáp ứng yêu cầu kiểm toán. Với bucket đã khóa retention 7 năm, không thể xóa hay ghi đè các đối tượng hiện có trước hạn lưu giữ; để tối ưu chi phí cho chứng từ ít truy cập, áp dụng quy tắc lifecycle chuyển lớp lưu trữ (Storage Class) từ Standard sang Nearline, Coldline hoặc Archive thay vì cố xóa. Kiểm tra phân loại dữ liệu ngay từ khâu ghi để không đưa nhầm tệp tạm vào bucket tuân thủ."
         knowledge: "Trong Cloud Storage, Bucket Lock biến retention policy thành bất biến (immutable): mọi đối tượng trong bucket đó đều không thể bị xóa hoặc thay thế (kể cả bởi chủ sở hữu project hay Object Lifecycle Management) cho đến khi hết thời hạn lưu giữ. Tách bucket theo vòng đời dữ liệu và chuyển các tệp lưu trữ dài hạn ít truy xuất sang lớp Coldline/Archive là cách chuẩn để vừa đạt tuân thủ kiểm toán vừa kiểm soát ngân sách."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi cấu hình **Bucket Lock (`retention_policy` với `is_locked = true`)** thời hạn 7 năm (`220752000` giây) trên bucket `gs://corp-finance-vault`:
+          1. Mọi đối tượng được ghi vào bucket này — bao gồm cả tệp trung gian ETL vốn chỉ cần dùng 30 ngày — đều trở thành **WORM (Write-Once-Read-Many) bất biến** cho tới khi đủ 7 năm tuổi.
+          2. Cả thao tác xóa thủ công (`gsutil rm` / `gcloud storage rm`) của Project Owner lẫn **Object Lifecycle Management (`Delete`)** đều bị Cloud Storage từ chối (`403 Retention policy not met`), khiến tệp tạm chất đống suốt 7 năm làm đội chi phí lưu trữ!
+          3. **Lưu ý quan trọng:** Tuy không thể *xóa* hay *ghi đè* object trước hạn, Cloud Storage **vẫn cho phép Lifecycle Rule chuyển Storage Class** (`SetStorageClass`) từ `Standard` sang `Nearline`/`Coldline`/`Archive` để giảm giá lưu trữ tới ~80–90%!
+
+          **Phản ví dụ sai:** Thử gỡ `retention-policy` hoặc xóa toàn bộ bucket để tạo lại (khi bucket đang còn object chưa hết hạn retention, **Google Cloud cấm xóa cả bucket lẫn mở khóa policy!**), hoặc dùng `prefix` filter xóa tệp trung gian ngay trên cùng bucket đã khóa (Object Lifecycle vẫn bị chặn bởi Bucket Lock).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Terraform tách 2 Bucket theo vòng đời dữ liệu + Lifecycle Autoclass/Archive)
+
+          ```hcl
+          # 1. Bucket TUÂN THỦ KIỂM TOÁN (7 năm bất biến): KHÔNG xóa trước hạn, nhưng tự động hạ cấp Storage Class để giảm chi phí!
+          resource "google_storage_bucket" "finance_audit_vault" {
+            project                     = var.project_id
+            name                        = "corp-finance-audit-7y-${var.project_id}"
+            location                    = "ASIA-SOUTHEAST1"
+            storage_class               = "STANDARD"
+            uniform_bucket_level_access = true
+
+            retention_policy {
+              is_locked        = true
+              retention_period = 220752000 # 7 năm (tính bằng giây)
+            }
+
+            # Chuyển lớp lưu trữ chứng từ cũ sang Coldline/Archive (được phép dù đã khóa Bucket Lock!)
+            lifecycle_rule {
+              action {
+                type          = "SetStorageClass"
+                storage_class = "COLDLINE"
+              }
+              condition {
+                age                   = 90
+                matches_storage_class = ["STANDARD", "NEARLINE"]
+              }
+            }
+
+            lifecycle_rule {
+              action {
+                type          = "SetStorageClass"
+                storage_class = "ARCHIVE"
+              }
+              condition {
+                age                   = 365
+                matches_storage_class = ["COLDLINE"]
+              }
+            }
+          }
+
+          # 2. Bucket TỆP TRUNG GIAN (tách riêng, KHÔNG khóa retention): tự động xóa sạch sau 30 ngày
+          resource "google_storage_bucket" "etl_staging_temp" {
+            project                     = var.project_id
+            name                        = "corp-etl-staging-30d-${var.project_id}"
+            location                    = "ASIA-SOUTHEAST1"
+            storage_class               = "STANDARD"
+            uniform_bucket_level_access = true
+
+            lifecycle_rule {
+              action {
+                type = "Delete"
+              }
+              condition {
+                age = 30
+              }
+            }
+          }
+          ```
+
+          ```bash
+          # Chuyển ngay các tệp tạm hiện có (nếu có) sang luồng ghi bucket mới và hạ cấp class trên bucket cũ:
+          gcloud storage buckets describe gs://corp-finance-vault --format="yaml(retentionPolicy, lifecycle)"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh kiểm chứng cấu hình tĩnh & đối chiếu chi phí truy xuất giữa các Storage Class:**
+            ```bash
+            terraform validate
+            # Kiểm tra các rule lifecycle đã khớp storage class và độ tuổi tối thiểu chưa:
+            gcloud storage buckets describe "gs://corp-finance-audit-7y-${PROJECT_ID}" --format=json
+            ```
+          - **Case biên cần tự thử:**
+            1. Chú ý **Minimum Storage Duration (thời gian lưu trữ tối thiểu tính phí)** của Cloud Storage: `Nearline` = 30 ngày, `Coldline` = 90 ngày, `Archive` = 365 ngày. Nếu chuyển chứng từ sang `Archive` khi mới 30 ngày rồi 2 tháng sau cần đọc lại thường xuyên, bạn sẽ bị tính **phí truy xuất dữ liệu (retrieval fee)** và phí xóa/chuyển sớm cho đủ 365 ngày!
+            2. Luôn thử nghiệm `retention_policy` ở trạng thái **unlocked (`is_locked = false`)** trên môi trường staging trước khi khóa vĩnh viễn (`is_locked = true`), và cân nhắc **Object Retention** (đặt retention theo từng object thay cho khóa toàn bucket) nếu thực sự cần hai vòng đời khác nhau trong một bucket mới.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một nền tảng quản lý đặt lịch dùng Cloud SQL for MySQL cấu hình high availability trong một region và có bản sao chỉ đọc ở region khác để hỗ trợ truy vấn báo cáo. Trong buổi diễn tập mất region chính, ứng dụng không thể tiếp tục giao dịch ghi dù bản sao ở region thứ hai vẫn phục vụ truy vấn, còn bản sao lưu gần nhất đã cách đó hai giờ; nhóm kiến trúc phải đánh giá khác biệt giữa chuyển đổi dự phòng trong region, khả năng phục hồi liên region và mục tiêu RPO 15 phút, RTO 60 phút của nghiệp vụ."
         resolve: "Phân rõ hai cơ chế: High Availability (HA) trong một region chỉ bảo vệ trước sự cố mức zone chứ không chống được mất cả region, trong khi cross-region read replica không tự động thăng cấp (promote) khi mất region chính và dùng sao chép bất đồng bộ nên có thể trễ so với RPO 15 phút. Để đáp ứng RPO 15 phút và RTO 60 phút khi mất toàn region, kiểm tra độ trễ sao chép thực tế của replica liên vùng, chuẩn bị runbook tự động promote cross-region replica thành primary mới kèm chuyển hướng kết nối ứng dụng, hoặc đánh giá nâng cấp lên kiến trúc đa vùng chủ động như Cloud Spanner nếu yêu cầu RPO tiến gần 0. Với sao lưu định kỳ, bật Point-in-Time Recovery (binary logging) để giảm RPO xuống mức phút thay vì phụ thuộc bản snapshot cách 2 giờ."
         knowledge: "Cloud SQL High Availability sử dụng sao chép đồng bộ giữa hai zone trong cùng một region (failover tự động, RPO=0 cho sự cố zone), nhưng không có tác dụng khi cả region gặp sự cố. Cross-region read replica hoạt động bất đồng bộ giúp phục hồi cấp region thông qua thao tác promote thủ công hoặc tự động hóa qua kịch bản DR, nên thời gian trễ sao chép (replication lag) quyết định RPO thực tế còn thời gian promote và trỏ lại DNS/endpoint quyết định RTO."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Nhóm đang nhầm lẫn phạm vi bảo vệ của **Cloud SQL Regional HA** với **Cross-Region Disaster Recovery (DR)**:
+          1. **Regional HA (`availability_type = REGIONAL`)** dùng sao chép đồng bộ giữa Primary và Standby ở **hai zone trong cùng 1 region**: khi mất một zone, failover tự động xảy ra trong ~60–120s với `RPO = 0`. Nhưng khi **mất cả region chính**, cả Primary và Standby cùng mất -> HA không thể failover sang region thứ hai!
+          2. **Cross-Region Read Replica** ở region thứ hai chạy ở chế độ **`READ_ONLY`** và dùng **sao chép bất đồng bộ (asynchronous replication)**: nó **không tự động thăng cấp (auto-promote)** thành Primary khi region chính sập, nên ứng dụng tiếp tục lỗi ghi; đồng thời nếu replication lag vượt 15 phút thì vi phạm `RPO 15 phút`, còn nếu phải khôi phục từ backup snapshot cách đó 2 giờ thì vi phạm nặng mục tiêu RPO!
+
+          **Phản ví dụ sai:** Tin rằng "đã bật Regional HA + tạo sẵn Read Replica ở region khác là hệ thống tự động Active-Active ghi được khi mất region", hoặc chỉ bật Backup hàng ngày/2 giờ một lần mà **tắt Point-in-Time Recovery (`binary_log_enabled`)**.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Terraform Cloud SQL HA + PITR + Cross-Region Replica & Runbook DR Promote đạt RPO 15m / RTO 60m)
+
+          **Bước 1 — Cấu hình Terraform chuẩn cho Primary (Regional HA + Binary Log PITR) & Cross-Region DR Replica:**
+          ```hcl
+          resource "google_sql_database_instance" "booking_primary" {
+            project          = var.project_id
+            name             = "booking-mysql-primary"
+            database_version = "MYSQL_8_0"
+            region           = "asia-southeast1"
+
+            settings {
+              tier              = "db-custom-4-15360"
+              availability_type = "REGIONAL"   # Bảo vệ sự cố mức Zone (RPO=0, failover tự động)
+
+              backup_configuration {
+                enabled                        = true
+                binary_log_enabled             = true   # BẮT BUỘC cho Point-in-Time Recovery (PITR) & Replication
+                start_time                     = "02:00"
+                transaction_log_retention_days = 7
+              }
+            }
+          }
+
+          # Cross-Region Read Replica ở region thứ hai (asia-east1) vừa phục vụ báo cáo vừa làm mục tiêu DR Promote
+          resource "google_sql_database_instance" "booking_dr_replica" {
+            project              = var.project_id
+            name                 = "booking-mysql-dr-east1"
+            database_version     = "MYSQL_8_0"
+            region               = "asia-east1"
+            master_instance_name = google_sql_database_instance.booking_primary.name
+
+            replica_configuration {
+              failover_target = false
+            }
+
+            settings {
+              tier              = "db-custom-4-15360"   # Cấu hình ngang bằng Primary để chịu tải ngay sau khi Promote!
+              availability_type = "REGIONAL"            # Hoặc bật REGIONAL sau khi promote để đảm bảo HA tại region DR
+              backup_configuration {
+                enabled            = true
+                binary_log_enabled = true
+              }
+            }
+          }
+          ```
+
+          **Bước 2 — Runbook DR chuẩn hóa & Cảnh báo Replication Lag (bảo đảm RPO <= 15m, RTO <= 60m):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          PROJECT_ID="<EXAMPLE_PROJECT_ID>"
+          DR_REPLICA="booking-mysql-dr-east1"
+
+          # T+0m: Xác nhận region chính mất hoàn toàn & kiểm tra trạng thái replica trước khi promote
+          gcloud sql instances describe "${DR_REPLICA}" --project="${PROJECT_ID}" \
+            --format="yaml(state, region, replicaConfiguration, ipAddresses)"
+
+          # T+5m: Thực thi Promote Cross-Region Replica thành Primary độc lập nhận lệnh GHI
+          # (CẢNH BÁO: Chỉ chạy khi đã xác nhận cô lập/ngừng hẳn traffic ghi vào Primary cũ tránh split-brain!)
+          gcloud sql instances promote-replica "${DR_REPLICA}" --project="${PROJECT_ID}"
+
+          # T+15m: Cập nhật Secret/Cloud DNS/Connection string của Cloud Run/GKE ở region DR trỏ tới DR_REPLICA mới
+          # Ví dụ cập nhật Cloud DNS Private Zone / Cloud SQL Auth Proxy instance connection name:
+          # <EXAMPLE_PROJECT_ID>:asia-east1:booking-mysql-dr-east1
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh kiểm chứng độ trễ sao chép thực tế (`replica_lag`) & diễn tập khôi phục PITR:**
+            ```bash
+            terraform validate
+            # Giám sát metric cloudsql.googleapis.com/database/replication/replica_lag (phải đặt Alert nếu > 300s để giữ an toàn RPO 15m!)
+            # Kiểm tra khả năng PITR theo thời điểm chính xác (giảm RPO từ 2 giờ xuống vài giây nếu thao tác nhầm dữ liệu):
+            # gcloud sql instances clone booking-mysql-primary booking-pitr-test --point-in-time="2026-11-30T05:10:00Z"
+            ```
+          - **Case biên cần tự thử:**
+            1. Với Cloud SQL for MySQL khi mất toàn region chính đột ngột, sau khi `promote-replica`, khi region chính khôi phục lại bạn **không thể nối lại chiều replication cũ trực tiếp** — phải tạo một replica mới từ Primary mới (`booking-mysql-dr-east1`) ngược về `asia-southeast1` trước khi failback!
+            2. Nếu nghiệp vụ đặt lịch nâng SLA lên mức **RPO = 0 cho thảm họa toàn region** (zero data loss kể cả mất nguyên 1 region), Cloud SQL không đáp ứng được vì cross-region replica luôn là bất đồng bộ; khi đó cần chuyển sang **Cloud Spanner (multi-region configuration)** với đồng bộ Paxos liên vùng.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Một hệ thống đối soát thanh toán nhận sự kiện qua Pub/Sub subscription kiểu push đến dịch vụ Cloud Run, sau đó ghi kết quả vào cơ sở dữ liệu giao dịch. Khi dịch vụ dữ liệu trả lỗi ngắt quãng, một số thông điệp được gửi lại và cùng mã thanh toán được xử lý hai lần, trong khi số lượng thông điệp tồn đọng và chi phí gọi dịch vụ tăng nhanh; nhóm kỹ thuật cần phân tích xác nhận thông điệp, cơ chế thử lại, xử lý thông điệp lỗi và yêu cầu không ghi nhận trùng giao dịch."
         resolve: "Thiết kế tầng xử lý trên Cloud Run đảm bảo tính bất biến (idempotency) bằng cách kiểm tra khóa duy nhất hoặc trạng thái mã thanh toán trong giao dịch cơ sở dữ liệu trước khi ghi để việc nhận lại thông điệp không tạo giao dịch kép. Cấu hình Dead-Letter Topic (DLT) cho subscription kèm giới hạn số lần giao tối đa (max delivery attempts) và bật chính sách thử lại giãn cách lũy thừa (exponential backoff) thay vì đẩy lại liên tục gây bão gọi Cloud Run. Khi DB lỗi kéo dài, cấu hình Cloud Run trả mã lỗi HTTP thích hợp để kích hoạt backoff và tách thông điệp hỏng sang DLT xử lý ngoại tuyến."
         knowledge: "Pub/Sub mặc định đảm bảo chuyển phát ít nhất một lần (at-least-once delivery), nghĩa là cùng một thông điệp có thể được gửi lại nếu worker không phản hồi ACK kịp hạn ackDeadline hoặc trả mã lỗi non-2xx. Do đó dịch vụ tiêu thụ bắt buộc phải cài đặt xử lý idempotent, kết hợp Dead-Letter Topic và exponential backoff để ngăn vòng lặp retry vô hạn làm phình tồn đọng và đội chi phí compute."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Pub/Sub cung cấp cam kết **At-least-once delivery**:
+          1. **Xử lý trùng giao dịch:** Khi Cloud Run nhận push message, ghi vào DB thành công nhưng mất hơn `ackDeadline` (mặc định 10s) hoặc gặp lỗi mạng trước khi trả HTTP `200`/`204` về cho Pub/Sub, Pub/Sub coi là chưa ACK và **gửi lại đúng thông điệp đó**. Nếu handler chỉ `INSERT` mù quáng không có khóa duy nhất (`idempotency`), giao dịch bị ghi nhận 2 lần!
+          2. **Bão retry & tăng chi phí Cloud Run:** Khi DB lỗi ngắt quãng, subscription mặc định cấu hình retry ngay lập tức (`min_backoff = 0s` hoặc không có Dead-Letter Topic), khiến Pub/Sub bắn lại liên tục hàng nghìn request/giây vào Cloud Run suốt 7 ngày (`message_retention_duration`), vừa làm DB sập nặng hơn vừa đội hóa đơn Cloud Run!
+
+          **Phản ví dụ sai:** Kiểm tra trùng lặp bằng `SELECT` trước rồi mới `INSERT` bên ngoài transaction (gây race condition khi 2 push message chạy song song), hoặc trả HTTP `200 OK` ngay cả khi ghi DB thất bại để "né retry" (làm **mất dữ liệu thanh toán** vĩnh viễn!).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Terraform Pub/Sub Push + Exponential Backoff + DLT & SQL/App Idempotency)
+
+          **Bước 1 — Cấu hình Terraform Pub/Sub Subscription có Exponential Backoff + Dead-Letter Topic (DLT):**
+          ```hcl
+          resource "google_pubsub_topic" "payment_events" {
+            project = var.project_id
+            name    = "payment-reconcile-events"
+          }
+
+          resource "google_pubsub_topic" "payment_events_dlt" {
+            project = var.project_id
+            name    = "payment-reconcile-dlt"
+          }
+
+          resource "google_pubsub_subscription" "payment_push_sub" {
+            project = var.project_id
+            name    = "payment-reconcile-push-sub"
+            topic   = google_pubsub_topic.payment_events.id
+
+            ack_deadline_seconds       = 30
+            message_retention_duration = "604800s" # 7 ngày
+
+            push_config {
+              push_endpoint = "${google_cloud_run_v2_service.reconcile_worker.uri}/pubsub/push"
+              oidc_token {
+                service_account_email = google_service_account.pubsub_invoker.email
+              }
+            }
+
+            # 1. Exponential Backoff chống bão retry vào Cloud Run & DB đang lỗi
+            retry_policy {
+              minimum_backoff = "10s"
+              maximum_backoff = "600s"
+            }
+
+            # 2. Dead-Letter Policy tách thông điệp hỏng sau tối đa 5 lần thử thất bại
+            dead_letter_policy {
+              dead_letter_topic     = google_pubsub_topic.payment_events_dlt.id
+              max_delivery_attempts = 5
+            }
+          }
+
+          # Subscription kiểu Pull lưu giữ thông điệp lỗi tại DLT để kỹ sư đối soát/replay ngoại tuyến
+          resource "google_pubsub_subscription" "payment_dlt_sub" {
+            project = var.project_id
+            name    = "payment-reconcile-dlt-sub"
+            topic   = google_pubsub_topic.payment_events_dlt.id
+          }
+          ```
+
+          **Bước 2 — Thiết kế Bảng & Lệnh SQL Idempotent trên cơ sở dữ liệu giao dịch:**
+          ```sql
+          CREATE TABLE payment_reconciliations (
+              payment_id      VARCHAR(64) PRIMARY KEY, -- Khóa duy nhất nghiệp vụ chống xử lý kép
+              pubsub_msg_id   VARCHAR(64) NOT NULL,
+              amount_cents    BIGINT      NOT NULL,
+              status          VARCHAR(24) NOT NULL,
+              processed_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+          );
+
+          -- Atomic Idempotent Insert (PostgreSQL):
+          -- Nếu payment_id đã tồn tại -> KHÔNG ghi trùng, ứng dụng trả HTTP 200 (ACK) để xóa khỏi queue!
+          INSERT INTO payment_reconciliations (payment_id, pubsub_msg_id, amount_cents, status)
+          VALUES ($1, $2, $3, 'SETTLED')
+          ON CONFLICT (payment_id) DO NOTHING
+          RETURNING payment_id;
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh kiểm chứng tĩnh & mô phỏng quyền IAM bắt buộc cho Pub/Sub Dead-Letter Forwarding:**
+            ```bash
+            terraform validate
+            # LƯU Ý BẮT BUỘC: Service Agent của Pub/Sub (service-<PROJECT_NUMBER>@gcp-sa-pubsub.iam.gserviceaccount.com)
+            # phải có roles/pubsub.publisher trên DLT topic VÀ roles/pubsub.subscriber trên push subscription,
+            # nếu không Pub/Sub KHÔNG chuyển tiếp được message sang DLT sau 5 lần fail!
+            gcloud pubsub subscriptions describe payment-reconcile-push-sub --format="yaml(retryPolicy, deadLetterPolicy)"
+            ```
+          - **Case biên cần tự thử:**
+            1. Phân biệt rõ **lỗi tạm thời (DB timeout -> trả HTTP `500/503`)** với **lỗi dữ liệu hỏng vĩnh viễn (JSON sai schema không bao giờ parse được -> ghi log/đẩy vào bảng lỗi hoặc để DLT giới hạn 5 lần, không retry 7 ngày)**: với Pub/Sub Push, bất kỳ HTTP status ngoài `200, 201, 202, 204, 102` đều kích hoạt NACK + retry backoff.
+            2. Nếu nghiệp vụ yêu cầu cập nhật theo đúng thứ tự trên từng `payment_id`, cân nhắc bật **`enable_message_ordering = true`** kết hợp **`orderingKey = payment_id`** (nhưng lưu ý ordering làm giảm độ song song và có thể bị head-of-line blocking khi một message lỗi).
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -71,13 +839,215 @@ caseStudy:
         situation: "Một công ty phát hành ứng dụng bằng Cloud Build, lưu container image trên Artifact Registry rồi sử dụng Cloud Deploy để đưa phiên bản mới lên GKE theo từng đợt. Trong đợt phát hành sản xuất, giai đoạn kiểm thử đã đạt nhưng rollout bị dừng vì danh tính triển khai không đủ quyền trên cluster đích, đồng thời phiên bản mới làm tỷ lệ lỗi API tăng ở một nhóm người dùng; đội vận hành phải xem xét phân quyền giữa các project, dữ liệu theo dõi sau phát hành và quy trình quyết định tiếp tục hay quay lại phiên bản trước."
         resolve: "Kiểm tra service account mà target sản xuất của Cloud Deploy sử dụng (execution environment service account) và cấp đúng vai trò tối thiểu trên project/cluster GKE đích (ví dụ roles/container.developer kèm quyền đọc image từ Artifact Registry ở project chứa registry) thay vì dùng chung quyền rộng. Đối với tỷ lệ lỗi API tăng ở nhóm người dùng, kích hoạt rollback ngay trên Cloud Deploy về bản release ổn định trước đó dựa trên dữ liệu giám sát từ Cloud Monitoring/Logging (SLI error rate), sau đó cấu hình chiến lược canary deployment và bước verify tự động để chặn tiến trình rollout trước khi mở rộng toàn bộ lưu lượng."
         knowledge: "Trong mô hình CI/CD đa project trên GCP, Cloud Deploy tách biệt danh tính chạy pipeline và danh tính triển khai ở từng target (dev, staging, prod), nên target sản xuất cần được cấp quyền rõ ràng tới cả cluster GKE đích lẫn Artifact Registry. Kết hợp phát hành lũy tiến (canary) với kiểm thử xác minh (verification) và khả năng rollback một lệnh của Cloud Deploy giúp giảm thiểu tác động khi phiên bản mới phát sinh lỗi hồi quy."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Trong pipeline đa project trên Google Cloud (`shared-ci-project` chạy Cloud Build + Artifact Registry + Cloud Deploy; `prod-gke-project` chứa GKE production):
+          1. **Lỗi quyền ở target production:** Cloud Deploy mặc định dùng Compute Engine Default SA hoặc một execution SA ở project điều phối nếu không khai báo `executionConfigs` riêng; SA này **không tự có quyền** triển khai vào `prod-gke-project` (`roles/container.developer`), hoặc worker pool GKE của `prod` không có quyền `roles/artifactregistry.reader` kéo image từ `shared-ci-project` (`ImagePullBackOff`).
+          2. **Lỗi hồi quy API ở nhóm người dùng:** Triển khai `standard` 100% cùng lúc đẩy toàn bộ traffic sang phiên bản lỗi trước khi đội vận hành kịp đối chiếu SLI `5xx` trên Cloud Monitoring.
+
+          **Phản ví dụ sai:** Cấp `roles/owner` hoặc `roles/container.admin` chung cho Cloud Build Default SA trên tất cả project (gây leo thang đặc quyền xuyên môi trường từ nhánh dev), hoặc cố vá trực tiếp bằng `kubectl set image` trên prod bỏ qua Cloud Deploy (làm lệch trạng thái release & lịch sử rollback!).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (IAM Cross-Project tối thiểu + `clouddeploy.yaml` Canary & Verify + Runbook Rollback)
+
+          **Bước 1 — Phân quyền tối thiểu giữa `shared-ci-project` và `prod-gke-project` (và xử lý rollback tức thời):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          CI_PROJECT="<EXAMPLE_CI_PROJECT>"
+          PROD_PROJECT="<EXAMPLE_PROD_PROJECT>"
+          PROD_DEPLOY_SA="sa-cd-prod@${CI_PROJECT}.iam.gserviceaccount.com"
+          GKE_NODE_SA="sa-gke-nodes@${PROD_PROJECT}.iam.gserviceaccount.com"
+
+          # 1. Cấp đúng quyền triển khai GKE cho Execution SA của riêng target prod (không dùng cho staging/dev)
+          gcloud projects add-iam-policy-binding "${PROD_PROJECT}" \
+            --member="serviceAccount:${PROD_DEPLOY_SA}" \
+            --role="roles/container.developer"
+
+          # 2. Cấp quyền đọc repo Artifact Registry cho GKE Node SA ở prod để kéo image khi rollout
+          gcloud artifacts repositories add-iam-policy-binding "apps-repo" \
+            --project="${CI_PROJECT}" --location="asia-southeast1" \
+            --member="serviceAccount:${GKE_NODE_SA}" \
+            --role="roles/artifactregistry.reader"
+
+          # 3. Rollback khẩn cấp bản release bị tăng tỷ lệ lỗi API trên target prod-gke:
+          # gcloud deploy targets rollback prod-gke \
+          #   --delivery-pipeline=checkout-pipeline --region=asia-southeast1 \
+          #   --release=rel-stable-prev
+          ```
+
+          **Bước 2 — Cấu hình `clouddeploy.yaml` tách `executionConfigs` + Canary (`10% -> 50% -> 100%`) + Verify tự động:**
+          ```yaml
+          apiVersion: deploy.cloud.google.com/v1
+          kind: DeliveryPipeline
+          metadata:
+            name: checkout-pipeline
+          serialPipeline:
+            stages:
+              - targetId: staging-gke
+                profiles: ["staging"]
+                strategy:
+                  standard:
+                    verify: true
+              - targetId: prod-gke
+                profiles: ["prod"]
+                strategy:
+                  canary:
+                    runtimeConfig:
+                      kubernetes:
+                        gatewayServiceMesh:
+                          httpRoute: checkout-route
+                          service: checkout-svc
+                          routeUpdateWaitTime: 60s
+                    canaryDeployment:
+                      percentages: [10, 50]
+                      verify: true   # Tự động chạy bước kiểm tra SLI trước khi tăng % traffic!
+          ---
+          apiVersion: deploy.cloud.google.com/v1
+          kind: Target
+          metadata:
+            name: prod-gke
+          requireApproval: true   # Bắt buộc phê duyệt trước khi mở rollout lên production
+          gke:
+            cluster: projects/<EXAMPLE_PROD_PROJECT>/locations/asia-southeast1/clusters/prod-cluster
+          executionConfigs:
+            - usages: ["RENDER", "DEPLOY", "VERIFY"]
+              serviceAccount: sa-cd-prod@<EXAMPLE_CI_PROJECT>.iam.gserviceaccount.com
+          ```
+
+          **Bước 3 — Kiểm tra tỷ lệ lỗi SLI trong Cloud Monitoring (MQL / PromQL) ở pha `VERIFY` của `skaffold.yaml`:**
+          ```bash
+          # Trong container verify script: truy vấn Cloud Monitoring xác nhận tỷ lệ 5xx trong 5 phút qua < 1%
+          # Nếu vượt ngưỡng 1%, script exit 1 -> Cloud Deploy tự động chặn rollout ở mức 10% canary!
+          gcloud monitoring time-series list \
+            --project="${PROD_PROJECT}" \
+            --filter='metric.type="loadbalancing.googleapis.com/https/request_count" AND metric.labels.response_code_class="500"' \
+            --interval-start-time="$(date -u -d '5 minutes ago' +%Y-%m-%dT%H:%M:%SZ)"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh kiểm chứng cấu hình Cloud Deploy & kiểm tra IAM SA thực tế:**
+            ```bash
+            # Kiểm tra cú pháp DeliveryPipeline & Target trước khi áp dụng (hoặc --dry-run / apply trên staging):
+            gcloud deploy apply --file=clouddeploy.yaml --region=asia-southeast1 --project="${CI_PROJECT}"
+            gcloud deploy rollouts list --delivery-pipeline=checkout-pipeline --region=asia-southeast1
+            ```
+          - **Case biên cần tự thử:**
+            1. Đừng quên rằng khi target `prod` bật `requireApproval: true`, người phê duyệt chỉ cần quyền `roles/clouddeploy.approver` — **tách biệt hoàn toàn** với `sa-cd-prod` (người duyệt không cần quyền `container.developer` trực tiếp vào GKE, đảm bảo *Separation of Duties*).
+            2. Khi rollout bị dừng ở pha `10%` canary, traffic vẫn chia 10% vào pod canary cho tới khi bạn chạy `gcloud deploy rollouts cancel` hoặc `targets rollback`; hãy tự động hóa bước rollback ngay trong webhook/Alerting khi lỗi vượt ngưỡng SLO burn rate.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một doanh nghiệp vận hành kho dữ liệu bán hàng trên BigQuery với cơ chế tính phí theo lượng dữ liệu xử lý của truy vấn, đồng thời xuất dữ liệu Cloud Billing sang BigQuery để phân tích chi phí theo project. Sau khi dashboard được cập nhật, số byte được xử lý tăng gấp năm dù số người xem gần như không đổi; một số truy vấn không lọc theo cột phân vùng và nhãn chi phí giữa các nhóm chưa nhất quán. Nhóm FinOps cần phân biệt biến động chi phí truy vấn với chi phí hạ tầng khác, kiểm tra hiệu quả sử dụng dữ liệu và đánh giá khả năng cảnh báo trước khi vượt ngân sách quý."
         resolve: "Kiểm tra bảng Cloud Billing export để tách riêng mức tăng chi phí của dịch vụ BigQuery (SKU Analysis) khỏi các chi phí hạ tầng compute/storage khác, đồng thời truy vấn bảng INFORMATION_SCHEMA.JOBS để xác định chính xác câu lệnh hoặc người dùng nào từ dashboard mới đã quét dữ liệu lớn. Bổ sung bộ lọc theo cột phân vùng thời gian (require_partition_filter = true), loại bỏ SELECT * bằng việc chỉ chọn cột cần thiết hoặc tạo bảng tổng hợp (materialized views/scheduled summary tables) cho dashboard, và chuẩn hóa quy tắc gắn label bắt buộc trên project/tài nguyên để phân bổ chi phí đúng nhóm. Thiết lập Cloud Billing Budgets kèm cảnh báo theo ngưỡng phần trăm và giới hạn hạn mức byte/ngày (custom quota) cho truy vấn BigQuery trước khi vượt ngân sách quý."
         knowledge: "Mô hình định giá on-demand của BigQuery tính phí dựa trên tổng số byte đọc từ các cột được truy vấn (không tính trên số dòng trả về), nên bỏ sót điều kiện lọc trên bảng phân vùng (partitioned table) hoặc dùng SELECT * trên dashboard tự động làm mới sẽ nhân chi phí lên nhiều lần. Phân tích chi tiết từ Billing Export kết hợp INFORMATION_SCHEMA, chuẩn hóa labels và đặt ngưỡng cảnh báo ngân sách là nền tảng vận hành FinOps chủ động trên GCP."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Trong mô hình định giá **BigQuery On-Demand**, chi phí tính theo **`total_bytes_billed`** (tổng số byte đọc từ từng cột lưu trữ dạng cột — Capacitor, tối thiểu `10 MB` mỗi bảng/truy vấn), không phụ thuộc vào `LIMIT 10` hay số dòng trả về:
+          1. Dashboard mới chạy `SELECT * FROM sales.orders` (quét toàn bộ 80 cột thay vì 4 cột cần hiển thị) và **bỏ sót điều kiện `WHERE order_date >= ...`** trên bảng phân vùng theo ngày -> mỗi lần user mở hoặc auto-refresh dashboard, BigQuery quét toàn bộ dữ liệu lịch sử nhiều năm!
+          2. Nhãn (`labels`) trên project và job truy vấn không đồng nhất khiến FinOps không phân bổ được chi phí tăng thêm cho đúng team đã cập nhật dashboard.
+
+          **Phản ví dụ sai:** Thêm `LIMIT 100` vào câu lệnh `SELECT * FROM sales.orders LIMIT 100` để "giảm tiền" (BigQuery vẫn quét và tính phí toàn bộ dữ liệu trước khi cắt 100 dòng!), hoặc chỉ đặt Budget Alert ở mức tổng hóa đơn công ty (không phân tách SKU `Analysis` của BigQuery với Compute/Storage).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Bộ SQL FinOps Triage `Billing Export` + `INFORMATION_SCHEMA.JOBS` & Hardening `require_partition_filter` + Budget/Quota)
+
+          **Bước 1 — Truy vấn Cloud Billing Export tách riêng biến động BigQuery Analysis SKU & kiểm tra label thiếu:**
+          ```sql
+          -- 1. Tách riêng chi phí BigQuery Query (Analysis) so với Storage và các dịch vụ hạ tầng khác theo ngày
+          SELECT
+            DATE(usage_start_time) AS usage_date,
+            service.description AS service_name,
+            sku.description AS sku_name,
+            COALESCE((SELECT value FROM UNNEST(labels) WHERE key = 'cost_center'), 'UNALLOCATED') AS cost_center,
+            ROUND(SUM(cost) + SUM(IFNULL((SELECT SUM(c.amount) FROM UNNEST(credits) c), 0)), 2) AS net_cost_usd
+          FROM `<EXAMPLE_BILLING_PROJECT>.billing_export.gcp_billing_export_v1_<EXAMPLE_BILLING_ID>`
+          WHERE usage_start_time >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 14 DAY)
+          GROUP BY 1, 2, 3, 4
+          ORDER BY usage_date DESC, net_cost_usd DESC;
+
+          -- 2. Tìm chính xác query / principal / dashboard gây tăng 5x bytes_billed trong INFORMATION_SCHEMA.JOBS
+          SELECT
+            job_id,
+            user_email,
+            COALESCE((SELECT value FROM UNNEST(labels) WHERE key = 'dashboard_id'), 'none') AS dashboard_id,
+            ROUND(total_bytes_billed / POW(1024, 4), 4) AS tb_billed,
+            ROUND((total_bytes_billed / POW(1024, 4)) * 6.25, 2) AS est_on_demand_usd,
+            SUBSTR(query, 1, 180) AS query_snippet
+          FROM `region-asia-southeast1`.INFORMATION_SCHEMA.JOBS_BY_PROJECT
+          WHERE creation_time >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 7 DAY)
+            AND job_type = 'QUERY'
+            AND cache_hit = FALSE
+          ORDER BY total_bytes_billed DESC
+          LIMIT 20;
+          ```
+
+          **Bước 2 — Sửa bảng nguồn ép lọc phân vùng + Tạo Materialized View cho Dashboard & Đặt Custom Quota + Billing Budget:**
+          ```sql
+          -- Bắt buộc mọi câu truy vấn trên bảng bán hàng lớn phải lọc theo cột phân vùng (chặn full-table scan từ dashboard!)
+          ALTER TABLE `<EXAMPLE_PROJECT>.sales.orders`
+          SET OPTIONS (
+            require_partition_filter = TRUE
+          );
+
+          -- Tạo Materialized View (chỉ tổng hợp 4 cột dashboard cần -> giảm 95% lượng byte đọc mỗi lần refresh)
+          CREATE MATERIALIZED VIEW `<EXAMPLE_PROJECT>.sales.mv_daily_sales_summary`
+          PARTITION BY order_date
+          OPTIONS (enable_refresh = TRUE, refresh_interval_minutes = 60)
+          AS
+          SELECT
+            order_date,
+            region_code,
+            channel,
+            SUM(net_amount) AS total_revenue,
+            COUNT(*) AS order_count
+          FROM `<EXAMPLE_PROJECT>.sales.orders`
+          GROUP BY 1, 2, 3;
+          ```
+
+          ```hcl
+          # Đặt cảnh báo Cloud Billing Budget theo ngưỡng 50%, 80%, 95% ngân sách quý qua Pub/Sub / Email FinOps
+          resource "google_billing_budget" "quarterly_bq_budget" {
+            billing_account = var.billing_account_id
+            display_name    = "Quarterly Data Warehouse & BI Budget"
+
+            budget_filter {
+              projects = ["projects/${var.data_project_number}"]
+              services = ["services/24E6-581D-38E5"] # BigQuery Service ID
+              calendar_period = "QUARTER"
+            }
+
+            amount {
+              specified_amount {
+                currency_code = "USD"
+                units         = "15000"
+              }
+            }
+
+            threshold_rules { threshold_percent = 0.5 }
+            threshold_rules { threshold_percent = 0.8 }
+            threshold_rules {
+              threshold_percent = 0.95
+              spend_basis       = "FORECASTED_SPEND" # Cảnh báo sớm theo dự báo tốc độ đốt ngân sách!
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh kiểm chứng ước lượng byte quét trước khi chạy (`--dry_run`) và áp dụng Custom Quota trần ngày:**
+            ```bash
+            # Kiểm tra chính xác số byte sẽ bị tính phí của truy vấn mới mà KHÔNG tốn tiền chạy thật:
+            bq query --use_legacy_sql=false --dry_run \
+              'SELECT order_date, region_code, SUM(net_amount) FROM `sales.orders` WHERE order_date >= "2026-10-01" GROUP BY 1,2'
+            # Nếu không có WHERE order_date sau khi bật require_partition_filter=TRUE -> BigQuery từ chối ngay với lỗi 400!
+            # Khống chế trần tiêu thụ tối đa mỗi ngày (QueryUsagePerDay / QueryUsagePerUserPerDay) qua Cloud Quotas API:
+            gcloud alpha services quota list --service=bigquery.googleapis.com --consumer="projects/<EXAMPLE_PROJECT_ID>"
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử bật **`maximum_bytes_billed`** ngay trên cấu hình kết nối BI tool (Looker Studio / Metabase / JDBC driver) ở mức ví dụ `10 GB` cho mỗi truy vấn dashboard: bất kỳ chart mới nào quên filter phân vùng sẽ bị BigQuery hủy ngay lập tức trước khi quét hàng TB dữ liệu!
+            2. Đánh giá chuyển đổi sang **BigQuery Editions (Autoscaling Slots)** nếu lượng truy vấn đồng thời ổn định từ dashboard tự làm mới cao liên tục vượt ngưỡng hòa vốn so với On-Demand ($6.25/TB).
         readmeRelated:
           anchorList: []

@@ -6,42 +6,372 @@ caseStudy:
         situation: "Một nhân viên mới được đồng bộ từ hệ thống nhân sự và tự động nhận role theo tên phòng ban, nhưng role của phòng ban đó bao gồm quyền xuất dữ liệu nhạy cảm mà vị trí công việc mới không cần."
         resolve: "Tách biệt role mặc định cơ bản theo phòng ban (birthright role tối thiểu) khỏi các quyền nhạy cảm như xuất dữ liệu; đưa quyền xuất dữ liệu vào một role chức năng riêng chỉ được cấp khi vị trí công việc thực sự cần và có phê duyệt hợp lệ."
         knowledge: "Gán tự động một role quá rộng theo phòng ban (coarse-grained birthright role) vi phạm nguyên tắc đặc quyền tối thiểu (least privilege). Trong thiết kế RBAC chuẩn, role mặc định chỉ chứa tập quyền chung an toàn nhất, còn quyền nhạy cảm phải tách thành role riêng có kiểm soát cấp phát."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Quy tắc đồng bộ từ HR sang IAM gán một `birthright role` quá rộng theo phòng ban (`dept_sales_all`), trong đó đóng gói cả quyền cơ bản (`crm:lead:read`) lẫn quyền nhạy cảm (`crm:customer:export_csv`). Nhân viên mới vào vị trí không cần xuất dữ liệu vẫn tự động nhận quyền xuất toàn bộ danh sách khách hàng ngay ngày đầu làm việc.
+          - **Phản ví dụ cấu hình mapping HR -> RBAC quá rộng:**
+            ```yaml
+            # Before (lỗi): Gộp chung quyền xuất dữ liệu nhạy cảm vào birthright role phòng ban
+            roles:
+              dept_sales_all:
+                autoAssignOnDepartment: "SALES"
+                permissions:
+                  - "crm:lead:read"
+                  - "crm:customer:export_csv"   # Quyền nhạy cảm bị cấp tự động cho mọi nhân viên mới!
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Tách Birthright Role Tối Thiểu khỏi Role Chức Năng Nhạy Cảm + Gate Phê Duyệt (`rbac_birthright_split.yaml` & `birthright_check.rego`):**
+          ```yaml
+          # After: Role mặc định chỉ có quyền tối thiểu; quyền xuất dữ liệu tách riêng đòi hỏi approval + TTL
+          roles:
+            dept_sales_base:
+              autoAssignOnDepartment: "SALES"
+              permissions:
+                - "crm:lead:read"
+                - "crm:ticket:create"
+            fn_crm_sensitive_export:
+              autoAssign: false
+              requiresManagerApproval: true
+              requiresDataOwnerApproval: true
+              maxAssignmentDays: 90
+              permissions:
+                - "crm:customer:export_csv"
+          ```
+
+          ```rego
+          # birthright_check.rego - Chặn CI đưa quyền nhạy cảm (:export, :delete, :admin) vào bất kỳ autoAssign role nào
+          package iam.rbac.birthright
+
+          sensitive_suffixes := {":export_csv", ":bulk_export", ":delete", ":admin"}
+
+          deny[msg] if {
+            some role_name, role in input.roles
+            role.autoAssignOnDepartment != null
+            some perm in role.permissions
+            some sfx in sensitive_suffixes
+            endswith(perm, sfx)
+            msg := sprintf("EXCESSIVE_BIRTHRIGHT_ROLE: auto-assigned role '%s' includes sensitive permission '%s'", [role_name, perm])
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng OPA chặn birthright role chứa quyền xuất dữ liệu:**
+            ```bash
+            conftest test rbac_catalog.yaml -p birthright_check.rego
+            ```
+          - **Case biên tự thực hành:**
+            1. Nhân viên cũ từng được gán `dept_sales_all` trước khi tách role: khi triển khai cấu trúc mới, chuyển đổi người dùng sang `dept_sales_base` và chỉ giữ `fn_crm_sensitive_export` cho những ai có phiếu phê duyệt hợp lệ kèm ngày hết hạn.
+            2. Một vị trí thực tập sinh (Intern) cũng thuộc `SALES` nhưng thậm chí không cần xem toàn bộ `crm:lead:read`: tạo birthright theo cặp `(department, worker_type)` để tách `employee` vs `intern/contractor`.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một chuyên viên vận hành được gán đồng thời role hỗ trợ khách hàng và role quản trị dữ liệu, khiến tổng hợp quyền cho phép họ vừa xem thông tin định danh vừa thay đổi trạng thái hồ sơ."
         resolve: "Thiết lập quy tắc phân tách nhiệm vụ (SoD) cấm gán đồng thời hai role tạo ra tổ hợp rủi ro cao cho cùng một tài khoản, đồng thời rà soát thu hẹp tập quyền trong từng role theo đúng tác vụ nghiệp vụ tối thiểu để loại bỏ khả năng vừa xem PII vừa tự ý thay đổi trạng thái hồ sơ."
         knowledge: "Trong RBAC, quyền hiệu lực của một người dùng là phép hợp (union) của toàn bộ các role được gán. Nếu không kiểm soát sự kết hợp giữa các role tưởng chừng an toàn khi đứng riêng lẻ, tổ hợp đặc quyền nguy hiểm (toxic combination) sẽ xuất hiện."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Khi đứng riêng lẻ, `customer_support` chỉ xem PII để xác minh khách hàng, còn `data_steward` chỉ sửa trạng thái hồ sơ (`VERIFIED`/`APPROVED`). Khi gán cả hai cho cùng một người dùng, phép hợp quyền (`union`) tạo ra **toxic combination**: tự xem thông tin khách hàng rồi tự sửa trạng thái phê duyệt hồ sơ mà không có kiểm soát chéo.
+          - **Phản ví dụ đánh giá cấp role rời rạc không kiểm tra tổ hợp quyền hiệu lực:**
+            ```json
+            // Before (lỗi): Kiểm tra từng role riêng lẻ đều hợp lệ, bỏ qua phép hợp quyền!
+            {
+              "user": "ops_user_12",
+              "assignedRoles": ["customer_support", "data_steward"],
+              "effectivePermissions": ["pii:read", "profile:status:write"]
+            }
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Bộ quy tắc Phát hiện Toxic Combination (SoD) + Thu hẹp Quyền Role bằng OPA Rego (`toxic_combination_guard.rego`):**
+          ```rego
+          package iam.rbac.toxic
+
+          role_permissions := {
+            "customer_support": {"pii:read", "ticket:reply"},
+            "data_steward":     {"profile:status:write", "catalog:tag"},
+          }
+
+          # Tập cặp quyền xung đột (Toxic Permission Pairs) bất kể nằm trong 1 role hay trải qua nhiều role
+          toxic_permission_pairs := [
+            {"pii:read", "profile:status:write"},
+            {"payment:create", "payment:approve"},
+          ]
+
+          effective_permissions[p] if {
+            some r in input.userRoles
+            some p in role_permissions[r]
+          }
+
+          deny[msg] if {
+            some pair in toxic_permission_pairs
+            every req_perm in pair {
+              req_perm in effective_permissions
+            }
+            msg := sprintf("TOXIC_COMBINATION_DETECTED: user '%s' accumulates conflicting permissions %v", [input.userId, pair])
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng OPA chặn việc gán role thứ hai tạo thành tổ hợp độc hại:**
+            ```bash
+            opa eval -d toxic_combination_guard.rego \
+              -i '{"userId":"ops_12","userRoles":["customer_support","data_steward"]}' \
+              "data.iam.rbac.toxic.deny"
+            # Kỳ vọng: trả về thông báo TOXIC_COMBINATION_DETECTED
+            ```
+          - **Case biên tự thực hành:**
+            1. Người dùng có quyền thông qua **nhóm lồng nhau (nested groups)** chứ không gán trực tiếp 2 role: phải mở rộng toàn bộ danh sách `input.userRoles` sau khi giải phẳng nhóm và cây phân cấp role trước khi chạy kiểm tra `toxic_permission_pairs`.
+            2. Cần tách tác vụ trong chính role `data_steward`: thu hẹp `data_steward` chỉ làm việc trên ID ẩn danh (`record_uuid`) và yêu cầu ticket đã qua xác minh độc lập từ `customer_support`.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Doanh nghiệp thiết kế role trực tiếp theo từng chức danh trong sơ đồ tổ chức, nên mỗi lần đổi tên chức danh hoặc tái cơ cấu lại phải tạo hàng loạt role gần như giống nhau."
         resolve: "Chuyển từ thiết kế role gắn cứng theo chức danh HR sang mô hình role theo chức năng nghiệp vụ (job-function roles) có tính tái sử dụng cao; sử dụng bảng ánh xạ động từ thuộc tính tổ chức/chức danh sang tập các role chức năng chuẩn để khi đổi tên chức danh chỉ cần cập nhật ánh xạ thay vì nhân bản role."
         knowledge: "Tên chức danh hành chính thay đổi thường xuyên theo cơ cấu tổ chức trong khi các nhiệm vụ nghiệp vụ lại ổn định hơn. Tách biệt lớp chức danh tổ chức khỏi lớp role chức năng giúp ngăn ngừa phình to số lượng role (role explosion) và giảm gánh nặng bảo trì."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Mỗi lần HR đổi tên chức danh (`"Chuyên viên Hỗ trợ Cấp 2"` -> `"Customer Experience Specialist II"`) hoặc tách phòng ban mới, hệ thống IAM phải tạo một role mới trong mọi ứng dụng (`CX_Specialist_II_CRM`, `CX_Specialist_II_Billing`) với tập permission y hệt nhau.
+          - **Phản ví dụ gán cứng quyền vào tên chức danh HR:**
+            ```sql
+            -- Before (lỗi): Nhân bản role theo từng tên chức danh thay đổi liên tục
+            INSERT INTO app_roles VALUES ('Support_L2_2025'), ('CX_Specialist_II_2026');
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Kiến trúc 2 Tầng Tách Biệt: Bảng Ánh xạ Chức danh HR -> Job-Function Roles Chuẩn (`job_function_mapping.sql`):**
+          ```sql
+          -- After: Role kỹ thuật ổn định theo chức năng nghiệp vụ; chức danh HR chỉ là khóa ánh xạ động
+          CREATE TABLE iam_functional_roles (
+            func_role_id TEXT PRIMARY KEY, -- Ví dụ: 'ticket_responder', 'refund_viewer'
+            permissions TEXT[] NOT NULL
+          );
+
+          CREATE TABLE hr_title_to_functional_roles (
+            hr_job_code TEXT NOT NULL,     -- Mã chức danh từ HRIS (ví dụ 'JOB_CX_02')
+            func_role_id TEXT REFERENCES iam_functional_roles(func_role_id),
+            PRIMARY KEY (hr_job_code, func_role_id)
+          );
+
+          -- Truy vấn cấp quyền động: khi HR đổi tên chức danh hoặc gộp phòng, chỉ cập nhật bảng ánh xạ, KHÔNG tạo role mới!
+          SELECT u.user_id, fr.func_role_id, fr.permissions
+          FROM hr_employees u
+          JOIN hr_title_to_functional_roles m ON u.hr_job_code = m.hr_job_code
+          JOIN iam_functional_roles fr ON m.func_role_id = fr.func_role_id
+          WHERE u.status = 'ACTIVE';
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng tái cơ cấu HR chỉ cập nhật 1 dòng ánh xạ mà giữ nguyên 100% tập `iam_functional_roles`:**
+            ```sql
+            -- Kiểm tra không tồn tại role kỹ thuật nào trùng tập permissions với nhau (phát hiện dư thừa)
+            SELECT permissions, ARRAY_AGG(func_role_id) AS duplicate_roles
+            FROM iam_functional_roles
+            GROUP BY permissions
+            HAVING COUNT(*) > 1;
+            ```
+          - **Case biên tự thực hành:**
+            1. Hai chức danh cùng tên `"Analyst"` ở hai bộ phận khác nhau (Tài chính vs Nhân sự): dùng khóa `hr_job_code` bất biến theo phòng ban (`FIN_ANALYST` vs `HR_ANALYST`) thay vì chuỗi tên hiển thị `title_name`.
+            2. Đổi ánh xạ `hr_title_to_functional_roles` khi tái cơ cấu: chạy mô phỏng diff quyền trước khi áp dụng để phát hiện người dùng bị mất quyền đang cần thiết hoặc nhận thêm quyền xung đột SoD.
         readmeRelated:
           anchorList: []
       - index: 3
         situation: "Một role `Project Viewer` được cấp quyền đọc mọi dự án trên hệ thống dù người dùng chỉ phụ trách một dự án cụ thể, dẫn đến truy cập vượt phạm vi công việc."
         resolve: "Áp dụng mô hình gán role theo phạm vi tài nguyên (scoped role assignment): gắn role Project Viewer kèm định danh phạm vi cụ thể (project_id) thay vì gán ở cấp toàn cục, và bắt buộc tầng thực thi kiểm tra người dùng sở hữu role đúng trên dự án đang truy cập."
         knowledge: "RBAC thuần túy định nghĩa ai được làm hành động gì nhưng không giới hạn đối tượng tài nguyên cụ thể nếu thiếu khái niệm phạm vi (resource scope). Kết hợp role với phạm vi đối tượng là cơ chế chuẩn để ngăn truy cập chéo dự án."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Bảng gán quyền chỉ có 2 cột `(user_id, role_id)`. Do đó, khi gán `Project Viewer` cho một nhân viên, hệ thống chỉ biết `has_role(user, 'Project Viewer') == true` và mở quyền đọc tất cả mọi dự án thay vì chỉ dự án được phân công.
+          - **Phản ví dụ kiểm tra RBAC toàn cục thiếu phạm vi tài nguyên:**
+            ```python
+            # Before (lỗi): Chỉ kiểm tra có role hay không, bỏ qua project_id!
+            def can_view_project_bad(user_roles: list[str], target_project_id: str) -> bool:
+                return "Project Viewer" in user_roles
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Mô hình Scoped Role Assignment `(user_id, role_id, scope_type, scope_id)` + Policy Kiểm tra Phạm vi (`scoped_rbac.sql` & `scoped_rbac.rego`):**
+          ```sql
+          -- After: Ràng buộc mọi role assignment vào scope_type & scope_id cụ thể
+          CREATE TABLE rbac_scoped_assignments (
+            assignment_id UUID PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            role_id TEXT NOT NULL,
+            scope_type TEXT NOT NULL CHECK (scope_type IN ('ORG', 'PROJECT', 'TEAM')),
+            scope_id TEXT NOT NULL, -- Ví dụ: 'proj-alpha-01'
+            expires_at TIMESTAMPTZ,
+            UNIQUE (user_id, role_id, scope_type, scope_id)
+          );
+          ```
+
+          ```rego
+          # scoped_rbac.rego - Bắt buộc khớp đồng thời role, action và đúng scope tài nguyên đích
+          package iam.rbac.scoped
+
+          default allow = false
+
+          role_actions := {
+            "Project Viewer": {"project:read", "task:read"},
+            "Project Editor": {"project:read", "task:read", "task:write"},
+          }
+
+          allow if {
+            some assignment in input.userAssignments
+            assignment.scopeType == "PROJECT"
+            assignment.scopeId == input.targetProjectId
+            input.action in role_actions[assignment.roleId]
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng OPA từ chối truy cập sang `proj-beta-02` khi user chỉ có `Project Viewer` trên `proj-alpha-01`:**
+            ```bash
+            opa eval -d scoped_rbac.rego \
+              -i '{"userAssignments":[{"roleId":"Project Viewer","scopeType":"PROJECT","scopeId":"proj-alpha-01"}],"targetProjectId":"proj-beta-02","action":"project:read"}' \
+              "data.iam.rbac.scoped.allow"
+            # Kỳ vọng: false
+            ```
+          - **Case biên tự thực hành:**
+            1. Người dùng có quyền cấp cha (`scopeType: "ORG", scopeId: "org-1"`) cần đọc mọi dự án thuộc `org-1`: hỗ trợ kiểm tra phân cấp scope tường minh (`targetProject.parentOrgId == assignment.scopeId`), tuyệt đối không dùng chuỗi wildcard `"*"` một cách lỏng lẻo.
+            2. API liệt kê danh sách dự án (`GET /projects`): truy vấn phải `JOIN` trực tiếp với `rbac_scoped_assignments` theo `user_id` (hoặc áp dụng PostgreSQL Row-Level Security) để không trả về dự án ngoài phạm vi.
         readmeRelated:
           anchorList: []
       - index: 4
         situation: "Role `Regional Manager` kế thừa role `Manager`, nhưng role cha vừa được bổ sung quyền xem lương toàn công ty khiến tất cả quản lý khu vực nhận quyền nhạy cảm ngoài dự kiến."
         resolve: "Ngừng kế thừa tự động quyền nhạy cảm từ role cha xuống toàn bộ nhánh con; tách quyền xem lương toàn công ty thành một role chuyên biệt độc lập không nằm trong chuỗi kế thừa của Manager, đồng thời thực hiện phân tích tác động cây kế thừa trước khi sửa đổi bất kỳ role cha nào."
         knowledge: "Trong Hierarchical RBAC, mọi permission bổ sung vào role cha sẽ lan truyền sang các role kế thừa liên quan. Thiếu kiểm soát tác động trên cây phân cấp khiến một thay đổi nhỏ ở role gốc gây leo thang đặc quyền diện rộng."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Cây phân cấp đặt `Regional Manager -> inherits -> Manager` (trong thiết kế kế thừa quyền từ cha xuống con hoặc gộp nhầm chiều kế thừa). Khi bổ sung quyền `payroll:company_wide:read` vào `Manager`, toàn bộ quản lý khu vực tự động nhận quyền xem lương toàn công ty ngoài phạm vi.
+          - **Phản ví dụ cấu trúc kế thừa sai làm lan truyền quyền nhạy cảm:**
+            ```yaml
+            # Before (lỗi): Thêm quyền toàn công ty vào role nền dùng chung cho cây kế thừa
+            hierarchy:
+              Manager:
+                permissions: ["team:schedule:read", "payroll:company_wide:read"] # Lan sang mọi nhánh con!
+              Regional Manager:
+                inherits: ["Manager"]
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Tách Quyền Nhạy Cảm Khỏi Cây Kế Thừa + Công Cụ Phân Tích Tác Động Cây Phân Cấp Trước Thay Đổi (`hierarchy_impact_check.py`):**
+          ```yaml
+          # After: Role cơ sở chỉ giữ quyền tối thiểu chung; quyền xem lương tách thành role độc lập ngoài cây kế thừa
+          hierarchy:
+            Manager:
+              permissions: ["team:schedule:read"]
+            Regional Manager:
+              inherits: ["Manager"]
+            Global_Payroll_Auditor:
+              inherits: [] # Độc lập, không kế thừa và không bị kế thừa!
+              permissions: ["payroll:company_wide:read"]
+          ```
+
+          ```python
+          def compute_inheritance_blast_radius(hierarchy: dict, target_role: str, new_perm: str, user_roles: dict) -> dict:
+              # Tìm tất cả các role con/cháu đang kế thừa target_role
+              impacted_roles = {target_role}
+              changed = True
+              while changed:
+                  changed = False
+                  for role_name, cfg in hierarchy.items():
+                      if any(parent in impacted_roles for parent in cfg.get("inherits", [])) and role_name not in impacted_roles:
+                          impacted_roles.add(role_name)
+                          changed = True
+
+              impacted_users = [u for u, roles in user_roles.items() if set(roles) & impacted_roles]
+              return {
+                  "modifiedRole": target_role,
+                  "addedPermission": new_perm,
+                  "impactedRoles": sorted(impacted_roles),
+                  "impactedUserCount": len(impacted_users),
+              }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng phân tích blast radius trước khi sửa role cha trong CI/CD:**
+            ```bash
+            python -c "from hierarchy_impact_check import compute_inheritance_blast_radius as chk; \
+              h={'Manager':{'inherits':[]},'Regional Manager':{'inherits':['Manager']},'Area Lead':{'inherits':['Regional Manager']}}; \
+              ur={'u1':['Regional Manager'],'u2':['Area Lead'],'u3':['Viewer']}; \
+              res = chk(h, 'Manager', 'payroll:company_wide:read', ur); \
+              assert res['impactedUserCount'] == 2 and 'Area Lead' in res['impactedRoles']; print(res)"
+            ```
+          - **Case biên tự thực hành:**
+            1. Chú ý chiều kế thừa chuẩn trong NIST RBAC (Senior role kế thừa quyền của Junior role, hay Junior kế thừa từ Base template): dù theo quy ước nào, mọi công cụ quản trị đều phải hiển thị **đồ thị lan truyền hiệu lực** trước khi cho phép lưu thay đổi quyền trên một role có liên kết kế thừa.
+            2. Role độc lập `Global_Payroll_Auditor` cũng phải được khóa cứng bằng rule CI: không cho phép bất kỳ role nào khác khai báo `inherits: ["Global_Payroll_Auditor"]`.
         readmeRelated:
           anchorList: []
       - index: 5
         situation: "Hai role trong hệ thống phân cấp kế thừa lẫn nhau qua nhiều nhánh, làm tập quyền hiệu lực khó dự đoán và công cụ quản trị không phát hiện được vòng lặp kế thừa."
         resolve: "Áp đặt cấu trúc đồ thị có hướng không chu trình (DAG) cho cây phân cấp role: bổ sung kiểm tra phát hiện chu trình ở tầng quản trị trước khi lưu bất kỳ quan hệ kế thừa mới nào, giới hạn độ sâu kế thừa hợp lý và cung cấp công cụ tính toán trước tập quyền hiệu lực của từng role."
         knowledge: "Chuẩn RBAC phân cấp bắt buộc quan hệ kế thừa phải tạo thành thứ tự bộ phận không có chu trình (DAG). Chu trình kế thừa làm các role trong vòng lặp đồng nhất hóa toàn bộ quyền của nhau, khiến tập quyền hiệu lực trở nên khó dự đoán và mất kiểm soát."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Bảng `role_inheritance(child_role, parent_role)` không kiểm tra tính phi chu trình (DAG) khi thêm cạnh mới, tạo thành vòng lặp gián tiếp: `Role_A -> Role_B -> Role_C -> Role_A`. Hậu quả là bộ tính toán quyền bị lặp vô hạn (StackOverflow/infinite loop) hoặc cả 3 role gộp chung toàn bộ quyền của nhau thành một khối đặc quyền mất kiểm soát.
+          - **Phản ví dụ đồ thị phân cấp có chu trình 3 nút:**
+            ```text
+            # Before (lỗi): Role_A kế thừa Role_B -> Role_B kế thừa Role_C -> Role_C kế thừa Role_A (Vòng lặp!)
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Bộ Kiểm Chứng DAG (Cycle Detection + Max Depth + Effective Permission Resolver) (`rbac_dag_validator.py`):**
+          ```python
+          def validate_and_resolve_dag(edges: dict[str, list[str]], direct_perms: dict[str, set[str]], max_depth: int = 4) -> dict:
+              """
+              After: Đảm bảo cây phân cấp role là DAG hợp lệ, giới hạn độ sâu <= max_depth,
+              và tính trước tập quyền hiệu lực của từng role.
+              """
+              WHITE, GRAY, BLACK = 0, 1, 2
+              color = {node: WHITE for node in edges}
+
+              def dfs(node: str, depth: int) -> set[str]:
+                  if depth > max_depth:
+                      raise ValueError(f"HIERARCHY_DEPTH_EXCEEDED: role '{node}' depth={depth} > {max_depth}")
+                  color[node] = GRAY
+                  eff = set(direct_perms.get(node, set()))
+                  for parent in edges.get(node, []):
+                      if color.get(parent, WHITE) == GRAY:
+                          raise ValueError(f"CYCLE_DETECTED: edge {node} -> {parent} creates inheritance cycle")
+                      eff |= dfs(parent, depth + 1)
+                  color[node] = BLACK
+                  return eff
+
+              resolved = {}
+              for role in edges:
+                  resolved[role] = sorted(dfs(role, 0))
+              return resolved
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng phát hiện chu trình 3 bước & từ chối độ sâu quá giới hạn:**
+            ```bash
+            python -c "from rbac_dag_validator import validate_and_resolve_dag as val; \
+              cyclic = {'A':['B'],'B':['C'],'C':['A']}; \
+              try: val(cyclic, {}); assert False \
+              except ValueError as e: assert 'CYCLE_DETECTED' in str(e); print('Cycle blocked:', e)"
+            ```
+          - **Case biên tự thực hành:**
+            1. Hai nhánh kế thừa giao nhau không phải chu trình (Diamond Inheritance: `D -> B`, `D -> C`, `B -> A`, `C -> A`): đây là **DAG hợp lệ**! Cần chú ý dùng `color[node] = BLACK` để không báo nhầm Diamond Inheritance là chu trình, nhưng vẫn tính `depth` đúng theo đường dài nhất.
+            2. Đề phòng người dùng sửa trực tiếp bảng `role_inheritance` dưới SQL: bổ sung trigger PostgreSQL kiểm tra không tồn tại đường đi từ `NEW.parent_role` quay về `NEW.child_role` bằng `WITH RECURSIVE` trước khi `INSERT`/`UPDATE`.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -51,35 +381,317 @@ caseStudy:
         situation: "Một nhân viên có thể tạo yêu cầu thanh toán và tự phê duyệt yêu cầu đó vì hai quyền nằm trong hai role riêng biệt được cấp hợp lệ cho cùng tài khoản."
         resolve: "Thiết lập quy tắc Static Separation of Duties (SSoD) ở hệ thống quản trị IAM để cấm gán đồng thời hai role tạo yêu cầu và phê duyệt thanh toán cho cùng một người dùng; kết hợp kiểm tra ở tầng nghiệp vụ rằng người phê duyệt không phải là người khởi tạo giao dịch."
         knowledge: "Phân tách nhiệm vụ tĩnh (Static SoD) ngăn chặn xung đột ngay tại thời điểm cấp phát role bằng cách không cho phép một chủ thể sở hữu đồng thời hai vai trò đối nghịch, qua đó triệt tiêu nguy cơ tự tạo và tự duyệt giao dịch gian lận."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Hệ thống IAM cho phép gán đồng thời cả `Payment_Requester` và `Payment_Approver` cho cùng một nhân viên, đồng thời tầng API phê duyệt thanh toán (`POST /payments/{id}/approve`) chỉ kiểm tra user có role `Payment_Approver` hay không mà không kiểm tra `approver_id != requester_id`.
+          - **Phản ví dụ cấu hình cho phép tự tạo & tự duyệt thanh toán:**
+            ```sql
+            -- Before (lỗi): Không có ràng buộc Static SoD lúc gán role và không kiểm tra maker != checker lúc duyệt
+            INSERT INTO user_roles (user_id, role_id) VALUES ('emp_42', 'Payment_Requester'), ('emp_42', 'Payment_Approver');
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Lớp 1 (Static SoD trong IAM/OPA) + Lớp 2 (Kiểm tra Maker != Checker tại DB/API) (`ssod_payment_guard.rego` & `maker_checker.sql`):**
+          ```rego
+          # After (Static SoD): Cấm gán đồng thời hai role xung đột cho cùng một người dùng
+          package iam.rbac.ssod
+
+          mutually_exclusive_pairs := [
+            {"Payment_Requester", "Payment_Approver"},
+            {"Vendor_Creator", "Vendor_Payer"},
+          ]
+
+          deny[msg] if {
+            some pair in mutually_exclusive_pairs
+            every r in pair {
+              r in input.proposedUserRoles
+            }
+            msg := sprintf("SSOD_CONFLICT: user '%s' cannot hold mutually exclusive roles %v", [input.userId, pair])
+          }
+          ```
+
+          ```sql
+          -- Lớp phòng vệ thứ 2 ở tầng nghiệp vụ (DB Constraint): Không bao giờ cho phép người tạo tự duyệt giao dịch
+          CREATE TABLE payment_requests (
+            request_id UUID PRIMARY KEY,
+            requester_id TEXT NOT NULL,
+            approver_id TEXT,
+            status TEXT NOT NULL CHECK (status IN ('PENDING', 'APPROVED', 'REJECTED')),
+            CONSTRAINT chk_maker_not_checker CHECK (approver_id IS NULL OR approver_id <> requester_id)
+          );
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng OPA & SQL chặn cả gán role trùng lẫn tự duyệt:**
+            ```bash
+            opa eval -d ssod_payment_guard.rego \
+              -i '{"userId":"emp_42","proposedUserRoles":["Payment_Requester","Payment_Approver"]}' \
+              "data.iam.rbac.ssod.deny"
+            ```
+          - **Case biên tự thực hành:**
+            1. Nhân viên tạo giao dịch bằng tài khoản chính `emp_42`, rồi đăng nhập một tài khoản dịch vụ/tài khoản phụ thứ hai của chính mình để phê duyệt: bắt buộc neo quy tắc SoD và `requester_id <> approver_id` vào **canonical HR person ID** (không chỉ kiểm tra username đăng nhập).
+            2. Nhân viên giữ `Payment_Requester` từ trước khi bật quy tắc SoD nay xin đổi sang `Payment_Approver`: quy trình cấp `Payment_Approver` phải tự động thu hồi `Payment_Requester` (hoặc chặn cho đến khi role cũ được gỡ).
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Hệ thống cho phép người dùng kích hoạt role `Requester` và `Approver` trong cùng một session, dù chính sách Dynamic Separation of Duties yêu cầu hai vai trò này không được hoạt động đồng thời."
         resolve: "Triển khai kiểm soát Dynamic Separation of Duties (DSoD) trong tầng quản lý phiên: khi người dùng đã kích hoạt role Requester trong phiên hiện tại, hệ thống từ chối kích hoạt thêm role Approver trong cùng phiên đó (hoặc yêu cầu hủy kích hoạt role cũ/tạo phiên tách biệt kèm kiểm soát bước giao dịch)."
         knowledge: "Dynamic SoD (DSD) cho phép một người dùng được gán nhiều role xung đột trong hồ sơ nhưng cấm kích hoạt chúng đồng thời trong cùng một phiên làm việc. Điều này vừa hỗ trợ nhu cầu công việc linh hoạt theo thời điểm vừa bảo đảm nguyên tắc kiểm soát chéo."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Người dùng `emp_88` được phép sở hữu cả `Requester` và `Approver` (để hỗ trợ linh hoạt theo ca trực), nhưng khi cấp phát phiên/JWT, hệ thống nhồi tất cả role vào claim `active_roles: ["Requester", "Approver"]` cùng lúc thay vì thực thi **Dynamic SoD** ở bước kích hoạt role trong phiên.
+          - **Phản ví dụ phiên JWT kích hoạt đồng thời hai role xung đột:**
+            ```json
+            // Before (lỗi): Kích hoạt cả 2 role đối nghịch trong cùng một session!
+            {
+              "sub": "emp_88",
+              "session_id": "sess-991",
+              "active_roles": ["Requester", "Approver"]
+            }
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Bộ quản lý Phiên Dynamic SoD (`dsod_session_manager.py` & `dsod_policy.rego`):**
+          ```python
+          # After: Chỉ cho phép kích hoạt 1 trong 2 role đối nghịch tại cùng một thời điểm trong session
+          DSOD_CONFLICT_PAIRS = [{"Requester", "Approver"}]
+
+          class DsodSessionController:
+              def __init__(self, user_assigned_roles: dict[str, set[str]]):
+                  self.assigned = user_assigned_roles
+                  self.active_by_session: dict[str, set[str]] = {}
+
+              def activate_role(self, session_id: str, user_id: str, role_to_activate: str) -> set[str]:
+                  if role_to_activate not in self.assigned.get(user_id, set()):
+                      raise PermissionError(f"User {user_id} is not assigned role {role_to_activate}")
+
+                  current_active = self.active_by_session.setdefault(session_id, set())
+                  candidate = current_active | {role_to_activate}
+                  for pair in DSOD_CONFLICT_PAIRS:
+                      if pair.issubset(candidate):
+                          raise PermissionError(f"DSOD_SESSION_CONFLICT: cannot activate {role_to_activate} while {current_active} active")
+                  current_active.add(role_to_activate)
+                  return set(current_active)
+
+              def deactivate_role(self, session_id: str, role_to_drop: str) -> set[str]:
+                  current_active = self.active_by_session.setdefault(session_id, set())
+                  current_active.discard(role_to_drop)
+                  return set(current_active)
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng DSoD chặn kích hoạt role xung đột thứ 2 trong cùng phiên & cho phép sau khi deactivate:**
+            ```bash
+            python -c "from dsod_session_manager import DsodSessionController; \
+              ctl = DsodSessionController({'emp_88': {'Requester', 'Approver'}}); \
+              ctl.activate_role('s1', 'emp_88', 'Requester'); \
+              try: ctl.activate_role('s1', 'emp_88', 'Approver'); assert False \
+              except PermissionError as e: assert 'DSOD_SESSION_CONFLICT' in str(e); \
+              ctl.deactivate_role('s1', 'Requester'); \
+              assert ctl.activate_role('s1', 'emp_88', 'Approver') == {'Approver'}; print('DSoD session control OK')"
+            ```
+          - **Case biên tự thực hành:**
+            1. Người dùng mở **hai trình duyệt/hai phiên song song** (`sess_1` giữ `Requester`, `sess_2` kích hoạt `Approver`) để tự tạo ở tab 1 và tự duyệt ở tab 2: ngoài DSoD ở cấp phiên, bắt buộc kiểm tra đối tượng ở tầng nghiệp vụ (`approver_id <> requester_id`) và có thể áp dụng ràng buộc không được mở 2 phiên xung đột cùng thời điểm hoặc trên cùng object.
+            2. Dùng Stateless JWT khiến `deactivate_role` không thu hồi được JWT cũ đã phát hành: khi đổi `active_roles` trong phiên, cấp token mới có `session_epoch` tăng lên và kiểm tra `session_epoch` tại gateway/Redis store.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Một người dùng có role `Tenant Administrator` tại công ty con A nhưng giao diện quản trị cho phép đổi tenant trên URL và xem người dùng của công ty con B."
         resolve: "Ràng buộc role quản trị theo đúng phạm vi tenant (tenant-scoped role assignment) và bắt buộc xác minh ở phía máy chủ trên mọi API quản trị rằng người dùng sở hữu role hợp lệ tại đúng tenant đích được yêu cầu, tuyệt đối không tin tham số tenant từ URL hay client mà bỏ qua kiểm tra phạm vi."
         knowledge: "Role quản trị tenant chỉ có giá trị trong ranh giới tenant nơi role đó được cấp. Thiếu kiểm tra ranh giới tenant ở phía server biến lỗi tin cậy tham số URL (IDOR) thành lỗ hổng leo thang đặc quyền sang tenant khác."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Backend admin endpoint `/api/v1/tenants/{tenantId}/users` chỉ kiểm tra người dùng có role `Tenant Administrator` (dạng boolean/string role không gắn scope) mà không kiểm tra `tenantId` trong URL có khớp với tenant nơi role đó được cấp hay không.
+          - **Phản ví dụ endpoint quản trị bỏ qua kiểm tra tenant scope trên server:**
+            ```python
+            # Before (lỗi): Chỉ check role == "Tenant Administrator", tin mù quáng tenant_id trên URL!
+            def list_tenant_users_bad(current_user, url_tenant_id: str, db):
+                if "Tenant Administrator" not in current_user.roles:
+                    raise PermissionError("Forbidden")
+                return db.query("SELECT * FROM users WHERE tenant_id = %s", (url_tenant_id,))
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Server-Side Tenant Scope Enforcement + PostgreSQL Row-Level Security (`tenant_scoped_admin.rego` & `tenant_rls.sql`):**
+          ```rego
+          # After (OPA Server-Side Policy): Xác minh role phải khớp chính xác tenantId của tài nguyên đích
+          package api.admin.tenant
+
+          default allow = false
+
+          allow if {
+            some grant in input.auth.scopedRoles
+            grant.role == "Tenant Administrator"
+            grant.tenantId == input.request.pathTenantId
+          }
+          ```
+
+          ```sql
+          -- Lớp bảo vệ thứ 2 ngay tại tầng Database (PostgreSQL RLS) chống rò rỉ dữ liệu chéo tenant
+          ALTER TABLE users ENABLE ROW LEVEL SECURITY;
+
+          CREATE POLICY enforce_tenant_isolation ON users
+            FOR ALL
+            USING (tenant_id = current_setting('app.verified_tenant_id', true));
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng OPA từ chối truy cập URL của `tenant-B` khi token chỉ quản trị `tenant-A`:**
+            ```bash
+            opa eval -d tenant_scoped_admin.rego \
+              -i '{"auth":{"scopedRoles":[{"role":"Tenant Administrator","tenantId":"tenant-A"}]},"request":{"pathTenantId":"tenant-B"}}' \
+              "data.api.admin.tenant.allow"
+            # Kỳ vọng: false
+            ```
+          - **Case biên tự thực hành:**
+            1. Người dùng gửi `user_id` của `tenant-B` vào API chi tiết `GET /api/v1/tenants/tenant-A/users/{user_id_of_B}` (mismatch giữa `pathTenantId` và bản ghi con): luôn lọc truy vấn SQL theo điều kiện kép `WHERE tenant_id = verified_tenant_id AND user_id = target_user_id`.
+            2. `Platform Super Admin` cần hỗ trợ đa tenant: tách hẳn thành `platform_support_ro` có cơ chế break-glass/audit ghi rõ `target_tenant_id`, tuyệt đối không tái sử dụng role `Tenant Administrator`.
         readmeRelated:
           anchorList: []
       - index: 3
         situation: "Quản trị viên chi nhánh được phép tạo role cho đơn vị mình, nhưng có thể gán role mới quyền quản trị toàn tổ chức vì phạm vi ủy quyền không được ràng buộc theo organizational unit."
         resolve: "Áp dụng kiểm soát Administrative RBAC (ARBAC) kết hợp ranh giới quyền tối đa (permission boundary): quản trị viên chi nhánh chỉ được phép chọn tập permission nằm trong phạm vi cho phép của đơn vị (OU) mình và không thể tạo role có quyền vượt quá ranh giới OU hay quyền của chính người tạo."
         knowledge: "Ủy quyền quản trị cục bộ mà không giới hạn trần quyền hạn (permission ceiling) và phạm vi đơn vị tổ chức sẽ tạo ra lỗ hổng tự tạo role siêu quyền (privilege escalation via role creation)."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Hệ thống cấp cho `Branch_Admin_HCM` quyền `iam:role:create` và `iam:role:assign`, nhưng API `POST /roles` không kiểm tra tập permission và scope của role mới tạo. `Branch_Admin_HCM` có thể tự tạo một role mới chứa `"*"` hoặc `"org:billing:admin"` rồi tự gán cho mình để chiếm quyền toàn tổ chức.
+          - **Phản ví dụ API tạo role thiếu ARBAC Permission Boundary:**
+            ```json
+            // Before (lỗi): Branch_Admin_HCM gửi payload tạo role có scope ORG và quyền siêu quản trị -> hệ thống cho phép!
+            {
+              "actor": "branch_admin_hcm",
+              "newRoleName": "hcm_helper",
+              "scope": "ORG_WIDE",
+              "permissions": ["org:users:admin", "org:billing:write"]
+            }
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Chính sách ARBAC Permission Ceiling & OU Scope Boundary (`arbac_boundary.rego`):**
+          ```rego
+          # After (OPA ARBAC Gate):
+          # 1. Role tạo mới bắt buộc nằm trong đúng OU của người tạo
+          # 2. Tập permissions của role mới phải là tập con của Permission Ceiling của OU đó
+          # 3. Không cho phép người tạo tự cấp quyền vượt quá quyền chính mình đang nắm (No-Escalation Rule)
+          package iam.arbac
+
+          default allow_create_or_update_role = false
+
+          ou_permission_ceiling := {
+            "OU_HCM": {"ou:users:read", "ou:users:create", "ou:tickets:manage"},
+            "OU_HAN": {"ou:users:read", "ou:users:create", "ou:tickets:manage"},
+          }
+
+          allow_create_or_update_role if {
+            actor_ou := input.actor.ou
+            input.newRole.scopeOu == actor_ou
+            ceiling := ou_permission_ceiling[actor_ou]
+
+            every p in input.newRole.permissions {
+              p in ceiling
+              p in input.actor.effectivePermissions
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng OPA chặn `Branch_Admin_HCM` tạo role vượt OU hoặc chứa quyền ngoài `ou_permission_ceiling`:**
+            ```bash
+            opa eval -d arbac_boundary.rego \
+              -i '{"actor":{"ou":"OU_HCM","effectivePermissions":["ou:users:read","ou:users:create"]},"newRole":{"scopeOu":"OU_HCM","permissions":["org:billing:write"]}}' \
+              "data.iam.arbac.allow_create_or_update_role"
+            # Kỳ vọng: false
+            ```
+          - **Case biên tự thực hành:**
+            1. `Branch_Admin_HCM` tạo role hợp lệ trong `OU_HCM`, nhưng sau đó lách bằng cách gán role đó cho một tài khoản khác thuộc `OU_HAN` (cross-OU assignment): bổ sung ràng buộc `targetUser.ou == actor.ou` trong API gán role.
+            2. `Branch_Admin_HCM` có quyền gọi API tạo role kế thừa (`inherits: ["Global_Org_Admin"]`): chặn triệt để quyền khai báo `inherits` trỏ tới các role ngoài `actor_ou` hoặc có permission nằm ngoài `ceiling`.
         readmeRelated:
           anchorList: []
       - index: 4
         situation: "Role `Document Editor` cho phép sửa mọi tài liệu, trong khi quyết định truy cập thực tế còn cần xét chủ sở hữu tài liệu và mức phân loại bảo mật của từng hồ sơ."
         resolve: "Kết hợp mô hình lai RBAC + ABAC: dùng RBAC để kiểm soát quyền chức năng thô (vai trò có được phép thực hiện thao tác chỉnh sửa tài liệu hay không) và bổ sung kiểm tra điều kiện thuộc tính ở lớp tài nguyên (đối chiếu chủ sở hữu, mức clearance của người dùng với nhãn bảo mật của hồ sơ) thay vì tạo hàng loạt role riêng theo từng mức tài liệu."
         knowledge: "RBAC thuần túy không thể biểu đạt hiệu quả các quy tắc phụ thuộc vào thuộc tính động của từng bản ghi như chủ sở hữu hay nhãn phân loại. Mô hình kết hợp RBAC cho vai trò chức năng và ABAC cho ngữ cảnh tài nguyên tránh được bùng nổ role mà vẫn bảo đảm phân quyền hạt mịn."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Hệ thống chỉ dùng RBAC thuần túy (`if "Document Editor" in user.roles: allow edit`), không kiểm tra thuộc tính động của tài nguyên (`document.owner_id`, `document.classification`, `document.department`) và thuộc tính chủ thể (`user.clearance_level`). Bất kỳ ai có role `Document Editor` đều sửa được cả tài liệu `Confidential/Restricted` của bộ phận khác.
+          - **Phản ví dụ kiểm tra phân quyền chỉ dựa vào tên Role:**
+            ```python
+            # Before (lỗi): Có role Document Editor là sửa được mọi tài liệu bất chấp owner và nhãn bảo mật!
+            def can_edit_document_bad(user, doc) -> bool:
+                return "Document Editor" in user.roles
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Chính sách Lai RBAC + ABAC (Bell-LaPadula/Clearance + Ownership Check) (`hybrid_rbac_abac.rego`):**
+          ```rego
+          # After: RBAC kiểm tra năng lực chức năng + ABAC kiểm tra clearance level và owner/department
+          package docs.authz
+
+          default allow = false
+
+          clearance_rank := {
+            "Public": 0,
+            "Internal": 1,
+            "Confidential": 2,
+            "Restricted": 3,
+          }
+
+          role_actions := {
+            "Document Viewer": {"doc:read"},
+            "Document Editor": {"doc:read", "doc:edit"},
+          }
+
+          # Quy tắc 1: Chủ sở hữu có role Editor được sửa tài liệu của mình (nếu đủ clearance)
+          allow if {
+            has_rbac_action
+            input.subject.id == input.resource.ownerId
+            clearance_sufficient
+          }
+
+          # Quy tắc 2: Hoặc cùng phòng ban, có role Editor, và tài liệu không khóa riêng tư (ownerOnly == false)
+          allow if {
+            has_rbac_action
+            input.subject.department == input.resource.department
+            input.resource.ownerOnly == false
+            clearance_sufficient
+          }
+
+          has_rbac_action if {
+            some r in input.subject.roles
+            input.action in role_actions[r]
+          }
+
+          clearance_sufficient if {
+            clearance_rank[input.subject.clearance] >= clearance_rank[input.resource.classification]
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng OPA chặn `Document Editor` sửa tài liệu `Restricted` khi clearance chỉ là `Internal`:**
+            ```bash
+            opa eval -d hybrid_rbac_abac.rego \
+              -i '{"subject":{"id":"u1","roles":["Document Editor"],"department":"FIN","clearance":"Internal"},"resource":{"ownerId":"u2","department":"FIN","ownerOnly":false,"classification":"Restricted"},"action":"doc:edit"}' \
+              "data.docs.authz.allow"
+            # Kỳ vọng: false
+            ```
+          - **Case biên tự thực hành:**
+            1. Người dùng chuyển phòng ban (`FIN -> MKT`): nhờ kiểm tra động thuộc tính `input.subject.department == input.resource.department`, quyền sửa tài liệu phòng `FIN` tự động mất hiệu lực ngay lập tức mà không cần tạo/xóa hàng trăm role riêng theo từng phòng.
+            2. Tài liệu bị thiếu nhãn phân loại (`classification == null`): quy tắc `clearance_rank[null]` trả về undefined nên `allow` mặc định `false` (**fail-closed**).
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -89,35 +701,333 @@ caseStudy:
         situation: "Một role đặc quyền được phê duyệt trong 24 giờ nhưng job thu hồi bị lỗi, khiến assignment tiếp tục tồn tại nhiều tuần sau khi nhu cầu xử lý sự cố kết thúc."
         resolve: "Lưu mốc thời gian hết hạn (expires_at) trực tiếp trên bản ghi assignment và bắt buộc kiểm tra điều kiện current_time < expires_at ngay tại thời điểm đánh giá quyền (fail-closed khi hết hạn) thay vì chỉ tin vào job dọn dẹp chạy nền. Đồng thời thiết lập giám sát cảnh báo khi job thu hồi thất bại hoặc tồn tại assignment quá hạn."
         knowledge: "Nếu quyền tạm thời chỉ dựa vào tác vụ thu hồi bất đồng bộ mà lớp kiểm tra quyền không tự kiểm chứng thời hạn hiệu lực, mọi lỗi lập lịch hoặc gián đoạn job đều biến quyền tạm thời thành quyền thường trực ngoài ý muốn."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Quyền tạm thời 24 giờ chỉ lưu một dòng bình thường trong bảng `user_roles(user_id, role_id)` và trông chờ vào cronjob ban đêm chạy `DELETE` sau 24 giờ. Khi cronjob bị lỗi kết nối hoặc crash, role đặc quyền trở thành **quyền thường trực** suốt nhiều tuần vì lớp đánh giá quyền không kiểm tra `expires_at`.
+          - **Phản ví dụ truy vấn kiểm tra quyền bỏ qua `expires_at`:**
+            ```sql
+            -- Before (lỗi): Kiểm tra role assignment không kiểm tra expires_at -> phụ thuộc 100% vào job dọn dẹp!
+            SELECT EXISTS (
+              SELECT 1 FROM user_roles WHERE user_id = $1 AND role_id = 'prod_db_admin'
+            );
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Cưỡng chế Thời hạn tại Tầng Đánh giá (Fail-Closed Read-Time Check) + Cảnh báo Job Thu hồi Lỗi (`timebound_rbac.sql` & `timebound_eval.rego`):**
+          ```sql
+          -- After: Lưu cứng expires_at trên assignment và bắt buộc lọc thời hạn ngay trong query cấp phép
+          CREATE TABLE rbac_role_assignments (
+            assignment_id UUID PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            role_id TEXT NOT NULL,
+            granted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            expires_at TIMESTAMPTZ, -- NULL nếu permanent (chỉ cho role thường), NOT NULL bắt buộc cho role đặc quyền!
+            revoked_at TIMESTAMPTZ
+          );
+
+          -- Truy vấn đánh giá quyền thực tế (fail-closed ngay tại giây hết hạn bất chấp cronjob chết!)
+          SELECT role_id
+          FROM rbac_role_assignments
+          WHERE user_id = $1
+            AND revoked_at IS NULL
+            AND (expires_at IS NULL OR expires_at > NOW());
+          ```
+
+          ```rego
+          # timebound_eval.rego - Fail-closed tại PDP nếu thiếu expiresAt trên privileged role hoặc đã quá hạn
+          package iam.rbac.timebound
+
+          privileged_roles := {"prod_db_admin", "k8s_cluster_admin", "iam_security_admin"}
+
+          active_roles[r.roleId] if {
+            some r in input.assignments
+            r.revokedAt == null
+            not (r.roleId in privileged_roles)
+          }
+
+          active_roles[r.roleId] if {
+            some r in input.assignments
+            r.revokedAt == null
+            r.roleId in privileged_roles
+            r.expiresAtEpoch != null
+            input.nowEpoch < r.expiresAtEpoch
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng OPA từ chối role đặc quyền ngay khi quá `expiresAtEpoch` dù job thu hồi chưa chạy:**
+            ```bash
+            opa eval -d timebound_eval.rego \
+              -i '{"nowEpoch":1796140000,"assignments":[{"roleId":"prod_db_admin","revokedAt":null,"expiresAtEpoch":1796130000}]}' \
+              "data.iam.rbac.timebound.active_roles"
+            # Kỳ vọng: [] (rỗng - bị từ chối tức thì!)
+            ```
+          - **Case biên tự thực hành:**
+            1. Ứng dụng cấp JWT lúc `T = 23h59m` với hạn JWT 1 giờ (sống tới `T = 24h59m`), vượt quá `expires_at` của assignment là `T = 24h00m`: giới hạn `token_exp = min(now + max_jwt_ttl, assignment.expires_at)` để token tự hết hạn đúng mốc của assignment.
+            2. Theo dõi tồn đọng quá hạn do cronjob dọn dẹp lỗi: đặt Prometheus alert `count(rbac_expired_unrevoked_assignments) > 0` để phát hiện và sửa job dọn dẹp ngay trong vòng 15 phút.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Nhân viên chỉ cần quyền quản trị trong cửa sổ bảo trì nhưng role đặc quyền được gán cố định, khiến quyền có hiệu lực cả ngoài thời gian được phép."
         resolve: "Chuyển sang mô hình cấp quyền Just-In-Time (JIT): loại bỏ việc gán role quản trị cố định, thay bằng quyền đủ điều kiện kích hoạt (eligible role) chỉ cho phép nâng quyền trong đúng cửa sổ bảo trì đã được phê duyệt và tự động vô hiệu hóa ngay khi kết thúc thời hạn."
         knowledge: "Đặc quyền thường trực (standing privileges) mở rộng bề mặt rủi ro trong suốt thời gian nhàn rỗi ngoài nhu cầu công việc. Cơ chế JIT chỉ mở khóa đặc quyền trong đúng khung thời gian cần thiết để thu hẹp tối đa cửa sổ phơi nhiễm."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Toàn bộ kỹ sư vận hành được gán thường trực role `Prod_Infra_Admin` (`standing privilege`), dù họ chỉ cần thao tác nâng cấp hạ tầng trong cửa sổ bảo trì 2 giờ vào cuối tuần. Nếu tài khoản của một kỹ sư bị phish vào thứ Ba, kẻ tấn công sở hữu ngay đặc quyền quản trị production.
+          - **Phản ví dụ cấu hình gán đặc quyền thường trực (Standing Privilege):**
+            ```yaml
+            # Before (lỗi): Gán cố định role quản trị 24/7 suốt cả năm
+            roleAssignments:
+              - user: "sre_01@corp.example"
+                role: "Prod_Infra_Admin"
+                type: "PERMANENT_STANDING"
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Mô hình 2 Trạng thái JIT: `Eligible` (Thường trực không có quyền) -> `Active` (Chỉ mở trong cửa sổ bảo trì có Ticket) (`jit_elevation_policy.rego` & `jit_workflow.yaml`):**
+          ```yaml
+          # After: Tách trạng thái Eligible khỏi Active; bắt buộc có Change Ticket trong đúng cửa sổ bảo trì
+          apiVersion: iam.corp.example/v1
+          kind: JitRolePolicy
+          metadata:
+            role: "Prod_Infra_Admin"
+          spec:
+            allowPermanentAssignment: false
+            eligiblePrincipals: ["group:sre-oncall"]
+            elevationRequirements:
+              requireMfaStepUp: true
+              requireApprovedChangeTicket: true
+              enforceMaintenanceWindowMatch: true
+              maxActivationMinutes: 120
+          ```
+
+          ```rego
+          # jit_elevation_policy.rego - Kiểm chứng yêu cầu kích hoạt JIT khớp cửa sổ bảo trì
+          package iam.rbac.jit
+
+          default allow_elevation = false
+
+          allow_elevation if {
+            input.role in input.user.eligibleRoles
+            input.user.mfaStepUpVerified == true
+            input.ticket.status == "APPROVED"
+            input.nowEpoch >= input.ticket.windowStartEpoch
+            input.nowEpoch <= input.ticket.windowEndEpoch
+            input.requestedDurationSec <= 7200
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng OPA từ chối kích hoạt `Prod_Infra_Admin` ngoài cửa sổ bảo trì:**
+            ```bash
+            opa eval -d jit_elevation_policy.rego \
+              -i '{"role":"Prod_Infra_Admin","user":{"eligibleRoles":["Prod_Infra_Admin"],"mfaStepUpVerified":true},"ticket":{"status":"APPROVED","windowStartEpoch":2000,"windowEndEpoch":5000},"nowEpoch":1500,"requestedDurationSec":3600}' \
+              "data.iam.rbac.jit.allow_elevation"
+            # Kỳ vọng: false (chưa tới giờ bảo trì)
+            ```
+          - **Case biên tự thực hành:**
+            1. Cửa sổ bảo trì kết thúc (`nowEpoch > windowEndEpoch`) nhưng phiên làm việc của kỹ sư chưa đăng xuất: đặt thời hạn tối đa của token/role kích hoạt bằng `min(now + 7200, ticket.windowEndEpoch)` để quyền tự cắt đúng phút kết thúc bảo trì.
+            2. Sự cố khẩn cấp xảy ra ngoài giờ bảo trì (chưa có Change Ticket lập sẵn): tích hợp luồng **Emergency Incident Ticket** (P1/P2 PagerDuty ID) tự động kích hoạt JIT có phê duyệt ngang hàng (peer approval) và cảnh báo tức thì về kênh bảo mật.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Tài khoản break-glass được dùng khi hệ thống cấp quyền thông thường gặp sự cố, nhưng không có quy trình ghi lý do, thông báo người giám sát và rà soát các thao tác sau sự kiện."
         resolve: "Thiết lập quy trình quản trị chặt chẽ cho tài khoản break-glass: yêu cầu khai báo mã sự cố và lý do khi kích hoạt, phát cảnh báo tức thời tới đội an ninh và quản lý giám sát, ghi nhật ký bất biến toàn bộ thao tác thực hiện trong phiên khẩn cấp, và bắt buộc đổi thông tin xác thực kèm kiểm toán hậu kiểm ngay sau khi sự cố kết thúc."
         knowledge: "Tài khoản break-glass mang đặc quyền cao để cứu hộ khi hạ tầng IAM gián đoạn, nên không thể áp dụng các rào cản phê duyệt thông thường. Biện pháp kiểm soát cốt lõi cho break-glass là minh bạch tức thời, audit log chống sửa đổi và hậu kiểm bắt buộc."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Khi SSO/IAM chính gặp sự cố, kỹ sư lấy mật khẩu tài khoản break-glass để vào khôi phục RBAC, nhưng không phải khai báo `incidentId`, không có webhook báo về SecOps/Manager, log thao tác nằm chung trên hệ thống có thể bị xóa và không có checklist bắt buộc xoay vòng mật khẩu sau khi xong.
+          - **Phản ví dụ vận hành break-glass không dấu vết & không hậu kiểm:**
+            ```text
+            # Before (lỗi): Đăng nhập break-glass im lặng -> sửa quyền -> đăng xuất không ai hay biết!
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Playbook & Automation Giám sát + Hậu kiểm Break-Glass RBAC (`rbac_breakglass_governance.yaml` & `breakglass_alert.yml`):**
+          ```yaml
+          # After: Cảnh báo tức thì khi kích hoạt + Bắt buộc Ticket/Reason + Post-Incident Audit
+          groups:
+            - name: rbac-breakglass-alerts
+              rules:
+                - alert: RbacBreakGlassActivated
+                  expr: increase(iam_breakglass_sessions_started_total[1m]) > 0
+                  labels: { severity: p1-critical }
+                  annotations:
+                    summary: "CẢNH BÁO P1: Tài khoản Break-Glass RBAC vừa được kích hoạt bởi {{ $labels.initiator }}"
+          ```
+
+          ```python
+          # Wrapper bắt buộc khi mở phiên break-glass: ghi nhận incident_id, lý do, bắn cảnh báo SIEM & tạo ticket hậu kiểm
+          def start_breakglass_session(actor: str, incident_id: str, reason: str, siem_sink, pager_client) -> dict:
+              if not incident_id or len(reason.strip()) < 15:
+                  raise ValueError("BREAKGLASS_REQUIRES_INCIDENT_ID_AND_JUSTIFICATION")
+              event = {
+                  "event": "BREAKGLASS_SESSION_STARTED",
+                  "actor": actor,
+                  "incidentId": incident_id,
+                  "reason": reason,
+                  "postIncidentReviewRequired": True,
+              }
+              siem_sink.write_immutable(event)          # Ghi log sang kho WORM độc lập
+              pager_client.notify_supervisors(event)    # Báo tức thì SecOps + Engineering Director
+              return event
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng rule PromQL & kiểm tra wrapper chặn mở break-glass thiếu `incident_id` / lý do:**
+            ```bash
+            promtool check rules breakglass_alert.yml
+            python -c "from rbac_breakglass_governance import start_breakglass_session as s; \
+              try: s('ops1', '', 'fix'); assert False \
+              except ValueError: print('Break-glass justification gate OK')"
+            ```
+          - **Case biên tự thực hành:**
+            1. Chính hệ thống SIEM hoặc Pager nội bộ đang sập cùng lúc với IAM nên `siem_sink` không kết nối được: thiết kế tài khoản break-glass gửi log dự phòng sang kênh ngoại vi độc lập (ví dụ syslog/cloud trail tách biệt) để người ứng cứu không bị kẹt mà bằng chứng vẫn được lưu giữ.
+            2. Sau sự cố 48 giờ nhưng không ai ký biên bản hậu kiểm & đổi mật khẩu break-glass: tạo SLA nhắc leo thang tự động lên CISO nếu chưa hoàn tất xoay vòng credential break-glass trong vòng 4 giờ sau khi đóng sự cố.
         readmeRelated:
           anchorList: []
       - index: 3
         situation: "Một tài khoản dịch vụ dùng chung cho nhiều tiến trình tích hợp được gán role `System Operator`, khiến audit log không thể phân biệt workload nào đã thực hiện thay đổi dữ liệu."
         resolve: "Xóa bỏ tài khoản dịch vụ dùng chung; cấp phát danh tính dịch vụ (service identity) riêng biệt cho từng tiến trình tích hợp gắn với role có phạm vi tối thiểu tương ứng, giúp mọi bản ghi audit log đều truy vết chính xác đến đúng workload đã thực hiện thay đổi."
         knowledge: "Chia sẻ một service identity và role cho nhiều tiến trình tự động phá vỡ khả năng truy vết kiểm toán (accountability) và làm mất tính phân tách trách nhiệm giữa các dịch vụ trong điều tra sự cố."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Ba tiến trình tự động (`erp-sync`, `warehouse-etl`, `webhook-relay`) dùng chung một Service Account `svc_integration` mang role rộng `System Operator`. Khi dữ liệu đơn hàng bị sửa sai hàng loạt lúc 03:00 sáng, audit log chỉ ghi `actor = svc_integration`, không thể quy trách nhiệm xem tiến trình nào gây ra lỗi hoặc bị xâm nhập.
+          - **Phản ví dụ cấu hình Service Account dùng chung cho nhiều tiến trình:**
+            ```yaml
+            # Before (lỗi): 3 tiến trình dùng chung 1 service account & 1 role rộng
+            sharedIntegrationAccount:
+              serviceAccount: "svc_integration"
+              role: "System Operator"
+              consumers: ["erp-sync", "warehouse-etl", "webhook-relay"]
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Tách Biệt 1-to-1 Service Identity & Role Tối Thiểu Cho Từng Tiến Trình (`service_identity_isolation.yaml` & `audit_attribution.sql`):**
+          ```yaml
+          # After: Mỗi workload có danh tính định danh riêng (OIDC/mTLS SPIFFE ID) và role scoped tối thiểu
+          workloadIdentities:
+            erp-sync:
+              principal: "spiffe://corp.example/ns/integrations/sa/erp-sync-sa"
+              assignedRoles: ["orders_status_writer"]
+            warehouse-etl:
+              principal: "spiffe://corp.example/ns/analytics/sa/warehouse-etl-sa"
+              assignedRoles: ["orders_readonly_exporter"] # Không có quyền ghi/sửa!
+            webhook-relay:
+              principal: "spiffe://corp.example/ns/edge/sa/webhook-relay-sa"
+              assignedRoles: ["webhook_events_publisher"]
+          ```
+
+          ```sql
+          -- Audit log truy vết chính xác tới từng workload cụ thể
+          SELECT occurred_at, actor_principal, assigned_role, action, target_resource_id
+          FROM iam_data_audit_logs
+          WHERE action = 'orders:write'
+            AND occurred_at >= NOW() - INTERVAL '24 hours';
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng `warehouse-etl-sa` không thể sửa đơn hàng & audit log phân biệt rõ `actor_principal`:**
+            ```bash
+            # Kiểm tra RBAC trên Kubernetes/IAM: chỉ erp-sync-sa có quyền orders_status_writer
+            kubectl auth can-i update orders --as=system:serviceaccount:analytics:warehouse-etl-sa
+            # Kỳ vọng: no
+            ```
+          - **Case biên tự thực hành:**
+            1. Một tiến trình chạy nhiều bản sao (replica 1, replica 2) dưới cùng `erp-sync-sa`: ngoài `actor_principal`, ghi kèm `pod_name` / `workload_instance_id` (từ SPIFFE SVID hoặc STS `RoleSessionName`) vào audit log để truy vết chính xác tới từng instance.
+            2. Đã thu hồi `svc_integration` ở các tiến trình mới nhưng vẫn còn 1 script cũ chạy bằng token của `svc_integration`: theo dõi nhật ký đăng nhập của `svc_integration` trong 30 ngày cho đến khi 0 lượt dùng trước khi xóa vĩnh viễn `svc_integration`.
         readmeRelated:
           anchorList: []
       - index: 4
         situation: "Nhiều workload tự động dùng chung một service identity và role có quyền đọc secret của toàn bộ môi trường, làm một workload bị xâm nhập có thể truy cập tài nguyên không liên quan."
         resolve: "Tách riêng service identity cho từng workload và môi trường, đồng thời phân mảnh role đọc secret theo từng phạm vi ứng dụng/namespace cụ thể thay vì dùng chung một role đọc toàn môi trường. Mỗi workload chỉ được gán role chứa quyền truy cập đúng các secret phục vụ riêng chức năng của nó."
         knowledge: "Dùng chung một service identity mang role quá rộng làm phình to bán kính ảnh hưởng (blast radius): chỉ cần một workload kém an toàn bị khai thác, kẻ tấn công có thể đọc toàn bộ bí mật của các dịch vụ độc lập khác."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Để tiết kiệm công sức cấu hình IAM, đội hạ tầng tạo một role duy nhất `Env_Secret_Reader` có quyền đọc `prod/*` và gắn chung cho mọi microservice trên cụm production. Khi một microservice ít quan trọng (ví dụ `image-resizer`) bị khai thác lỗ hổng SSRF/RCE, kẻ tấn công đọc luôn khóa API thanh toán và mật khẩu DB lõi.
+          - **Phản ví dụ phân quyền đọc toàn bộ secret môi trường cho service identity chung:**
+            ```hcl
+            # Before (lỗi): 1 Role đọc toàn bộ prod/* dùng chung cho mọi dịch vụ
+            resource "aws_iam_role_policy" "shared_secret_reader" {
+              role = aws_iam_role.shared_app_role.id
+              policy = jsonencode({
+                Statement = [{ Effect = "Allow", Action = "secretsmanager:GetSecretValue", Resource = "arn:aws:secretsmanager:*:*:secret:prod/*" }]
+              })
+            }
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Phân mảnh Role & Service Identity 1-1 theo Microservice/Namespace (`micro_isolated_rbac.tf` & `no_broad_secret_role.rego`):**
+          ```hcl
+          # After: Mỗi dịch vụ có IAM Role / ServiceAccount riêng và chỉ đọc đúng prefix secret của chính nó
+          locals {
+            services = {
+              image_resizer = "prod/media/image-resizer/*"
+              payment_core  = "prod/payments/core/*"
+            }
+          }
+
+          resource "aws_iam_role" "svc_role" {
+            for_each           = local.services
+            name               = "prod-${each.key}-role"
+            assume_role_policy = data.aws_iam_policy_document.oidc_per_service[each.key].json
+          }
+
+          resource "aws_iam_role_policy" "svc_scoped_secret_read" {
+            for_each = local.services
+            role     = aws_iam_role.svc_role[each.key].id
+            policy = jsonencode({
+              Version = "2012-10-17"
+              Statement = [{
+                Effect   = "Allow"
+                Action   = ["secretsmanager:GetSecretValue"]
+                Resource = "arn:aws:secretsmanager:ap-southeast-1:111122223333:secret:${each.value}"
+              }]
+            })
+          }
+          ```
+
+          ```rego
+          # no_broad_secret_role.rego - Chặn trong CI nếu role workload chứa wildcard secret ở cấp môi trường ("secret:prod/*")
+          package iam.rbac.blast_radius
+
+          deny[msg] if {
+            some stmt in input.Statement
+            stmt.Effect == "Allow"
+            some res in stmt.Resource
+            regex.match(`:secret:(prod|staging|dev)/\*$`, res)
+            msg := sprintf("BROAD_SECRET_WILDCARD: resource '%s' must be scoped to a specific service prefix", [res])
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng OPA & IAM Simulation chặn `image_resizer` đọc secret của `payment_core`:**
+            ```bash
+            conftest test iam_policy.json -p no_broad_secret_role.rego
+            aws iam simulate-principal-policy \
+              --policy-source-arn arn:aws:iam::111122223333:role/prod-image_resizer-role \
+              --action-names secretsmanager:GetSecretValue \
+              --resource-arns arn:aws:secretsmanager:ap-southeast-1:111122223333:secret:prod/payments/core/db-123
+            # Kỳ vọng: implicitDeny
+            ```
+          - **Case biên tự thực hành:**
+            1. Dịch vụ chia sẻ một thư viện cấu hình chung đọc 1–2 khóa công cộng (ví dụ URL telemetry): không đặt khóa công cộng vào chung prefix `prod/payments/` mà tách riêng prefix `prod/shared-non-sensitive/` chỉ chứa tham số không bí mật, giữ nguyên cô lập cho bí mật nhạy cảm.
+            2. Cần rà soát lại tất cả secret từng nằm dưới role chung cũ sau khi tách xong: thực hiện **rotate toàn bộ secret trọng yếu** của `payment_core` để đảm bảo nếu `image_resizer` từng bị đọc lén trước đây thì khóa cũ cũng vô hiệu hóa ngay.
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -127,56 +1037,460 @@ caseStudy:
         situation: "Nhóm IAM ánh xạ trực tiếp mọi external group có tên chứa từ `admin` thành role quản trị nội bộ mà không xác minh issuer, nguồn tạo group hoặc chủ sở hữu."
         resolve: "Loại bỏ ngay quy tắc ánh xạ dựa trên chuỗi tên nhóm; chuyển sang ánh xạ tường minh theo danh sách cho phép (allowlist) sử dụng định danh nhóm bất biến (Group ID), kết hợp xác minh chặt issuer tin cậy, nguồn phát hành nhóm và phê duyệt từ chủ sở hữu hệ thống trước khi liên kết với role quản trị nội bộ."
         knowledge: "Tên nhóm từ hệ thống ngoài có thể trùng lặp hoặc bị người dùng có quyền tạo nhóm tự đặt tên chứa từ khóa admin. Ánh xạ role quản trị theo khớp chuỗi tên tạo ra lỗ hổng leo thang đặc quyền trực tiếp từ bên ngoài."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Quy tắc ánh xạ nhóm trên ứng dụng hoặc SAML/OIDC federation dùng biểu thức khớp chuỗi lỏng lẻo (`if "admin" in group_name.lower(): assign("Internal_Super_Admin")`) mà không kiểm tra `iss` (issuer) lẫn `group_id` bất biến. Một người dùng ở tổ chức đối tác hoặc bất kỳ ai được quyền tạo team/group tên `my-project-admin` có thể tự leo thang thành quản trị viên nội bộ.
+          - **Phản ví dụ code ánh xạ role quản trị theo chuỗi tên nhóm:**
+            ```python
+            # Before (lỗi): Khớp chuỗi tên nhóm chứa "admin" và bỏ qua issuer + immutable group ID!
+            def map_external_groups_bad(claims: dict) -> list[str]:
+                return ["Internal_Super_Admin" for g in claims.get("groups", []) if "admin" in g.lower()]
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Cơ chế Ánh xạ Tường minh theo `(Issuer, Immutable Group UUID)` Allowlist (`strict_group_mapping.rego` & `group_allowlist.json`):**
+          ```rego
+          # After: Chỉ ánh xạ khi khớp chính xác Issuer tin cậy VÀ Group Object UUID đã được phê duyệt trong allowlist
+          package iam.federation.mapping
+
+          trusted_issuer := "https://idp.corp.example/oauth2/default"
+
+          approved_group_role_map := {
+            "grp-uuid-9012-secops": "Internal_Security_Admin",
+            "grp-uuid-4410-sre":    "Prod_Ops_Viewer",
+          }
+
+          mapped_roles[internal_role] if {
+            input.token.iss == trusted_issuer
+            some group_id in input.token.groupIds
+            internal_role := approved_group_role_map[group_id]
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng OPA từ chối group tên `partner-admin` hoặc token từ issuer lạ:**
+            ```bash
+            opa eval -d strict_group_mapping.rego \
+              -i '{"token":{"iss":"https://idp.corp.example/oauth2/default","groupIds":["partner-admin","my-team-admin"]}}' \
+              "data.iam.federation.mapping.mapped_roles"
+            # Kỳ vọng: [] (rỗng - không khớp UUID nào trong allowlist!)
+            ```
+          - **Case biên tự thực hành:**
+            1. Một IdP khác bị cấu hình nhầm hoặc giả mạo cùng phát hành `groupIds` trùng UUID nếu không kiểm tra `iss`: cấu trúc bản đồ `approved_group_role_map` nên lồng cả `issuer` làm khóa cấp 1 (`approved_map[iss][group_id]`) để đa IdP không bao giờ xung đột.
+            2. Đổi tên hiển thị của nhóm hợp lệ trên IdP: nhờ ánh xạ bằng **Immutable Group UUID** thay vì tên hiển thị (`displayName`), đổi tên nhóm không làm gãy phân quyền và cũng không thể bị chiếm quyền qua thủ thuật đổi tên nhóm.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Thành viên của nested group trong directory được thêm vào role nội bộ chậm hơn dự kiến, khiến nhân viên đã bị loại khỏi nhóm vẫn giữ quyền truy cập trong một khoảng thời gian."
         resolve: "Chuyển cơ chế đồng bộ từ polling chu kỳ dài sang đồng bộ hướng sự kiện (event-driven/SCIM) khi có thay đổi thành viên ở mọi cấp nhóm, kết hợp rút ngắn TTL cache nhóm/quyền hoặc thực hiện giải phẳng nhóm lồng nhau ngay tại điểm đồng bộ để thu hồi kịp thời khi nhân viên bị loại khỏi nhóm."
         knowledge: "Nhóm lồng nhau nhiều tầng (nested groups) kéo dài độ trễ tính toán và lan truyền thay đổi thành viên. Khoảng trễ này tạo ra cửa sổ quyền dư thừa cho phép người đã bị rút khỏi nhóm vẫn sử dụng role nội bộ."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Quyền được cấp qua cây nhóm 4 tầng (`User -> Team_Group -> Dept_Group -> App_Admin_Group`), và connector đồng bộ chỉ chạy polling mỗi 6 giờ và cache kết quả nhóm ở app thêm 2 giờ. Khi nhân viên bị xóa khỏi `Team_Group`, phải mất tới 8 giờ quyền mới bị thu hồi trên ứng dụng.
+          - **Phản ví dụ cấu hình đồng bộ nested group chậm chạp:**
+            ```yaml
+            # Before (lỗi): Polling 6 giờ + cache 2 giờ + không giải phẳng nested group theo sự kiện
+            directorySync:
+              mode: "full_poll"
+              intervalMinutes: 360
+              flattenNestedGroups: false
+              appGroupCacheTtlMinutes: 120
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Giải phẳng Nested Groups theo Sự kiện SCIM / Webhook + Event-Driven Cache Invalidation (`flatten_nested_sync.py`):**
+          ```python
+          # After: Khi nhận sự kiện thay đổi thành viên ở bất kỳ tầng nhóm nào -> tính lại tập thành viên phẳng & đẩy SCIM/invalidation ngay
+          def resolve_flattened_members(group_id: str, group_graph: dict[str, dict], visited: set[str] | None = None) -> set[str]:
+              if visited is None:
+                  visited = set()
+              if group_id in visited:
+                  return set()  # Ngăn chu trình giữa các nested groups
+              visited.add(group_id)
+
+              node = group_graph.get(group_id, {})
+              members = set(node.get("directUsers", []))
+              for child_group in node.get("childGroups", []):
+                  members |= resolve_flattened_members(child_group, group_graph, visited)
+              return members
+
+          def on_directory_membership_change(changed_group_id: str, group_graph: dict, role_bindings: dict, scim_client, cache_bus):
+              # Tìm các nhóm gốc (parent) bị ảnh hưởng và đồng bộ tức thì danh sách thành viên đã giải phẳng
+              for root_group_id, target_role in role_bindings.items():
+                  flat_users = resolve_flattened_members(root_group_id, group_graph)
+                  scim_client.sync_role_members(target_role, sorted(flat_users))
+                  cache_bus.publish_invalidate(role=target_role)
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng giải phẳng nested group & loại bỏ tức thì user khi rút khỏi nhóm con:**
+            ```bash
+            python -c "from flatten_nested_sync import resolve_flattened_members as res; \
+              g={'G_ROOT':{'directUsers':[],'childGroups':['G_DEPT']}, 'G_DEPT':{'directUsers':['u1'],'childGroups':['G_TEAM']}, 'G_TEAM':{'directUsers':['u2'],'childGroups':[]}}; \
+              assert res('G_ROOT', g) == {'u1','u2'}; \
+              g['G_TEAM']['directUsers'] = []; \
+              assert res('G_ROOT', g) == {'u1'}; print('Nested group flattening & instant removal OK')"
+            ```
+          - **Case biên tự thực hành:**
+            1. Hai nhóm trên directory vô tình lồng vào nhau thành vòng tròn (`G_A` chứa `G_B` và `G_B` chứa `G_A`): tham số `visited` trong `resolve_flattened_members` ngăn chặn đệ quy vô tận.
+            2. Sự kiện webhook bị rớt gói tin khi mạng chập chờn: kết hợp đồng bộ **Event-Driven (mục tiêu < 60 giây)** với **Reconciliation Sweep ngắn** (ví dụ mỗi 15–30 phút) và giảm TTL cache ứng dụng xuống `<= 60 giây` cho các role nhạy cảm.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Doanh nghiệp có nhiều nguồn danh tính cùng tạo tài khoản cho một người, dẫn đến các role được gán cho một identity nhưng không tự động thu hồi trên identity trùng lặp."
         resolve: "Chuẩn hóa mô hình liên kết danh tính (identity correlation) gắn mọi tài khoản phụ về một định danh nhân sự gốc duy nhất (canonical user ID) từ nguồn nhân sự chuẩn, để các quy trình vòng đời tự động rà soát và thu hồi đồng loạt role trên tất cả các identity liên kết khi trạng thái nhân sự thay đổi."
         knowledge: "Nhiều hồ sơ danh tính rời rạc cho cùng một cá nhân khiến quy trình thu hồi quyền dễ bỏ sót tài khoản phụ (orphan accounts). Neo mọi tài khoản về một danh tính gốc thống nhất là điều kiện cần để quản trị RBAC đồng bộ."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Một nhân viên vừa có tài khoản đồng bộ từ hệ thống nhân sự (`minh.tran@corp.example`), vừa có tài khoản tạo tay ở hệ thống cũ (`mtran_admin`) hoặc tài khoản công ty con mua lại (`minh.t@sub.example`). Khi HR đánh dấu `TERMINATED` trên `minh.tran@corp.example`, quy trình thu hồi chỉ xóa role trên tài khoản chính, bỏ sót hoàn toàn `mtran_admin` và `minh.t@sub.example`.
+          - **Phản ví dụ thu hồi chỉ theo một `username` đơn lẻ:**
+            ```sql
+            -- Before (lỗi): Chỉ thu hồi role theo email chính, bỏ sót các tài khoản trùng lặp của cùng một người!
+            UPDATE rbac_assignments SET revoked_at = NOW() WHERE account_id = 'minh.tran@corp.example';
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Mô hình Identity Correlation Mapping về `canonical_hr_person_id` + Thu hồi Đồng loạt (`identity_correlation.sql`):**
+          ```sql
+          -- After: Mọi tài khoản từ mọi nguồn đều bắt buộc liên kết với canonical_person_id từ HRIS
+          CREATE TABLE iam_identity_correlations (
+            account_id TEXT NOT NULL,
+            source_system TEXT NOT NULL,     -- 'okta', 'legacy_erp', 'sub_ad', 'github_ent'
+            canonical_person_id TEXT NOT NULL, -- Mã nhân sự bất biến duy nhất từ HRIS (ví dụ 'HR-008412')
+            is_primary BOOLEAN NOT NULL DEFAULT FALSE,
+            PRIMARY KEY (source_system, account_id)
+          );
+
+          -- Quy trình Leaver / Mover thu hồi đồng loạt trên TẤT CẢ các tài khoản liên kết với canonical_person_id
+          UPDATE rbac_assignments ra
+          SET revoked_at = NOW(), revoke_reason = 'CANONICAL_HR_STATUS_CHANGE'
+          FROM iam_identity_correlations ic
+          WHERE ra.account_id = ic.account_id
+            AND ic.canonical_person_id = 'HR-008412'
+            AND ra.revoked_at IS NULL;
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng phát hiện tài khoản mồ côi chưa gắn `canonical_person_id` & xác nhận thu hồi 100% tài khoản liên kết:**
+            ```sql
+            -- Tìm các tài khoản đang có role active nhưng chưa được correlate về HR canonical ID
+            SELECT ra.account_id, ra.role_id
+            FROM rbac_assignments ra
+            LEFT JOIN iam_identity_correlations ic ON ra.account_id = ic.account_id
+            WHERE ra.revoked_at IS NULL AND ic.canonical_person_id IS NULL;
+            ```
+          - **Case biên tự thực hành:**
+            1. Hai người khác nhau trùng tên (`Nguyễn Văn An`) bị thuật toán khớp tên tự động gộp nhầm về cùng `canonical_person_id`: tuyệt đối không correlate tự động theo họ tên; chỉ dùng khóa khớp đáng tin cậy (`employee_id`, số định danh băm, email công ty đã xác minh hoặc quy trình đối soát có phê duyệt).
+            2. Tài khoản máy/service account không thuộc nhân sự HR: gán nhãn `account_type = 'SERVICE'` có chủ sở hữu nhóm (`owner_team_id`) thay vì để lạc vào danh sách tài khoản cá nhân vô chủ.
         readmeRelated:
           anchorList: []
       - index: 3
         situation: "Tài khoản nhà thầu hết hạn hợp đồng trong hệ thống nhân sự nhưng vẫn còn role assignment trong hệ thống quản lý tài liệu và cổng vận hành."
         resolve: "Tự động hóa quy trình Leaver nối từ hệ thống quản lý nhân sự/nhà thầu tới IAM và toàn bộ hệ thống đích (qua SCIM/API cấp phát hoặc đăng nhập SSO tập trung): ngay khi hợp đồng hết hạn, tự động khóa tài khoản và thu hồi mọi role assignment ở kho tài liệu lẫn cổng vận hành, kèm tác vụ đối soát định kỳ phát hiện tài khoản quá hạn."
         knowledge: "Quản trị vòng đời Joiner-Mover-Leaver (JML) đòi hỏi trạng thái hợp đồng ở nguồn chuẩn phải điều khiển trực tiếp trạng thái gán role trên mọi ứng dụng vệ tinh. Nếu thiếu tích hợp thu hồi tự động, tài khoản hết hạn vẫn giữ đặc quyền truy cập lâu dài."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Hồ sơ nhà thầu trong hệ thống Vendor/HR đã chuyển sang `contract_status = EXPIRED` vào ngày 30/11, nhưng không có kết nối tự động (SCIM / SSO / Deprovisioning Webhook) sang Kho Tài liệu và Cổng Vận hành. Tài khoản nhà thầu vẫn đăng nhập cục bộ hoặc giữ nguyên role assignment ở các hệ thống đích suốt nhiều tháng sau.
+          - **Phản ví dụ quản trị tài khoản nhà thầu thủ công rời rạc:**
+            ```yaml
+            # Before (lỗi): Tạo user thủ công ở từng app đích, không đồng bộ contractEndDate từ HR
+            contractorOnboard:
+              hrContractEnd: "2026-11-30"
+              dmsAccountStatus: "ACTIVE"   # Không tự khóa!
+              opsPortalRole: "Ops_Editor"  # Không tự thu hồi!
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Tự động hóa Leaver Pipeline từ HR/Vendor Master -> SCIM Deprovisioning -> Đối soát Quá Hạn (`contractor_leaver_sync.py`):**
+          ```python
+          from datetime import datetime, timezone
+
+          def run_contractor_jml_reconciliation(hr_contractors: list[dict], app_assignments: list[dict], scim_adapters: dict, now: datetime) -> dict:
+              expired_contractors = {
+                  c["personId"]
+                  for c in hr_contractors
+                  if c["status"] != "ACTIVE" or datetime.fromisoformat(c["contractEndUtc"]) <= now
+              }
+
+              revoked = []
+              for asgn in app_assignments:
+                  if asgn["personId"] in expired_contractors and asgn["active"]:
+                      app = asgn["targetApp"]
+                      # Gọi SCIM / API vô hiệu hóa tài khoản & xóa toàn bộ role assignment tại ứng dụng đích
+                      scim_adapters[app].disable_user_and_revoke_roles(asgn["appAccountId"])
+                      revoked.append({"personId": asgn["personId"], "app": app, "account": asgn["appAccountId"]})
+              return {"expiredContractorCount": len(expired_contractors), "revokedAssignments": revoked}
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng automation thu hồi đồng loạt khi `contractEndUtc <= now`:**
+            ```bash
+            python -c "from datetime import datetime, timezone; from contractor_leaver_sync import run_contractor_jml_reconciliation as rec; \
+              now = datetime(2026,12,1,tzinfo=timezone.utc); \
+              hrs = [{'personId':'v1','status':'ACTIVE','contractEndUtc':'2026-11-30T23:59:59+00:00'}]; \
+              apps = [{'personId':'v1','targetApp':'dms','appAccountId':'ext_v1','active':True}, {'personId':'v1','targetApp':'ops','appAccountId':'ops_v1','active':True}]; \
+              class A: disable_user_and_revoke_roles=lambda self,x: None; \
+              out = rec(hrs, apps, {'dms':A(),'ops':A()}, now); \
+              assert len(out['revokedAssignments']) == 2; print(out)"
+            ```
+          - **Case biên tự thực hành:**
+            1. Một ứng dụng cũ không hỗ trợ SCIM API tự động thu hồi: ưu tiên bắt buộc đăng nhập qua **SSO (SAML/OIDC)** từ IdP trung tâm (khi IdP khóa user thì không đăng nhập được nữa) và sinh ticket cảnh báo SLA 4 giờ tới App Admin nếu ứng dụng vẫn có local account cần gỡ thủ công.
+            2. Hợp đồng nhà thầu được gia hạn đúng vào phút cuối nhưng hệ thống chưa kịp cập nhật `contractEndUtc`: gửi thông báo nhắc gia hạn trước 14 ngày và 3 ngày tới Sponsor nội bộ để tránh khóa nhầm hoặc để lọt quá hạn.
         readmeRelated:
           anchorList: []
       - index: 4
         situation: "Nhân viên chuyển từ bộ phận thanh toán sang kiểm toán nhưng các role cũ không bị thu hồi, khiến họ tiếp tục giữ quyền tạo giao dịch cùng với quyền kiểm tra giao dịch."
         resolve: "Tích hợp quy trình Mover tự động khi thay đổi bộ phận/chức danh: thu hồi toàn bộ role thuộc vị trí cũ trước hoặc đồng thời với việc cấp role mới, ép buộc tái xác nhận quyền ngoại lệ nếu cần giữ lại, và kích hoạt kiểm tra quy tắc Static SoD để ngăn giữ đồng thời quyền tạo và quyền kiểm toán giao dịch."
         knowledge: "Tích tụ đặc quyền (privilege creep) phát sinh khi người dùng luân chuyển nội bộ chỉ được cộng thêm role mới mà không gỡ bỏ role cũ. Quy trình Mover phải đi kèm thu hồi quyền cũ và kiểm tra SoD tự động."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Khi HR phát sự kiện `department_change: Payments -> Internal_Audit`, hệ thống IAM chỉ chạy bước cộng thêm role của bộ phận mới (`Audit_Reviewer`) mà không gỡ bỏ role của bộ phận cũ (`Payment_Creator`), cũng không chạy kiểm tra Static SoD sau khi đổi phòng.
+          - **Phản ví dụ workflow Mover chỉ cộng dồn role (Privilege Creep):**
+            ```python
+            # Before (lỗi): Luân chuyển phòng ban chỉ thêm role mới, giữ nguyên role cũ -> vi phạm SoD!
+            def on_mover_bad(user_roles: set[str], new_dept_roles: set[str]) -> set[str]:
+                return user_roles | new_dept_roles
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Workflow Mover Tự động Thu hồi Role Cũ + Kiểm tra Static SoD (`mover_transition.py`):**
+          ```python
+          # After: Gỡ role gắn với vị trí cũ, áp dụng role vị trí mới, và chạy Static SoD gate trước khi commit
+          SSOD_CONFLICTS = [{"Payment_Creator", "Audit_Reviewer"}]
+
+          def process_mover_transition(
+              current_roles: set[str],
+              old_dept_birthright_and_scoped_roles: set[str],
+              new_dept_roles: set[str],
+              explicit_approved_exceptions: set[str],
+          ) -> dict:
+              # 1. Thu hồi mặc định toàn bộ role của vị trí cũ (trừ ngoại lệ được tái phê duyệt mới)
+              retained = (current_roles - old_dept_birthright_and_scoped_roles) | (
+                  current_roles & explicit_approved_exceptions
+              )
+              proposed = retained | new_dept_roles
+
+              # 2. Kiểm tra Static SoD: chặn ngay nếu giữ đồng thời quyền tạo và kiểm toán giao dịch
+              for conflict_pair in SSOD_CONFLICTS:
+                  if conflict_pair.issubset(proposed):
+                      raise ValueError(f"MOVER_SSOD_BLOCKED: conflicting roles {sorted(conflict_pair)} cannot coexist")
+
+              revoked = sorted(current_roles - proposed)
+              return {"finalRoles": sorted(proposed), "revokedRoles": revoked}
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng quy trình Mover thu hồi sạch `Payment_Creator` và chặn nếu cố xin giữ ngoại lệ xung đột:**
+            ```bash
+            python -c "from mover_transition import process_mover_transition as mv; \
+              res = mv({'Payment_Creator','Base_Emp'}, {'Payment_Creator'}, {'Audit_Reviewer'}, set()); \
+              assert res['finalRoles'] == ['Audit_Reviewer', 'Base_Emp'] and res['revokedRoles'] == ['Payment_Creator']; \
+              print(res)"
+            ```
+          - **Case biên tự thực hành:**
+            1. Nhân viên cần bàn giao công việc ở bộ phận Thanh toán trong 7 ngày song song khi nhận việc ở Kiểm toán: đối với cặp có xung đột SoD (`Payment_Creator` + `Audit_Reviewer`), **tuyệt đối không cho phép chồng chéo** (hoàn tất bàn giao xong trước khi kích hoạt `Audit_Reviewer`). Với cặp không xung đột SoD, chỉ cho phép giữ role cũ qua assignment tạm thời có `expires_at <= 7 ngày`.
+            2. Một số quyền ở bộ phận cũ được cấp lẻ theo dự án chứ không nằm trong danh sách role phòng ban: đánh dấu mọi role assignment đều gắn `origin_department` để Mover automation biết chính xác role nào phát sinh từ phòng ban cũ.
         readmeRelated:
           anchorList: []
       - index: 5
         situation: "Tài khoản bị vô hiệu hóa nhưng các phiên đăng nhập và token đã phát hành vẫn được chấp nhận trong một số hệ thống đích, tạo cửa sổ truy cập sau khi nghỉ việc."
         resolve: "Khi vô hiệu hóa tài khoản, thực hiện đồng thời việc hủy toàn bộ phiên đăng nhập đang mở, thu hồi refresh token, sử dụng access token có thời hạn sống thật ngắn kết hợp cơ chế kiểm tra thu hồi phiên/Continuous Access Evaluation (CAE) tại các hệ thống đích để chấm dứt truy cập tức thì."
         knowledge: "Vô hiệu hóa tài khoản trong kho danh tính không tự động làm mất hiệu lực của access token phi trạng thái hay phiên ứng dụng đã cấp trước đó. Khoảng thời gian token còn hiệu lực tạo ra khe hở truy cập trái phép sau khi nhân viên nghỉ việc."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Khi vô hiệu hóa nhân viên trong IdP, hệ thống chỉ đặt `user.enabled = false` (chặn đăng nhập mới), nhưng: (1) Access Token JWT đã cấp có `exp = 8 giờ` và được ứng dụng xác thực offline không kiểm tra thu hồi; (2) Refresh Token và cookie phiên cũ trên ứng dụng vệ tinh không bị hủy. Nhân viên đã nghỉ việc vẫn gọi API thành công trong 8 giờ tiếp theo.
+          - **Phản ví dụ token TTL dài & xác thực JWT hoàn toàn phi trạng thái sau khi khóa user:**
+            ```yaml
+            # Before (lỗi): JWT sống 8 giờ, không revocation/epoch check, không hủy session ở app vệ tinh
+            oidcProvider:
+              accessTokenTtlSeconds: 28800
+              revokeSessionsOnUserDisable: false
+            resourceApi:
+              checkTokenRevocationOrEpoch: false
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Kiến trúc Thu Hồi Phiên Tức Thì (Short-Lived JWT + Global Revocation Epoch + Backchannel Logout) (`instant_revocation.py` & `nginx_auth_subrequest.conf`):**
+          ```python
+          # After: Khi vô hiệu hóa tài khoản -> hủy toàn bộ refresh token + tăng user_auth_epoch trên Redis -> chặn mọi JWT cũ tức thì!
+          def disable_user_and_revoke_sessions(user_id: str, idp_db, redis_revocation_store, backchannel_clients: list):
+              idp_db.set_user_disabled(user_id)
+              idp_db.revoke_all_refresh_tokens(user_id)
+              # Ghi mốc thời gian cắt phiên (revoked_before_epoch) vào kho tập trung tốc độ cao
+              now_epoch = idp_db.current_epoch()
+              redis_revocation_store.set(f"revoked_before:{user_id}", str(now_epoch))
+              for client in backchannel_clients:
+                  client.send_backchannel_logout(user_id)
+
+          def verify_request_token_with_cae(decoded_jwt: dict, redis_revocation_store) -> bool:
+              uid = decoded_jwt["sub"]
+              revoked_before = redis_revocation_store.get(f"revoked_before:{uid}")
+              if revoked_before is not None and decoded_jwt["iat"] <= int(revoked_before):
+                  raise PermissionError("TOKEN_REVOKED_BY_USER_DISABLE_CAE")
+              return True
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng token hợp lệ (`exp` còn hạn) vẫn bị chặn ngay lập tức sau khi vô hiệu hóa tài khoản:**
+            ```bash
+            python -c "from instant_revocation import verify_request_token_with_cae as ver; \
+              store = {'revoked_before:emp1': '1796140500'}; \
+              try: ver({'sub':'emp1','iat':1796140100}, store); assert False \
+              except PermissionError as e: print('Instant CAE revocation verified:', e)"
+            ```
+          - **Case biên tự thực hành:**
+            1. Redis revocation store tạm thời không truy cập được: áp dụng chính sách **fail-closed** cho các API nhạy cảm hoặc kết hợp đặt `accessTokenTtlSeconds <= 300` (5 phút) để giới hạn tối đa rủi ro ngay cả khi mạng gián đoạn ngắn.
+            2. Ứng dụng đích tự lưu session cookie riêng sau khi đăng nhập SSO ban đầu: bắt buộc triển khai **OIDC Back-Channel Logout** (hoặc đồng bộ session store) để khi IdP hủy phiên, cookie cục bộ của ứng dụng cũng bị xóa ngay lập tức.
         readmeRelated:
           anchorList: []
       - index: 6
         situation: "Role assignment đã bị thu hồi tại hệ thống trung tâm nhưng cache quyền ở một ứng dụng vệ tinh chưa hết hạn, khiến người dùng vẫn thực hiện được thao tác bị thu hồi."
         resolve: "Bổ sung cơ chế đẩy sự kiện vô hiệu hóa cache (event-driven cache invalidation) từ hệ thống IAM trung tâm tới các ứng dụng vệ tinh ngay khi thu hồi role, đồng thời giới hạn TTL cache quyền ở mức ngắn phù hợp với rủi ro và bỏ qua cache đối với các thao tác nhạy cảm."
         knowledge: "Cache quyền tại ứng dụng vệ tinh giúp cải thiện hiệu năng nhưng tạo ra độ trễ lan truyền khi thu hồi (revocation lag). Hệ thống phân quyền phân tán cần cân bằng giữa cache TTL ngắn và cơ chế invalidation chủ động khi thu hồi."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Ứng dụng vệ tinh cache kết quả phân quyền của người dùng cục bộ trong 60 phút (`CACHE_TTL = 3600s`) và không lắng nghe sự kiện thu hồi từ IAM trung tâm. Sau khi IAM thu hồi role `Billing_Admin`, người dùng vẫn thao tác xóa/xuất dữ liệu trong suốt gần 1 giờ còn lại.
+          - **Phản ví dụ cache quyền dài hạn không có invalidation & bypass cho thao tác nhạy cảm:**
+            ```python
+            # Before (lỗi): Cache 1 giờ cho mọi quyền, không lắng nghe sự kiện revoke!
+            AUTHZ_CACHE_TTL = 3600
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Phân tầng Cache Quyền: Event-Driven Invalidation + Short TTL + Cache-Bypass cho Action Nhạy Cảm (`authz_cache_guard.py`):**
+          ```python
+          import time
+
+          SENSITIVE_ACTIONS_BYPASS_CACHE = {"billing:refund", "iam:role:assign", "data:bulk_export", "prod:delete"}
+
+          class RiskAwareAuthzCache:
+              def __init__(self, central_pdp, ttl_sec: int = 30):
+                  self.pdp = central_pdp
+                  self.ttl_sec = ttl_sec
+                  self._cache: dict[str, tuple[set[str], float]] = {}
+
+              def on_role_revoked_event(self, user_id: str) -> None:
+                  # Nhận sự kiện Pub/Sub (Kafka/Redis) từ IAM trung tâm -> xóa cache ngay lập tức!
+                  self._cache.pop(user_id, None)
+
+              def is_allowed(self, user_id: str, action: str) -> bool:
+                  # 1. Thao tác rủi ro cao: luôn bỏ qua cache, hỏi trực tiếp PDP/kho chuẩn!
+                  if action in SENSITIVE_ACTIONS_BYPASS_CACHE:
+                      return action in self.pdp.fetch_effective_permissions(user_id)
+
+                  # 2. Thao tác thường: dùng cache TTL rất ngắn (30s) kết hợp invalidation chủ động
+                  now = time.monotonic()
+                  entry = self._cache.get(user_id)
+                  if entry is None or (now - entry[1]) > self.ttl_sec:
+                      perms = self.pdp.fetch_effective_permissions(user_id)
+                      self._cache[user_id] = (perms, now)
+                      return action in perms
+                  return action in entry[0]
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng cache bị xóa tức thì khi nhận event thu hồi & thao tác nhạy cảm luôn bỏ qua cache:**
+            ```bash
+            python -c "from authz_cache_guard import RiskAwareAuthzCache; \
+              class PDP: \
+                perms={'u1':{'read','billing:refund'}}; \
+                def fetch_effective_permissions(self, u): return set(self.perms[u]); \
+              pdp=PDP(); c=RiskAwareAuthzCache(pdp, ttl_sec=60); \
+              assert c.is_allowed('u1','read') is True and c.is_allowed('u1','billing:refund') is True; \
+              pdp.perms['u1']=set(); \
+              assert c.is_allowed('u1','billing:refund') is False; \
+              c.on_role_revoked_event('u1'); assert c.is_allowed('u1','read') is False; print('Authz cache guard OK')"
+            ```
+          - **Case biên tự thực hành:**
+            1. Kênh Pub/Sub truyền sự kiện `on_role_revoked_event` bị trễ hoặc mất gói tin: nhờ đặt `ttl_sec = 30` (rất ngắn) kết hợp bypass cho `SENSITIVE_ACTIONS_BYPASS_CACHE`, hệ thống tự hội tụ an toàn trong vòng tối đa 30 giây ngay cả khi mất sự kiện invalidation.
+            2. Chống thundering herd khi nhiều request của 1 user cùng miss cache lúc hết TTL: dùng `singleflight` lock theo `user_id` để chỉ gửi 1 truy vấn về `central_pdp` thay vì hàng chục truy vấn đồng thời.
         readmeRelated:
           anchorList: []
       - index: 7
         situation: "Người dùng nhận role qua nhiều nhóm lồng nhau và qua assignment trực tiếp, nhưng báo cáo access review chỉ hiển thị assignment trực tiếp nên bỏ sót quyền hiệu lực."
         resolve: "Nâng cấp công cụ xuất báo cáo access review để phân giải đầy đủ toàn bộ quyền hiệu lực (effective access): mở rộng cả role gán trực tiếp, role kế thừa từ cây phân cấp và role gián tiếp qua các nhóm lồng nhau, đồng thời hiển thị rõ nguồn gốc gán quyền để người rà soát thu hồi đúng chỗ."
         knowledge: "Báo cáo access review chỉ liệt kê assignment trực tiếp sẽ che khuất phần lớn quyền thực tế mà người dùng sở hữu qua nhóm và phân cấp. Chỉ có tính toán đồ thị quyền hiệu lực đầy đủ mới bảo đảm tính chính xác của kiểm toán định kỳ."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Câu truy vấn xuất báo cáo Access Review chỉ đọc bảng `direct_user_roles`, bỏ qua quyền nhận được thông qua: (1) Chuỗi nhóm lồng nhau (`User -> Group_A -> Group_B -> Role_X`) và (2) Cây phân cấp role (`Role_X -> inherits -> Role_Parent`). Người quản lý thấy báo cáo trống hoặc chỉ thấy 1 role cơ bản rồi bấm `Approve` mà không biết nhân viên thực tế đang nắm quyền Admin qua nhóm gián tiếp.
+          - **Phản ví dụ SQL báo cáo Access Review chỉ đọc gán trực tiếp:**
+            ```sql
+            -- Before (lỗi): Chỉ hiển thị direct assignments, mù hoàn toàn trước nhóm lồng nhau và kế thừa role!
+            SELECT user_id, role_id FROM direct_user_roles;
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Truy vấn Đệ quy Giải phẳng Quyền Hiệu lực Kèm Chuỗi Nguồn Gốc (`effective_access_review.sql`):**
+          ```sql
+          -- After: Dùng Recursive CTE mở rộng cả 3 lớp: User -> Nested Groups -> Role Hierarchy -> Effective Permissions + Provenance Path
+          WITH RECURSIVE user_all_groups AS (
+            SELECT user_id, group_id, ARRAY[group_id] AS group_path
+            FROM group_memberships
+            UNION ALL
+            SELECT uag.user_id, gm.parent_group_id, uag.group_path || gm.parent_group_id
+            FROM user_all_groups uag
+            JOIN group_nesting gm ON uag.group_id = gm.child_group_id
+            WHERE NOT (gm.parent_group_id = ANY(uag.group_path))
+          ),
+          user_assigned_roles AS (
+            SELECT user_id, role_id, 'DIRECT' AS source_type, ARRAY[role_id] AS origin_chain
+            FROM direct_user_roles
+            UNION ALL
+            SELECT uag.user_id, gr.role_id, 'GROUP_INDIRECT' AS source_type, uag.group_path || gr.role_id
+            FROM user_all_groups uag
+            JOIN group_role_assignments gr ON uag.group_id = gr.group_id
+          ),
+          effective_roles AS (
+            SELECT user_id, role_id, source_type, origin_chain
+            FROM user_assigned_roles
+            UNION ALL
+            SELECT er.user_id, rh.parent_role_id, er.source_type || '+ROLE_INHERIT', er.origin_chain || rh.parent_role_id
+            FROM effective_roles er
+            JOIN role_hierarchy rh ON er.role_id = rh.child_role_id
+            WHERE NOT (rh.parent_role_id = ANY(er.origin_chain))
+          )
+          SELECT DISTINCT
+            er.user_id,
+            er.role_id AS effective_role,
+            er.source_type,
+            ARRAY_TO_STRING(er.origin_chain, ' -> ') AS provenance_path
+          FROM effective_roles er
+          ORDER BY er.user_id, er.effective_role;
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng truy vấn trả về đầy đủ chuỗi provenance (`G_TEAM -> G_DEPT -> Role_Admin -> Role_Super`):**
+            ```sql
+            -- Kiểm tra mọi quyền có độ dài chuỗi > 1 đều hiển thị rõ nguồn gốc để reviewer biết nơi thu hồi
+            -- Ví dụ output: user='u1', effective_role='Prod_DB_Read', source_type='GROUP_INDIRECT+ROLE_INHERIT', provenance_path='G_Team -> G_Dept -> Ops_L2 -> Prod_DB_Read'
+            ```
+          - **Case biên tự thực hành:**
+            1. Người rà soát bấm `Revoke` trên một quyền gián tiếp qua nhóm (`G_Team -> G_Dept -> Ops_L2`): hệ thống review phải cảnh báo rõ hoặc hỗ trợ lựa chọn: (a) Gỡ `u1` khỏi `G_Team` (nếu `u1` không còn thuộc nhóm), hoặc (b) Tách riêng quyền nhạy cảm ra khỏi `G_Dept` để không vô tình thu hồi nhầm quyền của 50 thành viên khác trong `G_Dept`.
+            2. Tác động hiệu năng khi bảng có hàng trăm nghìn user và nhiều tầng lồng: vật chất hóa (materialize) đồ thị `effective_roles` định kỳ và cập nhật tăng dần khi phát sinh thay đổi nhóm/role.
         readmeRelated:
           anchorList: []
   - groupID: 5
@@ -186,49 +1500,454 @@ caseStudy:
         situation: "Số lượng role tăng nhanh vì mỗi dự án, địa điểm, cấp bậc và ngoại lệ đều tạo một role mới, khiến quản trị viên không còn xác định được role chuẩn nào nên được tái sử dụng."
         resolve: "Kiểm soát role explosion bằng cách chuẩn hóa danh mục role cốt lõi dựa trên chức năng công việc (core job-function roles) và tách các biến số ngữ cảnh như dự án, địa điểm hay chi nhánh thành phạm vi gán quyền (scoped assignment) hoặc thuộc tính ABAC thay vì nhân bản role mới cho từng tổ hợp."
         knowledge: "Role explosion xảy ra khi mọi chiều ngữ cảnh (dự án, vùng miền, ngoại lệ cá nhân) đều được mã hóa thành tên role tĩnh riêng biệt, khiến số lượng role tăng theo tích Đề-các và làm mất khả năng quản trị tập trung."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Mô hình phân quyền mã hóa thẳng mọi biến số ngữ cảnh (`project x location x seniority`) vào tên role tĩnh (`Editor_HCM_ProjA_Senior`, `Editor_HAN_ProjB_Junior`, ...). Với 20 dự án x 5 vùng x 4 cấp bậc x 3 chức năng, hệ thống phình lên tới **1.200 role** gần như trùng lặp, gây ra **Role Explosion**.
+          - **Phản ví dụ nhân bản role theo tích Đề-các:**
+            ```yaml
+            # Before (lỗi): Mỗi tổ hợp (chức năng, vùng, dự án, cấp bậc) tạo thành một role mới!
+            roles:
+              - "DocEditor_HCM_ProjAlpha_Senior"
+              - "DocEditor_HAN_ProjAlpha_Senior"
+              - "DocEditor_HCM_ProjBeta_Junior"
+              # ... 1200+ roles không thể kiểm toán!
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Tái cấu trúc thành Core Job-Function Roles + Scoped Assignment + ABAC Context (`anti_role_explosion.rego`):**
+          ```rego
+          # After: Chỉ cần 3 Core Functional Roles duy nhất; Project/Region/Clearance chuyển sang Scope & Attributes!
+          package iam.rbac.de_exploded
+
+          default allow = false
+
+          core_role_permissions := {
+            "Doc_Viewer":   {"doc:read"},
+            "Doc_Editor":   {"doc:read", "doc:write"},
+            "Doc_Approver": {"doc:read", "doc:approve"},
+          }
+
+          allow if {
+            some grant in input.user.scopedAssignments
+            grant.scopeType == "PROJECT"
+            grant.scopeId == input.resource.projectId
+            input.action in core_role_permissions[grant.role]
+            # Chiều địa điểm & cấp bậc xử lý bằng ABAC attributes thay vì nhân bản role
+            input.resource.region in input.user.allowedRegions
+            input.user.clearanceLevel >= input.resource.minClearance
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng cắt giảm số lượng role từ tích Đề-các về tập cốt lõi cố định & kiểm tra OPA:**
+            ```bash
+            opa eval -d anti_role_explosion.rego \
+              -i '{"user":{"scopedAssignments":[{"role":"Doc_Editor","scopeType":"PROJECT","scopeId":"ProjAlpha"}],"allowedRegions":["HCM"],"clearanceLevel":2},"resource":{"projectId":"ProjAlpha","region":"HCM","minClearance":2},"action":"doc:write"}' \
+              "data.iam.rbac.de_exploded.allow"
+            # Kỳ vọng: true
+            ```
+          - **Case biên tự thực hành:**
+            1. Người dùng xin thêm đúng 1 quyền ngoại lệ lẻ cho 1 dự án (tạo động cơ sinh role `Doc_Editor_Plus_Export`): không tạo role mới tùy tiện; tách quyền nhạy cảm đó thành một **Additive Feature Role** chuẩn (`Sensitive_Export_Addon`) có thời hạn hết hạn ngắn thay vì nhân bản `Doc_Editor`.
+            2. Đặt ngưỡng chặn **Role Sprawl Alert** trong quy trình quản trị: từ chối tạo role mới nếu không có giải trình kiến trúc vì sao không dùng được `Core Role + Scope + ABAC`.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Phân tích role mining phát hiện nhiều role có tập permission gần như giống nhau nhưng tên gọi khác nhau theo từng phòng ban, trong khi chưa có chủ sở hữu chịu trách nhiệm hợp nhất."
         resolve: "Thiết lập mô hình quản trị role rõ ràng (role governance): chỉ định chủ sở hữu (role owner) cho từng nhóm nghiệp vụ, chuẩn hóa quy ước đặt tên và hợp nhất các role có tập permission trùng lặp lớn thành một role chuẩn duy nhất dùng chung kèm phạm vi đơn vị, đồng thời chặn tạo role mới nếu role chuẩn đã đáp ứng đa số nhu cầu."
         knowledge: "Khai phá vai trò (Role Mining) chỉ phát huy hiệu quả khi đi kèm quy trình dọn dẹp và chủ sở hữu chịu trách nhiệm phê duyệt hợp nhất. Nếu thiếu role owner, các phòng ban tiếp tục tự tạo bản sao role trùng lặp và làm suy giảm tính chuẩn hóa."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Các phòng ban tự tạo role riêng (`FIN_Report_Reader`, `OPS_Report_Reader`, `MKT_View_Reports`) có tới 95% tập permission giống hệt nhau, không có chuẩn đặt tên và không ai sở hữu quyền quyết định hợp nhất các role trùng lặp.
+          - **Phản ví dụ danh mục role trùng lặp vô chủ:**
+            ```json
+            {
+              "FIN_Report_Reader": ["report:read", "report:filter", "dashboard:view"],
+              "OPS_Report_Reader": ["report:read", "report:filter", "dashboard:view"],
+              "MKT_View_Reports":  ["report:read", "report:filter", "dashboard:view", "chart:png"]
+            }
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Script Role Mining Phát hiện Trùng lặp (Jaccard Similarity >= 80%) + Gate Chặn Tạo Role Trùng (`role_mining_dedup.py`):**
+          ```python
+          # After: Tự động đo độ tương đồng tập permission để đề xuất hợp nhất & chặn tạo mới role trùng >= 85%
+          def find_near_duplicate_roles(role_catalog: dict[str, set[str]], threshold: float = 0.80) -> list[dict]:
+              names = sorted(role_catalog.keys())
+              duplicates = []
+              for i in range(len(names)):
+                  for j in range(i + 1, len(names)):
+                      r1, r2 = names[i], names[j]
+                      p1, p2 = role_catalog[r1], role_catalog[r2]
+                      if not (p1 or p2):
+                          continue
+                      jaccard = len(p1 & p2) / len(p1 | p2)
+                      if jaccard >= threshold:
+                          duplicates.append({
+                              "roleA": r1,
+                              "roleB": r2,
+                              "similarity": round(jaccard, 2),
+                              "diffOnlyInA": sorted(p1 - p2),
+                              "diffOnlyInB": sorted(p2 - p1),
+                          })
+              return duplicates
+          ```
+
+          ```yaml
+          # Quy chuẩn Role Governance bắt buộc trước khi hợp nhất hoặc tạo mới
+          roleGovernanceStandard:
+            namingConvention: "<domain>:<function>:<tier>" # Ví dụ: bi:report-viewer:standard
+            requireRoleOwnerTeam: true
+            blockNewRoleIfSimilarityAbove: 0.85
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng script role mining tìm chính xác các cặp role trùng lặp để giao cho Role Owner hợp nhất:**
+            ```bash
+            python -c "from role_mining_dedup import find_near_duplicate_roles as f; \
+              cat={'FIN_Rep':{'a','b','c'},'OPS_Rep':{'a','b','c'},'Admin':{'x','y'}}; \
+              res=f(cat, 0.8); assert len(res)==1 and res[0]['similarity']==1.0; print(res)"
+            ```
+          - **Case biên tự thực hành:**
+            1. Hai role giống nhau 100% về tên permission nhưng `OPS_Rep` được cấu hình thêm điều kiện giới hạn dữ liệu vùng khác `FIN_Rep`: thay vì giữ 2 role riêng, hợp nhất thành một role chuẩn `bi:report-viewer:standard` và truyền phạm vi phòng ban/vùng qua `scoped assignment`.
+            2. Khi hợp nhất `FIN_Report_Reader` + `OPS_Report_Reader` về `bi:report-viewer:standard`, tránh cắt đột ngột: thực hiện **dual-publish (alias migration)** chuyển toàn bộ user sang role chuẩn mới, xác minh 0 user còn dùng role cũ rồi mới xóa role cũ.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Một role ít người dùng vẫn giữ quyền xóa dữ liệu production, nhưng không có thống kê usage hoặc access review để xác định role còn cần thiết hay không."
         resolve: "Thu thập dữ liệu sử dụng quyền thực tế (entitlement usage telemetry) cho các role nhạy cảm chứa quyền xóa production, đưa vào quy trình access review định kỳ để thu hồi các assignment không phát sinh sử dụng hoặc chuyển quyền xóa thành role JIT kích hoạt theo sự cố được phê duyệt."
         knowledge: "Các role đặc quyền cao ít người dùng nhưng giữ quyền phá hủy dữ liệu (như xóa production) tạo ra rủi ro dư thừa kéo dài nếu thiếu số liệu sử dụng thực tế. Kết hợp usage analytics với rà soát định kỳ giúp loại bỏ đặc quyền không cần thiết."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Role `Prod_Data_Purger` chứa quyền phá hủy `db:table:drop` / `s3:DeleteObject` được gán cho 6 người từ 2 năm trước. Hệ thống không thu thập log sử dụng từng permission (`last_used_at`) nên không ai biết 5/6 người thực chất chưa từng dùng quyền xóa suốt 180 ngày qua, và người còn lại chỉ dùng 1 lần lúc xử lý sự cố.
+          - **Phản ví dụ cấu hình lưu trữ assignment thiếu usage telemetry:**
+            ```sql
+            -- Before (lỗi): Chỉ biết ai có role, không có dữ liệu liệu quyền xóa có thực sự được dùng không!
+            SELECT user_id, role_id FROM rbac_assignments WHERE role_id = 'Prod_Data_Purger';
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Phân tích Usage Telemetry cho Destructive Permissions + Tự động Chuyển sang JIT / Thu hồi Unused (`unused_destructive_audit.sql`):**
+          ```sql
+          -- After: Đối chiếu role chứa quyền phá hủy với nhật ký sử dụng thực tế trong 90 ngày qua
+          WITH destructive_assignments AS (
+            SELECT a.user_id, a.role_id, a.granted_at
+            FROM rbac_assignments a
+            JOIN role_permissions rp ON a.role_id = rp.role_id
+            WHERE rp.permission IN ('prod:db:delete', 'prod:s3:delete_bucket', 'prod:records:purge')
+              AND a.revoked_at IS NULL
+          ),
+          usage_90d AS (
+            SELECT actor_id, permission, MAX(occurred_at) AS last_used_at, COUNT(*) AS call_count
+            FROM authz_decision_audit_logs
+            WHERE occurred_at >= NOW() - INTERVAL '90 days' AND decision = 'ALLOW'
+            GROUP BY actor_id, permission
+          )
+          SELECT
+            da.user_id,
+            da.role_id,
+            COALESCE(MAX(u.call_count), 0) AS calls_last_90d,
+            MAX(u.last_used_at) AS last_used_at,
+            CASE
+              WHEN COALESCE(MAX(u.call_count), 0) = 0 THEN 'REVOKE_UNUSED_STANDING_ACCESS'
+              ELSE 'CONVERT_TO_JIT_APPROVAL_ONLY'
+            END AS recommended_action
+          FROM destructive_assignments da
+          LEFT JOIN usage_90d u ON da.user_id = u.actor_id
+          GROUP BY da.user_id, da.role_id;
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng truy vấn phân loại rõ 2 nhóm: Thu hồi (0 lượt dùng) vs Chuyển JIT (dùng rất thưa):**
+            ```sql
+            -- Kỳ vọng: không còn tài khoản nào giữ quyền xóa production ở trạng thái permanent standing sau access review
+            SELECT COUNT(*) FROM rbac_assignments
+            WHERE role_id = 'Prod_Data_Purger' AND assignment_type = 'PERMANENT' AND revoked_at IS NULL;
+            ```
+          - **Case biên tự thực hành:**
+            1. Một nhân sự chỉ dùng quyền xóa 1 lần mỗi 6 tháng cho tác vụ đối soát/lưu trữ: không giữ quyền thường trực 180 ngày chỉ vì 1 lần dùng; chuyển sang **JIT role** yêu cầu ticket phê duyệt đúng vào ngày thực hiện tác vụ.
+            2. Role gán cho nhiều người nhưng thực tế chỉ có 1 quyền đọc trong role đó được dùng hằng ngày, còn quyền xóa không bao giờ dùng: tách quyền đọc sang role thường và tách riêng quyền xóa sang role JIT (right-sizing role).
         readmeRelated:
           anchorList: []
       - index: 3
         situation: "Role được tạo cho một chiến dịch ngắn hạn đã kết thúc từ lâu nhưng vẫn có người được gán và không có owner để xác nhận việc tiếp tục duy trì."
         resolve: "Bắt buộc mọi role tạm thời phục vụ chiến dịch hoặc dự án ngắn hạn phải khai báo role owner, ngày hết hạn vòng đời (sunset date) và mã chiến dịch ngay tại thời điểm khởi tạo; khi quá hạn, hệ thống tự động kích hoạt quy trình đóng role và thu hồi toàn bộ assignment liên quan."
         knowledge: "Role không có chủ sở hữu (unowned role) và thiếu thời hạn vòng đời sẽ tích tụ thành nợ bảo mật (orphan roles). Quản trị vòng đời role đòi hỏi mọi role đều phải có owner chịu trách nhiệm xác nhận duy trì hoặc hủy bỏ định kỳ."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Khi chạy chiến dịch khuyến mãi `Promo_Tet_2025`, đội sản phẩm yêu cầu tạo role riêng `Campaign_Promo_2025_Editor`. Vì schema role không bắt buộc `owner_team` và `sunset_date`, chiến dịch đã kết thúc 1 năm nhưng role và toàn bộ người được gán vẫn tồn tại vĩnh viễn như một **orphan role**.
+          - **Phản ví dụ tạo role chiến dịch thiếu metadata vòng đời & owner:**
+            ```yaml
+            # Before (lỗi): Tạo role tạm thời không có owner, không có ngày kết thúc vòng đời!
+            roleName: "Campaign_Promo_2025_Editor"
+            permissions: ["promo:coupon:issue", "promo:budget:adjust"]
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Lược đồ Quản trị Vòng đời Role Bắt buộc Owner + Sunset Date + Job Đóng Role Tự động (`role_lifecycle_governance.sql` & `sunset_roles_job.py`):**
+          ```sql
+          -- After: Bắt buộc mọi role (đặc biệt role chiến dịch tạm thời) phải có owner_team và sunset_at
+          CREATE TABLE iam_role_definitions (
+            role_id TEXT PRIMARY KEY,
+            owner_team TEXT NOT NULL CHECK (owner_team LIKE 'team-%'),
+            role_lifecycle_type TEXT NOT NULL CHECK (role_lifecycle_type IN ('CORE_PERMANENT', 'CAMPAIGN_TEMPORARY')),
+            campaign_code TEXT,
+            sunset_at TIMESTAMPTZ,
+            status TEXT NOT NULL CHECK (status IN ('ACTIVE', 'SUNSET_DISABLED', 'ARCHIVED')),
+            CONSTRAINT chk_temp_role_sunset CHECK (
+              role_lifecycle_type = 'CORE_PERMANENT' OR (sunset_at IS NOT NULL AND campaign_code IS NOT NULL)
+            )
+          );
+          ```
+
+          ```python
+          # Job hằng ngày tự động đóng role chiến dịch hết hạn (hoặc gia hạn nếu owner xác nhận trước hạn 14 ngày)
+          def process_expired_campaign_roles(roles: list[dict], now_iso: str, iam_client) -> list[str]:
+              closed = []
+              for r in roles:
+                  if r["role_lifecycle_type"] == "CAMPAIGN_TEMPORARY" and r["status"] == "ACTIVE" and r["sunset_at"] <= now_iso:
+                      iam_client.revoke_all_assignments_for_role(r["role_id"])
+                      iam_client.mark_role_status(r["role_id"], "SUNSET_DISABLED")
+                      closed.append(r["role_id"])
+              return closed
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng constraint SQL chặn tạo `CAMPAIGN_TEMPORARY` thiếu `sunset_at` & job tự đóng role hết hạn:**
+            ```bash
+            python -c "from sunset_roles_job import process_expired_campaign_roles as p; \
+              class IAM: \
+                rev=[]; st={}; \
+                def revoke_all_assignments_for_role(self, r): self.rev.append(r); \
+                def mark_role_status(self, r, s): self.st[r]=s; \
+              iam=IAM(); \
+              out = p([{'role_id':'promo_25','role_lifecycle_type':'CAMPAIGN_TEMPORARY','status':'ACTIVE','sunset_at':'2026-11-01T00:00:00Z'}], '2026-12-01T00:00:00Z', iam); \
+              assert out == ['promo_25'] and iam.st['promo_25'] == 'SUNSET_DISABLED'; print('Sunset role job OK')"
+            ```
+          - **Case biên tự thực hành:**
+            1. Chiến dịch kéo dài thêm 30 ngày so với dự kiến ban đầu: gửi cảnh báo nhắc `owner_team` vào mốc `T-14` và `T-3` ngày trước `sunset_at` để gia hạn tối đa thêm 1 chu kỳ (có phê duyệt) thay vì để bị ngắt bất ngờ.
+            2. `owner_team` giải thể sau tái cơ cấu: kiểm tra `owner_team` đối chiếu danh bạ nhóm hoạt động từ HR/IdP hằng tháng để bàn giao hoặc đóng role vô chủ.
         readmeRelated:
           anchorList: []
       - index: 4
         situation: "Yêu cầu cấp role `Finance Approver` chỉ ghi lý do chung chung và không nêu hệ thống, phạm vi dữ liệu, người bảo trợ hoặc thời hạn cần quyền."
         resolve: "Chuẩn hóa quy trình yêu cầu cấp quyền (access request workflow) trong hệ thống IAM: bắt buộc chọn hệ thống đích, phạm vi dữ liệu cụ thể, người phê duyệt nghiệp vụ/chủ sở hữu role, lý do nghiệp vụ có thể kiểm chứng và thời hạn hiệu lực hoặc chu kỳ tái chứng nhận đối với các role nhạy cảm."
         knowledge: "Phê duyệt cấp role dựa trên lý do mơ hồ dẫn đến tình trạng phê duyệt mù (rubber-stamp approval). Thông tin ngữ cảnh đầy đủ về phạm vi dữ liệu và thời hạn giúp người phê duyệt đánh giá đúng nguyên tắc đặc quyền tối thiểu."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Biểu mẫu yêu cầu cấp quyền chỉ có 2 ô: `Role` và ô tự do `Reason` (nhân viên thường gõ `"cần làm việc"` hoặc `"sếp bảo xin"`). Không có trường chọn hệ thống đích, phạm vi đơn vị/dữ liệu, sponsor/owner phê duyệt, hay thời hạn hiệu lực. Người duyệt không đủ thông tin đánh giá nên bấm Approve theo thói quen.
+          - **Phản ví dụ payload yêu cầu cấp role mơ hồ:**
+            ```json
+            // Before (lỗi): Thiếu targetSystem, dataScope, sponsorId, durationDays và lý do kiểm chứng được
+            {
+              "requesterId": "emp_105",
+              "role": "Finance Approver",
+              "reason": "need for work"
+            }
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **JSON Schema Chuẩn hóa Access Request + OPA Gate Kiểm tra Chất lượng Yêu cầu (`access_request.schema.json` & `access_request_gate.rego`):**
+          ```json
+          {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "title": "StructuredAccessRequest",
+            "type": "object",
+            "required": [
+              "requesterId", "targetSystem", "roleId",
+              "dataScope", "businessSponsorId", "ticketOrProjectRef",
+              "justification", "requestedDurationDays"
+            ],
+            "properties": {
+              "requesterId": { "type": "string" },
+              "targetSystem": { "type": "string", "enum": ["erp-finance", "treasury-portal", "crm-billing"] },
+              "roleId": { "type": "string" },
+              "dataScope": {
+                "type": "object",
+                "required": ["scopeType", "scopeId"],
+                "properties": {
+                  "scopeType": { "type": "string", "enum": ["COMPANY_CODE", "COST_CENTER", "PROJECT"] },
+                  "scopeId": { "type": "string", "minLength": 2 }
+                }
+              },
+              "businessSponsorId": { "type": "string", "minLength": 3 },
+              "ticketOrProjectRef": { "type": "string", "pattern": "^(FIN|PROJ|INC)-[0-9]+$" },
+              "justification": { "type": "string", "minLength": 20 },
+              "requestedDurationDays": { "type": "integer", "minimum": 1, "maximum": 180 }
+            }
+          }
+          ```
+
+          ```rego
+          # access_request_gate.rego - Chặn tự bảo trợ & yêu cầu dual approval cho role tài chính nhạy cảm
+          package iam.access_request
+
+          high_risk_roles := {"Finance Approver", "Prod_DB_Admin"}
+
+          deny[msg] if {
+            input.requesterId == input.businessSponsorId
+            msg := "SELF_SPONSORSHIP_FORBIDDEN: requester cannot be their own business sponsor"
+          }
+
+          deny[msg] if {
+            input.roleId in high_risk_roles
+            input.requestedDurationDays > 90
+            msg := sprintf("DURATION_TOO_LONG: high-risk role '%s' capped at 90 days before recertification", [input.roleId])
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng JSON Schema & OPA từ chối yêu cầu thiếu ngữ cảnh hoặc tự bảo trợ:**
+            ```bash
+            opa eval -d access_request_gate.rego \
+              -i '{"requesterId":"emp_105","businessSponsorId":"emp_105","roleId":"Finance Approver","requestedDurationDays":365}' \
+              "data.iam.access_request.deny"
+            # Kỳ vọng: trả về cả 2 lỗi SELF_SPONSORSHIP_FORBIDDEN và DURATION_TOO_LONG
+            ```
+          - **Case biên tự thực hành:**
+            1. Người dùng nhập chuỗi rác đủ 20 ký tự (`"aaaaaaaaaaaaaaaaaaaa"`) để lách `minLength: 20`: kiểm chứng `ticketOrProjectRef` phải tồn tại và ở trạng thái hợp lệ trong hệ thống Jira/ServiceNow, đồng thời hiển thị đầy đủ bối cảnh đó cho cả `Manager` lẫn `Role Owner` phê duyệt.
+            2. `businessSponsorId` cũng đồng thời là `Role Owner`: với role rủi ro cao (`Finance Approver`), bắt buộc tách **2 chữ ký duyệt độc lập** (`Line Manager` xác nhận nhu cầu công việc + `Role Owner` xác nhận phù hợp phạm vi và không xung đột SoD).
         readmeRelated:
           anchorList: []
       - index: 5
         situation: "Quyền truy cập tạm thời được cấp qua email khẩn cấp và không có ngày hết hạn trong hệ thống IAM, khiến người phê duyệt không thể theo dõi lúc cần thu hồi."
         resolve: "Cấm cấp quyền tạm thời ngoài hệ thống qua email; đưa toàn bộ quy trình cấp quyền khẩn cấp hoặc tạm thời vào hệ thống IAM có trường thời hạn bắt buộc (time-bound assignment) để hệ thống tự động thu hồi khi hết hạn và lưu vết đầy đủ người yêu cầu lẫn người phê duyệt."
         knowledge: "Cấp quyền qua email nằm ngoài vòng kiểm soát tự động của IAM (shadow provisioning), làm mất khả năng theo dõi thời hạn thu hồi và tạo khoảng trống bằng chứng kiểm toán."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Khi có yêu cầu gấp, quản lý gửi email `"Admin cấp giúp quyền X cho bạn Y trong tuần này nhé"`. Admin vào ứng dụng cấp role thủ công không nhập ngày hết hạn và không tạo ticket trong hệ thống IAM. Kết quả là tuần lễ trôi qua mà không ai nhớ để thu hồi, và kiểm toán viên không tìm thấy dấu vết phê duyệt trong IAM.
+          - **Phản ví dụ cấp quyền ngoài băng qua email (Shadow Provisioning):**
+            ```text
+            # Before (lỗi): Email "Please grant Temp_Ops_Admin to user_y for 3 days" -> Admin cấp thủ công vĩnh viễn!
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Chính sách IAM Cấm Cấp Quyền Không Có Ticket/Thời Hạn + Cơ chế Emergency Time-Bound Grant (`timebound_emergency_grant.sql` & `emergency_iam_gate.rego`):**
+          ```sql
+          -- After: Bảng ghi cấp quyền khẩn cấp bắt buộc gắn mã ticket, người duyệt và expires_at (không cho phép NULL!)
+          CREATE TABLE iam_emergency_grants (
+            grant_id UUID PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            role_id TEXT NOT NULL,
+            incident_ticket_id TEXT NOT NULL,
+            approver_id TEXT NOT NULL CHECK (approver_id <> user_id),
+            granted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            expires_at TIMESTAMPTZ NOT NULL,
+            CHECK (expires_at > granted_at AND expires_at <= granted_at + INTERVAL '7 days')
+          );
+          ```
+
+          ```rego
+          # emergency_iam_gate.rego - Từ chối bất kỳ lệnh cấp quyền tạm/khẩn cấp nào thiếu expiresAt hoặc incidentTicketId
+          package iam.provisioning
+
+          deny[msg] if {
+            input.assignmentType in {"TEMPORARY", "EMERGENCY"}
+            not input.expiresAtEpoch
+            msg := "MISSING_EXPIRATION: temporary/emergency grant must specify expiresAtEpoch"
+          }
+
+          deny[msg] if {
+            input.assignmentType in {"TEMPORARY", "EMERGENCY"}
+            (input.expiresAtEpoch - input.nowEpoch) > (7 * 86400)
+            msg := "EMERGENCY_TTL_EXCEEDED: max 7 days allowed per temporary grant"
+          }
+
+          deny[msg] if {
+            input.assignmentType in {"TEMPORARY", "EMERGENCY"}
+            trim_space(object.get(input, "approvalTicketId", "")) == ""
+            msg := "SHADOW_PROVISIONING_BLOCKED: missing approvalTicketId in IAM"
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng OPA chặn cấp quyền tạm thiếu thời hạn hoặc thiếu mã phê duyệt IAM:**
+            ```bash
+            opa eval -d emergency_iam_gate.rego \
+              -i '{"assignmentType":"EMERGENCY","nowEpoch":1796140000,"approvalTicketId":""}' \
+              "data.iam.provisioning.deny"
+            # Kỳ vọng: trả về đủ lỗi MISSING_EXPIRATION và SHADOW_PROVISIONING_BLOCKED
+            ```
+          - **Case biên tự thực hành:**
+            1. Admin vẫn lén vào DB/UI ứng dụng cấp quyền trực tiếp bỏ qua IAM (out-of-band grant): chạy tác vụ đối soát hằng ngày so sánh danh sách role trên ứng dụng đích với bảng `iam_emergency_grants` + `iam_standard_grants`; bất kỳ quyền nào không có bản ghi tương ứng trên IAM sẽ kích hoạt cảnh báo `UNTRACKED_SHADOW_GRANT` và tự động thu hồi.
+            2. Sự cố khẩn cấp diễn ra ngoài giờ làm việc khi `approver` chưa kịp bấm trên hệ thống web: tích hợp Slack/ChatOps nối thẳng vào API của IAM (`approve-ticket`) để vẫn giữ 100% quy trình time-bound và lưu vết kiểm toán trong IAM chứ không dùng email tự do.
         readmeRelated:
           anchorList: []
       - index: 6
         situation: "Quản lý xác nhận toàn bộ role của nhân viên trong đợt recertification mà không xem permission thực tế, mức nhạy cảm hoặc hoạt động sử dụng gần đây."
         resolve: "Cải tiến giao diện và quy trình access recertification: hiển thị rõ tập permission trọng yếu bên trong mỗi role, mức độ rủi ro nhạy cảm, cảnh báo xung đột SoD và lịch sử sử dụng thực tế gần đây, đồng thời áp dụng cơ chế mặc định thu hồi nếu người quản lý không xác nhận đúng hạn."
         knowledge: "Hiện tượng phê duyệt theo thói quen (rubber-stamping) trong access review xảy ra khi người rà soát chỉ thấy tên role mà thiếu ngữ cảnh permission, rủi ro và mức độ sử dụng. Cung cấp dữ liệu chi tiết giúp quyết định giữ hay thu hồi quyền có cơ sở chính xác."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Hệ thống Access Review gửi bảng liệt kê chỉ gồm 2 cột (`User: Nguyen Van A | Role: App_Power_User_04`) với nút `Approve All` và mặc định **giữ nguyên quyền** nếu quản lý quên bấm sau 14 ngày. Quản lý không hiểu `App_Power_User_04` chứa quyền gì, rủi ro ra sao và nhân viên có còn dùng hay không, nên bấm duyệt hàng loạt (rubber-stamping).
+          - **Phản ví dụ cấu hình chiến dịch recertification dễ bị rubber-stamping:**
+            ```yaml
+            # Before (lỗi): Cho phép Approve All một cú click, không hiện permissions/usage, hết hạn tự động giữ quyền!
+            recertificationCampaign:
+              allowBulkApproveAll: true
+              showRiskAndUsageContext: false
+              onReviewerTimeout: "KEEP_ACCESS"
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Cấu hình Chiến dịch Access Recertification Chống Rubber-Stamping + Default-Revoke (`recert_campaign_policy.yaml` & `recert_payload_builder.py`):**
+          ```yaml
+          # After: Tắt Approve All cho role rủi ro cao; bắt buộc hiển thị Risk/Permissions/Usage/SoD; hết hạn mặc định THU HỒI
+          apiVersion: governance.iam.example/v1
+          kind: AccessRecertificationPolicy
+          spec:
+            allowBulkApproveForHighRisk: false
+            requireJustificationToKeepUnusedDays: 90
+            onReviewerDeadlineMissed: "AUTO_REVOKE_NON_BIRTHRIGHT" # Fail-closed!
+            slaDays: 14
+          ```
+
+          ```python
+          def build_reviewer_decision_card(assignment: dict, role_meta: dict, usage_stats: dict, sod_alerts: list[str]) -> dict:
+              days_unused = usage_stats.get("daysSinceLastUse", 999)
+              must_justify_keep = (days_unused >= 90) or (role_meta["riskLevel"] == "HIGH") or bool(sod_alerts)
+              return {
+                  "userId": assignment["userId"],
+                  "roleId": assignment["roleId"],
+                  "riskLevel": role_meta["riskLevel"],
+                  "criticalPermissions": role_meta["sensitivePermissions"],
+                  "daysSinceLastUse": days_unused,
+                  "sodWarnings": sod_alerts,
+                  "requireExplicitJustificationToKeep": must_justify_keep,
+                  "allowBulkApprove": role_meta["riskLevel"] == "LOW" and not sod_alerts,
+              }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng card review chặn `allowBulkApprove` với role High-Risk / chưa dùng 90 ngày:**
+            ```bash
+            python -c "from recert_payload_builder import build_reviewer_decision_card as b; \
+              card = b({'userId':'u1','roleId':'Fin_Export'}, {'riskLevel':'HIGH','sensitivePermissions':['fin:export']}, {'daysSinceLastUse':120}, []); \
+              assert card['allowBulkApprove'] is False and card['requireExplicitJustificationToKeep'] is True; print(card)"
+            ```
+          - **Case biên tự thực hành:**
+            1. Cơ chế `AUTO_REVOKE_NON_BIRTHRIGHT` khi quản lý nghỉ phép hoặc quên hạn có thể vô tình cắt quyền của nhân viên đang làm việc thực sự: gửi nhắc nhở vào `T-7`, `T-3`, `T-1` ngày và leo thang tự động sang **quản lý cấp trên (skip-level manager)** trước khi thực thi tự động thu hồi ở `T+0`.
+            2. Đưa **Synthetic Control Items** (cài 1–2 dòng quyền dư thừa giả định vào danh sách review) để phát hiện những reviewer bấm duyệt 100% không đọc.
         readmeRelated:
           anchorList: []
   - groupID: 6
@@ -238,42 +1957,375 @@ caseStudy:
         situation: "Một tổ chức nhỏ không đủ nhân sự để tách người tạo nhà cung cấp và người phê duyệt thanh toán, nên ngoại lệ SoD được áp dụng lâu dài mà không có kiểm soát bù trừ."
         resolve: "Khi tổ chức nhỏ buộc phải chấp nhận ngoại lệ SoD do hạn chế nhân sự, áp dụng quản trị ngoại lệ có thời hạn kèm các biện pháp kiểm soát bù trừ (compensating controls) chặt chẽ: đối soát nhật ký giao dịch 100% bởi bên giám sát độc lập, bật cảnh báo tự động mọi giao dịch do cùng một người tạo và duyệt, và rà soát lại ngoại lệ theo chu kỳ ngắn."
         knowledge: "Ngoại lệ Static SoD không đồng nghĩa với miễn kiểm soát hoàn toàn; khi không thể phòng ngừa trước bằng phân tách nhân sự, bắt buộc phải thay thế bằng kiểm soát phát hiện và hậu kiểm độc lập kèm thời hạn đánh giá lại."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Do bộ phận kế toán chỉ có 2 người, tổ chức phê duyệt ngoại lệ Static SoD cho nhân viên A được giữ đồng thời `Vendor_Creator` và `Payment_Approver`. Ngoại lệ này được đặt vô thời hạn (`permanent waiver`) và không kèm bất kỳ cơ chế hậu kiểm hay cảnh báo giao dịch tự tạo - tự duyệt nào.
+          - **Phản ví dụ ngoại lệ SoD vô thời hạn không kiểm soát bù trừ:**
+            ```yaml
+            # Before (lỗi): Phê duyệt ngoại lệ SoD vĩnh viễn, không kiểm tra trùng người tạo/duyệt, không có kiểm soát bù trừ
+            sodException:
+              user: "acct_01"
+              roles: ["Vendor_Creator", "Payment_Approver"]
+              expiresAt: null
+              compensatingControls: []
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Hồ sơ Ngoại lệ SoD Có Thời hạn + Kiểm soát Bù trừ Tự động 100% Đối soát (`sod_exception_policy.yaml` & `detect_self_approved_vendor_pay.sql`):**
+          ```yaml
+          # After: Ngoại lệ có TTL tối đa 90 ngày, bắt buộc ký rủi ro bởi CFO/Risk + bật 100% detective audit
+          apiVersion: governance.iam.example/v1
+          kind: SodExceptionRecord
+          metadata:
+            exceptionId: "SOD-EX-2026-019"
+          spec:
+            userId: "acct_01"
+            conflictingPair: ["Vendor_Creator", "Payment_Approver"]
+            approvedBy: ["cfo", "head-of-internal-audit"]
+            expiresAt: "2027-02-28T23:59:59Z" # Tái đánh giá mỗi 90 ngày
+            compensatingControls:
+              - "100_percent_independent_reconciliation_within_24h"
+              - "realtime_siem_alert_on_same_actor_vendor_and_payment"
+              - "dual_signoff_required_above_amount_threshold"
+          ```
+
+          ```sql
+          -- Truy vấn kiểm soát bù trừ phát hiện 100% giao dịch có cùng người tạo nhà cung cấp và duyệt thanh toán
+          SELECT
+            p.payment_id,
+            p.vendor_id,
+            v.created_by AS vendor_creator,
+            p.approved_by AS payment_approver,
+            p.amount,
+            p.approved_at
+          FROM payments p
+          JOIN vendors v ON p.vendor_id = v.vendor_id
+          WHERE v.created_by = p.approved_by
+            AND p.approved_at >= NOW() - INTERVAL '24 hours';
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng truy vấn phát hiện & kiểm tra không có ngoại lệ SoD nào thiếu `expiresAt` hoặc `compensatingControls`:**
+            ```bash
+            python -c "import yaml; doc=yaml.safe_load(open('sod_exception_policy.yaml')); \
+              assert doc['spec']['expiresAt'] and len(doc['spec']['compensatingControls']) >= 2; print('SoD compensating controls OK')"
+            ```
+          - **Case biên tự thực hành:**
+            1. Trong lúc ngoại lệ đang hiệu lực, nhân viên `acct_01` tạo nhà cung cấp mới rồi chỉnh sửa số tài khoản ngân hàng của nhà cung cấp lâu năm ngay trước khi tự duyệt thanh toán: kiểm soát bù trừ SQL cần kiểm tra cả **lịch sử thay đổi thông tin ngân hàng (`vendor_bank_updated_by`)** chứ không chỉ `vendor.created_by`.
+            2. Tổ chức tuyển thêm nhân sự thứ 3: kích hoạt cảnh báo trong quy trình recertification 90 ngày để **chấm dứt ngoại lệ SoD** ngay khi đủ người phân tách nhiệm vụ.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Role administrator có quyền sửa permission của role và tự gán role đó cho chính mình, tạo đường tự nâng quyền mà không cần phê duyệt độc lập."
         resolve: "Tách biệt hai chức năng quản trị cốt lõi theo nguyên tắc phân tách nhiệm vụ: người có quyền chỉnh sửa cấu trúc permission của role không được phép tự gán role cho người dùng, và mọi thay đổi permission trên role đặc quyền hoặc thao tác gán quyền nhạy cảm phải qua bước phê duyệt độc lập của bên thứ hai."
         knowledge: "Nếu một quản trị viên vừa có quyền sửa tập quyền của role vừa được phép tự gán role đó cho bản thân, họ có thể tự tạo ra đường dẫn leo thang đặc quyền (self-privilege escalation) mà bỏ qua hoàn toàn quy trình kiểm duyệt."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Role `IAM_Role_Admin` nắm đồng thời hai quyền quản trị: `rbac:role:edit_permissions` và `rbac:assignment:create` (kể cả tự gán cho chính `actor_id == target_user_id`). Quản trị viên có thể tự thêm `"prod:db:admin"` vào một role thường (`Basic_Viewer`) hoặc tạo role mới rồi tự gán cho mình.
+          - **Phản ví dụ cấu hình cho phép tự sửa permission & tự gán role cho bản thân:**
+            ```json
+            // Before (lỗi): Cùng 1 role vừa sửa được permissions của role vừa tự gán cho chính mình
+            {
+              "role": "IAM_Role_Admin",
+              "permissions": ["rbac:role:edit_permissions", "rbac:assignment:create"]
+            }
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Phân tách `Role_Definer` vs `Role_Assigner` + Chặn Self-Assignment + Dual Approval (`admin_escalation_guard.rego`):**
+          ```rego
+          # After:
+          # 1. Cấm tuyệt đối tự gán role cho chính mình (Self-Assignment Blocked)
+          # 2. Tách biệt Role_Definer (chỉ định nghĩa permission, không gán user) và Role_Assigner (chỉ gán role đã duyệt)
+          # 3. Sửa permission của role nhạy cảm phải có chữ ký phê duyệt độc lập từ Security Approver
+          package iam.admin.escalation_guard
+
+          default allow_admin_action = false
+
+          allow_admin_action if {
+            input.action == "rbac:assignment:create"
+            "rbac:assignment:create" in input.actor.permissions
+            not ("rbac:role:edit_permissions" in input.actor.permissions) # SoD quản trị!
+            input.actor.id != input.targetUserId                          # Chặn tự gán cho chính mình!
+            input.approval.approverId != input.actor.id
+            input.approval.status == "APPROVED"
+          }
+
+          allow_admin_action if {
+            input.action == "rbac:role:edit_permissions"
+            "rbac:role:edit_permissions" in input.actor.permissions
+            not ("rbac:assignment:create" in input.actor.permissions)     # SoD quản trị!
+            input.peerReview.reviewerId != input.actor.id
+            input.peerReview.status == "APPROVED"
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng OPA chặn tự gán quyền hoặc giữ đồng thời cả 2 quyền quản trị:**
+            ```bash
+            opa eval -d admin_escalation_guard.rego \
+              -i '{"action":"rbac:assignment:create","actor":{"id":"adm1","permissions":["rbac:assignment:create"]},"targetUserId":"adm1","approval":{"approverId":"sec1","status":"APPROVED"}}' \
+              "data.iam.admin.escalation_guard.allow_admin_action"
+            # Kỳ vọng: false (bị chặn do actor.id == targetUserId)
+            ```
+          - **Case biên tự thực hành:**
+            1. `adm1` không tự gán trực tiếp cho `adm1`, mà thông đồng hoặc mượn tài khoản phụ `adm1_alt`, hoặc gán cho `group_X` nơi `adm1` đang là thành viên: chặn thêm quy tắc `not (input.actor.id in input.targetGroupMembers)` và kiểm tra dựa trên `canonical_person_id`.
+            2. `Role_Definer` chỉnh sửa một role đang gắn sẵn cho chính mình (`Basic_Viewer` đang có sẵn trong tài khoản `adm1`): kiểm tra chặn `Role_Definer` sửa bất kỳ role nào mà chính `actor` đang sở hữu (hoặc yêu cầu phê duyệt độc lập của bên thứ 2 + mô phỏng tác động trước khi áp dụng).
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Quản trị viên địa phương được ủy quyền cấp role cho nhân viên trong đơn vị, nhưng giao diện cho phép chọn user thuộc đơn vị khác do thiếu kiểm tra phạm vi ở phía máy chủ."
         resolve: "Thực thi kiểm tra ranh giới đơn vị tổ chức (OU scope enforcement) ngay ở tầng API phía máy chủ thay vì chỉ lọc danh sách trên giao diện người dùng: xác minh quản trị viên địa phương chỉ có thẩm quyền gán role cho tài khoản thuộc đúng đơn vị được ủy quyền và từ chối mọi yêu cầu tham chiếu user ngoài phạm vi."
         knowledge: "Giới hạn lựa chọn trên giao diện frontend không bảo đảm an toàn vì người dùng có thể gửi trực tiếp yêu cầu tới API backend. Mọi ràng buộc ủy quyền quản trị (ARBAC) phải được cưỡng chế tuyệt đối ở phía server."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** UI web lọc dropdown danh sách nhân viên theo đơn vị `OU_SOUTH` của `Local_Admin_South`, nhưng backend API `POST /api/v1/assignments` lại chỉ kiểm tra `has_role(actor, 'Local_Admin')` mà không kiểm tra `target_user.ou == actor.managed_ou`. Kẻ tấn công dùng `curl`/Burp đổi `targetUserId` sang nhân viên thuộc `OU_HEADQUARTERS` để cấp quyền tùy ý.
+          - **Phản ví dụ API backend tin bộ lọc frontend và bỏ qua kiểm tra OU:**
+            ```python
+            # Before (lỗi): Frontend lọc dropdown, nhưng backend API không kiểm tra target_user.ou!
+            def assign_role_api_bad(actor, target_user_id: str, role_id: str, db):
+                if "Local_Admin" not in actor.roles:
+                    raise PermissionError("Forbidden")
+                db.insert_assignment(target_user_id, role_id)
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Kiểm tra Phạm vi OU Bắt buộc tại Tầng Server + OPA ARBAC Enforcement (`server_ou_guard.py` & `server_ou_guard.rego`):**
+          ```rego
+          # After (OPA Server-Side ARBAC): Cả targetUser.ou và role.allowedOUs đều phải khớp với managedOu của actor
+          package iam.arbac.ou_enforcement
+
+          default allow_assign = false
+
+          allow_assign if {
+            "Local_Admin" in input.actor.roles
+            input.targetUser.ou == input.actor.managedOu
+            input.role.scopeOu == input.actor.managedOu
+            not input.role.isGlobalPrivileged
+          }
+          ```
+
+          ```python
+          def assign_role_api_safe(actor: dict, target_user_id: str, role_id: str, db, opa_check_fn) -> dict:
+              # Lấy thông tin OU thực tế từ DB/Directory phía server (không tin bất kỳ tham số OU nào từ client!)
+              target_user = db.get_user_authoritative(target_user_id)
+              role_meta = db.get_role_authoritative(role_id)
+              if not opa_check_fn({"actor": actor, "targetUser": target_user, "role": role_meta}):
+                  raise PermissionError("CROSS_OU_OR_SCOPE_VIOLATION_DENIED")
+              return db.insert_assignment(target_user_id, role_id)
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng giả mạo request `curl` chọn user thuộc `OU_HQ` bị chặn 403/Denied:**
+            ```bash
+            opa eval -d server_ou_guard.rego \
+              -i '{"actor":{"roles":["Local_Admin"],"managedOu":"OU_SOUTH"},"targetUser":{"ou":"OU_HQ"},"role":{"scopeOu":"OU_SOUTH","isGlobalPrivileged":false}}' \
+              "data.iam.arbac.ou_enforcement.allow_assign"
+            # Kỳ vọng: false
+            ```
+          - **Case biên tự thực hành:**
+            1. Tổ chức có cây OU phân cấp (`OU_CORP -> OU_SOUTH -> OU_HCM_BRANCH`): nếu `Local_Admin_South` quản lý `OU_SOUTH`, kiểm tra `targetUser.ou_path` bắt đầu bằng `actor.managed_ou_path` (`startswith`) thay vì so sánh bằng đơn thuần, nhưng vẫn giữ chặn tuyệt đối nhánh anh em (`OU_NORTH`) và nhánh cha (`OU_CORP`).
+            2. Chức năng `GET /api/v1/users?ou=...` dùng để render dropdown cho UI: bắt buộc backend ép lọc `WHERE ou = actor.managed_ou` ngay trong SQL query, không trả về danh sách user của OU khác.
         readmeRelated:
           anchorList: []
       - index: 3
         situation: "Người phê duyệt yêu cầu truy cập đang nghỉ phép và quyền ủy quyền phê duyệt được chuyển cho người thay thế cũng đang giữ role xung đột với người yêu cầu."
         resolve: "Tích hợp kiểm tra xung đột SoD vào chính quy trình ủy quyền phê duyệt truy cập: hệ thống IAM phải chặn việc chuyển quyền phê duyệt cho người thay thế đang có xung đột vai trò hoặc thiếu tính độc lập với người yêu cầu, đồng thời định tuyến yêu cầu sang người phê duyệt dự phòng hợp lệ khác."
         knowledge: "Nếu bỏ qua kiểm tra xung đột trên người được ủy quyền phê duyệt, nguyên tắc kiểm soát độc lập của quy trình cấp quyền sẽ bị vô hiệu hóa gián tiếp thông qua cơ chế thay thế khi nghỉ phép."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Khi Trưởng phòng A nghỉ phép, hệ thống Out-of-Office tự động chuyển quyền phê duyệt yêu cầu cấp role `Finance_Approver` sang Phó phòng B. Tuy nhiên Phó phòng B lại là đồng nghiệp cùng nhóm nắm role xung đột (hoặc chính là người yêu cầu / người phụ thuộc trực tiếp), làm mất tính kiểm soát độc lập của bước phê duyệt.
+          - **Phản ví dụ cấu hình ủy quyền (Delegation) không kiểm tra xung đột:**
+            ```python
+            # Before (lỗi): Chuyển thẳng quyền duyệt cho delegate bất kỳ mà không check SoD / độc lập!
+            def delegate_approval_bad(approver_id: str, delegate_id: str, request: dict):
+                request["current_approver"] = delegate_id
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Delegation Policy Gate Chặn Ủy quyền Xung đột & Tự động Định tuyến Dự phòng (`approval_delegation_guard.rego` & `route_delegate.py`):**
+          ```rego
+          # After: Người nhận ủy quyền duyệt KHÔNG được trùng người yêu cầu, KHÔNG nằm dưới quyền quản lý của người yêu cầu,
+          # và KHÔNG sở hữu role đối nghịch/xung đột với role đang xin cấp
+          package iam.approval.delegation
+
+          conflict_role_map := {
+            "Finance_Approver": {"Payment_Requester", "Vendor_Creator"},
+          }
+
+          eligible_delegate(delegate, req) if {
+            delegate.id != req.requesterId
+            not (req.requesterId in delegate.reportingChainIds) # Không phải cấp dưới của người yêu cầu!
+            conflicts := object.get(conflict_role_map, req.requestedRole, set())
+            count(delegate.activeRoles & conflicts) == 0
+          }
+          ```
+
+          ```python
+          def select_valid_fallback_approver(primary_delegate: dict | None, backup_pool: list[dict], req: dict, is_eligible_fn) -> str:
+              candidates = ([primary_delegate] if primary_delegate else []) + backup_pool
+              for cand in candidates:
+                  if is_eligible_fn(cand, req):
+                      return cand["id"]
+              raise RuntimeError("NO_ELIGIBLE_INDEPENDENT_APPROVER_AVAILABLE_ESCALATE_TO_SECOPS")
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng từ chối `delegate` giữ role xung đột hoặc là cấp dưới của requester & tự động chuyển sang backup pool:**
+            ```bash
+            python -c "from route_delegate import select_valid_fallback_approver as sel; \
+              req={'requesterId':'u1','requestedRole':'Finance_Approver'}; \
+              d_bad={'id':'d1','roles':{'Payment_Requester'},'boss':'u1'}; \
+              d_ok={'id':'d2','roles':{'Audit_Lead'},'boss':'cfo'}; \
+              ok = lambda c, r: c['id']!=r['requesterId'] and c['boss']!=r['requesterId'] and 'Payment_Requester' not in c['roles']; \
+              assert sel(d_bad, [d_ok], req, ok) == 'd2'; print('Independent delegate selected: d2')"
+            ```
+          - **Case biên tự thực hành:**
+            1. Hai người A và B ủy quyền chéo cho nhau (A duyệt cho B, B duyệt cho A — circular delegation) để lách quy tắc không tự duyệt: chặn **ủy quyền vòng tròn** hoặc yêu cầu người nhận ủy quyền ở cấp quản lý cao hơn / bộ phận độc lập.
+            2. Không tìm thấy bất kỳ người duyệt thay thế hợp lệ nào trong đơn vị: leo thang tự động lên `skip-level manager` hoặc `IAM Governance Officer` thay vì bỏ qua bước kiểm duyệt.
         readmeRelated:
           anchorList: []
       - index: 4
         situation: "Một permission được thêm vào role `Operations` để xử lý sự cố của một hệ thống, nhưng role này đang được dùng ở nhiều ứng dụng khác nên thay đổi làm mở rộng quyền trên diện rộng."
         resolve: "Không mở rộng một role dùng chung đa ứng dụng chỉ để xử lý nhu cầu cục bộ của một hệ thống; thay vào đó tạo một role chuyên biệt cho đúng hệ thống gặp sự cố hoặc cấp quyền JIT tạm thời có phạm vi giới hạn vào riêng hệ thống đó để bảo toàn tính ổn định của role Operations dùng chung."
         knowledge: "Thay đổi tập permission của một role chia sẻ nhiều ứng dụng tạo ra tác động dây chuyền ngoài ý muốn (blast radius propagation) lên toàn bộ các hệ thống khác đang tham chiếu cùng role đó."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Role `Operations` là role nền dùng chung cho 15 hệ thống khác nhau. Để cấp tốc xử lý sự cố trên Hệ thống X, kỹ sư thêm quyền `billing:db:write` (hoặc `ops:restart_all`) vào thẳng role `Operations`. Ngay lập tức, toàn bộ thành viên `Operations` ở 14 hệ thống khác cũng nhận quyền ghi/khởi động lại ngoài ý muốn.
+          - **Phản ví dụ chỉnh sửa trực tiếp role dùng chung đa hệ thống:**
+            ```yaml
+            # Before (lỗi): Chèn quyền nhạy cảm cục bộ của System X vào role Operations dùng chung cho 15 hệ thống!
+            Operations:
+              usedBySystems: ["sys-a", "sys-b", "...", "sys-x"]
+              permissions: ["metrics:read", "logs:read", "sys-x:prod_db:write"] # Mở rộng diện rộng!
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Cách ly thay đổi: Giữ nguyên Shared Base Role + Tách App-Specific JIT Add-on Role + Blast-Radius Guard (`shared_role_guard.rego`):**
+          ```yaml
+          # After: Giữ sạch role dùng chung Operations; tạo JIT role riêng giới hạn đúng scope sys-x có TTL
+          roles:
+            Operations_Base:
+              usedBySystems: ["*"]
+              permissions: ["metrics:read", "logs:read"]
+            SysX_Incident_Hotfix_JIT:
+              usedBySystems: ["sys-x"]
+              maxDurationMinutes: 120
+              requiresIncidentTicket: true
+              permissions: ["sys-x:prod_db:write"]
+          ```
+
+          ```rego
+          # shared_role_guard.rego - Chặn trong GitOps/CI nếu PR thêm permission có scope hẹp hoặc nhạy cảm vào role dùng chung đa hệ thống
+          package iam.rbac.change_guard
+
+          deny[msg] if {
+            input.role.sharedAcrossSystemsCount > 1
+            some added_perm in input.diff.addedPermissions
+            msg := sprintf("SHARED_ROLE_BLAST_RADIUS: cannot add '%s' to shared role '%s' (used by %d systems); create a scoped/JIT addon role instead", [added_perm, input.role.name, input.role.sharedAcrossSystemsCount])
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng OPA chặn PR sửa trực tiếp role `Operations` dùng chung:**
+            ```bash
+            opa eval -d shared_role_guard.rego \
+              -i '{"role":{"name":"Operations","sharedAcrossSystemsCount":15},"diff":{"addedPermissions":["sys-x:prod_db:write"]}}' \
+              "data.iam.rbac.change_guard.deny"
+            # Kỳ vọng: trả về cảnh báo SHARED_ROLE_BLAST_RADIUS
+            ```
+          - **Case biên tự thực hành:**
+            1. Trường hợp hiếm thực sự cần nâng cấp tính năng chung cho cả 15 hệ thống: thực hiện quy trình **Versioned Role Rollout** (`Operations_v2` thử nghiệm canary trên 1 hệ thống trước) kèm ký duyệt của toàn bộ `App Owners` bị ảnh hưởng.
+            2. Khóa chặt quy ước **Permission Namespace** (`<system>:<resource>:<action>`): nếu tên permission thuộc riêng `sys-x`, linter tự động cấm đưa vào bất kỳ global shared role nào.
         readmeRelated:
           anchorList: []
       - index: 5
         situation: "Đội IAM triển khai phiên bản role mới trực tiếp lên production mà không mô phỏng user-role-permission assignments hiện tại, khiến hàng trăm người dùng nhận thêm quyền không dự kiến."
         resolve: "Áp dụng quy trình kiểm thử tác động trước phát hành (what-if / impact simulation): chạy mô phỏng so sánh tập quyền hiệu lực của toàn bộ người dùng hiện hữu giữa phiên bản role cũ và mới trên môi trường kiểm thử, yêu cầu role owner phê duyệt danh sách thay đổi quyền trước khi triển khai lên production."
         knowledge: "Quan hệ nhiều–nhiều giữa User–Role–Permission khiến một chỉnh sửa trên role có thể ảnh hưởng gián tiếp tới hàng trăm tài khoản. Mô phỏng tác động trước khi triển khai giúp phát hiện sớm các trường hợp tăng quyền ngoài dự kiến."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Đội IAM sửa định nghĩa permission hoặc quan hệ kế thừa của một số role rồi chạy triển khai thẳng lên production mà không chạy bước **What-If Impact Simulation**. Kết quả là qua quan hệ nhiều–nhiều (User–Group–Role–Permission), 400 tài khoản bất ngờ nhận thêm quyền truy cập bảng tài chính và vi phạm hàng loạt quy tắc SoD.
+          - **Phản ví dụ quy trình CI/CD đẩy thẳng thay đổi RBAC không qua mô phỏng:**
+            ```yaml
+            # Before (lỗi): Deploy thẳng file rbac_catalog.yaml lên production không chạy what-if diff!
+            steps:
+              - run: iam-cli apply -f rbac_catalog.yaml --env prod
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Bộ Mô Phỏng Tác Động Trước Phát Hành (What-If RBAC Diff Simulator + CI Approval Gate) (`rbac_whatif_simulator.py`):**
+          ```python
+          # After: Tính toán tập quyền hiệu lực trước & sau cho 100% người dùng hiện hữu; chặn deploy nếu có tăng quyền hoặc SoD chưa duyệt
+          def simulate_rbac_impact(
+              users_roles: dict[str, set[str]],
+              old_role_perms: dict[str, set[str]],
+              new_role_perms: dict[str, set[str]],
+              sod_pairs: list[set[str]],
+          ) -> dict:
+              def resolve_perms(roles: set[str], catalog: dict[str, set[str]]) -> set[str]:
+                  out = set()
+                  for r in roles:
+                      out |= catalog.get(r, set())
+                  return out
+
+              gained_access = []
+              lost_access = []
+              new_sod_violations = []
+
+              for uid, roles in users_roles.items():
+                  before = resolve_perms(roles, old_role_perms)
+                  after = resolve_perms(roles, new_role_perms)
+                  added = sorted(after - before)
+                  removed = sorted(before - after)
+                  if added:
+                      gained_access.append({"userId": uid, "addedPermissions": added})
+                  if removed:
+                      lost_access.append({"userId": uid, "removedPermissions": removed})
+                  for pair in sod_pairs:
+                      if pair.issubset(after) and not pair.issubset(before):
+                          new_sod_violations.append({"userId": uid, "conflictingPair": sorted(pair)})
+
+              return {
+                  "totalUsersImpacted": len({x["userId"] for x in gained_access + lost_access}),
+                  "usersGainingPermissions": gained_access,
+                  "usersLosingPermissions": lost_access,
+                  "newSodViolations": new_sod_violations,
+                  "safeToAutoDeploy": (len(gained_access) == 0 and len(new_sod_violations) == 0),
+              }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng simulator phát hiện chính xác user nhận thêm quyền & vi phạm SoD mới trước khi apply lên prod:**
+            ```bash
+            python -c "from rbac_whatif_simulator import simulate_rbac_impact as sim; \
+              ur={'u1':{'Analyst'},'u2':{'Viewer'}}; \
+              old={'Analyst':{'fin:read'},'Viewer':{'doc:read'}}; \
+              new={'Analyst':{'fin:read','fin:approve'},'Viewer':{'doc:read'}}; \
+              res = sim(ur, old, new, [{'fin:read','fin:approve'}]); \
+              assert res['safeToAutoDeploy'] is False and len(res['newSodViolations']) == 1; print(res)"
+            ```
+          - **Case biên tự thực hành:**
+            1. Thay đổi làm **mất quyền (`usersLosingPermissions`)** của 200 user đang vận hành bình thường: dù không gây rủi ro bảo mật, mất quyền đột ngột sẽ làm gián đoạn nghiệp vụ! CI gate cần yêu cầu `Role Owner` rà soát cả danh sách `usersLosingPermissions` và `usersGainingPermissions` trước khi merge.
+            2. Hệ thống có nhiều ứng dụng tích hợp qua các nhóm lồng nhau: input `users_roles` của simulator phải lấy từ **snapshot giải phẳng thực tế** của production chứ không chỉ đọc danh sách mẫu giả lập.
         readmeRelated:
           anchorList: []
   - groupID: 7
@@ -283,55 +2335,478 @@ caseStudy:
         situation: "Quản trị viên xóa một role đã ngừng sử dụng nhưng các ứng dụng đích vẫn giữ entitlement được provision trước đó và không có đối soát để phát hiện quyền mồ côi."
         resolve: "Áp dụng quy trình thu hồi đồng bộ trước khi xóa role (deprovision before delete): hủy toàn bộ liên kết quyền ở ứng dụng đích trước khi đóng định nghĩa role, đồng thời chạy đối soát định kỳ giữa kho quyền tại ứng dụng đích và danh sách assignment chuẩn tại IAM để phát hiện và dọn sạch các quyền mồ côi."
         knowledge: "Xóa bản ghi role ở hệ thống quản trị trung tâm nhưng không đồng bộ thu hồi xuống ứng dụng đích tạo ra các quyền mồ côi (orphan entitlements) tồn tại ngoài phạm vi kiểm soát của access review và kiểm toán RBAC."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Quản trị viên bấm xóa role `Legacy_Exporter` trong bảng danh mục của IAM trung tâm (hoặc chạy `DELETE FROM iam_roles WHERE role_id = 'Legacy_Exporter'`) mà không phát lệnh deprovision xuống các ứng dụng đích (ERP, CRM, Kho tài liệu). Do các ứng dụng đích đã lưu bản sao local hoặc SCIM group trước đó, nhân viên vẫn giữ entitlement ở ứng dụng đích như các **orphan entitlements**.
+          - **Phản ví dụ xóa role ở IAM trung tâm khi chưa deprovision ứng dụng đích:**
+            ```sql
+            -- Before (lỗi): Xóa thẳng định nghĩa role ở trung tâm khiến các hệ thống đích giữ lại quyền mồ côi vĩnh viễn!
+            DELETE FROM iam_roles WHERE role_id = 'Legacy_Exporter';
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Quy trình Deprovision-Before-Delete + Job Đối Soát Orphan Entitlements Hàng Ngày (`deprovision_and_reconcile.py`):**
+          ```python
+          # After: Bước 1 Thu hồi sạch trên từng ứng dụng đích -> Bước 2 Xác minh 0 assignment còn sót -> Bước 3 Mới đóng role trung tâm
+          def safe_delete_role(role_id: str, target_apps: dict, iam_repo) -> dict:
+              deprovision_errors = []
+              for app_name, adapter in target_apps.items():
+                  ok = adapter.revoke_role_entitlements_everywhere(role_id)
+                  if not ok:
+                      deprovision_errors.append(app_name)
+
+              if deprovision_errors:
+                  raise RuntimeError(f"DEPROVISION_FAILED_ABORT_DELETE: {deprovision_errors}")
+
+              iam_repo.mark_role_archived(role_id)
+              return {"roleId": role_id, "status": "ARCHIVED_CLEANLY"}
+
+          def reconcile_orphan_entitlements(iam_authoritative_pairs: set[tuple[str, str]], app_actual_pairs: set[tuple[str, str]]) -> list[tuple[str, str]]:
+              # Tìm mọi (user_id, role_or_entitlement) tồn tại ở ứng dụng đích nhưng vắng mặt ở IAM trung tâm
+              return sorted(app_actual_pairs - iam_authoritative_pairs)
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng phát hiện orphan entitlement & chặn xóa role khi app đích chưa thu hồi xong:**
+            ```bash
+            python -c "from deprovision_and_reconcile import reconcile_orphan_entitlements as rec; \
+              iam={('u1','viewer')}; app={('u1','viewer'),('u2','Legacy_Exporter')}; \
+              assert rec(iam, app) == [('u2', 'Legacy_Exporter')]; print('Orphan entitlement detected')"
+            ```
+          - **Case biên tự thực hành:**
+            1. Ứng dụng đích hỗ trợ ánh xạ role bằng tên hiển thị và sau này một role mới tạo trùng tên `Legacy_Exporter` làm user cũ tự động ăn lại quyền mồ côi: sử dụng UUID bất biến cho định danh role và chỉ đánh dấu `ARCHIVED` (cấm tái sử dụng tên/ID cũ) thay vì xóa mất dấu vết.
+            2. Ứng dụng đích mất kết nối đúng lúc chạy deprovision: đặt trạng thái `PENDING_DEPROVISION` với hàng đợi retry và cảnh báo nếu quá SLA 4 giờ chưa thu hồi xong.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Người có quyền quản trị RBAC cũng có thể chỉnh sửa hoặc xóa audit log ghi lại việc cấp role, khiến bằng chứng kiểm toán không còn độc lập."
         resolve: "Cô lập hoàn toàn quyền truy cập và quản trị audit log khỏi quản trị viên RBAC: đẩy bản sao log theo thời gian thực tới kho lưu trữ chỉ ghi bổ sung (append-only / WORM) thuộc quyền quản trị độc lập của bộ phận an ninh hoặc SIEM, kèm cơ chế bảo vệ toàn vẹn và cảnh báo khi có truy cập bất thường vào nhật ký."
         knowledge: "Tính toàn vẹn và độc lập của bằng chứng kiểm toán bị vô hiệu hóa nếu chính người thực hiện thay đổi phân quyền lại có khả năng sửa hoặc xóa nhật ký hoạt động của mình. Phân tách trách nhiệm đối với audit log là yêu cầu bắt buộc."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Bảng `rbac_audit_log` nằm trong cùng một database/tài khoản với ứng dụng IAM và tài khoản `IAM_Super_Admin` có quyền toàn trị (`DELETE`, `TRUNCATE`, `UPDATE`) trên bảng này, hoặc tự ý tắt cấu hình ghi log trên chính máy chủ IAM trước khi tự cấp quyền đặc biệt.
+          - **Phản ví dụ cấp quyền ghi/xóa trên kho audit log cho quản trị viên RBAC:**
+            ```sql
+            -- Before (lỗi): IAM Admin vừa sửa quyền RBAC vừa có quyền xóa/sửa bảng audit log!
+            GRANT ALL PRIVILEGES ON TABLE rbac_audit_log TO ROLE iam_admin;
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Tách Biệt Quyền Kho Audit Log (Append-Only DB + External WORM Bucket thuộc Tài khoản Bảo mật Độc lập) (`immutable_rbac_audit.sql` & `worm_audit_bucket.tf`):**
+          ```sql
+          -- After (Database Layer): Revoke toàn bộ UPDATE/DELETE/TRUNCATE trên bảng audit log khỏi mọi role IAM Admin
+          REVOKE ALL ON TABLE rbac_audit_log FROM PUBLIC, ROLE iam_admin;
+          GRANT INSERT, SELECT ON TABLE rbac_audit_log TO ROLE svc_iam_audit_writer;
+          GRANT SELECT ON TABLE rbac_audit_log TO ROLE sec_auditor_readonly;
+          ```
+
+          ```hcl
+          # After (External SIEM / WORM Layer): Đẩy bản sao realtime sang tài khoản Security Log riêng có Object Lock COMPLIANCE
+          resource "aws_s3_bucket" "rbac_audit_worm" {
+            bucket              = "corp-sec-rbac-audit-immutable"
+            object_lock_enabled = true
+          }
+
+          resource "aws_s3_bucket_object_lock_configuration" "rbac_audit_lock" {
+            bucket = aws_s3_bucket.rbac_audit_worm.id
+            rule {
+              default_retention {
+                mode = "COMPLIANCE" # Ngay cả root/IAM admin tài khoản nguồn cũng KHÔNG thể xóa hoặc sửa!
+                days = 365
+              }
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng `iam_admin` không thể xóa/sửa bản ghi audit & Object Lock đang bật `COMPLIANCE`:**
+            ```sql
+            SET ROLE iam_admin;
+            DELETE FROM rbac_audit_log;
+            -- Kỳ vọng: ERROR: permission denied for table rbac_audit_log
+            ```
+          - **Case biên tự thực hành:**
+            1. `iam_admin` có quyền OS root hoặc superuser PostgreSQL trên máy chủ IAM nên vẫn sửa được bảng cục bộ: chính vì vậy phải **stream log thời gian thực ra ngoài máy chủ IAM** sang kho SIEM / tài khoản AWS Log Archive tách biệt có `COMPLIANCE` Object Lock, nơi `iam_admin` không có bất kỳ quyền ghi/xóa nào.
+            2. Phát hiện khoảng trống số thứ tự hoặc lỗi đường truyền đẩy log ra SIEM: gắn sequence number liên tục + hash chain trong từng lô log và bật cảnh báo tức thì nếu pipeline đẩy log gián đoạn quá 2 phút.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Một tài khoản bình thường đột nhiên kích hoạt role đặc quyền vào ban đêm và truy cập nhiều tài nguyên ngoài khu vực phụ trách nhưng hệ thống không có cảnh báo theo hành vi sử dụng role."
         resolve: "Bổ sung lớp giám sát hành vi sử dụng role (role-usage anomaly detection) trên hệ thống giám sát an ninh: theo dõi ngữ cảnh kích hoạt và sử dụng role đặc quyền (giờ truy cập bất thường, thiết bị/vị trí lạ, truy cập ngoài khu vực phụ trách) để phát cảnh báo tức thời, yêu cầu xác thực lại hoặc tạm đình chỉ phiên đáng ngờ."
         knowledge: "RBAC tĩnh chỉ kiểm tra tài khoản có được gán role hợp lệ hay không chứ không nhận diện được bất thường hành vi khi sử dụng role đó (như tài khoản bị đánh cắp hoạt động ngoài giờ). Kết hợp phân tích hành vi giúp phát hiện sớm hành vi lạm dụng đặc quyền."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Bộ máy RBAC chỉ trả lời câu hỏi tĩnh `is_member(user, role)` -> thấy hợp lệ là cho phép (`ALLOW`), không đối chiếu ngữ cảnh phiên (giờ kích hoạt, vị trí địa lý/ASN, khu vực phụ trách thường xuyên, tốc độ truy cập). Tài khoản bị đánh cắp cookie/credentials kích hoạt role lúc 02:30 sáng từ IP lạ và đọc hàng loạt hồ sơ ngoài khu vực mà SOC không hay biết.
+          - **Phản ví dụ cấu hình chỉ kiểm tra gán role tĩnh, bỏ qua telemetry hành vi:**
+            ```text
+            # Before (lỗi): Log chỉ ghi "ALLOW user=emp_22 role=Regional_Ops" -> không cảnh báo khi kích hoạt 02:30 AM từ IP/khu vực bất thường!
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Rule Phát hiện Bất thường Hành vi Sử dụng Role (SIEM/PromQL + Step-Up Challenge / Auto-Suspend) (`role_behavior_anomaly.yml` & `risk_scorer.py`):**
+          ```yaml
+          # After: Cảnh báo tức thì khi kích hoạt role đặc quyền ngoài giờ, IP mới hoặc truy cập ngoài vùng phụ trách
+          groups:
+            - name: rbac-usage-anomaly
+              rules:
+                - alert: PrivilegedRoleOffHoursAndGeoAnomaly
+                  expr: |
+                    increase(rbac_privileged_role_activations_total{is_off_hours="true",is_new_ip_or_geo="true"}[5m]) > 0
+                  for: 1m
+                  labels:
+                    severity: critical
+                    action: "require_step_up_mfa_and_alert_soc"
+                  annotations:
+                    summary: "Phát hiện kích hoạt role đặc quyền {{ $labels.role }} bất thường bởi {{ $labels.user }}"
+          ```
+
+          ```python
+          def score_role_activation_risk(event: dict, user_baseline: dict) -> dict:
+              signals = []
+              if event["hourUtc"] not in user_baseline["typicalActiveHoursUtc"]:
+                  signals.append("OFF_HOURS_ACTIVATION")
+              if event["sourceCountry"] not in user_baseline["approvedCountries"]:
+                  signals.append("UNUSUAL_GEO_LOCATION")
+              if event["targetRegion"] != user_baseline["assignedRegion"]:
+                  signals.append("OUT_OF_ASSIGNED_REGION_ACCESS")
+
+              action = "ALLOW"
+              if len(signals) >= 2:
+                  action = "SUSPEND_SESSION_AND_PAGE_SOC"
+              elif len(signals) == 1:
+                  action = "REQUIRE_FIDO2_STEP_UP"
+              return {"riskSignals": signals, "recommendedEnforcement": action}
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng PromQL rule & mô phỏng bộ chấm điểm rủi ro kích hoạt role ban đêm từ vùng lạ:**
+            ```bash
+            promtool check rules role_behavior_anomaly.yml
+            python -c "from risk_scorer import score_role_activation_risk as sc; \
+              res = sc({'hourUtc':2,'sourceCountry':'XX','targetRegion':'EU'}, {'typicalActiveHoursUtc':range(8,19),'approvedCountries':{'VN'},'assignedRegion':'VN'}); \
+              assert res['recommendedEnforcement'] == 'SUSPEND_SESSION_AND_PAGE_SOC'; print(res)"
+            ```
+          - **Case biên tự thực hành:**
+            1. Kỹ sư đang trực on-call ban đêm hợp pháp để xử lý sự cố P1 nên kích hoạt role lúc 02:00 sáng: tích hợp lịch trực on-call (PagerDuty/Opsgenie) vào `user_baseline` để giảm báo động giả cho người đang trong ca trực nhưng vẫn siết chặt `UNUSUAL_GEO_LOCATION` và `REQUIRE_FIDO2_STEP_UP`.
+            2. Kẻ tấn công đã lấy được phiên đã qua MFA ban ngày rồi giữ sống đến ban đêm để duyệt ngoài vùng phụ trách: áp đặt kiểm tra hành vi liên tục (**Continuous Access Evaluation**) trên mỗi lần chạm tài nguyên khu vực khác thay vì chỉ kiểm tra lúc đăng nhập đầu phiên.
         readmeRelated:
           anchorList: []
       - index: 3
         situation: "Role được gán đúng theo ma trận phê duyệt nhưng một hệ thống đích diễn giải permission `manage` rộng hơn chính sách trung tâm, dẫn đến permission drift giữa các nền tảng."
         resolve: "Chuẩn hóa danh mục permission ngữ nghĩa thống nhất (canonical permission taxonomy) giữa hệ thống IAM trung tâm và các nền tảng đích, yêu cầu mọi permission trừu tượng như manage phải được ánh xạ tường minh thành danh sách thao tác nguyên tử cụ thể, kèm kiểm toán định kỳ để phát hiện và khắc phục permission drift."
         knowledge: "Permission drift phát sinh khi cùng một tên quyền hoặc role được các ứng dụng đích diễn giải với phạm vi tác động khác nhau so với định nghĩa ở hệ thống trung tâm, tạo ra chênh lệch giữa quyền được duyệt và quyền thực thi."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Ma trận phê duyệt IAM trung tâm quy định role `Catalog_Manager` chỉ chứa permission trừu tượng `catalog:manage` với ý nghĩa "tạo/sửa mục lục". Tuy nhiên, hệ thống đích tự mở rộng ngữ nghĩa của `catalog:manage` sang luôn cả `catalog:delete_all`, `catalog:export_pii` và `catalog:change_billing_owner`, tạo ra **permission drift** giữa quyền được duyệt và quyền thực thi thực tế.
+          - **Phản ví dụ sử dụng permission trừu tượng mơ hồ không ánh xạ nguyên tử:**
+            ```yaml
+            # Before (lỗi): Tên quyền "manage" quá mơ hồ -> IAM hiểu là edit, App đích hiểu là full admin + delete!
+            centralIamPolicy:
+              role: "Catalog_Manager"
+              permissions: ["catalog:manage"]
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Danh mục Permission Nguyên Tử Chuẩn hóa (Canonical Taxonomy) + Bộ Kiểm Toán Drift Đa Nền Tảng (`canonical_taxonomy.yaml` & `check_permission_drift.py`):**
+          ```yaml
+          # After: Cấm dùng động từ mơ hồ ("manage", "full", "*") trong ma trận phê duyệt; ánh xạ tường minh tới atomic actions
+          canonicalPermissions:
+            "catalog:item:read":   { risk: "LOW", description: "Read catalog metadata" }
+            "catalog:item:write":  { risk: "MEDIUM", description: "Create or update catalog entries" }
+            "catalog:item:delete": { risk: "HIGH", description: "Hard delete catalog entries" }
+            "catalog:pii:export":  { risk: "CRITICAL", description: "Export underlying sensitive customer data" }
+
+          roles:
+            Catalog_Editor:
+              approvedAtomicPermissions: ["catalog:item:read", "catalog:item:write"]
+          ```
+
+          ```python
+          def detect_permission_drift(central_approved: dict[str, set[str]], target_app_effective: dict[str, set[str]]) -> list[dict]:
+              drifts = []
+              for role, expected_perms in central_approved.items():
+                  actual_perms = target_app_effective.get(role, set())
+                  excess = sorted(actual_perms - expected_perms)
+                  missing = sorted(expected_perms - actual_perms)
+                  if excess or missing:
+                      drifts.append({
+                          "role": role,
+                          "excessEffectivePermissions": excess,  # Nguy cơ leo thang đặc quyền âm thầm!
+                          "missingPermissions": missing,
+                      })
+              return drifts
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng phát hiện drift khi ứng dụng đích cấp dư `catalog:item:delete` và `catalog:pii:export`:**
+            ```bash
+            python -c "from check_permission_drift import detect_permission_drift as d; \
+              c={'Catalog_Editor':{'catalog:item:read','catalog:item:write'}}; \
+              t={'Catalog_Editor':{'catalog:item:read','catalog:item:write','catalog:item:delete','catalog:pii:export'}}; \
+              res=d(c, t); assert len(res)==1 and 'catalog:pii:export' in res[0]['excessEffectivePermissions']; print(res)"
+            ```
+          - **Case biên tự thực hành:**
+            1. Ứng dụng đích là SaaS bên thứ 3 không cho đổi tên role/permission nội bộ của họ (họ vẫn bắt dùng chữ `Manage`): xây dựng **Mapping Table được kiểm toán hằng quý** ghi rõ trong IAM rằng `saas_crm:Manage` tương đương tập nguyên tử `{"read", "write", "delete", "export"}` để hiển thị đầy đủ bản chất thực tế cho người phê duyệt và Access Review.
+            2. Chặn trong CI/CD: từ chối mọi định nghĩa policy mới chứa các động từ mơ hồ (`*:manage`, `*:*`, `*:admin`) không có bản kê khai tập thao tác nguyên tử đi kèm.
         readmeRelated:
           anchorList: []
       - index: 4
         situation: "Kiểm thử RBAC chỉ xác nhận người có role hợp lệ truy cập thành công mà không kiểm tra các trường hợp thiếu role, sai tenant, role xung đột hoặc assignment đã hết hạn."
         resolve: "Xây dựng bộ kiểm thử phủ định (negative testing matrix) tự động cho RBAC: kiểm chứng hệ thống từ chối dứt khoát mọi kịch bản thiếu role, sai phạm vi tenant hoặc dự án, role xung đột SoD, role assignment đã hết hạn, role vừa bị thu hồi trong khi phiên còn mở và gọi thao tác ghi/xóa bằng role chỉ có quyền đọc."
         knowledge: "Kiểm thử tích cực chỉ xác nhận luồng hợp lệ hoạt động mà bỏ sót toàn bộ các lỗ hổng cấu hình dễ dãi như thiếu kiểm tra tenant, quên kiểm tra thời hạn assignment hoặc không cưỡng chế từ chối mặc định (fail-closed)."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Bộ test tự động của team phát triển chỉ viết 1–2 test case dạng "Happy Path" (`test_admin_can_delete_record`), hoàn toàn thiếu bộ kiểm thử phủ định (**Negative Authorization Matrix**). Khi ai đó quên gắn middleware phân quyền hoặc quên check `tenant_id`/`expires_at`, toàn bộ suite test vẫn xanh 100%!
+          - **Phản ví dụ bộ test RBAC chỉ kiểm tra Happy Path:**
+            ```python
+            # Before (lỗi): Chỉ test người có quyền hợp lệ chạy được -> bỏ lọt toàn bộ lỗi fail-open!
+            def test_editor_can_update_doc(client, editor_token):
+                assert client.put("/docs/1", headers=auth(editor_token)).status_code == 200
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Bộ Kiểm Thử Phủ Định Ma Trận 6 Chiều Tự Động (Negative RBAC Test Matrix bằng OPA/Python) (`rbac_negative_matrix_test.rego`):**
+          ```rego
+          # After: Kiểm chứng 100% kịch bản phủ định đều trả về allow == false (fail-closed)
+          package iam.rbac.policy_tests
+
+          import data.iam.rbac.engine
+
+          # 1. Thiếu role / không có role phù hợp
+          test_deny_when_no_role if {
+            not engine.allow with input as {"user": {"id": "u1", "roles": []}, "tenant": "tA", "action": "doc:read", "resource": {"tenant": "tA"}}
+          }
+
+          # 2. Sai phạm vi tenant (Cross-tenant IDOR)
+          test_deny_cross_tenant if {
+            not engine.allow with input as {"user": {"id": "u1", "scopedRoles": [{"role": "Editor", "tenant": "tA"}]}, "action": "doc:write", "resource": {"tenant": "tB"}}
+          }
+
+          # 3. Role assignment đã hết hạn (Expired TTL)
+          test_deny_expired_assignment if {
+            not engine.allow with input as {"now": 2000, "user": {"id": "u1", "scopedRoles": [{"role": "Editor", "tenant": "tA", "expiresAt": 1500}]}, "action": "doc:write", "resource": {"tenant": "tA"}}
+          }
+
+          # 4. Đọc bằng role Viewer nhưng gọi thao tác Ghi/Xóa (Privilege Escalation)
+          test_deny_write_with_readonly_role if {
+            not engine.allow with input as {"now": 1000, "user": {"id": "u1", "scopedRoles": [{"role": "Viewer", "tenant": "tA", "expiresAt": 2000}]}, "action": "doc:delete", "resource": {"tenant": "tA"}}
+          }
+
+          # 5. Xung đột DSoD trong cùng phiên
+          test_deny_dsod_conflict_session if {
+            not engine.allow with input as {"sessionActiveRoles": ["Requester", "Approver"], "action": "payment:approve"}
+          }
+
+          # 6. Token hợp lệ nhưng đã bị thu hồi sau user_revoked_before_epoch
+          test_deny_revoked_session_token if {
+            not engine.allow with input as {"tokenIat": 900, "userRevokedBefore": 950, "action": "doc:read"}
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng chạy toàn bộ Negative Test Suite trong CI trước mọi bản phát hành:**
+            ```bash
+            opa test rbac_engine.rego rbac_negative_matrix_test.rego -v
+            # Toàn bộ 6/6 test phủ định bắt buộc PASS (đều trả allow == false)
+            ```
+          - **Case biên tự thực hành:**
+            1. Endpoint mới được developer thêm vào API nhưng quên khai báo rule trong file chính sách (unmapped route): thiết lập chính sách **Default Deny (`default allow = false`)** trên API Gateway / PDP và viết test quét toàn bộ danh sách route từ OpenAPI spec để chắc chắn 100% route đều có ít nhất 1 negative test case kèm theo.
+            2. Kiểm thử dữ liệu thiếu trường bắt buộc (`input.resource.tenant == null`): xác nhận hệ thống trả về Deny (`false`) chứ không crash hay lọt vào nhánh mặc định cho phép.
         readmeRelated:
           anchorList: []
       - index: 5
         situation: "Yêu cầu truy cập đang được xử lý đồng thời lúc quản trị viên thu hồi role, khiến một request mới vẫn được chấp nhận bằng trạng thái quyền cũ."
         resolve: "Gắn cơ chế đồng bộ phiên bản quyền/epoch (authorization version check) và vô hiệu hóa cache tức thời khi thu hồi role, đồng thời đối chiếu lại trạng thái assignment mới nhất ngay trước bước thực thi thay đổi dữ liệu nhạy cảm để giảm thiểu cửa sổ tranh chấp."
         knowledge: "Trong hệ thống xử lý đồng thời, khoảng trễ giữa thời điểm thu hồi role và thời điểm request đang chạy hoàn tất tạo ra điều kiện tranh chấp quyền hạn (authorization race condition). Kiểm tra lại trạng thái quyền sát thời điểm ghi giúp giảm thiểu tác động của độ trễ lan truyền."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Request A (chuyển tiền / xóa dữ liệu) đi qua API Gateway ở `T=0ms` khi user còn role hợp lệ. Ở `T=20ms`, Admin thu hồi role đó; nhưng Worker/DB transaction ở `T=50ms` vẫn thực thi lệnh ghi dựa trên flag `authorized=true` đã kiểm tra ở đầu pipeline hoặc trên replica trễ đồng bộ (**Authorization TOCTOU Race Condition**).
+          - **Phản ví dụ mẫu kiểm tra quyền đầu luồng rồi tin tưởng suốt giao dịch:**
+            ```text
+            # Before (lỗi - TOCTOU): T=0ms Gateway check OK -> T=20ms Admin revoke role -> T=50ms DB thực thi xóa thành công!
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Kiểm soát TOCTOU bằng `authz_version` (Optimistic Concurrency / Epoch Check Ngay Trong Transaction Ghi) (`authz_toctou_guard.sql`):**
+          ```sql
+          -- After: Lưu authz_version theo từng user; tăng authz_version ngay khi revoke role;
+          -- Giao dịch ghi nhạy cảm phải kiểm tra lại trạng thái quyền & khớp authz_version trên Primary DB ngay trong cùng transaction!
+          CREATE TABLE iam_user_authz_state (
+            user_id TEXT PRIMARY KEY,
+            authz_version BIGINT NOT NULL DEFAULT 1,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+          );
+
+          -- 1. Khi Admin thu hồi role: thực hiện nguyên tử (atomic) vừa revoke vừa tăng authz_version
+          BEGIN;
+          UPDATE rbac_assignments SET revoked_at = NOW() WHERE user_id = $1 AND role_id = $2;
+          UPDATE iam_user_authz_state SET authz_version = authz_version + 1, updated_at = NOW() WHERE user_id = $1;
+          COMMIT;
+
+          -- 2. Trong transaction thực thi thao tác nhạy cảm (T=50ms trên Primary DB): kiểm tra lại role & lock trạng thái
+          BEGIN;
+          SELECT 1 FROM rbac_assignments a
+          JOIN iam_user_authz_state s ON a.user_id = s.user_id
+          WHERE a.user_id = $1
+            AND a.role_id = 'Finance_Approver'
+            AND a.revoked_at IS NULL
+            AND (a.expires_at IS NULL OR a.expires_at > NOW())
+            AND s.authz_version = $expected_authz_version -- Nếu vừa bị tăng do revoke -> 0 dòng -> ROLLBACK!
+          FOR SHARE;
+          -- Nếu không trả về dòng -> RAISE EXCEPTION 'AUTHZ_STATE_STALE_OR_REVOKED' và ROLLBACK ngay lập tức!
+          COMMIT;
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng kịch bản tranh chấp đồng thời (Concurrent Revoke vs Sensitive Write):**
+            ```sql
+            -- Phiên T1 đọc expected_authz_version = 5; Phiên T2 thu hồi role và tăng authz_version = 6;
+            -- Khi T1 thực thi SELECT ... WHERE s.authz_version = 5 FOR SHARE -> trả về 0 dòng -> giao dịch bị hủy!
+            ```
+          - **Case biên tự thực hành:**
+            1. Đọc kiểm tra quyền ở Read-Replica bị trễ replication lag 500ms: đối với **các thao tác ghi/phê duyệt/xuất dữ liệu nhạy cảm**, bắt buộc định tuyến truy vấn `SELECT ... FOR SHARE` kiểm tra quyền trực tiếp lên **Primary DB** (hoặc Redis đồng bộ tức thì) thay vì Read-Replica.
+            2. Tác vụ chạy ngầm (async job) được đẩy vào hàng đợi lúc `T=0` và xử lý lúc `T=+10 phút`: trước khi worker thực thi payload trong hàng đợi, bắt buộc kiểm tra lại xem `requester` tại thời điểm hiện tại vẫn còn giữ role hợp lệ hay đã bị thu hồi.
         readmeRelated:
           anchorList: []
       - index: 6
         situation: "Một cuộc rà soát phát hiện user không còn nhiệm vụ nhưng vẫn có quyền thông qua role kế thừa từ group dự án, trong khi báo cáo chỉ liệt kê các role được cấp trực tiếp."
         resolve: "Cải tiến báo cáo rà soát truy cập để mở rộng và hiển thị toàn bộ chuỗi kế thừa từ group dự án -> role kế thừa -> quyền hiệu lực, đồng thời tích hợp quy trình tự động loại bỏ thành viên khỏi group dự án khi nhân sự rời dự án hoặc dự án kết thúc."
         knowledge: "Kế thừa gián tiếp qua nhóm dự án là nguồn gốc phổ biến của quyền dư thừa ẩn (hidden residual access). Nếu báo cáo chỉ liệt kê role gán trực tiếp, các quyền gián tiếp sẽ bị bỏ sót qua nhiều chu kỳ kiểm toán."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Nhân viên rời Dự án Alpha sang Dự án Beta, nhưng chỉ bị xóa các role trực tiếp trên hệ thống IAM mà quên gỡ khỏi nhóm `proj_alpha_contributors` (nơi đang gán role `Alpha_Repo_Admin` kế thừa xuống). Báo cáo kiểm toán định kỳ chỉ quét bảng `direct_user_roles` nên nhiều chu kỳ rà soát đều báo sạch trong khi quyền ẩn vẫn tồn tại.
+          - **Phản ví dụ kiểm toán bỏ qua nhóm dự án & tự động đóng dự án:**
+            ```sql
+            -- Before (lỗi): Chỉ liệt kê role gán trực tiếp -> ẩn mất quyền từ group dự án cũ!
+            SELECT user_id, role_id FROM user_direct_roles WHERE user_id = 'emp_77';
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Truy vấn Phát hiện Quyền Ẩn qua Project Group + Tự động Offboard Thành viên Dự án (`project_group_residual_audit.sql` & `project_offboard.py`):**
+          ```sql
+          -- After: Phát hiện toàn bộ nhân viên đang giữ quyền gián tiếp qua Project Group dù không còn là thành viên active trong Project Roster!
+          WITH RECURSIVE role_tree AS (
+            SELECT child_role_id AS base_role, parent_role_id AS effective_role
+            FROM role_hierarchy
+            UNION ALL
+            SELECT rt.base_role, rh.parent_role_id
+            FROM role_tree rt
+            JOIN role_hierarchy rh ON rt.effective_role = rh.child_role_id
+          )
+          SELECT
+            gm.user_id,
+            pg.project_id,
+            gm.group_id,
+            gra.role_id AS direct_group_role,
+            COALESCE(rt.effective_role, gra.role_id) AS effective_inherited_role,
+            COALESCE(pr.member_status, 'NOT_IN_PROJECT_ROSTER') AS actual_project_status
+          FROM group_memberships gm
+          JOIN project_groups pg ON gm.group_id = pg.group_id
+          JOIN group_role_assignments gra ON gm.group_id = gra.group_id
+          LEFT JOIN role_tree rt ON gra.role_id = rt.base_role
+          LEFT JOIN project_roster pr ON pr.project_id = pg.project_id AND pr.user_id = gm.user_id
+          WHERE COALESCE(pr.member_status, 'REMOVED') <> 'ACTIVE'
+             OR pg.project_status IN ('CLOSED', 'ARCHIVED');
+          ```
+
+          ```python
+          # Tự động đồng bộ gỡ user khỏi Project Group ngay khi Project Roster đổi trạng thái hoặc dự án đóng
+          def sync_project_offboarding(project_id: str, project_status: str, active_roster: set[str], group_members: set[str], dir_client) -> list[str]:
+              to_remove = group_members if project_status in ("CLOSED", "ARCHIVED") else (group_members - active_roster)
+              for uid in sorted(to_remove):
+                  dir_client.remove_user_from_project_group(project_id, uid)
+              return sorted(to_remove)
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng truy vấn phát hiện user ngoài `project_roster` vẫn còn trong group & test tự động gỡ bỏ:**
+            ```bash
+            python -c "from project_offboard import sync_project_offboarding as s; \
+              class DC: rem=[]; remove_user_from_project_group=lambda self,p,u: self.rem.append((p,u)); \
+              dc=DC(); out=s('projA', 'ACTIVE', {'u1'}, {'u1','u2'}, dc); \
+              assert out == ['u2'] and dc.rem == [('projA','u2')]; print('Residual project group cleaned:', out)"
+            ```
+          - **Case biên tự thực hành:**
+            1. Nhóm dự án được đặt thời hạn mặc định theo ngày kết thúc hợp đồng/sprint của dự án (`project_end_date`), sau đó dự án được gia hạn: gửi thông báo cho `Project Manager` trước 14 ngày để xác nhận danh sách thành viên còn hoạt động, nếu không xác nhận sẽ tự động chuyển nhóm sang chế độ đóng băng/thu hồi quyền ghi.
+            2. User có 2 vai trò trong cùng 1 dự án hoặc tham gia tạm với tư cách cố vấn ngoài danh sách nhân sự cố định: đưa cả nhóm cố vấn vào bảng `project_roster` với `expires_at` rõ ràng để không bao giờ nằm ngoài phạm vi kiểm soát tự động.
         readmeRelated:
           anchorList: []
       - index: 7
         situation: "Doanh nghiệp muốn cấp role chuẩn giữa nhiều hệ thống nhưng tên role giống nhau lại đại diện cho tập quyền và phạm vi tài nguyên khác nhau ở từng nền tảng."
         resolve: "Chuẩn hóa cấu trúc định danh role theo không gian tên từng nền tảng (ví dụ systemA:viewer so với systemB:viewer) hoặc xây dựng lớp role nghiệp vụ chuẩn cấp doanh nghiệp (business roles) ánh xạ tường minh sang tập permission cụ thể và phạm vi tài nguyên đã được kiểm chứng ở từng hệ thống đích."
         knowledge: "Trùng lặp tên gọi bề mặt (semantic collision) giữa các hệ thống khác nhau dễ khiến người phê duyệt cấp nhầm mức quyền ngoài dự kiến. Chuẩn hóa ánh xạ từ role nghiệp vụ xuống quyền kỹ thuật từng nền tảng là điều kiện bắt buộc khi quản trị RBAC đa hệ thống."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Trên Hệ thống A (CRM), role `Manager` chỉ là "xem và sửa cơ hội bán hàng của team"; trên Hệ thống B (Kế toán ERP), role `Manager` lại có quyền "tạo tài khoản, xuất sổ cái và phê duyệt chi ngân sách"; trên Hệ thống C (Cloud Infra), `Manager` tương đương `Project Owner`. Sự trùng lặp tên bề mặt (**semantic collision**) khiến người quản lý phê duyệt cấp nhầm mức quyền tối cao khi chỉ thấy tên `Manager`.
+          - **Phản ví dụ xung đột ngữ nghĩa khi dùng chung tên role phẳng giữa nhiều nền tảng:**
+            ```yaml
+            # Before (lỗi): Tên "Manager" giống nhau nhưng mức rủi ro và tập quyền hoàn toàn khác biệt!
+            systems:
+              crm:   { Manager: ["leads:read", "leads:write"] }
+              erp:   { Manager: ["ledger:export", "payment:approve", "users:admin"] }
+              cloud: { Manager: ["infra:owner", "iam:admin"] }
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Kiến trúc Enterprise Business Role -> Namespaced Technical Roles (`business_role_catalog.yaml` & `check_role_collisions.py`):**
+          ```yaml
+          # After:
+          # 1. Định danh role kỹ thuật bắt buộc gắn namespace hệ thống: <system>:<resource>:<level>
+          # 2. Lớp Business Role cấp doanh nghiệp ánh xạ tường minh từng technical role + atomic permissions đã kiểm chứng
+          businessRoles:
+            Sales_Team_Lead:
+              description: "Trưởng nhóm kinh doanh — chỉ quản lý pipeline CRM và xem báo cáo doanh số"
+              mappedTechnicalEntitlements:
+                - system: "crm"
+                  technicalRole: "crm:sales-pipeline:team-lead"
+                  verifiedAtomicPermissions: ["crm:leads:read", "crm:leads:write"]
+                - system: "bi"
+                  technicalRole: "bi:sales-dashboard:viewer"
+                  verifiedAtomicPermissions: ["bi:sales_agg:read"]
+              excludedSystems: ["erp", "cloud"] # Tuyệt đối không ánh xạ nhầm sang ERP/Cloud "Manager"!
+          ```
+
+          ```python
+          def validate_no_unqualified_role_names(technical_roles: list[str]) -> list[str]:
+              # Bắt buộc mọi technical role tuân thủ định dạng namespace <system>:<domain>:<level>
+              import re
+              pattern = re.compile(r"^[a-z0-9-]+:[a-z0-9-]+:[a-z0-9-]+$")
+              return [r for r in technical_roles if not pattern.match(r)]
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng linter chặn tên role mơ hồ không có namespace & kiểm tra ánh xạ Business Role:**
+            ```bash
+            python -c "from check_role_collisions import validate_no_unqualified_role_names as v; \
+              bad = v(['Manager', 'Admin', 'crm:sales-pipeline:team-lead', 'erp:ledger:approver']); \
+              assert bad == ['Manager', 'Admin']; print('Blocked ambiguous role names:', bad)"
+            ```
+          - **Case biên tự thực hành:**
+            1. Một ứng dụng thương mại (SaaS) cứng đầu không cho đổi tên role gốc `Manager` trong nội bộ app của họ: giữ nguyên ở lớp **Connector Adapter** ánh xạ `crm:sales-pipeline:team-lead` <-> `Manager (CRM)` và hiển thị rõ cả hai tên + danh sách `verifiedAtomicPermissions` trên giao diện phê duyệt IAM trung tâm.
+            2. Một Business Role chứa technical role của 3 hệ thống nhưng nhân sự chỉ cần 1 hệ thống: không gộp tất cả vào một Business Role quá béo; giữ Business Role đủ gọn theo đúng nhiệm vụ nghiệp vụ tối thiểu (least privilege).
         readmeRelated:
           anchorList: []

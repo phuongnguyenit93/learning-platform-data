@@ -6,28 +6,482 @@ caseStudy:
         situation: "Một nhóm phát triển đẩy image của dịch vụ thanh toán lên registry riêng qua CI sau mỗi lần merge; cùng một tài khoản robot, bước đăng nhập thành công nhưng một số pipeline bị lỗi 401 khi upload layer, số khác nhận 403 ở kho image của môi trường sản xuất. Kỹ sư vẫn push được từ máy cá nhân, còn token CI chỉ có hiệu lực trong thời gian ngắn; nhóm cần điều tra ranh giới giữa xác thực, quyền truy cập và thời điểm hết hạn mà không cấp quyền quá rộng."
         resolve: "Tách bạch hai nguyên nhân qua mã lỗi HTTP: lỗi 401 khi upload layer thường do Bearer token ngắn hạn hết hiệu lực giữa lúc đẩy các layer lớn hoặc do bước lấy token từ auth service thiếu cơ chế làm mới (token refresh) hoặc lệch đồng hồ giữa runner và registry; cần tăng TTL token ở mức vừa đủ cho bước push trong một job, kiểm tra đồng bộ NTP và dùng OIDC workload identity hoặc short-lived robot token cấp mới cho từng pipeline thay vì dùng lại token đã cấp trước bước build dài. Lỗi 403 ở kho sản xuất là lỗi phân quyền (authorization): tài khoản robot dùng để push bản build từ nhánh merge chỉ nên có quyền `push` vào kho dev/staging, còn kho sản xuất giữ quyền chỉ đọc hoặc chỉ cho phép tài khoản chuyên trách bước promotion đẩy vào. Bổ sung thêm bước chặn push từ máy cá nhân vào kho chia sẻ bằng chính sách tách tài khoản robot và kiểm tra scope `repository:<name>:pull,push` khi phát hành token."
         knowledge: "Theo đặc tả Docker/OCI Distribution v2, đăng nhập registry (`docker login`) chỉ kiểm tra thông tin xác thực ban đầu hoặc lưu cấu hình; khi `push` hoặc `pull` thực tế, client nhận thách thức `WWW-Authenticate` (`401 Unauthorized`) kèm `realm`, `service` và `scope` để xin Bearer token ngắn hạn cho từng thao tác. Mã `401` phản ánh token không hợp lệ, thiếu hoặc đã hết hạn (Authentication failure), trong khi `403 Forbidden` xảy ra khi danh tính đã được xác thực hợp lệ nhưng không có quyền `push`/`pull` trên repository hoặc namespace đích (Authorization failure)."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Trong giao thức **OCI Distribution v2**, bước `docker login` chỉ xác thực ban đầu và ghi thông tin vào `~/.docker/config.json`. Khi pipeline thực sự chạy `docker push`, client gọi endpoint `/v2/<repo>/blobs/uploads/`, nhận thách thức `401 Unauthorized` kèm header `WWW-Authenticate: Bearer realm="...",service="...",scope="repository:payments/api:pull,push"` và đi xin một **Bearer JWT token ngắn hạn** từ Auth Service:
+          - **Lỗi `401 Unauthorized` giữa lúc upload layer:** Thường xảy ra khi pipeline tự xin Bearer token **trước** bước `docker build` (mất 10–15 phút) rồi token hết hạn (`exp`) đúng lúc `PATCH`/`PUT` upload layer lớn, hoặc đồng hồ giữa CI runner và Auth Service bị lệch quá ngưỡng `clock skew`, hoặc Auth Token TTL cấu hình quá ngắn (ví dụ 2 phút) cho layer nặng.
+          - **Lỗi `403 Forbidden` ở kho Production:** Danh tính robot đã xác thực thành công (token hợp lệ), nhưng token phát ra chỉ có `scope` hoặc RBAC quyền `pull` (hoặc chỉ có quyền `push` vào `payments-dev/*`), nên bị từ chối khi cố `push` vào `payments-prod/*`.
+
+          **Phản ví dụ (Before — xin token sớm trước bước build và dùng chung robot secret rộng):**
+          ```yaml
+          # SAI: 1) Xin Bearer token trước khi build 15 phút -> hết hạn lúc push (401)
+          #      2) Cùng 1 robot account cố push thẳng lên prod từ nhánh merge (403 hoặc quá quyền)
+          steps:
+            - name: Get short-lived token too early
+              run: |
+                TOKEN=$(curl -sf -u "$ROBOT_USER:$ROBOT_PASS" \
+                  "https://registry.internal/service/token?service=harbor-registry&scope=repository:payments-prod/api:pull,push" | jq -r .token)
+                echo "REGISTRY_TOKEN=$TOKEN" >> $GITHUB_ENV
+            - name: Slow build and test (15 mins)
+              run: docker build -t registry.internal/payments-prod/api:${{ github.sha }} .
+            - name: Push fails with 401 (expired) or 403 (prod denied)
+              run: docker push registry.internal/payments-prod/api:${{ github.sha }}
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After — Fixed)
+
+          Tách biệt rạch ròi tài khoản robot CI (chỉ cấp quyền `push` vào `payments-dev` / `payments-staging`, còn `payments-prod` chỉ cho phép tài khoản promotion riêng), cấp token động qua OIDC hoặc đăng nhập ngay sát bước `push`, chuẩn hóa NTP và cấu hình TTL Bearer token hợp lý trên Registry Auth Service.
+
+          **Cấu hình Registry Auth Token & Phân quyền (`registry-config.yml` & RBAC Matrix):**
+          ```yaml
+          # /etc/distribution/config.yml (hoặc cấu hình Harbor Token Service)
+          version: 0.1
+          auth:
+            token:
+              realm: https://auth.registry.internal/service/token
+              service: container-registry
+              issuer: registry-token-issuer
+              rootcertbundle: /etc/distribution/certs/token-issuer.crt
+              # TTL đủ lớn cho một lượt push nhiều layer lớn (ví dụ 15 phút), KHÔNG cấp 24h
+              autoredirect: false
+          ```
+          ```yaml
+          # rbac-matrix.yml — Tách quyền giữa CI Build Robot và Release Promotion Robot
+          projects:
+            - name: payments-dev
+              robots:
+                - name: robot$ci-payments-build
+                  permissions:
+                    - resource: repository
+                      actions: ["pull", "push"] # CI merge được push bản build vào dev
+            - name: payments-prod
+              robots:
+                - name: robot$ci-payments-build
+                  permissions:
+                    - resource: repository
+                      actions: ["pull"]         # Chỉ đọc -> push nhầm nhận 403 đúng thiết kế
+                - name: robot$cd-payments-promoter
+                  permissions:
+                    - resource: repository
+                      actions: ["pull", "push"] # Chỉ bước promotion có approval mới được ghi prod
+          ```
+
+          **Workflow CI chuẩn (đồng bộ NTP + đăng nhập ngay trước bước push bằng OIDC/short-lived token):**
+          ```yaml
+          # .github/workflows/build-push-payments.yml
+          name: Build and Push Payments Image
+          on:
+            push:
+              branches: [main]
+
+          jobs:
+            build-and-push:
+              runs-on: self-hosted-runner
+              permissions:
+                id-token: write # Cấp phát OIDC JWT động cho từng job
+                contents: read
+              steps:
+                - uses: actions/checkout@v4
+
+                - name: Build image locally
+                  run: |
+                    docker build -t registry.internal/payments-dev/api:${{ github.sha }} .
+
+                - name: Exchange OIDC token and login right before push
+                  env:
+                    REGISTRY_HOST: registry.internal
+                  run: |
+                    # Xin token ngay trước lúc push để không tiêu hao TTL trong lúc build
+                    OIDC_JWT=$(curl -sf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+                      "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=registry.internal" | jq -r .value)
+                    echo "$OIDC_JWT" | docker login "$REGISTRY_HOST" -u oauth2accesstoken --password-stdin
+
+                - name: Push to dev repository
+                  run: |
+                    docker push registry.internal/payments-dev/api:${{ github.sha }}
+
+                - name: Logout to clear ephemeral credentials
+                  if: always()
+                  run: docker logout registry.internal
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chẩn đoán trực tiếp bước bắt tay OCI Distribution v2 (`401` vs `403`) bằng `curl`:**
+            ```bash
+            # 1. Kiểm tra challenge header WWW-Authenticate từ registry
+            curl -i -s https://registry.internal/v2/payments-prod/api/manifests/latest | grep -iE "HTTP/|www-authenticate"
+            # 2. Xin token cho scope pull,push rồi giải mã JWT payload (kiểm tra exp, iat, access[].actions)
+            TOKEN=$(curl -sf -u "robot\$ci-payments-build:<EXAMPLE_SECRET>" \
+              "https://auth.registry.internal/service/token?service=container-registry&scope=repository:payments-prod/api:pull,push" | jq -r .token)
+            echo "$TOKEN" | cut -d. -f2 | base64 -d 2>/dev/null | jq '{iat, exp, access}'
+            # 3. Kiểm tra đồng hồ runner vs registry (lệch > 60s dễ fail nbf/exp)
+            chronyc tracking && curl -sI https://registry.internal/v2/ | grep -i "^date:"
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử cấu hình một layer nén lớn (`> 2GB`) upload qua mạng chậm 5MB/s khi `token_expiration = 5 minutes`: quan sát `dockerd` có tự xin lại token mới cho chunk `PATCH` tiếp theo không hay registry từ chối `401` khi hết hạn giữa phiên upload UUID.
+            2. Chặn việc kỹ sư push từ máy cá nhân lên `payments-dev`/`payments-prod` bằng cách thu hồi quyền `Developer/Push` của tài khoản người dùng (user chỉ còn `Guest/Pull`), buộc mọi image đều phải đi qua CI pipeline có kiểm tra và ký số.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Hai cụm Kubernetes cùng triển khai ứng dụng với tag `release-2.7`, nhưng sau một lần chạy lại pipeline, pod mới ở cụm phía Nam có hành vi khác pod đang chạy ở cụm phía Bắc dù cả hai đều hiển thị cùng tag. Nhật ký registry cho thấy image đã được đẩy nhiều lần dưới tên này, còn báo cáo phát hành chỉ lưu tag và thời gian triển khai; nhóm vận hành cần xác định chính xác phiên bản nào đã chạy và cách kiểm soát việc tái triển khai hoặc rollback."
         resolve: "Kiểm tra `status.containerStatuses[].imageID` trên cả hai cụm Kubernetes để lấy chuỗi `sha256:...` (manifest digest) thực tế đang chạy trong các pod ở cụm phía Bắc và phía Nam, đối chiếu lại với nhật ký push/audit log của registry để xác định thời điểm tag `release-2.7` bị ghi đè. Về mặt quy trình, bật tính năng Tag Immutability (cấm ghi đè tag) cho các tag phát hành trên registry, dùng tag duy nhất gắn mã commit/build (như `2.7.0-<git_sha>`) khi push, và trong manifest triển khai Kubernetes (Deployment/GitOps) bắt buộc ghim image theo digest bất biến (`image: repo/app:release-2.7@sha256:...`) thay vì chỉ dùng tag khả biến. Lưu lại cặp tag và digest trong bản ghi phát hành để khi cần rollback chỉ cần trỏ lại đúng digest cũ mà không phụ thuộc trạng thái hiện tại của tag."
         knowledge: "Trong Container Registry, tag chỉ là con trỏ nhãn có thể thay đổi (mutable alias) trỏ tới một manifest tại thời điểm push, nên hai lần pull cùng một tag tại hai thời điểm khác nhau có thể tải về hai image hoàn toàn khác nhau (hoặc khi dùng `imagePullPolicy: IfNotPresent`, node giữ bản cũ không đồng bộ với node mới). Ngược lại, digest (`sha256:<hash>`) là định danh mật mã bất biến tính trực tiếp trên nội dung manifest và các layer tham chiếu bên dưới; ghim triển khai theo digest đảm bảo tính tái lập (reproducibility) và kiểm chứng tính toàn vẹn tuyệt đối."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Tag `release-2.7` chỉ là một **con trỏ khả biến (mutable alias)** trong metadata của registry. Khi pipeline chạy lại và ghi đè `release-2.7` bằng một manifest mới, cụm phía Bắc triển khai trước đó vẫn giữ pod mang digest cũ `sha256:aaa...` (hoặc node có cache `imagePullPolicy: IfNotPresent`), trong khi cụm phía Nam triển khai sau lại pull về digest mới `sha256:bbb...`. Kết quả là cả hai cụm đều ghi `image: registry.internal/app/billing:release-2.7` nhưng thực chất đang chạy hai phiên bản nhị phân hoàn toàn khác nhau và không thể rollback bằng cách triển khai lại tag cũ.
+
+          **Phản ví dụ (Deployment dùng mutable tag + ghi đè cùng tag trong CI):**
+          ```yaml
+          # SAI: Không ghim digest; hai cụm triển khai ở hai thời điểm chạy code khác nhau dưới cùng tag!
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: billing-api
+          spec:
+            template:
+              spec:
+                containers:
+                  - name: billing
+                    image: registry.internal/app/billing:release-2.7
+                    imagePullPolicy: IfNotPresent
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Kết hợp 3 lớp kiểm soát: (1) bật **Tag Immutability** trên registry cho các tag phát hành (`v*`, `release-*`), (2) pipeline tạo tag duy nhất theo commit/build (`2.7.0-<short_sha>`) và xuất cặp `tag@sha256:<digest>` vào bản ghi phát hành / GitOps, và (3) Kubernetes Deployment ghim cứng `image: ...@sha256:...` (có thể kết hợp Kyverno policy chặn mọi Pod không ghim digest ở Production).
+
+          **Cấu hình Harbor Tag Immutability Rule (`immutability-rule.json`):**
+          ```json
+          {
+            "scope_selectors": {
+              "repository": [
+                {
+                  "kind": "doublestar",
+                  "decoration": "repoMatches",
+                  "pattern": "**"
+                }
+              ]
+            },
+            "tag_selectors": [
+              {
+                "kind": "doublestar",
+                "decoration": "matches",
+                "pattern": "{release-*,v*,[0-9]*.[0-9]*.[0-9]*}"
+              }
+            ],
+            "action": "immutable",
+            "disabled": false
+          }
+          ```
+
+          **Kubernetes Deployment & Kyverno Policy bắt buộc ghim Digest (`prod-deployment.yaml`):**
+          ```yaml
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: billing-api
+            namespace: prod-payments
+            annotations:
+              release.company.com/version: "release-2.7"
+              release.company.com/commit: "8f3c21a"
+          spec:
+            replicas: 3
+            selector:
+              matchLabels:
+                app: billing-api
+            template:
+              metadata:
+                labels:
+                  app: billing-api
+              spec:
+                containers:
+                  - name: billing
+                    # Ghim bất biến theo sha256 digest (tag chỉ giữ lại cho dễ đọc)
+                    image: registry.internal/app/billing:2.7.0-8f3c21a@sha256:4b227777d4dd1fc61c6f884f48641d02b4d121d3fd328cb08b5531fcacdabf8a
+                    imagePullPolicy: IfNotPresent
+          ---
+          apiVersion: kyverno.io/v1
+          kind: ClusterPolicy
+          metadata:
+            name: require-image-digest-in-prod
+          spec:
+            validationFailureAction: Enforce
+            rules:
+              - name: check-digest
+                match:
+                  any:
+                    - resources:
+                        kinds: ["Pod"]
+                        namespaces: ["prod-*"]
+                validate:
+                  message: "Production images MUST be pinned with an immutable @sha256:<digest>."
+                  pattern:
+                    spec:
+                      containers:
+                        - image: "*@sha256:*"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Điều tra nhanh sự sai lệch giữa cụm phía Bắc và cụm phía Nam bằng `kubectl` + `crane`:**
+            ```bash
+            # Lấy chính xác sha256 digest đang chạy thực tế trên cả 2 cụm
+            kubectl --context=north-cluster -n prod-payments get pods -l app=billing-api \
+              -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.status.containerStatuses[0].imageID}{"\n"}{end}'
+            kubectl --context=south-cluster -n prod-payments get pods -l app=billing-api \
+              -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.status.containerStatuses[0].imageID}{"\n"}{end}'
+
+            # Kiểm tra manifest digest hiện tại của tag trên registry và so sánh lịch sử audit log
+            crane digest registry.internal/app/billing:release-2.7
+            ```
+          - **Validate tĩnh file YAML trước khi áp dụng:**
+            ```bash
+            kubectl apply --dry-run=client -f prod-deployment.yaml
+            ```
+          - **Case biên tự thực hành:**
+            1. Trường hợp ghi đè xảy ra trước khi bật Tag Immutability và bạn muốn tìm lại `sha256` cũ chưa bị Garbage Collection xóa: truy vấn `audit-logs` của registry hoặc liệt kê các untagged manifest còn tồn tại trong repository qua API `/api/v2.0/.../artifacts` để khôi phục tag/digest cũ.
+            2. Kiểm tra sự khác nhau giữa `docker.io/repo/app@sha256:...` khi trỏ vào **Image Index digest** (đa kiến trúc) với **Platform Manifest digest** đơn lẻ: nên ghim bằng **Index digest** nếu cụm có cả node amd64 và arm64!
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Một sản phẩm có runner CI kiến trúc x86_64, trong khi môi trường edge chạy ARM64; image mang tag `v3.4.1` được pull thành công trên cả hai phía nhưng một số thiết bị edge báo lỗi thực thi ngay khi khởi động. Bản build mới bổ sung nhiều kiến trúc và dùng chung tên image, tuy nhiên registry hiển thị nhiều manifest liên quan đến cùng tag; nhóm cần phân tích quan hệ giữa nền tảng, manifest và bản phát hành để tránh đưa sai biến thể tới thiết bị."
         resolve: "Kiểm tra cấu trúc manifest của tag `v3.4.1` bằng lệnh kiểm tra manifest (`docker buildx imagetools inspect` hoặc `crane manifest`) để xác nhận tag này đang trỏ tới một OCI Image Index / Docker Manifest List đa kiến trúc hay vô tình bị ghi đè bởi một manifest đơn lẻ `linux/amd64` sau lần build trên runner x86_64. Sửa pipeline CI để xây dựng song song hoặc giả lập đa kiến trúc (`linux/amd64` và `linux/arm64`), push từng biến thể theo digest riêng rồi tạo và push một Image Index hợp nhất gắn tag `v3.4.1` chứa đầy đủ trường `platform.architecture` và `platform.os` cho từng manifest con. Đồng thời kiểm tra lại container runtime trên thiết bị edge (có thể đang cấu hình sai nền tảng pull mặc định hoặc thiếu biến thể `arm64/v8`) và ngăn các job build đơn kiến trúc ghi đè trực tiếp lên tag phát hành chung."
         knowledge: "Một tag trong OCI Registry có thể trỏ tới một Image Manifest đơn lẻ (chỉ chạy trên một cặp OS/CPU cụ thể; nếu chạy sai kiến trúc sẽ lỗi `exec format error` lúc khởi động) hoặc trỏ tới một Image Index / Manifest List. Image Index là manifest cấp trên chứa danh sách các digest của từng manifest con kèm metadata `platform` (`os`, `architecture`, `variant`). Khi client thực hiện `pull`, container runtime tự động đọc Image Index và chọn đúng manifest digest khớp với kiến trúc máy chủ hiện tại."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi thiết bị edge (ARM64) pull thành công tag `v3.4.1` nhưng báo `exec /app/server: exec format error` lúc khởi động, nguyên nhân là tag `v3.4.1` đang trỏ tới một **Image Manifest đơn lẻ (`linux/amd64`)** (hoặc một Image Index bị ghi đè mất biến thể `linux/arm64`, hoặc trường `platform` thiếu `architecture: arm64`). Client vẫn tải được blob về vì HTTP distribution không kiểm tra ISA nhị phân bên trong, nhưng nhân Linux trên thiết bị ARM64 không thể thực thi file ELF x86_64.
+
+          **Phản ví dụ (hai job CI push đè lên cùng tag `v3.4.1` thay vì gộp Image Index):**
+          ```yaml
+          # SAI: Job amd64 và job arm64 cùng push trực tiếp tag :v3.4.1 -> job chạy sau ghi đè mất job chạy trước!
+          - run: docker build -t registry.internal/edge/agent:v3.4.1 . && docker push registry.internal/edge/agent:v3.4.1
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Xây dựng pipeline multi-arch chuẩn: build riêng từng kiến trúc (`linux/amd64` và `linux/arm64`) và **chỉ push theo digest (`--push --output type=image,push-by-digest=true`)**, sau đó hợp nhất thành một **OCI Image Index** (`docker buildx imagetools create` hoặc `crane index`) gắn tag `v3.4.1` chứa đầy đủ metadata `platform` cho cả hai kiến trúc.
+
+          ```yaml
+          # .github/workflows/multiarch-release.yml
+          name: Multi-Arch Build and OCI Index Merge
+          on:
+            push:
+              tags: ["v*"]
+
+          env:
+            IMAGE_REPO: registry.internal/edge/agent
+
+          jobs:
+            build-per-arch:
+              strategy:
+                fail-fast: true
+                matrix:
+                  include:
+                    - platform: linux/amd64
+                      runner: ubuntu-latest-amd64
+                      arch_tag: amd64
+                    - platform: linux/arm64
+                      runner: ubuntu-latest-arm64
+                      arch_tag: arm64
+              runs-on: ${{ matrix.runner }}
+              outputs:
+                digest: ${{ steps.build.outputs.digest }}
+              steps:
+                - uses: actions/checkout@v4
+                - uses: docker/setup-buildx-action@v3
+                - name: Login to registry
+                  uses: docker/login-action@v3
+                  with:
+                    registry: registry.internal
+                    username: ${{ vars.ROBOT_USER }}
+                    password: ${{ secrets.ROBOT_PASS }}
+
+                # Build native trên từng runner và push BY DIGEST (không gắn tag phát hành chung!)
+                - name: Build and push single-arch by digest
+                  id: build
+                  uses: docker/build-push-action@v6
+                  with:
+                    context: .
+                    platforms: ${{ matrix.platform }}
+                    push: true
+                    outputs: type=image,name=${{ env.IMAGE_REPO }},push-by-digest=true
+                    # Tùy chọn: đẩy tag tạm hoặc chỉ lấy digest từ metadata để hợp nhất
+
+            merge-index:
+              needs: build-per-arch
+              runs-on: ubuntu-latest
+              steps:
+                - uses: docker/setup-buildx-action@v3
+                - name: Login to registry
+                  uses: docker/login-action@v3
+                  with:
+                    registry: registry.internal
+                    username: ${{ vars.ROBOT_USER }}
+                    password: ${{ secrets.ROBOT_PASS }}
+
+                - name: Create unified OCI Image Index for release tag
+                  run: |
+                    TAG="${GITHUB_REF_NAME}"
+                    # Hợp nhất hai manifest digest thành 1 OCI Image Index duy nhất dưới tag phát hành
+                    docker buildx imagetools create \
+                      -t "${IMAGE_REPO}:${TAG}" \
+                      "${IMAGE_REPO}@${{ needs.build-per-arch.outputs.digest }}"
+                    # Lưu ý: với matrix nhiều runner, thu thập từng digest riêng (amd64_digest, arm64_digest) rồi truyền cả hai vào imagetools create!
+          ```
+
+          **Cấu trúc OCI Image Index chuẩn được tạo ra trên Registry (`mediaType: application/vnd.oci.image.index.v1+json`):**
+          ```json
+          {
+            "schemaVersion": 2,
+            "mediaType": "application/vnd.oci.image.index.v1+json",
+            "manifests": [
+              {
+                "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                "size": 1482,
+                "digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+                "platform": { "architecture": "amd64", "os": "linux" }
+              },
+              {
+                "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                "size": 1485,
+                "digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+                "platform": { "architecture": "arm64", "os": "linux" }
+              }
+            ]
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tag `v3.4.1` thực tế có đủ cả `linux/amd64` và `linux/arm64` trong Image Index không:**
+            ```bash
+            docker buildx imagetools inspect registry.internal/edge/agent:v3.4.1
+            crane manifest registry.internal/edge/agent:v3.4.1 | jq '.mediaType, .manifests[].platform'
+            ```
+          - **Kiểm tra riêng nhị phân bên trong biến thể ARM64 mà không cần máy ARM:**
+            ```bash
+            crane config --platform linux/arm64 registry.internal/edge/agent:v3.4.1 | jq '{architecture, os}'
+            # Trên thiết bị edge, kiểm tra runtime containerd/docker kiến trúc mặc định:
+            uname -m && docker info --format '{{.Architecture}} {{.OSType}}'
+            ```
+          - **Case biên tự thực hành:**
+            1. Chú ý biến thể ARM 32-bit (`linux/arm/v7`) vs ARM 64-bit (`linux/arm64` / `v8`): nếu thiết bị edge là Raspberry Pi chạy OS 32-bit nhưng CI chỉ build `linux/arm64`, `pull` vẫn có thể lỗi `no matching manifest for linux/arm/v7` hoặc sai định dạng — hãy kiểm tra `uname -m` (`aarch64` vs `armv7l`).
+            2. Với bước `push-by-digest`, bật Tag Retention bảo vệ các manifest con đang được Image Index tham chiếu để Garbage Collection không bao giờ xóa mất biến thể kiến trúc! (Harbor/Distribution v2 tự giữ các child manifests được Index tham chiếu).
         readmeRelated:
           anchorList: []
       - index: 3
         situation: "Nhóm nền tảng muốn lưu container image, Helm chart và SBOM dưới dạng OCI artifact trong một registry dùng chung. Image được push/pull bình thường, nhưng client triển khai chart báo không tìm thấy artifact qua proxy nội bộ trong khi cùng phiên bản truy cập trực tiếp thì có; quy tắc dọn dẹp hiện chỉ xét tag image. Nhóm cần thiết kế cách nhận diện, phân phối và quản lý vòng đời các loại artifact mà không làm mất dấu liên hệ giữa chart, SBOM và image."
         resolve: "Kiểm tra phiên bản registry và cấu hình proxy pull-through cache nội bộ: nhiều proxy/cache cũ chỉ hỗ trợ Docker Schema 2 hoặc lọc theo `mediaType` của container image mà không chuyển tiếp các OCI artifact có `artifactType` / `config.mediaType` khác (như `application/vnd.cncf.helm.config.v1+json`) hoặc bỏ qua API Referrers (`/v2/<name>/referrers/<digest>`); cần nâng cấp proxy hỗ trợ chuẩn OCI Distribution 1.1 hoặc định tuyến client Helm trực tiếp/qua mirror hỗ trợ OCI. Chuẩn hóa cách lưu trữ bằng cách phân tách repository hoặc tiền tố cho Helm chart và image, còn SBOM (và chữ ký) gắn trực tiếp vào manifest digest của image bằng trường `subject` theo OCI 1.1 Referrers API (thay vì đặt tag rời rạc dễ mất liên kết). Cập nhật chính sách dọn dẹp (retention/GC) nhận diện theo `artifactType` và bảo vệ toàn bộ artifact phụ thuộc (`referrers` như SBOM, chữ ký) miễn là image cha còn được giữ."
         knowledge: "Chuẩn OCI Image & Distribution mở rộng mô hình lưu trữ cho mọi loại artifact (Helm chart, SBOM, chữ ký, chính sách OPA) thông qua trường `artifactType` và `config.mediaType` trong OCI Manifest mà không cần registry chuyên biệt riêng cho từng định dạng. Đặc tả OCI 1.1 bổ sung trường `subject` giúp một artifact (như SBOM hoặc signature) khai báo liên kết hướng tới manifest digest của image gốc, cho phép registry cung cấp Referrers API để truy vấn toàn bộ bằng chứng đi kèm và tránh tình trạng xóa mồ côi khi dọn dẹp."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi lưu Helm chart (`config.mediaType: application/vnd.cncf.helm.config.v1+json`) và SBOM (`artifactType: application/spdx+json`) chung một OCI registry với container image:
+          1. **Lỗi không tìm thấy chart qua proxy nội bộ:** Nhiều pull-through cache / reverse proxy cũ chỉ whitelist `Accept: application/vnd.docker.distribution.manifest.v2+json` hoặc lọc bỏ các manifest có `config.mediaType` không phải `application/vnd.oci.image.config.v1+json`, hoặc trả `404` cho endpoint OCI 1.1 `/v2/<name>/referrers/<digest>`.
+          2. **Mất dấu liên kết & xóa nhầm khi dọn dẹp:** Nếu gắn SBOM bằng tag rời kiểu `:v1.0-sbom` mà không dùng trường `subject` (OCI 1.1 Referrers) và rule retention chỉ xét tag image, job dọn rác rất dễ xóa nhầm SBOM/Helm chart hoặc không truy vấn được toàn bộ bằng chứng gắn với image digest.
+
+          **Phản ví dụ (lưu SBOM bằng tag rời rạc + proxy lọc thiếu OCI mediaType):**
+          ```nginx
+          # SAI: Proxy nội bộ tự viết chỉ forward/cache Docker image manifest mediaType, chặn Helm/OCI!
+          proxy_set_header Accept "application/vnd.docker.distribution.manifest.v2+json";
+          ```
+          ```bash
+          # SAI: Đẩy SBOM thành tag rời -> không có liên kết cryptographic tới image digest, dễ bị retention xóa nhầm
+          oras push registry.internal/apps/api:v1.0.0-sbom sbom.spdx.json
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Tách tiền tố repository hợp lý (`images/...`, `charts/...`), nâng cấp cấu hình proxy hỗ trợ đầy đủ **OCI Distribution 1.1** (`Accept` header đầy đủ + `/referrers/`), đính kèm SBOM/chữ ký vào image thông qua **`oras attach` (`subject` field)** và cập nhật chính sách retention nhận diện theo `artifactType` / `referrers`.
+
+          **1) Quy chuẩn lưu trữ & liên kết SBOM theo OCI 1.1 (`attach-and-push.sh`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          REG="registry.internal"
+          IMG="${REG}/images/payments-api:1.4.0"
+
+          # 1. Lấy immutable digest của image
+          IMG_DIGEST=$(crane digest "$IMG")
+          IMG_REF="${REG}/images/payments-api@${IMG_DIGEST}"
+
+          # 2. Sinh SBOM SPDX và gắn làm Referrer (trường `subject` trỏ về IMG_DIGEST)
+          syft "$IMG_REF" -o spdx-json=sbom.spdx.json
+          oras attach --artifact-type application/spdx+json \
+            "$IMG_REF" sbom.spdx.json:application/spdx+json
+
+          # 3. Đóng gói và đẩy Helm Chart vào namespace charts/ (tách khỏi retention của image)
+          helm package ./charts/payments-api --version 1.4.0
+          helm push payments-api-1.4.0.tgz "oci://${REG}/charts"
+          ```
+
+          **2) Cấu hình NGINX Pull-Through / Reverse Proxy hỗ trợ đầy đủ OCI 1.1 (`oci-proxy.conf`):**
+          ```nginx
+          upstream oci_registry_upstream {
+              server harbor-core.internal:8080;
+              keepalive 32;
+          }
+
+          server {
+              listen 443 ssl;
+              server_name proxy-registry.internal;
+
+              location /v2/ {
+                  proxy_pass http://oci_registry_upstream;
+                  proxy_http_version 1.1;
+                  proxy_set_header Host $host;
+                  # KHÔNG ghi đè xóa Accept header của Helm/ORAS client (giữ nguyên OCI manifest/index/referrers)
+                  proxy_set_header Accept $http_accept;
+                  # Tắt buffering cho blob lớn và hỗ trợ HTTP 307/302 redirect tới S3/MinIO nếu cần
+                  proxy_request_buffering off;
+                  proxy_buffering off;
+              }
+          }
+          ```
+
+          **3) Quy tắc Retention phân tách theo Repository & bảo vệ Referrers (`retention-policy.json`):**
+          ```json
+          {
+            "rules": [
+              {
+                "scope": "images/**",
+                "tag_matches": ["pr-*", "dev-*"],
+                "action": "retain_latest_n_days",
+                "params": { "days": 14 }
+              },
+              {
+                "scope": "charts/**",
+                "tag_matches": ["[0-9]*.[0-9]*.[0-9]*"],
+                "action": "always_retain"
+              }
+            ],
+            "referrers_protection": "retain_while_subject_exists"
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Xác minh liên kết giữa Image, SBOM và Signature qua OCI Referrers API:**
+            ```bash
+            # Xem cây artifact phụ thuộc gắn với image digest (không cần tag riêng cho SBOM)
+            oras discover registry.internal/images/payments-api@sha256:<DIGEST> -o tree
+
+            # Kiểm tra trực tiếp HTTP Referrers API qua proxy nội bộ
+            curl -sf -H "Accept: application/vnd.oci.image.index.v1+json" \
+              "https://proxy-registry.internal/v2/images/payments-api/referrers/sha256:<DIGEST>" | jq '.manifests[].artifactType'
+            ```
+          - **Kiểm tra Helm pull qua proxy nội bộ & validate NGINX config tĩnh:**
+            ```bash
+            nginx -t -c /etc/nginx/conf.d/oci-proxy.conf
+            helm pull oci://proxy-registry.internal/charts/payments-api --version 1.4.0 --dry-run
+            ```
+          - **Case biên tự thực hành:**
+            1. Nếu proxy nội bộ là một artifact manager cũ (chưa hỗ trợ OCI 1.1 `referrers` endpoint), kiểm tra cơ chế fallback của OCI 1.1 (**Referrers Tag Schema**: tag dạng `sha256-<hex>` do `oras attach` tạo tự động) — bảo đảm policy retention không được xóa các tag `sha256-*` mồ côi khi image cha vẫn còn sống!
+            2. Thử thiết lập một `Image Index` đa kiến trúc và kiểm tra `oras attach` gắn SBOM vào từng manifest con vs gắn vào `Image Index` cấp trên để thấy cách `oras discover` truy xuất.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -37,21 +491,386 @@ caseStudy:
         situation: "Ba nhóm sản phẩm dùng chung một registry với các namespace tách biệt; trong đợt bàn giao, tài khoản tự động của nhóm thử nghiệm có thể liệt kê tag thuộc nhóm khác và xóa nhầm một tag được dùng để phát hành. Hệ thống hiện tái sử dụng một secret đăng nhập giữa nhiều pipeline, còn audit log chỉ ghi tên tài khoản chung; người quản trị cần xác định phạm vi quyền phù hợp, cách luân chuyển thông tin xác thực và khả năng quy trách nhiệm thao tác."
         resolve: "Tái cấu trúc phân quyền theo mô hình project/namespace RBAC: khóa quyền mặc định giữa các namespace (không cấp quyền duyệt catalog toàn cục hay pull/push toàn registry), cấp cho tài khoản tự động của mỗi nhóm đúng phạm vi namespace của họ và thu hồi hoàn toàn quyền `delete` tag đối với robot pipeline thông thường, kết hợp bật Tag Immutability cho các tag phát hành (`release-*`, `v*`). Loại bỏ secret dùng chung bằng cách tách robot account riêng cho từng nhóm/pipeline (hoặc ưu tiên cấp token động qua OIDC federation từ hệ thống CI như GitHub Actions/GitLab CI để không phải lưu secret dài hạn và tự động có định danh job/repo trong audit log). Với robot account có secret tĩnh bắt buộc, thiết lập lịch xoay vòng định kỳ (rotation) và ghi rõ chủ sở hữu để dễ truy vết trách nhiệm khi có sự cố."
         knowledge: "Quản trị registry đa người thuê (multi-tenant) dựa trên ranh giới namespace/project kết hợp RBAC chi tiết theo hành động (`pull`, `push`, `delete`, `list`). Tách biệt danh tính máy (Robot Account / Service Principal) theo từng nhóm và từng luồng CI là điều kiện tiên quyết để audit log quy trách nhiệm chính xác (non-repudiation) và giới hạn bán kính ảnh hưởng khi lộ thông tin xác thực. Chuyển từ secret tĩnh dùng chung sang xác thực OIDC ngắn hạn kết hợp Tag Immutability giúp ngăn xóa nhầm và giảm gánh nặng xoay vòng mật khẩu."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ (Before — Vulnerable)
+
+          Ba lỗ hổng quản trị xảy ra cùng lúc:
+          1. **Over-privileged Global Role / System Robot:** Tài khoản tự động dùng chung được cấp quyền System-level (hoặc quyền `delete` + `list` trên nhiều project) thay vì cô lập theo từng project/namespace (`team-a/*`, `team-b/*`, `sandbox/*`), nên nhóm thử nghiệm liệt kê và xóa được tag của nhóm khác.
+          2. **Thiếu Tag Immutability:** Tag phát hành không được khóa chống xóa/ghi đè ở tầng registry.
+          3. **Shared Static Secret:** Dùng chung 1 cặp `ROBOT_USER`/`ROBOT_SECRET` cho nhiều pipeline của nhiều nhóm làm mất tính chống chối bỏ (**non-repudiation**): audit log chỉ hiện `robot$shared-ci` mà không biết pipeline, repo hay commit nào đã xóa tag; nếu 1 nhóm lộ secret, cả 3 nhóm cùng bị ảnh hưởng.
+
+          **Before (tài khoản dùng chung quá quyền & không có tag immutability):**
+          ```json
+          {
+            "name": "robot$shared-ci",
+            "level": "system",
+            "permissions": [
+              {
+                "kind": "project",
+                "namespace": "*",
+                "access": [
+                  { "resource": "repository", "action": "pull" },
+                  { "resource": "repository", "action": "push" },
+                  { "resource": "repository", "action": "delete" },
+                  { "resource": "tag", "action": "delete" }
+                ]
+              }
+            ]
+          }
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After — Fixed)
+
+          Thiết kế phân quyền Project-scoped Least Privilege, chuyển sang xác thực **OIDC Federation** (hoặc robot account riêng từng nhóm có chu kỳ rotation 30–90 ngày), thu hồi quyền `delete` của mọi CI robot và bật **Tag Immutability** cho tag phát hành.
+
+          **1) Cấu hình Project-scoped Robot RBAC & Immutability (`multi-tenant-rbac.json`):**
+          ```json
+          {
+            "projects": [
+              {
+                "name": "team-sandbox",
+                "robot_account": {
+                  "name": "robot$team-sandbox+ci-builder",
+                  "level": "project",
+                  "duration_days": 30,
+                  "permissions": [
+                    {
+                      "kind": "project",
+                      "namespace": "team-sandbox",
+                      "access": [
+                        { "resource": "repository", "action": "pull" },
+                        { "resource": "repository", "action": "push" },
+                        { "resource": "tag", "action": "list" }
+                      ]
+                    }
+                  ]
+                }
+              },
+              {
+                "name": "team-payments-prod",
+                "immutability_patterns": ["v*", "release-*"],
+                "robot_account": {
+                  "name": "robot$team-payments-prod+cd-promoter",
+                  "level": "project",
+                  "duration_days": 30,
+                  "permissions": [
+                    {
+                      "kind": "project",
+                      "namespace": "team-payments-prod",
+                      "access": [
+                        { "resource": "repository", "action": "pull" },
+                        { "resource": "repository", "action": "push" }
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+          ```
+
+          **2) Terraform / Policy cấp phát OIDC Trust Policy cho Registry (ví dụ AWS ECR / Harbor OIDC + GitHub Actions, không lưu secret tĩnh):**
+          ```hcl
+          # oidc-registry-trust.tf — Mỗi repo/nhánh nhận một Role riêng, CloudTrail/Audit log ghi rõ sub claim!
+          resource "aws_iam_role" "team_payments_ci" {
+            name = "ci-registry-team-payments"
+            assume_role_policy = jsonencode({
+              Version = "2012-10-17"
+              Statement = [{
+                Effect    = "Allow"
+                Principal = { Federated = aws_iam_openid_connect_provider.github.arn }
+                Action    = "sts:AssumeRoleWithWebIdentity"
+                Condition = {
+                  StringEquals = { "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com" }
+                  StringLike   = { "token.actions.githubusercontent.com:sub" = "repo:org-prod/payments-service:ref:refs/heads/main" }
+                }
+              }]
+            })
+          }
+
+          resource "aws_iam_role_policy" "team_payments_push_only" {
+            role = aws_iam_role.team_payments_ci.id
+            policy = jsonencode({
+              Version = "2012-10-17"
+              Statement = [{
+                Sid    = "AllowPushPullOnlyPaymentsRepo"
+                Effect = "Allow"
+                Action = [
+                  "ecr:GetAuthorizationToken",
+                  "ecr:BatchCheckLayerAvailability",
+                  "ecr:InitiateLayerUpload",
+                  "ecr:UploadLayerPart",
+                  "ecr:CompleteLayerUpload",
+                  "ecr:PutImage",
+                  "ecr:BatchGetImage",
+                  "ecr:GetDownloadUrlForLayer"
+                ]
+                # Tuyệt đối KHÔNG cấp ecr:BatchDeleteImage hoặc quyền sang repo team khác!
+                Resource = "arn:aws:ecr:ap-southeast-1:123456789012:repository/team-payments/*"
+              }]
+            })
+          }
+          ```
+
+          **3) Script kiểm tra & xoay vòng Robot Secret định kỳ (`rotate-robot-secret.sh`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          # Xoay vòng robot secret qua Harbor API và cập nhật vào Vault/CI Secret Store
+          ROBOT_ID="${1:?Usage: $0 <ROBOT_ID>}"
+          NEW_SECRET=$(curl -sf -X PATCH "https://registry.internal/api/v2.0/robots/${ROBOT_ID}" \
+            -u "admin:<EXAMPLE_ADMIN_SECRET>" \
+            -H "Content-Type: application/json" \
+            -d '{"secret":""}' | jq -r '.secret')
+          echo "Rotated robot_id=${ROBOT_ID}, secret_length=${#NEW_SECRET} (store directly in Vault, never echo secret)"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng ranh giới phân quyền (Negative Access Test) và Audit Log:**
+            ```bash
+            # 1. Thử liệt kê hoặc xóa tag của team khác bằng tài khoản team-sandbox -> BẮT BUỘC trả 403 Forbidden
+            curl -i -u "robot\$team-sandbox+ci-builder:<EXAMPLE_SECRET>" \
+              "https://registry.internal/v2/team-payments-prod/api/tags/list"
+
+            # 2. Thử xóa tag immutable v1.0.0 -> BẮT BUỘC trả 412 Precondition Failed / 403
+            curl -i -X DELETE -u "robot\$team-payments-prod+cd-promoter:<EXAMPLE_SECRET>" \
+              "https://registry.internal/api/v2.0/projects/team-payments-prod/repositories/api/artifacts/v1.0.0/tags/v1.0.0"
+
+            # 3. Validate tĩnh file Terraform OIDC
+            terraform fmt -check oidc-registry-trust.tf
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử gọi API `/v2/_catalog` bằng tài khoản nhóm thử nghiệm: đảm bảo registry cấu hình tắt hoặc lọc `/v2/_catalog` theo project membership để một tenant không liệt kê được danh sách repository của tenant khác.
+            2. Kiểm tra chính sách xoay vòng secret: đặt cảnh báo 7 ngày trước khi `expires_at` của robot account hết hạn để tránh đứt CI pipeline đột ngột.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Chính sách triển khai production yêu cầu image có chữ ký hợp lệ, nhưng bản `v5.2` đã được ký sau khi build lại bị từ chối ở registry vùng dự phòng dù đội phát hành xác nhận đã chuyển đúng tag. Bản sao ở vùng dự phòng có manifest digest khác bản nguồn sau quá trình đồng bộ, trong khi bằng chứng ký chỉ được lưu theo bản nguồn; nhóm bảo mật và SRE cần phân tích chuỗi tin cậy, tính toàn vẹn và tác động của cách nhân bản artifact đến khâu xác minh."
         resolve: "Điều tra nguyên nhân khiến manifest digest thay đổi khi nhân bản sang registry vùng dự phòng: các công cụ đồng bộ cũ (như `docker pull` rồi `docker push` lại, tự động chuyển đổi định dạng Docker Schema 2 sang OCI Manifest, nén lại layer, hoặc chỉ đồng bộ một kiến trúc từ Image Index) sẽ làm thay đổi byte manifest dẫn đến đổi `sha256` digest, làm mất hiệu lực chữ ký vốn ký trực tiếp trên digest của manifest nguồn. Khắc phục bằng cách cấu hình nhân bản gốc ở mức OCI Distribution (như Harbor Replication hoặc `oras copy` / `crane copy` / `skopeo copy --preserve-digests`) để giữ nguyên 100% manifest digest gốc cùng với toàn bộ artifact đi kèm (chữ ký Cosign/Notation dạng `.sig` hoặc OCI Referrers) sang registry vùng dự phòng. Tuyệt đối không ký lại bản sao ở vùng dự phòng để lách lỗi; thay vào đó cập nhật admission controller trên cụm dự phòng (Kyverno/OPA Gatekeeper/Ratify) xác minh trực tiếp chữ ký gắn với digest nguồn thông qua khóa công khai hoặc OIDC issuer tin cậy."
         knowledge: "Chữ ký số container (Cosign/Sigstore hoặc Notary v2/Notation) ký lên chính chuỗi digest (`sha256`) của manifest hoặc Image Index để bảo đảm tính toàn vẹn đầu-cuối (end-to-end integrity) trong chuỗi cung ứng phần mềm. Bất kỳ quá trình nhân bản nào làm biến đổi cấu trúc JSON manifest, thứ tự nén layer hoặc mediaType đều tạo ra digest mới và khiến xác minh chữ ký thất bại theo đúng thiết kế bảo mật. Do đó, đồng bộ đa vùng phải bảo toàn digest nguyên bản (digest-preserving copy) và sao chép đồng bộ cả chữ ký/attestation đính kèm."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ (Before — Broken Chain of Trust)
+
+          Chữ ký số (Cosign/Notation) ký trực tiếp lên chuỗi **`sha256:<digest>`** của manifest nguồn (`v5.2`). Khi nhân bản sang registry vùng dự phòng (DR) bằng cách chạy `docker pull` rồi `docker push` (hoặc dùng công cụ/proxy tự giải nén và đóng gói lại, chuyển đổi Docker Schema 2 ↔ OCI Manifest, hoặc chỉ copy 1 kiến trúc từ Image Index thay vì nguyên Index), nội dung byte của manifest ở vùng DR bị thay đổi → sinh ra một `sha256` digest **mới hoàn toàn**. Do đó:
+          1. Chữ ký gốc (vốn gắn với digest cũ, hoặc nằm trong tag `.sig`/OCI Referrers chưa được copy theo) không khớp với digest mới.
+          2. Admission Controller ở cụm DR từ chối triển khai là **đúng theo thiết kế bảo mật** (không được phép ký lại bản sao ở DR để "lách lỗi" vì điều đó phá vỡ chuỗi tin cậy từ bản build gốc!).
+
+          **Before (nhân bản qua Docker daemon làm biến đổi manifest digest và mất chữ ký đính kèm):**
+          ```bash
+          # SAI: docker pull/push có thể đổi mediaType/compression/index và KHÔNG mang theo Cosign .sig / Referrers!
+          docker pull registry-primary.internal/prod/api:v5.2
+          docker tag registry-primary.internal/prod/api:v5.2 registry-dr.internal/prod/api:v5.2
+          docker push registry-dr.internal/prod/api:v5.2
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After — Digest-Preserving Replication + Signature Verification)
+
+          Sử dụng công cụ sao chép **nguyên bản từng byte ở mức OCI Distribution** (`cosign copy` hoặc `skopeo copy --all --preserve-digests` + `oras cp`) để bảo toàn 100% `sha256` digest gốc cùng toàn bộ chữ ký/SBOM đính kèm, và triển khai Kyverno `ClusterPolicy` trên cụm DR xác minh chữ ký bằng khóa công khai/OIDC tin cậy.
+
+          **1) Script nhân bản đa vùng bảo toàn Digest & Chữ ký (`replicate-with-signature.sh`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          SRC_REG="registry-primary.internal"
+          DR_REG="registry-dr.internal"
+          REPO="prod/api"
+          TAG="v5.2"
+
+          # 1. Lấy digest gốc bất biến tại registry nguồn
+          SRC_DIGEST=$(crane digest "${SRC_REG}/${REPO}:${TAG}")
+          SRC_REF="${SRC_REG}/${REPO}@${SRC_DIGEST}"
+          DR_REF="${DR_REG}/${REPO}@${SRC_DIGEST}"
+
+          # 2. Sao chép giữ nguyên digest cả Image Index/Manifest lẫn toàn bộ Cosign signature & attestation (.sig, .att)
+          cosign copy "$SRC_REF" "${DR_REG}/${REPO}:${TAG}"
+          # Nếu có thêm OCI 1.1 Referrers (SBOM, Notation signature), copy toàn bộ cây referrers:
+          oras cp -r "$SRC_REF" "$DR_REF"
+
+          # 3. Đối chiếu digest hai đầu phải trùng khớp 100% từng ký tự
+          DR_DIGEST=$(crane digest "${DR_REG}/${REPO}:${TAG}")
+          if [[ "$SRC_DIGEST" != "$DR_DIGEST" ]]; then
+            echo "CRITICAL: Digest mismatch after replication! src=$SRC_DIGEST dr=$DR_DIGEST" >&2
+            exit 1
+          fi
+          echo "OK: Preserved digest=$DR_DIGEST with attached signatures"
+          ```
+
+          **2) Chính sách Admission Controller trên cụm DR (Kyverno `verify-dr-signatures.yaml`):**
+          ```yaml
+          apiVersion: kyverno.io/v1
+          kind: ClusterPolicy
+          metadata:
+            name: verify-prod-image-signature
+          spec:
+            validationFailureAction: Enforce
+            background: false
+            rules:
+              - name: verify-cosign-signature
+                match:
+                  any:
+                    - resources:
+                        kinds: ["Pod"]
+                        namespaces: ["prod-*"]
+                verifyImages:
+                  - imageReferences:
+                      - "registry-dr.internal/prod/*"
+                      - "registry-primary.internal/prod/*"
+                    mutateDigest: true
+                    verifyDigest: true
+                    required: true
+                    attestors:
+                      - entries:
+                          - keys:
+                              publicKeys: |-
+                                -----BEGIN PUBLIC KEY-----
+                                <EXAMPLE_COSIGN_PUBLIC_KEY_PEM>
+                                -----END PUBLIC KEY-----
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Xác minh trực tiếp tính toàn vẹn digest và chữ ký trên registry DR trước khi deploy:**
+            ```bash
+            # 1. Kiểm tra digest 2 vùng giống hệt nhau
+            diff <(crane manifest registry-primary.internal/prod/api:v5.2) \
+                 <(crane manifest registry-dr.internal/prod/api:v5.2)
+
+            # 2. Xác minh chữ ký Cosign trực tiếp từ registry DR bằng public key tin cậy
+            cosign verify --key cosign.pub registry-dr.internal/prod/api@sha256:<DIGEST>
+
+            # 3. Validate tĩnh manifest Kyverno
+            kubectl apply --dry-run=client -f verify-dr-signatures.yaml
+            ```
+          - **Case biên tự thực hành:**
+            1. Trường hợp dùng Harbor Replication Rule để đồng bộ sang DR: kiểm tra cấu hình rule xem **không** bật tùy chọn chuyển đổi mediaType và **bật đồng bộ artifact phụ kiện** (như Cosign `.sig` / OCI Referrers). Nếu Harbor chỉ copy tag `v5.2` mà filter pattern loại mất tag `sha256-*.sig`, xác minh ở DR vẫn fail dù digest trùng!
+            2. Với ký keyless (Sigstore Fulcio + Rekor): kiểm tra cụm DR (nếu mạng air-gapped hoặc hạn chế Internet) có truy cập được public Rekor/Fulcio trust root không — nếu môi trường tách mạng, cần bundle chữ ký + transparency log offline (hoặc dùng khóa nội bộ KMS/HSM) thay vì phụ thuộc Internet tới Rekor công cộng.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Pipeline của ứng dụng khách hàng chạy quét lỗ hổng image trước phát hành và phát hiện CVE mức nghiêm trọng cao trong thư viện thuộc base image; đội phát triển khẳng định đoạn mã dễ tổn thương không được gọi, nhưng bản vá base image chỉ có sau ngày ra mắt. Một dịch vụ khác lại có kết quả quét sạch dù vừa dùng digest image cũ bị cảnh báo tuần trước; nhóm cần đánh giá độ mới của dữ liệu quét, tiêu chí chặn, ngoại lệ có thời hạn và chứng cứ phục vụ kiểm toán."
         resolve: "Giải quyết hai vấn đề song song: thứ nhất, tình trạng image cũ bỗng nhiên có kết quả quét sạch thường xảy ra do cơ sở dữ liệu lỗ hổng (vulnerability DB của Trivy/Clair/Grype) bị lỗi thời trên máy quét, cache kết quả cũ không quét lại, hoặc thay đổi cấu hình mức độ/nguồn CVE; cần bắt buộc cập nhật vulnerability DB hằng ngày, chạy quét liên tục định kỳ trên các image đang lưu trữ chứ không chỉ quét một lần lúc build, và gắn dấu thời gian + phiên bản DB vào báo cáo quét. Thứ hai, đối với CVE mức cao chưa có bản vá trước ngày ra mắt, không tắt cổng kiểm tra toàn cục; thay vào đó triển khai quy trình ngoại lệ có thời hạn (time-bound waiver/ignore policy với ngày hết hạn tự động chặn lại) kèm tài liệu VEX (Vulnerability Exploitability eXchange) chứng minh hàm dễ tổn thương không thể bị khai thác trong ngữ cảnh ứng dụng, có chữ ký phê duyệt của đội bảo mật và lập ticket tự động bắt buộc nâng cấp ngay khi base image có bản vá."
         knowledge: "Kết quả quét lỗ hổng container không phải bất biến theo thời gian: một image digest không đổi vẫn có thể chuyển từ sạch sang có CVE nghiêm trọng khi lỗ hổng mới được công bố, ngược lại kết quả quét chỉ đáng tin cậy khi biết chính xác phiên bản cơ sở dữ liệu CVE tại thời điểm quét. Chính sách cổng bảo mật (Policy Gate) hiệu quả phân biệt mức độ nghiêm trọng, tình trạng có bản vá (fix available), khả năng khai thác thực tế (tài liệu VEX) và sử dụng ngoại lệ có thời hạn (time-bound exceptions) lưu vết kiểm toán thay vì bỏ qua vĩnh viễn."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ (Before — Stale DB & Blanket Bypass)
+
+          Hai lỗ hổng vận hành nghiêm trọng đang tồn tại:
+          1. **Digest cũ đột nhiên báo "sạch":** Máy quét (Trivy/Harbor scanner) bị lỗi thời vulnerability DB (hoặc bật `--skip-db-update` dùng DB lỗi/cache kết quả cũ, hoặc cấu hình bỏ qua các CVE có trạng thái `unfixed` / thay đổi severity threshold). Một báo cáo quét không ghi rõ `DB UpdatedAt` và `DB Version` hoàn toàn vô giá trị khi kiểm toán.
+          2. **Cách xử lý CVE base image cực đoan:** Tắt luôn cổng chặn `exit-code: 1` hoặc thêm CVE vào `.trivyignore` vĩnh viễn không ngày hết hạn làm mất kiểm soát và quên vá mãi mãi dù base image đã ra bản vá sau ngày phát hành.
+
+          **Before (bỏ qua vĩnh viễn CVE và không ép cập nhật DB lỗ hổng):**
+          ```yaml
+          # SAI: 1) Dùng DB cũ/cache không kiểm tra tuổi DB
+          #      2) Thêm vĩnh viễn vào .trivyignore không có exp hoặc đặt exit-code: 0
+          - run: trivy image --skip-db-update --exit-code 0 registry.internal/app/web@sha256:abc...
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After — Fresh DB Gate + Time-Bound VEX Exception)
+
+          Thiết lập pipeline quét ép buộc **DB mới (< 24h)**, lưu kèm metadata bằng chứng kiểm toán (SARIF + `DB Version` + `UpdatedAt`), kết hợp chính sách **`.trivyignore.yaml` có ngày hết hạn (`expired_at`)** và **tài liệu OpenVEX** chứng minh hàm lỗi trong base image không thể bị khai thác, đồng thời chạy quét lại định kỳ toàn bộ image đang vận hành trên registry.
+
+          **1) Tài liệu VEX chứng minh không thể khai thác & có vết kiểm toán (`app-vex.openvex.json`):**
+          ```json
+          {
+            "@context": "https://openvex.dev/ns/v0.2.0",
+            "@id": "https://security.company.internal/vex/2026-11-30-client-api",
+            "author": "AppSec Team <appsec@company.internal>",
+            "timestamp": "2026-11-30T08:00:00Z",
+            "version": 1,
+            "statements": [
+              {
+                "vulnerability": { "name": "CVE-2026-12345" },
+                "products": [
+                  { "@id": "pkg:oci/client-api@sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08" }
+                ],
+                "status": "not_affected",
+                "justification": "vulnerable_code_not_in_execute_path",
+                "impact_statement": "Thư viện xử lý ảnh TIFF trong base OS chỉ dùng khi CLI convert được gọi; container chỉ chạy Java service với Distroless/non-root và không gọi nhị phân này. Ngoại lệ hết hạn 2026-12-15 khi base image v2.1 phát hành."
+              }
+            ]
+          }
+          ```
+
+          **2) Ngoại lệ có thời hạn chặt chẽ (`.trivyignore.yaml` — tự động fail lại sau ngày `expired_at`):**
+          ```yaml
+          vulnerabilities:
+            - id: CVE-2026-12345
+              paths:
+                - "usr/lib/x86_64-linux-gnu/libexample.so.1"
+              expired_at: 2026-12-15
+              statement: "APPSEC-WAIVER-402: Base image fix scheduled 2026-12-10; VEX verified not reachable."
+          ```
+
+          **3) Pipeline quét kiểm tra tuổi DB, áp dụng VEX/Time-bound Ignore và quét định kỳ (`security-scan-gate.yml`):**
+          ```yaml
+          # .github/workflows/security-scan-gate.yml
+          name: Vulnerability Gate and Scheduled Registry Rescan
+          on:
+            workflow_call:
+              inputs:
+                image_ref:
+                  required: true
+                  type: string
+            schedule:
+              # Quét lại hằng ngày mọi image đang chạy trên Prod để phát hiện CVE mới công bố!
+              - cron: "0 2 * * *"
+
+          jobs:
+            trivy-gate:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+
+                - name: Download and verify vulnerability DB freshness (< 24h)
+                  run: |
+                    trivy image --download-db-only
+                    DB_UPDATED=$(trivy version --format json | jq -r '.VulnerabilityDB.UpdatedAt')
+                    echo "Trivy DB UpdatedAt: $DB_UPDATED"
+                    python3 -c "
+                    from datetime import datetime, timezone, timedelta
+                    import sys
+                    ts = datetime.fromisoformat('${DB_UPDATED}'.replace('Z', '+00:00'))
+                    if datetime.now(timezone.utc) - ts > timedelta(hours=24):
+                        sys.exit('ERROR: Vulnerability DB is older than 24h!')
+                    "
+
+                - name: Run Trivy scan with VEX and time-bound ignore policy
+                  run: |
+                    trivy image \
+                      --skip-db-update \
+                      --ignorefile .trivyignore.yaml \
+                      --vex app-vex.openvex.json \
+                      --severity CRITICAL,HIGH \
+                      --ignore-unfixed=false \
+                      --exit-code 1 \
+                      --format sarif --output trivy-audit.sarif \
+                      "${{ inputs.image_ref }}"
+
+                - name: Attach scan attestation / evidence for audit
+                  if: always()
+                  uses: actions/upload-artifact@v4
+                  with:
+                    name: vulnerability-audit-evidence
+                    path: |
+                      trivy-audit.sarif
+                      app-vex.openvex.json
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra độ mới của CVE DB và cấu hình trên registry scanner (Harbor Trivy Adapter):**
+            ```bash
+            # Xem thông tin DB version & thời gian cập nhật gần nhất
+            trivy version --format json | jq '.VulnerabilityDB'
+            # Chạy thử lại digest cũ bị báo "sạch" tuần trước với DB mới tải để đối chiếu
+            trivy image --severity UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL registry.internal/app/legacy@sha256:<OLD_DIGEST>
+            ```
+          - **Xác minh cơ chế tự hết hạn ngoại lệ (Time-bound test):**
+            Đổi `expired_at: 2026-12-15` thành ngày quá khứ (`2025-01-01`) trong `.trivyignore.yaml` và chạy lại lệnh `trivy image ... --exit-code 1` -> bắt buộc pipeline **chặn build (`exit code 1`)**, chứng minh ngoại lệ không tồn tại vĩnh viễn.
+          - **Case biên tự thực hành:**
+            1. Đính kèm file `trivy-audit.sarif` và `app-vex.openvex.json` trực tiếp vào image digest bằng `oras attach` / `cosign attest` để auditor chỉ cần `cosign verify-attestation` trên digest đang chạy ở Production là lấy được trọn vẹn lịch sử quét và chữ ký phê duyệt ngoại lệ.
+            2. Cấu hình Harbor `Prevent vulnerable images from running` (Deployment Security) chỉ áp dụng chặn mức `High/Critical` khi `fix_available` hoặc có ngoại lệ trong allowlist dự án có ngày hết hạn rõ ràng.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -61,20 +880,374 @@ caseStudy:
         situation: "Quy trình phát hành hiện build lại cùng một commit khi chuyển từ test sang staging rồi production; lần lên production gần nhất dùng base image cập nhật tự động nên có digest khác bản đã qua kiểm thử và gây lỗi khó tái hiện. Doanh nghiệp yêu cầu có thể đối chiếu artifact chạy ở từng môi trường, giữ lịch sử phê duyệt và rollback nhanh khi cần, trong khi registry của các môi trường do các nhóm khác nhau quản lý; nhóm DevOps cần xem xét luồng thăng hạng bản phát hành trong CI/CD."
         resolve: "Chuyển sang nguyên tắc Build Once, Promote Everywhere: chỉ biên dịch và đóng gói image duy nhất một lần từ mã nguồn kèm ghim base image theo digest (trong Dockerfile) rồi đẩy vào registry dev/test dưới tag gắn mã commit và tạo chữ ký/SBOM cho digest đó. Khi thăng hạng (promote) sang staging rồi production, tuyệt đối không build lại; thay vào đó pipeline sử dụng tài khoản có quyền đọc registry nguồn và quyền ghi registry đích để sao chép nguyên vẹn artifact theo digest (`crane copy` / `skopeo copy` / Harbor replication giữ nguyên digest) sau khi có bước phê duyệt (manual gate / PR GitOps), đồng thời gắn chữ ký chứng thực thăng hạng hoặc cập nhật manifest GitOps trỏ đúng `sha256` digest đã kiểm thử. Nhờ giữ cùng một digest xuyên suốt test, staging và production, mọi môi trường đều đối chiếu chính xác cùng một nhị phân và có thể rollback tức thì bằng cách trỏ manifest về digest phát hành trước đó."
         knowledge: "Nguyên tắc Build Once, Promote by Digest trong CI/CD đảm bảo bản nhị phân chạy trên production giống hệt từng byte với bản đã vượt qua kiểm thử ở staging, loại bỏ sai lệch do base image, phụ thuộc mạng hay công cụ build thay đổi theo thời gian. Việc thăng hạng giữa các registry tách biệt theo quyền quản trị được thực hiện thông qua sao chép bảo toàn digest (artifact promotion) kết hợp ký chứng thực (attestation) theo từng chặng và lưu vết GitOps để kiểm toán phê duyệt lẫn rollback tin cậy."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ (Before — Rebuild Per Environment)
+
+          Việc chạy lại `docker build` cho cùng một Git commit khi lên Staging và Production phá vỡ hoàn toàn tính tái lập (**reproducibility**):
+          1. Base image dùng tag khả biến (`FROM eclipse-temurin:21-jre-alpine`) có thể đã được maintainer cập nhật giữa thời điểm chạy test và lúc lên production.
+          2. Thư viện tải từ mạng (`apt-get update`, `npm install`, `mvn`) hoặc timestamp build tạo ra các layer khác nhau → **digest production khác digest staging**. Kết quả là bản chạy thật trên production chưa hề trải qua kiểm thử ở staging và không thể đối chiếu kiểm toán.
+
+          **Before (Dockerfile dùng base image không ghim digest + pipeline build lại theo từng môi trường):**
+          ```dockerfile
+          # SAI: base image khả biến theo thời gian + chạy build lại mỗi khi lên staging/prod!
+          FROM eclipse-temurin:21-jre-alpine
+          COPY target/app.jar /app/app.jar
+          ENTRYPOINT ["java", "-jar", "/app/app.jar"]
+          ```
+          ```yaml
+          # SAI: job deploy-prod tự chạy lại `docker build` thay vì promote digest từ staging!
+          deploy-prod:
+            steps:
+              - run: docker build -t prod-registry.internal/apps/orders:v2.4.0 .
+              - run: docker push prod-registry.internal/apps/orders:v2.4.0
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After — Build Once, Promote by Digest)
+
+          Ghim base image theo digest trong `Dockerfile`, build **đúng 1 lần** đẩy vào registry Dev/CI kèm SBOM + chữ ký, sau đó các chặng Staging và Production chỉ **sao chép nguyên vẹn theo digest (`crane copy` / `cosign copy`)** qua cổng phê duyệt môi trường và cập nhật file manifest GitOps trỏ đích danh `@sha256:...`.
+
+          **1) `Dockerfile` ghim Base Image bất biến theo Digest:**
+          ```dockerfile
+          # Ghim cứng base image theo sha256 digest (cập nhật định kỳ qua Renovate/Dependabot PR)
+          FROM eclipse-temurin:21.0.5_11-jre-alpine@sha256:6b2e9f2f2b884b6e35c4657d7d08d1f778c7969e3d3a1f73f5b46e68a25d9a10 AS runtime
+          RUN addgroup -S app && adduser -S app -G app
+          USER app
+          WORKDIR /app
+          COPY --chown=app:app target/orders-service.jar /app/orders-service.jar
+          ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75.0", "-jar", "/app/orders-service.jar"]
+          ```
+
+          **2) Pipeline CI/CD Build 1 lần → Thăng hạng bảo toàn Digest qua các Registry tách quyền (`promote-pipeline.yml`):**
+          ```yaml
+          # .github/workflows/promote-pipeline.yml
+          name: Build Once and Promote by Digest
+          on:
+            push:
+              tags: ["v*"]
+
+          jobs:
+            build-once:
+              runs-on: ubuntu-latest
+              outputs:
+                image_digest: ${{ steps.build.outputs.digest }}
+                version_tag: ${{ github.ref_name }}
+              steps:
+                - uses: actions/checkout@v4
+                - uses: docker/setup-buildx-action@v3
+                - name: Build and push once to DEV registry
+                  id: build
+                  uses: docker/build-push-action@v6
+                  with:
+                    context: .
+                    push: true
+                    tags: dev-registry.internal/apps/orders:${{ github.ref_name }}-${{ github.sha }}
+
+                - name: Sign DEV artifact with Cosign
+                  run: |
+                    cosign sign --yes --key env://COSIGN_PRIVATE_KEY \
+                      "dev-registry.internal/apps/orders@${{ steps.build.outputs.digest }}"
+
+            promote-to-staging:
+              needs: build-once
+              runs-on: ubuntu-latest
+              environment: staging
+              steps:
+                - name: Promote exact digest DEV -> STAGING (no rebuild)
+                  run: |
+                    DIGEST="${{ needs.build-once.outputs.image_digest }}"
+                    TAG="${{ needs.build-once.outputs.version_tag }}"
+                    # Verify chữ ký từ DEV trước khi copy
+                    cosign verify --key cosign.pub "dev-registry.internal/apps/orders@${DIGEST}"
+                    # Copy giữ nguyên digest + signature sang staging registry
+                    cosign copy "dev-registry.internal/apps/orders@${DIGEST}" \
+                      "stg-registry.internal/apps/orders:${TAG}"
+                    # Gắn attestation chứng thực đã pass kiểm thử staging
+                    echo "{\"env\":\"staging\",\"commit\":\"${GITHUB_SHA}\"}" > stg-pass.json
+                    cosign attest --yes --key env://COSIGN_PRIVATE_KEY \
+                      --predicate stg-pass.json --type custom \
+                      "stg-registry.internal/apps/orders@${DIGEST}"
+
+            promote-to-prod:
+              needs: [build-once, promote-to-staging]
+              runs-on: ubuntu-latest
+              environment: production # Bắt buộc manual approval + lưu lịch sử người duyệt
+              steps:
+                - uses: actions/checkout@v4
+                - name: Promote exact digest STAGING -> PROD and update GitOps
+                  run: |
+                    DIGEST="${{ needs.build-once.outputs.image_digest }}"
+                    TAG="${{ needs.build-once.outputs.version_tag }}"
+                    cosign verify --key cosign.pub "stg-registry.internal/apps/orders@${DIGEST}"
+                    cosign copy "stg-registry.internal/apps/orders@${DIGEST}" \
+                      "prod-registry.internal/apps/orders:${TAG}"
+
+                    # Cập nhật GitOps manifest ghim cứng digest để có audit trail & rollback 1 lệnh git revert
+                    sed -i "s|image: prod-registry.internal/apps/orders:.*|image: prod-registry.internal/apps/orders:${TAG}@${DIGEST}|g" \
+                      gitops/prod/orders-deployment.yaml
+                    echo "Promoted exact immutable digest=${DIGEST} to prod GitOps"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Đối chiếu 3 môi trường đang chạy cùng 1 byte-identical artifact:**
+            ```bash
+            DEV_D=$(crane digest dev-registry.internal/apps/orders:v2.4.0-<SHA>)
+            STG_D=$(crane digest stg-registry.internal/apps/orders:v2.4.0)
+            PROD_D=$(crane digest prod-registry.internal/apps/orders:v2.4.0)
+            echo "DEV=$DEV_D STG=$STG_D PROD=$PROD_D"
+            # Bắt buộc DEV_D == STG_D == PROD_D!
+            ```
+          - **Rollback tức thì khi Production có sự cố:**
+            ```bash
+            # Vì mỗi phiên bản giữ digest bất biến trong GitOps history và prod-registry bật Tag Immutability:
+            git revert <PROMOTE_COMMIT_SHA> && git push
+            # ArgoCD/Flux tự động kéo lại chính xác digest trước đó trong vài giây mà không cần rebuild!
+            ```
+          - **Case biên tự thực hành:**
+            1. Trường hợp cấu hình khác nhau giữa Staging và Production (URL DB, endpoint đối tác): tuyệt đối không bake config vào image khi build; tiêm qua Kubernetes `ConfigMap`/`Secret` để giữ 100% cùng một image digest từ Dev tới Production.
+            2. Nếu chính sách mạng cô lập hoàn toàn không cho runner copy trực tiếp giữa `stg-registry` và `prod-registry`: dùng `skopeo copy docker://... oci-archive:bundle.tar` ở chặng xuất, kiểm tra digest + chữ ký rồi `skopeo copy oci-archive:bundle.tar docker://...` vào `prod-registry` với `--preserve-digests`.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Registry nội bộ gần đầy dung lượng dù đội vận hành đã xóa hàng nghìn tag của các nhánh tính năng; số blob thực tế không giảm như dự kiến vì nhiều image chia sẻ layer và một số digest vẫn được workload đang chạy tham chiếu. Lịch giữ bản phát hành yêu cầu bảo vệ các phiên bản đang dùng cùng một số mốc kiểm toán, nhưng nhóm muốn tự động loại bỏ bản thử nghiệm quá hạn; cần xây dựng cách kiểm tra tác động của chính sách lưu giữ và thu hồi dung lượng an toàn."
         resolve: "Phân biệt hai bước độc lập: xóa tag/manifest (soft delete bằng Tag Retention Policy) và thu hồi vật lý các blob mồ côi (Garbage Collection - GC). Thiết lập Tag Retention Rule chạy ở chế độ mô phỏng (`dry-run`) trước để kiểm tra danh sách tag sẽ bị xóa: bảo vệ tuyệt đối các tag/digest khớp danh sách đang chạy thực tế trên các cụm Kubernetes (truy vấn qua agent/controller như Kubernetes Image Puller hoặc xuất danh sách `imageID` đang dùng), các bản phát hành đánh dấu bất biến/kiểm toán, và chỉ tự động xóa tag nhánh tính năng (`pr-*`, `dev-*`) quá hạn (ví dụ quá 14 ngày hoặc giữ N bản gần nhất). Sau khi retention xóa liên kết manifest của các bản thử nghiệm cũ, chạy Garbage Collection trong cửa sổ bảo trì (hoặc dùng online GC nếu registry hỗ trợ, nếu không phải bật chế độ read-only tạm thời khi chạy mark-and-sweep để tránh xóa nhầm blob đang được pipeline đẩy lên dở dang) mới thực sự giải phóng các blob layer không còn được bất kỳ manifest nào tham chiếu."
         knowledge: "Container Registry lưu layer theo mô hình content-addressable storage (chống trùng lặp theo `sha256` digest): nhiều image và manifest khác nhau chia sẻ chung các blob layer ở tầng lưu trữ. Do đó, xóa một tag chỉ gỡ bỏ con trỏ tên hoặc một manifest cụ thể, không xóa ngay layer vật lý trên đĩa nếu còn manifest khác tham chiếu hoặc chưa chạy bước dọn rác (Garbage Collection). Quy trình Mark-and-Sweep GC quét toàn bộ manifest đang tồn tại để đánh dấu các blob còn sống rồi mới xóa blob mồ côi; cần chạy ở chế độ an toàn (read-only hoặc online GC có khóa giao dịch) để tránh race condition với thao tác `push` đồng thời."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Xóa hàng nghìn tag nhánh tính năng chỉ gỡ bỏ liên kết tag → manifest (hoặc soft-delete metadata) nhưng **không giải phóng ngay blob trên đĩa**:
+          1. Nhiều blob layer (OS base, JDK, thư viện chung) vẫn được các bản phát hành chính hoặc tag khác tham chiếu trong hệ thống content-addressable storage (`sha256`).
+          2. Chưa chạy **Garbage Collection (GC - Mark and Sweep)** để quét và xóa các blob mồ côi không còn manifest nào trỏ tới.
+          3. Nguy hiểm hơn, nếu viết script xóa mù quáng theo ngày tạo mà **không đối chiếu danh sách digest đang chạy thực tế trên các cụm Kubernetes** hoặc chạy GC khi registry vẫn đang nhận `push` (ở loại registry chưa có Online GC), có thể xóa nhầm layer của workload đang chạy (gây `ImagePullBackOff` khi pod tự scale/restart) hoặc xóa blob đang upload dở!
+
+          **Phản ví dụ (xóa tag/blob trực tiếp trên storage hoặc chạy GC không dry-run & không bảo vệ digest đang chạy):**
+          ```bash
+          # NGUY HIỂM: Chạy GC xóa cứng ngay mà chưa bảo vệ workload digest đang chạy trên K8s hoặc chạy lúc đang push!
+          registry garbage-collect /etc/distribution/config.yml --delete-untagged=true
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Thực hiện quy trình 3 pha an toàn: (1) **Thu thập danh sách digest đang sống** trên tất cả cụm Kubernetes & tag kiểm toán, (2) chạy **Tag Retention Policy ở chế độ `dry-run`** trước rồi mới áp dụng xóa mềm các tag thử nghiệm quá hạn (`pr-*`, `dev-*`), và (3) thực hiện **Mark-and-Sweep Garbage Collection** ở chế độ an toàn (`dry-run` → `read-only` maintenance window hoặc Online GC).
+
+          **1) Script xuất danh sách Digest đang chạy trên các cụm K8s để đối chiếu bảo vệ (`audit-active-digests.sh`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          OUT_FILE="/tmp/k8s-active-digests.txt"
+          : > "$OUT_FILE"
+
+          for ctx in prod-north prod-south staging; do
+            kubectl --context="$ctx" get pods -A \
+              -o jsonpath='{range .items[*]}{range .status.containerStatuses[*]}{.imageID}{"\n"}{end}{end}' \
+              | grep -oE 'sha256:[a-f0-9]{64}' >> "$OUT_FILE" || true
+          done
+          sort -u "$OUT_FILE" -o "$OUT_FILE"
+          echo "Collected $(wc -l < "$OUT_FILE") unique active digests across clusters"
+          ```
+
+          **2) Chính sách Tag Retention an toàn (Harbor `retention-policy.json` — chạy `dry_run: true` trước khi bật thật):**
+          ```json
+          {
+            "algorithm": "or",
+            "rules": [
+              {
+                "disabled": false,
+                "action": "retain",
+                "template": "always",
+                "params": {},
+                "tag_selectors": [
+                  {
+                    "kind": "doublestar",
+                    "decoration": "matches",
+                    "pattern": "{v*,release-*,audit-*}"
+                  }
+                ],
+                "scope_selectors": {
+                  "repository": [
+                    { "kind": "doublestar", "decoration": "repoMatches", "pattern": "**" }
+                  ]
+                }
+              },
+              {
+                "disabled": false,
+                "action": "retain",
+                "template": "latestPushedK",
+                "params": { "latestPushedK": 5 },
+                "tag_selectors": [
+                  {
+                    "kind": "doublestar",
+                    "decoration": "matches",
+                    "pattern": "{main-*,staging-*}"
+                  }
+                ],
+                "scope_selectors": {
+                  "repository": [
+                    { "kind": "doublestar", "decoration": "repoMatches", "pattern": "**" }
+                  ]
+                }
+              },
+              {
+                "disabled": false,
+                "action": "retain",
+                "template": "nDaysSinceLastPush",
+                "params": { "nDaysSinceLastPush": 14 },
+                "tag_selectors": [
+                  {
+                    "kind": "doublestar",
+                    "decoration": "matches",
+                    "pattern": "{pr-*,feat-*,dev-*}"
+                  }
+                ],
+                "scope_selectors": {
+                  "repository": [
+                    { "kind": "doublestar", "decoration": "repoMatches", "pattern": "**" }
+                  ]
+                }
+              }
+            ],
+            "trigger": {
+              "kind": "Schedule",
+              "settings": { "cron": "0 0 1 * * 0" }
+            }
+          }
+          ```
+
+          **3) Quy trình chạy Garbage Collection an toàn có Dry-Run và Read-Only Window (`safe-gc.sh`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          CFG="/etc/distribution/config.yml"
+
+          # Bước 1: Dry-run để ước lượng số blob & dung lượng sẽ thu hồi mà chưa xóa thật
+          registry garbage-collect --dry-run --delete-untagged=true "$CFG" | tee /tmp/gc-dryrun.log
+
+          # Bước 2: Chuyển registry sang Read-Only (hoặc dùng Harbor API GC schedule khi hỗ trợ non-blocking lock)
+          # để tránh xóa nhầm blob đang được CI push dở giữa pha Mark và pha Sweep!
+          echo "Enable registry storage.maintenance.readonly.enabled=true and reload before real GC..."
+          # Sau khi xác nhận dry-run an toàn (không đụng digest trong /tmp/k8s-active-digests.txt):
+          # registry garbage-collect --delete-untagged=true "$CFG"
+          # Bước 3: Tắt chế độ Read-Only để mở lại push cho CI
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Đối chiếu báo cáo `dry-run` với danh sách digest đang chạy trên Kubernetes trước khi xóa thật:**
+            ```bash
+            # Kiểm tra xem có bất kỳ digest nào đang chạy trong K8s lọt vào danh sách chuẩn bị bị GC xóa không
+            grep -Ff /tmp/k8s-active-digests.txt /tmp/gc-dryrun.log && echo "ABORT: Active digest marked for GC!" || echo "SAFE: Zero active K8s digests affected"
+            ```
+          - **Kiểm tra dung lượng object storage thực tế trước và sau GC:**
+            ```bash
+            df -h /var/lib/registry  # hoặc aws s3 ls --summarize --recursive s3://<BUCKET>/docker/registry/v2/blobs/
+            ```
+          - **Case biên tự thực hành:**
+            1. Chú ý trường hợp Deployment K8s ghim theo `@sha256:...` nhưng tag trên registry đã bị retention xóa mất: nếu chạy `garbage-collect --delete-untagged=true`, manifest untagged đó **sẽ bị xóa** dẫn đến pod mới scale-out không pull được nữa (`ErrImagePull`)! Vì vậy mọi bản đang chạy trên K8s phải luôn được giữ ít nhất 1 tag bảo vệ (hoặc dùng immutable tag + đối chiếu danh sách digest đang chạy trước khi xóa untagged).
+            2. Với Harbor v2+, tìm hiểu tùy chọn `Delete untagged artifacts` trong GC và tách riêng chế độ khóa `readonly` khi thực hiện bảo trì để đảm bảo an toàn trong khung giờ có tải cao.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Một sự cố làm mất node registry chính ngay trong đợt triển khai khẩn cấp; bản sao lưu mới nhất chứa object storage nhưng thiếu cấu hình quyền, metadata và một phần trạng thái của quá trình upload đang dở. Vùng dự phòng vẫn phục vụ được một số image đã cache, song pipeline không thể push bản vá và các cụm mới không pull được digest yêu cầu; đội vận hành cần đánh giá khả năng phục hồi nhất quán, thứ tự khôi phục dịch vụ và cách kiểm chứng rằng artifact sau phục hồi vẫn đáng tin cậy."
         resolve: "Thực hiện phục hồi theo thứ tự phụ thuộc để đảm bảo tính nhất quán trước khi mở lại luồng ghi: bước một, khôi phục kho lưu trữ blob (object storage) và tệp cấu hình dịch vụ, chứng chỉ TLS, khóa ký token cùng cơ sở dữ liệu metadata (như PostgreSQL/Redis chứa danh sách project, RBAC, robot account, tag mapping, kết quả quét) ở cùng một mốc thời gian nhất quán; nếu thiếu metadata DB mới nhất, phải rà soát đối chiếu lại giữa DB cũ và các manifest hiện hữu trên object storage, đặt registry ở chế độ read-only trước khi chạy kiểm tra nhất quán để tránh ghi đè dữ liệu mới lên phần trạng thái dở dang. Bước hai, dọn các thư mục upload tạm đang dở (`_uploads`) để các pipeline lỗi có thể push lại bản vá sạch sẽ. Bước ba, khôi phục cơ chế xác thực/RBAC và mở lại quyền pull trước, sau đó kiểm chứng độ tin cậy của artifact bằng cách đối chiếu `sha256` digest, xác minh lại chữ ký số của các image trọng yếu và chạy pull thử từ cụm Kubernetes rồi mới mở quyền push cho pipeline khẩn cấp. Về lâu dài, chuyển registry sang kiến trúc Active-Passive/Active-Active đa vùng có sao lưu đồng bộ cả metadata DB, cấu hình RBAC lẫn object storage."
         knowledge: "Một Container Registry hoàn chỉnh gồm ba lớp trạng thái gắn kết chặt chẽ: Blob/Manifest Storage (object storage), Metadata & RBAC Database (lưu tag, quyền, robot account, audit, scan results) và Cấu hình/Khóa hệ thống (signing keys, auth config). Chỉ sao lưu object storage mà thiếu metadata DB sẽ khiến mất cấu hình phân quyền hoặc lệch tham chiếu tag-manifest, còn phiên upload dở dang (chunked upload) dễ gây trạng thái treo khi push lại. Quá trình khôi phục tin cậy phải giữ tính nhất quán thời điểm (point-in-time consistency) giữa DB và object storage, ưu tiên chế độ read-only khi đối chiếu và xác minh digest/chữ ký trước khi phục vụ trở lại."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ (Before — Partial Restore & Inconsistent State)
+
+          Chỉ khôi phục Object Storage (blobs/manifests) mà thiếu đồng bộ **Metadata & RBAC DB** (PostgreSQL/Redis) cùng **Cấu hình/Khóa hệ thống** (TLS cert, token signing key, credential store) sẽ gây 3 sự cố dây chuyền:
+          1. **Mất đồng bộ Tag–Manifest & Quyền (Split state):** Object storage có blob mới, nhưng Metadata DB cũ không biết tag đó tồn tại (hoặc mất robot account / RBAC) → pipeline push/pull bị lỗi `401`/`403`/`404`.
+          2. **Kẹt phiên upload dở dang (`_uploads`):** Các chunk upload bị ngắt giữa chừng lúc node sập để lại thư mục `_uploads/<uuid>` thiếu metadata hoặc khóa upload cũ, khiến pipeline đẩy bản vá khẩn cấp gặp lỗi `404`/`416` hoặc không khởi tạo lại được phiên push sạch.
+          3. **Mất tin cậy nếu mở `push` sớm:** Mở quyền ghi trước khi dọn rác upload dở và đối chiếu tính toàn vẹn sẽ ghi đè dữ liệu mới lên trạng thái lỗi, làm hỏng khả năng rollback.
+
+          **Phản ví dụ (khôi phục mỗi object storage rồi mở full read-write ngay lập tức):**
+          ```bash
+          # SAI: Chưa restore DB metadata, chưa dọn _uploads, chưa bật read-only kiểm tra digest đã mở traffic ghi!
+          mc mirror backup/registry-blobs/ prod-minio/registry-blobs/
+          systemctl start harbor-core registry
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (After — Ordered Point-in-Time Recovery Runbook)
+
+          Thực hiện khôi phục theo đúng **thứ tự phụ thuộc 4 pha**: (1) Khóa ghi (`Read-Only`), khôi phục đồng bộ **Cấu hình/Khóa + Metadata DB + Object Storage** cùng mốc thời điểm, (2) Dọn sạch trạng thái upload dở `_uploads`, (3) Mở **Read-Only Pull** và kiểm chứng toàn vẹn `sha256` digest + chữ ký số trước khi mở lại **Push** cho bản vá khẩn cấp, và (4) Chuẩn hóa backup/HA đa vùng.
+
+          **1) Runbook khôi phục nhất quán theo thứ tự (`registry-dr-restore.sh`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          # PHA 1: Ngăn mọi luồng ghi mới trong lúc khôi phục (bật maintenance readonly)
+          echo "[T+00] Ensuring registry is in READ-ONLY / maintenance mode..."
+          # Trong /etc/distribution/config.yml: storage.maintenance.readonly.enabled = true
+
+          # PHA 2: Khôi phục theo thứ tự phụ thuộc (Config & Keys -> Metadata DB -> Object Storage)
+          echo "[T+02] Restoring TLS certs, token signing keys, and registry configuration..."
+          tar -xzf /backups/latest/registry-config-keys.tar.gz -C /etc/registry/
+
+          echo "[T+05] Restoring Metadata & RBAC PostgreSQL database (Point-in-Time)..."
+          pg_restore --clean --if-exists --dbname="postgresql://postgres:<EXAMPLE_SECRET>@db-dr.internal:5432/registry" \
+            /backups/latest/registry_metadata.dump
+
+          echo "[T+10] Syncing Object Storage blobs/manifests & cleaning incomplete chunked uploads..."
+          aws s3 sync s3://backup-registry/v2/ s3://prod-registry-dr/v2/
+          # Xóa các phiên upload chunked bị đứt giữa chừng lúc sự cố để pipeline push lại sạch sẽ
+          aws s3 rm s3://prod-registry-dr/v2/repositories/ --recursive --exclude "*" --include "*/_uploads/*"
+
+          # PHA 3: Khởi động registry ở chế độ READ-ONLY -> Kiểm chứng toàn vẹn -> Mở PULL cho Kubernetes
+          echo "[T+15] Starting registry in READ-ONLY mode for integrity verification..."
+          systemctl start registry-core
+
+          # Kiểm chứng danh sách image trọng yếu (digest & Cosign signature)
+          while read -r img_ref; do
+            echo "Verifying $img_ref ..."
+            crane validate --remote "$img_ref"
+            cosign verify --key /etc/registry/cosign.pub "$img_ref"
+          done < /etc/registry/critical-images.list
+
+          # PHA 4: Mở lại READ-WRITE cho pipeline triển khai bản vá khẩn cấp
+          echo "[T+25] Integrity checks passed! Disabling read-only mode to resume CI push..."
+          # Cập nhật readonly.enabled = false và reload registry
+          ```
+
+          **2) Checklist kiến trúc Sao lưu & HA đa vùng (ngăn lặp lại sự cố):**
+          ```yaml
+          # dr-backup-policy.yaml — Tiêu chuẩn Point-in-Time Backup cho Container Registry
+          backup_components:
+            - name: object_storage
+              mechanism: "S3/MinIO Cross-Region Replication + Object Versioning"
+              rpo: "< 5 minutes"
+            - name: metadata_database
+              mechanism: "PostgreSQL Streaming Replication + WAL archiving (PITR)"
+              rpo: "< 1 minute"
+            - name: config_and_keys
+              mechanism: "GitOps (config) + Vault/KMS encrypted snapshot (token issuer key, TLS, cosign.pub)"
+              rpo: "On every change"
+          restore_order:
+            1: "config_and_keys (TLS + token issuer + RBAC seed)"
+            2: "metadata_database (align timestamp with object storage)"
+            3: "object_storage + purge */_uploads/*"
+            4: "start READ-ONLY -> crane validate + cosign verify -> open READ-WRITE"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng tính toàn vẹn từng layer blob và manifest sau khôi phục:**
+            ```bash
+            # 1. Xác minh sức khỏe dịch vụ và API v2
+            curl -sf https://registry-dr.internal/v2/ && curl -sf https://registry-dr.internal/api/v2.0/health | jq .
+
+            # 2. Kiểm tra sha256 thực tế của manifest và tải thử từ cụm K8s (không dùng cache local)
+            crane validate --remote registry-dr.internal/prod/payments-api@sha256:<CRITICAL_DIGEST>
+            cosign verify --key /etc/registry/cosign.pub registry-dr.internal/prod/payments-api@sha256:<CRITICAL_DIGEST>
+
+            # 3. Thử nghiệm push bản vá kiểm tra luồng upload sạch sau khi tắt read-only
+            crane copy registry-dr.internal/prod/payments-api@sha256:<CRITICAL_DIGEST> \
+              registry-dr.internal/sandbox/dr-smoke-test:verify
+            ```
+          - **Validate tĩnh script khôi phục:**
+            ```bash
+            bash -n registry-dr-restore.sh
+            ```
+          - **Case biên tự thực hành:**
+            1. Xử lý trường hợp bất khả kháng khi Metadata DB backup cũ hơn Object Storage 2 giờ (tức là có một số tag mới push trước khi sập không có trong DB): giữ registry ở `read-only`, dùng `crane`/`skopeo` hoặc API kiểm kê manifest trên object storage đối chiếu với audit/CI build log để tái đăng ký các tag thiếu trước khi mở lại Garbage Collection (nếu chạy GC ngay lúc DB thiếu bản ghi mới, GC sẽ xóa nhầm blob của 2 giờ đó!).
+            2. Diễn tập định kỳ **Game Day DR Drill** mỗi quý: dựng bản sao môi trường phục hồi hoàn toàn mới từ backup (`object storage + PostgreSQL + config/keys`) và đo thực tế `RTO` (Recovery Time Objective) xem có đạt SLA triển khai khẩn cấp không.
         readmeRelated:
           anchorList: []

@@ -5,19 +5,75 @@ interviewQuestion:
       - index: 0
         question: "Khi thiết kế mạng cho ứng dụng ba tầng trên đám mây, bạn sẽ tổ chức VPC/VNet, các môi trường triển khai và các vùng sẵn sàng như thế nào để cô lập sự cố và dễ mở rộng?"
         knowledge: "Phạm vi vùng (region) của VPC/VNet và giới hạn vùng sẵn sàng (Availability Zone) của subnet; nguyên tắc tách môi trường (dev/staging/prod) theo ranh giới mạng hoặc tài khoản để cô lập bán kính ảnh hưởng (blast radius); phân bố tài nguyên ứng dụng ba tầng theo đa vùng sẵn sàng nhằm cân bằng độ sẵn sàng, độ trễ liên vùng và khả năng mở rộng."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Ta tổ chức mỗi môi trường (`dev`, `staging`, `prod`) trên **VPC/VNet riêng biệt** (tốt nhất tách cả Account/Subscription để cô lập bán kính ảnh hưởng và IAM), trong đó mỗi VPC nằm gọn trong một Region và trải 3 tầng subnet (Public/Web, Private App, Private Data) đều qua **tối thiểu 2–3 Availability Zones**.
+
+          **2. Nguyên tắc tổ chức theo 3 trục (Môi trường – Vùng sẵn sàng – 3 Tầng)**
+          - **Tách môi trường (Blast Radius Isolation):** Không đặt `dev` và `prod` chung một VPC để tránh lỗi cấu hình Route Table, Security Group hoặc bùng nổ IP/quota ở `dev` làm sập `prod`.
+          - **Phân bố Multi-AZ trong VPC (1 Subnet = 1 AZ trên AWS; VNet subnet trải đa AZ trên Azure):** Mỗi tầng (Web/LB, App, DB) có ít nhất 2–3 subnet ở các AZ khác nhau để chịu lỗi mất nguyên 1 AZ, đồng thời ưu tiên giao tiếp cùng AZ khi gọi tầng dưới để giảm độ trễ và phí cross-AZ.
+          - **Dự phòng mở rộng:** Chừa dải CIDR trống chưa cấp phát trong mỗi VPC để thêm subnet mới cho Kubernetes Pods (CNI) hoặc dịch vụ mới mà không phải đập xây lại VPC.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Prod VPC (10.20.0.0/16 - ap-southeast-1):
+          ├── Public-LB   : 10.20.0.0/24 (AZ-a), 10.20.1.0/24 (AZ-b), 10.20.2.0/24 (AZ-c)
+          ├── Private-App : 10.20.16.0/20 (AZ-a), 10.20.32.0/20 (AZ-b), 10.20.48.0/20 (AZ-c)
+          └── Private-DB  : 10.20.64.0/24 (AZ-a), 10.20.65.0/24 (AZ-b), 10.20.66.0/24 (AZ-c)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - **Bẫy kiến trúc Multi-Region vs Multi-AZ:** Nhiều ứng viên nhầm VPC trải qua nhiều Region. Trên AWS/OCI/GCP (trừ Global VPC của GCP có subnet theo region), VPC/VNet gắn với **một Region** — muốn Multi-Region phải dựng VPC ở Region thứ 2 và nối qua Peering/Transit Gateway.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Bạn lập kế hoạch CIDR cho nhiều VPC/VNet và mạng tại trung tâm dữ liệu ra sao để tránh chồng lấn dải IP, dành không gian tăng trưởng và hỗ trợ kết nối hybrid về sau?"
         knowledge: "Kỹ thuật cấp phát dải địa chỉ riêng theo RFC 1918 và chia mạng con (subnetting) với CIDR; nguyên tắc tránh xung đột địa chỉ IP (non-overlapping CIDR) khi peering, dùng transit gateway/hub hoặc kết nối hybrid; cách dự phòng địa chỉ cho tăng trưởng, giới hạn kích thước subnet và các địa chỉ dành riêng của nhà cung cấp đám mây."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Ta xây dựng quy hoạch **IPAM (IP Address Management)** tập trung chia các khối **RFC 1918 không chồng lấn (non-overlapping CIDR)** ngay từ đầu theo từng Region, Môi trường và On-Premises, chừa khoảng trống tăng trưởng và tính trừ các IP bị nhà cung cấp đám mây giữ lại trên mỗi subnet.
+
+          **2. Quy trình 4 bước quy hoạch CIDR bền vững**
+          1. **Khảo sát & Khóa dải On-Premises trước:** Ghi nhận toàn bộ dải IP đang dùng ở trung tâm dữ liệu/chi nhánh (ví dụ `10.0.0.0/12` hoặc `192.168.0.0/16`) để tuyệt đối không cấp trùng lên Cloud.
+          2. **Phân bổ Block lớn theo Region/Env (`/16` hoặc `/15`):** Ví dụ mỗi VPC chính dùng `/16` (`65.536` IP), tách rõ dải cho `Prod`, `Non-Prod`, và `Hub/Transit`.
+          3. **Tính đúng kích thước Subnet theo Workload & Reserved IPs:** Trên AWS/Azure, nhà cung cấp giữ sẵn **5 IP đầu/cuối** mỗi subnet (network, router, DNS, reserved, broadcast). Do đó subnet `/28` (16 IP) chỉ còn **11 IP dùng được** — quá chật cho EKS/AKS Pods (vốn cần `/20` hoặc `/21`), còn `/24` (251 IP) hoặc `/26` (59 IP) hợp lý cho DB/Load Balancer.
+          4. **Chừa Spare Block & Cân nhắc IPv6 / Secondary CIDR:** Không chia kín 100% dải VPC ngay ngày đầu; giữ ít nhất 40–50% dải `/16` trống để bổ sung subnet tương lai.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          On-Premises Data Centers : 10.0.0.0/12   (10.0.0.0  - 10.15.255.255)
+          Cloud Region SG (Prod)   : 10.16.0.0/14  -> VPC-1: 10.16.0.0/16, VPC-2: 10.17.0.0/16
+          Cloud Region SG (NonProd): 10.20.0.0/14  -> Staging: 10.20.0.0/16
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - **Bẫy với Kubernetes Pod IP Exhaustion:** Nhiều đội cấp `/24` (`251` IP) cho EKS worker subnet dùng AWS VPC CNI (mỗi Pod ăn 1 VPC IP!), dẫn đến khi node autoscale mới 8 node đã hết sạch IP và Pod kẹt ở `Pending` dù node còn thừa RAM — luôn cấp `/19` hoặc `/20` (hoặc dùng Secondary CIDR `100.64.0.0/10` CGNAT riêng cho Pod!).
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Một ứng dụng cần phục vụ người dùng Internet nhưng cơ sở dữ liệu phải nằm trong mạng riêng; bạn sẽ bố trí public subnet, private subnet và bảng định tuyến cho từng tầng như thế nào?"
         knowledge: "Phân biệt public subnet và private subnet dựa trên đường định tuyến mặc định (0.0.0.0/0) tới Internet Gateway hoặc NAT/nội bộ; cơ chế bảng định tuyến (route table), tuyến cục bộ nội vùng VPC/VNet (local route) và nguyên tắc khớp tiền tố dài nhất (longest prefix match); cách đặt tầng tiếp nhận công khai tách biệt với tầng ứng dụng và dữ liệu không có IP công cộng."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Ta đặt **Load Balancer / Bastion** trong **Public Subnet** (có route `0.0.0.0/0 -> Internet Gateway`), đặt **App Server** trong **Private Subnet** (`0.0.0.0/0 -> NAT Gateway` nếu cần gọi ra ngoài), và đặt **Database** trong **Isolated Private Subnet** (không gán Public IP, không có route đi ra Internet, chỉ giữ tuyến nội bộ VPC).
+
+          **2. Bố trí Route Table & Cơ chế Định tuyến cho 3 tầng**
+          | Tầng / Subnet | IP Công cộng? | Route Table (`0.0.0.0/0` & đặc biệt) | Giao tiếp hợp lệ |
+          |---|---|---|---|
+          | **Public Subnet (ALB / NAT GW)** | Có | `VPC CIDR -> local`; `0.0.0.0/0 -> IGW` | Nhận HTTPS từ Internet, đẩy vào App |
+          | **Private App Subnet** | **Không** | `VPC CIDR -> local`; `S3/Services -> Service/Gateway Endpoint`; `0.0.0.0/0 -> NAT GW` | Nhận từ ALB, gọi API ngoài/dịch vụ cloud, kết nối DB |
+          | **Isolated DB Subnet** | **Không** | Chỉ `VPC CIDR -> local` (hoặc thêm prefix backup nội bộ) | Chỉ nhận kết nối từ App Subnet qua cổng DB |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          # Nguyên tắc Longest Prefix Match trong Route Table của Private App Subnet:
+          10.20.0.0/16  -> local             (ưu tiên cao hơn 0.0.0.0/0 cho traffic nội bộ VPC)
+          pl-s3-prefix  -> vpce-012345 (S3)  (ưu tiên cao hơn 0.0.0.0/0 để không vòng qua NAT)
+          0.0.0.0/0     -> nat-098765        (default route chỉ cho Internet egress còn lại)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - **Bẫy hiểu nhầm định nghĩa Public vs Private Subnet:** "Public subnet là subnet gán Public IP cho VM" -> **Chưa đủ!** Nếu VM có Public IP nhưng Route Table không có `0.0.0.0/0 -> Internet Gateway`, gói tin vẫn không ra/vào được từ Internet. Ngược lại, đặt Database ở Public Subnet dù Security Group chặn hết cũng vẫn vi phạm phòng thủ chiều sâu (chỉ một thao tác mở nhầm SG là lộ DB trực tiếp ra Internet).
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -26,19 +82,79 @@ interviewQuestion:
       - index: 0
         question: "Khi một máy ảo trong private subnet không thể truy cập dịch vụ Internet cần thiết, bạn sẽ lần theo đường đi và đường về của gói tin qua route table, NAT và các lớp kiểm soát lưu lượng ra sao?"
         knowledge: "Luồng định tuyến hai chiều (forward và return path) cho lưu lượng outbound từ private subnet qua NAT ở public subnet ra Internet Gateway; cơ chế dịch địa chỉ SNAT và bảng trạng thái phiên của NAT; tác động của route table liên kết với từng subnet, quy tắc egress của security group/NSG và quy tắc stateless cả hai chiều của network ACL."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Ta lần theo hành trình **2 chiều (Forward & Return)** của gói tin qua 5 điểm kiểm tra tuần tự: **DNS resolution -> VM/Security Group Egress -> Private Route Table -> NAT Gateway (SNAT ở Public Subnet + Public Route Table tới IGW) -> Network ACL (Stateless cả In/Out cho ephemeral ports)**.
+
+          **2. Chuỗi kiểm tra 2 chiều Forward & Return Path**
+          1. **DNS & Security Group Egress (trên VM nguồn):** Kiểm tra VM có phân giải được tên miền và Security Group có mở Outbound cổng đích (443/80) hay không (lưu ý SG là stateful nên chiều về tự động cho phép).
+          2. **Private Subnet Route Table:** Có gắn đúng Route Table chứa `0.0.0.0/0 -> NAT Gateway` (thuộc trạng thái `Active`, không phải `Blackhole`) không?
+          3. **NAT Gateway & Public Subnet Route Table (hay bị quên!):** NAT Gateway **bắt buộc đặt trong Public Subnet** (có `0.0.0.0/0 -> Internet Gateway`) và có Elastic IP; NAT thực hiện **SNAT** đổi Private IP thành Public IP của NAT và lưu bảng trạng thái phiên để định tuyến gói trả về. Nếu đặt nhầm NAT trong Private Subnet -> gói đi tới NAT rồi tắc!
+          4. **Network ACL (Stateless ở cả Private & Public Subnet):** Khác với SG, NACL kiểm tra **cả 2 chiều**: chiều đi mở Egress `443`, và chiều về **bắt buộc mở Ingress `ephemeral ports` (1024–65535)** trên cả Private NACL và Public NACL!
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Chiều đi:   Private VM (10.20.16.5:51234) -> Private RT (0.0.0.0/0 -> NAT)
+                      -> NAT GW (SNAT thành 52.1.2.3:40001) -> Public RT (0.0.0.0/0 -> IGW) -> API (443)
+          Chiều về:   API -> IGW -> NAT GW (tra bảng NAT -> 10.20.16.5:51234)
+                      -> Private NACL (phải mở INBOUND 1024-65535!) -> Private VM
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - **Bẫy kinh điển:** Quên kiểm tra **Private Subnet NACL Inbound** cho dải Ephemeral Ports (`1024–65535`) hoặc quên **Explicit Subnet Association** khiến subnet dùng nhầm Main Route Table mặc định (không có route tới NAT Gateway).
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Bạn sẽ chọn NAT gateway, proxy truy cập ra ngoài hay private endpoint cho các dịch vụ trong private subnet dựa trên những đánh đổi nào về bảo mật, độ sẵn sàng và chi phí?"
         knowledge: "Cơ chế hoạt động và ranh giới lưu lượng của NAT Gateway (lưu lượng đi qua Internet công cộng), egress proxy (lọc ở tầng ứng dụng theo tên miền/URL) và private endpoint/PrivateLink (truy cập dịch vụ qua backbone nội bộ với IP riêng); các yếu tố đánh đổi về kiểm soát bảo mật, độ sẵn sàng theo từng AZ, giới hạn băng thông và chi phí cố định lẫn chi phí xử lý dữ liệu."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Ta ưu tiên **Private/Gateway Endpoint** cho dịch vụ nội bộ cùng Cloud Provider (an toàn trên backbone, tiết kiệm phí NAT), chọn **Egress Proxy** (hoặc Network Firewall L7) khi cần kiểm soát lọc chặt theo tên miền/URL ra Internet, và dùng **NAT Gateway** cho nhu cầu outbound Internet IP-based thông thường.
+
+          **2. Bảng đánh đổi Bảo mật – Sẵn sàng – Chi phí**
+          | Tiêu chí | NAT Gateway | Egress Proxy / L7 Firewall | Private Endpoint / PrivateLink |
+          |---|---|---|---|
+          | **Đường đi & Bảo mật** | Qua Internet công cộng; chỉ lọc ở L3/L4 (IP/Port) | Qua Internet/Proxy; **lọc sâu L7 theo FQDN/URL** (`*.stripe.com`), chặn data exfiltration | **Hoàn toàn trên Backbone nội bộ** bằng Private IP, không ra Internet |
+          | **Độ sẵn sàng (HA)** | Gắn theo từng AZ (phải tạo mỗi AZ 1 NAT) | Cần cụm HA đa AZ (ASG/Managed Firewall) | HA đa AZ tích hợp sẵn trên mỗi ENI/Endpoint |
+          | **Chi phí** | Phí giờ (~$32/tháng/AZ) + phí xử lý **$0.045/GB** (rất đắt nếu tải S3/Container image lớn!) | Phí VM/Managed Firewall + dữ liệu xử lý | Gateway Endpoint (S3/DynamoDB) **miễn phí**; Interface Endpoint (~$7/tháng/AZ + ~$0.01/GB) |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Kiến trúc tối ưu chi phí & bảo mật cho Private App Subnet:
+          - Gọi S3 / ECR / Secrets Manager -> Gateway & Interface VPC Endpoints (nội bộ, bỏ NAT)
+          - Gọi API đối tác bên ngoài (whitelist FQDN) -> Egress HTTP Proxy / AWS Network Firewall
+          - Gọi OS package updates / webhook đa dạng -> NAT Gateway theo từng AZ
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - **Bẫy với `PrivateLink` + `Private DNS`:** Interface Endpoint rẻ hơn NAT Gateway tới ~4.5x phí data processing (`$0.01/GB` vs `$0.045/GB`), nhưng nếu bật quá nhiều Interface Endpoints ít dùng across 3 AZ cho môi trường `dev`, phí cố định theo giờ (`3 AZ × $7/tháng × số dịch vụ`) có thể đắt hơn một NAT Gateway dùng chung — hãy tính điểm hòa vốn (break-even ~`500–700 GB/tháng` per endpoint).
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Trong hệ thống hybrid cần phân giải tên miền nội bộ từ cả mạng doanh nghiệp và đám mây, bạn sẽ thiết kế private DNS zone, DNS forwarding và quyền truy cập DNS như thế nào?"
         knowledge: "Cách hoạt động của Private DNS Zone gắn với VPC/VNet và bộ phân giải DNS mặc định trên đám mây; cơ chế inbound/outbound DNS resolver endpoint và chuyển tiếp có điều kiện (conditional forwarding) hai chiều qua kết nối hybrid; kiểm soát truy cập cổng UDP/TCP 53, tách biệt phân giải công khai/nội bộ (split-horizon DNS) và độ sẵn sàng của resolver."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Ta dùng **Private DNS Zone** gắn vào VPC/VNet để phân giải tên miền nội bộ trên cloud, kết hợp **Inbound & Outbound DNS Resolver Endpoints (đa AZ)** thực hiện **Conditional Forwarding hai chiều** qua đường VPN/Direct Connect giữa bộ phân giải cloud và DNS server tại doanh nghiệp, kèm tách biệt **Split-Horizon DNS**.
+
+          **2. Kiến trúc Phân giải DNS Hybrid 2 chiều**
+          - **Chiều On-Premises -> Cloud (Inbound Endpoint):**
+            - Tạo **Inbound Resolver Endpoint** (gồm ít nhất 2 Private IP ở 2 AZ khác nhau trong VPC Hub).
+            - Trên DNS server On-Premises (Active Directory / BIND), cấu hình *Conditional Forwarder*: mọi truy vấn tới `*.cloud.internal` chuyển về 2 IP Inbound Endpoint qua cổng **UDP/TCP 53**.
+          - **Chiều Cloud -> On-Premises (Outbound Endpoint):**
+            - Tạo **Outbound Resolver Endpoint** (đa AZ) kèm **Forwarding Rule**: mọi truy vấn tới `*.corp.local` chuyển tiếp về 2 DNS server On-Premises qua VPN/Direct Connect.
+          - **Split-Horizon DNS & Security:** Cùng tên miền `api.company.com`, ngoài Internet phân giải ra IP Public Load Balancer, còn bên trong VPC Private DNS Zone phân giải thẳng ra Private IP nội bộ; Security Group của Endpoint chỉ mở **UDP/TCP 53** cho đúng dải IP DNS server đối tác.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          On-prem VM hỏi "db.prod.cloud.internal"
+            -> On-prem AD DNS (Conditional Forwarder *.cloud.internal)
+            -> [VPN/DX UDP/TCP 53] -> Cloud Inbound Endpoint (10.16.1.10, 10.16.2.10)
+            -> Cloud Private DNS Zone -> Trả về 10.16.64.25
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - **Bẫy vòng lặp DNS (DNS Forwarding Loop) & TCP 53:** Nếu Inbound Endpoint trên Cloud và Forwarder On-Premises cùng forward chung một domain cha về nhau -> vòng lặp bão truy vấn đánh sập cả hai! Ngoài ra, luôn mở **cả UDP lẫn TCP cổng 53** (vì gói tin DNS trả về lớn > 512 bytes hoặc DNSSEC tự động fallback sang TCP).
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -47,19 +163,78 @@ interviewQuestion:
       - index: 0
         question: "Bạn sẽ phối hợp security group/NSG, network ACL và firewall để kiểm soát chính xác các luồng truy cập giữa tầng web, tầng ứng dụng và tầng dữ liệu theo nguyên tắc quyền tối thiểu ra sao?"
         knowledge: "Đặc tính stateful của security group/NSG (tự động cho phép lưu lượng hồi đáp và tham chiếu theo nhóm bảo mật nguồn) so với đặc tính stateless của network ACL (yêu cầu mở cả cổng nguồn ngẫu nhiên/ephemeral cho chiều về); vai trò kiểm tra sâu gói tin và lọc tầng 7 của network firewall; cách áp dụng nguyên tắc quyền tối thiểu (least privilege) và phòng thủ theo chiều sâu giữa các tầng."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phối hợp theo mô hình **phòng thủ chiều sâu (Defense-in-Depth)**: dùng **Security Group / NSG (Stateful)** để siết chặt giao tiếp tầng-tới-tầng theo nhóm bảo mật nguồn (`SG-Web -> SG-App -> SG-DB`), dùng **Network ACL (Stateless)** ở biên subnet làm hàng rào thô chặn IP/port xấu, và dùng **Network Firewall / WAF** cho lọc sâu L7/FQDN.
+
+          **2. Bảng so sánh 3 lớp kiểm soát truy cập**
+          | Lớp kiểm soát | Trạng thái (State) | Phạm vi & Mục tiêu áp dụng | Quy tắc Least Privilege giữa 3 tầng |
+          |---|---|---|---|
+          | **Security Group / NSG** | **Stateful** (chiều về tự động cho phép) | Gắn ở **ENI/VNIC** (hoặc subnet NSG); hỗ trợ **tham chiếu SG-ID** | `SG-App` chỉ mở cổng `8080` nhận từ `SG-LB`; `SG-DB` chỉ mở `5432` nhận từ `SG-App` |
+          | **Network ACL (NACL)** | **Stateless** (phải mở cả rule chiều đi & chiều về) | Gắn ở ranh giới **Subnet**; có đánh số thứ tự `Allow`/`Deny` | Dùng làm guardrails (chặn IP độc hại hoặc cấm hoàn toàn subnet DB đi Internet), nhớ mở ephemeral `1024-65535` |
+          | **Network Firewall / WAF** | Stateful + Deep Packet Inspection | Lọc tầng L7 (HTTP path/SQLi/XSS ở WAF, FQDN egress ở Firewall) | Chặn tấn công ứng dụng và ngăn rò rỉ dữ liệu ra tên miền lạ |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          SG-LB  --[Outbound TCP 8080 -> SG-App]--> SG-App (Inbound TCP 8080 from SG-LB)
+          SG-App --[Outbound TCP 5432 -> SG-DB ]--> SG-DB  (Inbound TCP 5432 from SG-App; 0 CIDR 0.0.0.0/0!)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - **Bẫy Security Group trên Kubernetes / Autoscaling:** Tuyệt đối **không mở rule trong `SG-DB` theo IP tĩnh** của App VM! Khi Autoscaling tạo App VM mới với IP mới, DB sẽ từ chối kết nối — luôn tham chiếu **`source = SG-App-ID`** (Security Group referencing) để mọi VM gắn `SG-App` tự động được phép bất kể IP nào.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Với một dịch vụ có cả HTTP API và kết nối TCP kéo dài, bạn sẽ xác định nhu cầu cân bằng tải tầng 4 hay tầng 7 và thiết kế health check, xử lý TLS, phân phối đa vùng như thế nào?"
         knowledge: "Khác biệt giữa cân bằng tải tầng 4 (Network Load Balancer chuyển tiếp gói/kết nối TCP, giữ nguyên IP nguồn, độ trễ thấp, phù hợp kết nối dài) và tầng 7 (Application Load Balancer định tuyến theo đường dẫn/host HTTP và kết thúc TLS); thiết kế tham số health check, cơ chế kết thúc hoặc truyền thẳng TLS (TLS termination vs. passthrough), và cân bằng tải đa AZ có bật/tắt cross-zone."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Ta tách hoặc chọn theo giao thức: dùng **L7 Application Load Balancer (ALB)** cho HTTP API (định tuyến theo URL/host, kết thúc TLS, gắn WAF) và dùng **L4 Network Load Balancer (NLB)** cho kết nối TCP kéo dài hoặc yêu cầu giữ nguyên IP nguồn/mTLS passthrough với độ trễ cực thấp.
+
+          **2. Bảng so sánh L4 (NLB) vs L7 (ALB) & Thiết kế vận hành**
+          | Tiêu chí | L4 Load Balancer (NLB) | L7 Load Balancer (ALB) |
+          |---|---|---|
+          | **Giao thức & Tốc độ** | TCP/UDP/TLS; xử lý hàng triệu req/s, độ trễ micro-giây, giữ **Client Source IP** gốc | HTTP/1.1, HTTP/2, gRPC, WebSocket; hỗ trợ routing theo path/header, chuyển tiếp IP qua `X-Forwarded-For` |
+          | **Xử lý TLS** | **TLS Passthrough** (chuyển thẳng về backend cho end-to-end mTLS) hoặc TLS Offload | **TLS Termination** tại LB (quản lý cert tập trung qua ACM/KeyVault, bật WAF kiểm tra payload) |
+          | **Health Check** | TCP handshake hoặc HTTP check; nếu tắt **Cross-Zone**, giữ traffic trong cùng AZ | HTTP/HTTPS status code (ví dụ `/health/ready` trả `200`); thường bật Cross-Zone đều qua các AZ |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          api.app.example/*      -> L7 ALB (HTTPS TLS termination + WAF + path routing) -> App Target Group
+          stream.app.example:9000 -> L4 NLB (TCP passthrough, idle timeout dài, keep source IP) -> TCP Targets
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - **Bẫy Cross-Zone Load Balancing & TCP Idle Timeout:**
+            1. Với ALB/NLB có kết nối TCP kéo dài (WebSocket/MQTT/gRPC), mặc định idle timeout của ALB là `60s` (NLB là `350s` không sửa được trên AWS!) — phải cấu hình **TCP Keepalive / App Heartbeat** ngắn hơn `60s`/`350s` để không bị LB cắt ngầm.
+            2. Bật Cross-Zone trên NLB giúp cân bằng khi các AZ có số target lệch nhau, nhưng sẽ phát sinh **phí truyền dữ liệu Cross-AZ** và tăng độ trễ nhẹ nếu traffic bị đẩy sang AZ khác.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Khi cần kết nối mạng doanh nghiệp với VPC/VNet, bạn sẽ so sánh Site-to-Site VPN với đường truyền riêng và thiết kế định tuyến, dự phòng, xử lý xung đột CIDR ra sao?"
         knowledge: "So sánh Site-to-Site VPN qua Internet (IPsec, chi phí thấp, phụ thuộc đường truyền công cộng) và đường truyền riêng (Direct Connect/ExpressRoute/Cloud Interconnect với băng thông ổn định, độ trễ thấp hơn); giao thức định tuyến động BGP với thuộc tính ưu tiên tuyến và đường hầm dự phòng active-active/active-passive; kỹ thuật xử lý trùng lặp dải IP bằng NAT hoặc dải trung gian."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          **Site-to-Site IPsec VPN** triển khai nhanh, chi phí thấp qua Internet công cộng (thích hợp băng thông nhỏ hoặc làm đường dự phòng); còn **Dedicated Link (Direct Connect / ExpressRoute / OCI FastConnect)** cung cấp băng thông lớn ổn định, độ trễ thấp qua cáp vật lý riêng. Trong kiến trúc production chuẩn, ta chạy **BGP động** kết hợp cả hai và xử lý xung đột CIDR bằng quy hoạch lại hoặc lớp NAT trung gian.
+
+          **2. So sánh Site-to-Site VPN vs Dedicated Connection & Thiết kế Dự phòng**
+          | Tiêu chí | Site-to-Site VPN (IPsec) | Đường truyền riêng (DX / ExpressRoute / FastConnect) |
+          |---|---|---|
+          | **Đường truyền & SLA** | Đi qua Internet công cộng; độ trễ biến động, mỗi tunnel thường giới hạn `~1.25 Gbps` | Đường quang riêng qua colocation/telco; băng thông `1–100 Gbps`, độ trễ thấp ổn định |
+          | **Mã hóa mặc định** | **Có sẵn mã hóa IPsec** | Không tự mã hóa ở L1/L2 (cần bật **MACsec** hoặc chạy IPsec VPN *bên trên* DX nếu cần mã hóa đầu-cuối) |
+          | **Dự phòng (HA) & BGP** | Tối thiểu 2 tunnel qua 2 endpoint khác nhau; hỗ trợ ECMP Active-Active | 2 mạch vật lý qua 2 thiết bị/POP + **1 IPsec VPN dự phòng** dùng BGP `AS Path Prepending` / `Local Preference` đối xứng |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Thiết kế Hybrid chuẩn + Chống trùng CIDR:
+          - Đường chính : Direct Connect + BGP (LocalPref=200 ở cả 2 đầu) -> tránh Asymmetric Routing!
+          - Đường dự phòng: IPsec VPN + BGP (AS Path Prepend 3 lần, LocalPref=100)
+          - Nếu On-Prem (10.10.0.0/16) trùng với VPC đối tác (10.10.0.0/16):
+            -> Dùng Private NAT Gateway dịch sang dải trung gian (100.64.10.0/24) trên Hub VPC trước khi qua Transit GW.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - **Bẫy Asymmetric Routing khi ghép DX + VPN:** Nếu đầu On-prem đẩy gói đi qua DX nhưng quên prepend AS Path trên đường VPN (khiến Cloud gửi gói trả về qua VPN), tường lửa trạng thái tại On-prem sẽ drop toàn bộ gói trả về! Luôn cấu hình thuộc tính BGP **đối xứng cả hai chiều**.
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -68,18 +243,75 @@ interviewQuestion:
       - index: 0
         question: "Lưu lượng giữa hai subnet bị từ chối dù đã cho phép ingress tại đích; bạn sẽ sử dụng flow logs, kiểm tra trạng thái kết nối và các cấu hình mạng để khoanh vùng nguyên nhân như thế nào?"
         knowledge: "Phương pháp đọc và phân tích VPC/VNet Flow Logs (trường srcaddr, dstaddr, cổng, giao thức và hành động ACCEPT/REJECT) để xác định điểm chặn; kiểm tra toàn bộ chuỗi cấu hình hai chiều gồm egress từ nguồn, NACL cả chiều đi lẫn chiều về cho ephemeral port, route table ở hai subnet, firewall trung gian và trạng thái lắng nghe trên hệ điều hành đích."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Dù Ingress tại đích đã mở, lưu lượng giữa hai subnet vẫn có thể bị chặn ở **Egress của nguồn, NACL (chiều đi hoặc chiều về ephemeral port), Route Table, Firewall trung gian hoặc firewall hệ điều hành đích**. Ta dùng **VPC/VNet Flow Logs** (`ACCEPT` vs `REJECT` ở cả 2 ENI) kết hợp công cụ kiểm tra kết nối từ OS để tìm chính xác điểm rơi gói tin.
+
+          **2. Quy trình khoanh vùng qua Flow Logs & Từng lớp cấu hình**
+          1. **Đọc Flow Logs tại ENI nguồn VÀ ENI đích:**
+             - Trường `action = REJECT` ngay ở **ENI nguồn** -> Chặn bởi **Security Group Egress của nguồn** hoặc **NACL Outbound của subnet nguồn**.
+             - Không thấy gói tin tới ENI đích -> Chặn bởi **Route Table** (sai next-hop/Blackhole) hoặc **Network Firewall trung gian**.
+             - Thấy `ACCEPT` đi vào **ENI đích**, nhưng chiều trả về bị `REJECT` -> Chặn bởi **NACL Inbound/Outbound ở ephemeral port (`1024–65535`)** (do NACL là stateless!).
+             - Thấy `ACCEPT` hai chiều trên Flow Logs nhưng client vẫn nhận `Connection refused` -> Tiến trình ứng dụng đích **chưa listen đúng IP (`0.0.0.0` vs `127.0.0.1`)** hoặc bị **`iptables`/`firewalld` trên OS** chặn.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          # Mẫu dòng VPC Flow Log cần đối chiếu:
+          # <version> <acct> <eni-id> <srcaddr> <dstaddr> <srcport> <dstport> <proto> <packets> <bytes> <start> <end> <action> <log-status>
+          2 123456789012 eni-0abc... 10.20.16.12 10.20.64.20 52410 5432 6 1 60 1732940000 1732940060 REJECT OK
+          # -> Action REJECT tại dstport=5432 trên ENI hoặc NACL -> kiểm tra NACL/SG ngay tại ENI đó!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - **Giới hạn của VPC Flow Logs:** Flow Logs chỉ ghi metadata lớp L3/L4 (`ACCEPT`/`REJECT` ở cấp SG/NACL), **không ghi nhận gói tin bị drop bên trong OS kernel (`iptables`) hay bị cắt ở L7 WAF/Proxy**. Khi Flow Logs báo `ACCEPT` cả 2 chiều mà vẫn lỗi, chạy ngay `ss -tlnp` và `tcpdump` trực tiếp trên máy đích.
         readmeRelated:
           anchorList: []
       - index: 1
         question: "Nếu một vùng sẵn sàng gặp sự cố khiến nhiều yêu cầu tới ứng dụng bị timeout, bạn sẽ thiết kế và kiểm thử khả năng chuyển tiếp lưu lượng của load balancer, subnet, NAT và tuyến mạng như thế nào?"
         knowledge: "Phạm vi phụ thuộc vùng sẵn sàng của các thành phần mạng (NAT Gateway gắn theo AZ, route table chỉ định gateway theo AZ, target của load balancer); thiết kế phân tách NAT và subnet theo từng AZ để tránh phụ thuộc chéo (cross-AZ dependency), cơ chế cô lập nút lỗi của load balancer qua health check, và nguyên tắc diễn tập cô lập AZ (zonal shift/failover testing)."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Để ứng dụng không chết theo khi một Availability Zone gặp sự cố (Zonal Gray Failure), ta thiết kế **Zonal Isolation (mỗi AZ có subnet, Route Table và NAT Gateway độc lập)**, cấu hình Load Balancer với Health Check nhạy vừa đủ để rút toàn bộ target ở AZ lỗi, và định kỳ diễn tập chuyển vùng (**Zonal Shift / AZ Evacuation**).
+
+          **2. Thiết kế Loại bỏ Cross-AZ Dependency cho từng thành phần**
+          - **NAT Gateway & Route Table per AZ (cực quan trọng!):** Vì NAT Gateway là tài nguyên nằm trong **1 AZ duy nhất**, nếu tất cả Private Subnet ở AZ-a, AZ-b, AZ-c dùng chung 1 Route Table trỏ về NAT Gateway đặt tại AZ-a, thì khi **AZ-a mất điện**, cả AZ-b và AZ-c cũng mất đường ra Internet! Phải tạo **1 Route Table + 1 NAT Gateway riêng cho mỗi AZ**.
+          - **Load Balancer & Health Check:** Gắn ALB/NLB vào tất cả các AZ hoạt động; cấu hình Health Check (ví dụ interval `10s`, threshold `2–3` lần fail) để trong vòng `20–30s` tự động loại bỏ target ở AZ lỗi, hoặc kích hoạt **Zonal Shift** (rút nhanh 100% lưu lượng khỏi AZ đang chập chờn).
+          - **Diễn tập kiểm thử AZ Failure:** Định kỳ chạy GameDay dùng Zonal Shift (hoặc chặn tạm NACL/Health Check của 1 AZ trên Staging/Prod thấp điểm) để kiểm chứng không còn phụ thuộc ẩn nào trỏ về AZ vừa cô lập.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Thiết kế Zonal Independence (không phụ thuộc chéo giữa các AZ):
+          Private Subnet AZ-a -> Route Table AZ-a (0.0.0.0/0 -> NAT GW AZ-a)
+          Private Subnet AZ-b -> Route Table AZ-b (0.0.0.0/0 -> NAT GW AZ-b)
+          Private Subnet AZ-c -> Route Table AZ-c (0.0.0.0/0 -> NAT GW AZ-c)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - **Bẫy "Gray Failure" (AZ suy giảm một phần chứ không sập hẳn):** Khi một AZ bị mất gói nhẹ 15%, health check HTTP `/health` đơn giản vẫn có thể trả `200 OK` khiến Load Balancer không chịu tự rút AZ đó! Lúc này tính năng **Zonal Shift / Zonal Autoshift** ở tầng Load Balancer giúp SRE (hoặc hệ thống tự động) đẩy sạch traffic sang 2 AZ còn lại chỉ trong vài giây.
         readmeRelated:
           anchorList: []
       - index: 2
         question: "Khi chi phí mạng tăng mạnh sau khi mở rộng ứng dụng, bạn sẽ phân tích lưu lượng egress, phí xử lý NAT và truyền dữ liệu liên vùng rồi ưu tiên những thay đổi nào để giảm chi phí mà vẫn bảo đảm an toàn?"
         knowledge: "Cấu trúc tính phí mạng đám mây gồm lưu lượng egress ra Internet, phí theo giờ và mỗi GB xử lý qua NAT Gateway, cũng như phí truyền dữ liệu liên vùng sẵn sàng (cross-AZ) và liên vùng (cross-region); cách phân tích dữ liệu lưu lượng để thay thế đường đi qua NAT bằng private/gateway endpoint, giữ giao tiếp nội bộ trong cùng AZ khi phù hợp hoặc dùng CDN/cache cho tài nguyên công cộng."
-        answer: ""
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phân tích dữ liệu hóa đơn kết hợp **VPC Flow Logs** để phân tách 3 khoản tốn kém nhất — **NAT Gateway data processing**, **Cross-AZ transfer**, và **Internet Egress** — rồi ưu tiên sửa theo thứ tự tác động lớn và dễ làm nhất: dùng **Gateway/Private Endpoints** bỏ qua NAT, dùng **CDN/Caching** cắt Internet Egress, và giữ **giao tiếp nội bộ trong cùng AZ**.
+
+          **2. Bảng Thứ tự Ưu tiên Tối ưu Chi phí Mạng (Chi phí vs Bảo mật)**
+          | Khoản chi phí tăng vọt | Cách phát hiện bằng bằng chứng | Giải pháp ưu tiên (Giữ nguyên bảo mật) |
+          |---|---|---|
+          | **1. Phí xử lý NAT Gateway (`$0.045/GB`)** | Flow Logs thấy traffic lớn từ Private Subnet đi qua IP NAT tới dải IP S3/ECR/DynamoDB | Tạo **Gateway Endpoint** (miễn phí!) cho S3/DynamoDB và Interface Endpoint cho ECR/Container Registry |
+          | **2. Internet Egress (`~$0.09/GB`)** | Chi phí tải ảnh/tệp tĩnh/API cacheable trực tiếp từ LB/S3 ra người dùng | Đặt **CDN (CloudFront/Cloudflare)** trước Origin + bật gzip/brotli + cache headers (`Cache-Control`) |
+          | **3. Cross-AZ Data Transfer (`~$0.01/GB` mỗi chiều)** | App AZ-a gọi Kafka/Redis/DB hoặc NLB chéo sang AZ-b/c | Bật **Topology Aware Routing** (K8s) / **Follower Read cùng AZ** cho Kafka & DB Read-Replica |
+
+          **3. Ví dụ minh họa ngắn**
+          ```bash
+          # Ví dụ tác động nhanh: Kéo 50 TB/tháng image/model từ S3 trong cùng Region qua NAT vs Gateway Endpoint:
+          # Qua NAT Gateway  : 50.000 GB * $0.045 = $2.250/tháng
+          # Qua S3 Gateway EP: $0/tháng (tiết kiệm 100%, đồng thời traffic đi nội bộ không qua Internet!)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - **Trade-off giữa Cross-AZ Cost vs High Availability:** Giữ traffic App -> Kafka/Cache **ưu tiên trong cùng AZ** giúp tiết kiệm tới 50–80% phí cross-AZ trên hệ thống streaming dữ liệu lớn, nhưng **luôn phải cấu hình fallback sang AZ khác** khi AZ cục bộ thiếu pod/lỗi để không hy sinh độ sẵn sàng vì tiết kiệm vài đồng chi phí mạng!
         readmeRelated:
           anchorList: []

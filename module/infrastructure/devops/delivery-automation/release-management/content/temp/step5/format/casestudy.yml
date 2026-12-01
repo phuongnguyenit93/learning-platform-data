@@ -6,21 +6,227 @@ caseStudy:
         situation: "Trong kế hoạch phát hành phiên bản mới của nền tảng bán hàng, nhóm backend dự kiến đổi API đặt hàng vào tối thứ Sáu, nhóm web cần API mới để mở tính năng thanh toán, còn ứng dụng di động phải chờ phê duyệt từ kho ứng dụng. Bộ phận vận hành chỉ được phép bảo trì trong 30 phút và nhóm hỗ trợ chưa nhận thông báo. Người phụ trách release cần đánh giá các phụ thuộc, mốc quyết định và phạm vi triển khai để tránh gián đoạn người dùng."
         resolve: "Không cắt bỏ API đặt hàng cũ vào tối thứ Sáu vì ứng dụng di động còn bị ràng buộc bởi thời gian duyệt từ kho ứng dụng ngoài tầm kiểm soát và bộ phận hỗ trợ chưa sẵn sàng kịch bản xử lý. Điều chỉnh phạm vi phát hành bằng cách tách việc triển khai mã nguồn khỏi thời điểm kích hoạt cho người dùng: backend triển khai phiên bản hỗ trợ song song cả API cũ và API mới (qua API versioning hoặc giữ tương thích ngược) kèm feature flag tắt tính năng mới ở production trong cửa sổ bảo trì 30 phút. Chỉ bật tính năng cho web sau khi hoàn tất kiểm chứng và đã gửi đầy đủ Release Notes cùng hướng dẫn xử lý sự cố cho nhóm hỗ trợ; chỉ lập lịch ngừng API cũ sau khi phần lớn thiết bị di động đã nâng cấp."
         knowledge: "Trong phát hành đa kênh (Backend, Web, Mobile), độ trễ phát hành không đồng bộ bắt buộc phải áp dụng tương thích ngược (Backward Compatibility / API Versioning) và tách Deployment khỏi Release bằng Feature Flags. Ngoài điều kiện kỹ thuật như cửa sổ bảo trì 30 phút, một đợt phát hành đạt chuẩn Go/No-Go còn đòi hỏi sẵn sàng vận hành và truyền thông (Support & Stakeholder Readiness)."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Phản ví dụ 1 (Big-bang cutover API đặt hàng tối thứ Sáu):** Backend xóa/đổi chữ ký `POST /api/orders` đúng tối thứ Sáu trong khi App Mobile (iOS/Android) còn kẹt review trên App Store/Google Play 2–5 ngày (hoặc người dùng chưa bấm cập nhật ngay) -> **100% người dùng Mobile đang ở bản cũ không thể đặt hàng!**
+          - **Phản ví dụ 2 (Triển khai trùng thời điểm kích hoạt & bỏ quên Support):** Triển khai vào tối thứ Sáu mà nhóm Support không có tài liệu Release Notes / Runbook xử lý sự cố; khi phát sinh lỗi cuối tuần trong cửa sổ bảo trì chỉ có 30 phút, không kịp điều phối phản ứng.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Bảng điều phối phụ thuộc & Go/No-Go Checklist tách Deployment khỏi Release:**
+
+          ```yaml
+          # release-plan-v2.14.yml
+          release_id: "rel-2026-11-30-checkout"
+          maintenance_window_minutes: 30
+          strategy: "backward-compatible-deploy + progressive-feature-flag"
+          phases:
+            - phase: 1_backend_deploy
+              scope: "Deploy Order API v2 song song giu nguyen v1 (/api/v1/orders + /api/v2/orders)"
+              feature_flag: "checkout_v2_enabled=false" # Tat mac dinh luc deploy trong cua so 30p
+              gate: "Mobile v1 van hoat dong 100%, zero downtime"
+            - phase: 2_support_handover
+              scope: "Gui Release Notes, FAQ loi thuong gap, rollback toggle cho Support & CSKH"
+              gate: "Support Lead xac nhan da nhan ban giao truoc khi bat flag"
+            - phase: 3_web_release
+              scope: "Bat feature flag cho 10% -> 100% Web users goi API v2"
+              gate: "p95 < 300ms, checkout error rate < 0.1%"
+            - phase: 4_mobile_and_v1_sunset
+              scope: "Cho Mobile duoc duyet & ty le phien ban cu < 1% (hoac force-upgrade) moi len lich tat v1"
+          ```
+
+          **B. Cấu hình Feature Flag + API Versioning tương thích ngược (Spring/Java hoặc Gateway routing) & Thông báo Support:**
+
+          ```yaml
+          # feature-flags.yml (Tách biệt Deployment tối thứ Sáu khỏi thời điểm bật tính năng)
+          flags:
+            checkout_v2_enabled:
+              default: false
+              rules:
+                - channel: "web"
+                  rollout_percentage: 0 # Nâng dần lên 10 -> 100 chỉ sau khi Support ready & verify xong
+                - channel: "mobile"
+                  rollout_percentage: 0 # Bật khi phiên bản mobile mới đạt đủ độ phủ trên App Store/Play Store
+          ```
+
+          ```markdown
+          ### Support Readiness Bulletin (Gửi trước 24h khi bật Flag)
+          - **Phạm vi thay đổi:** Bổ sung `/api/v2/orders` cho Web; `/api/v1/orders` vẫn giữ nguyên cho Mobile cũ.
+          - **Triệu chứng lỗi có thể gặp & Xử lý nhanh:** Nếu Web lỗi thanh toán mới -> tắt khẩn cấp `checkout_v2_enabled=false` trong 10 giây (không cần redeploy backend!).
+          - **Kênh trực chiến:** `#release-checkout-war-room` | On-call Backend: `@be-oncall` | Release Manager: `@rel-mgr`.
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh tính hợp lệ YAML kế hoạch & kiểm chứng API song song trước khi kết thúc cửa sổ 30 phút:**
+            ```bash
+            python3 -c "import yaml; yaml.safe_load(open('release-plan-v2.14.yml')); yaml.safe_load(open('feature-flags.yml'))"
+            # Trong cửa sổ bảo trì 30 phút: kiểm chứng cả v1 (Mobile) và v2 (Web tắt flag) đều trả 2xx/expected
+            curl -sf -X POST https://api.shop.example/api/v1/orders -H "Content-Type: application/json" -d '{"itemId":101,"qty":1}'
+            curl -sf -X POST https://api.shop.example/api/v2/orders -H "Content-Type: application/json" -d '{"items":[{"id":101,"qty":1}]}'
+            ```
+          - **Case biên thực hành 1:** Nếu bắt buộc phải ngắt API v1 sớm hơn (do lỗ hổng bảo mật ở v1), sử dụng cơ chế **Force Update Banner** dựa trên header `X-App-Version` ở Mobile sau khi bản Mobile mới đã được App Store duyệt phát hành công khai.
+          - **Case biên thực hành 2:** Sau khi bật `checkout_v2_enabled=true` cho 100% Web và Mobile, đặt lịch dọn bỏ mã nguồn v1 + feature flag cũ trong sprint kế tiếp để tránh tích tụ **Feature Flag Debt**.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một thư viện dùng chung chuẩn bị phát hành bản 4.2.1 với ghi chú chỉ ghi sửa lỗi, nhưng thay đổi kèm theo lại bỏ một trường trong phản hồi API mà hai hệ thống khách hàng vẫn sử dụng. Đội phát triển xem đây là chỉnh sửa nhỏ, trong khi đội tích hợp lo ngại nhiều ứng dụng sẽ gặp lỗi sau nâng cấp. Nhóm quản lý phát hành cần phân tích cách phân loại thay đổi, xác định mức tương thích và nội dung phải công bố cho bên phụ thuộc."
         resolve: "Chặn phát hành gói dưới số phiên bản 4.2.1 vì việc loại bỏ một trường phản hồi API đang có hai hệ thống khách hàng sử dụng là thay đổi phá vỡ tương thích (Breaking Change), không thể xếp loại là bản vá sửa lỗi nhỏ. Yêu cầu đội phát triển chọn một trong hai hướng: giữ lại trường cũ ở trạng thái deprecated trong bản 4.2.1/4.3.0 và công bố lịch trình loại bỏ để khách hàng có thời gian chuyển đổi, hoặc phát hành dưới phiên bản chính mới 5.0.0 kèm tài liệu hướng dẫn nâng cấp (Migration Guide) nêu rõ thay đổi phá vỡ và tác động. Bổ sung kiểm tra hợp đồng API tự động (OpenAPI diff / Contract Testing) trong CI để ngăn thay đổi phá vỡ lọt qua nhãn Patch."
         knowledge: "Theo quy chuẩn Semantic Versioning (MAJOR.MINOR.PATCH), PATCH (4.2.1) chỉ được chứa sửa lỗi tương thích ngược hoàn toàn, còn bất kỳ thay đổi nào làm hỏng consumer hiện có (như xóa trường trong API contract) đều là Breaking Change bắt buộc tăng MAJOR (5.0.0) hoặc áp dụng chu kỳ Deprecation có thông báo trước. Phân loại đúng mức thay đổi giúp các đội phụ thuộc đánh giá rủi ro nâng cấp chính xác."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Phản ví dụ (Vi phạm SemVer & Contract Stability):** Nhãn phiên bản `4.2.1` mang ý nghĩa **PATCH** (*"backward-compatible bug fixes"*). Tuy nhiên, việc **xóa một field** trong DTO/response payload (dù nhóm dev thấy "nhỏ" trong code) sẽ làm các hệ thống khách hàng đang deserialize hoặc đọc trường đó nổ `NullPointerException` / `KeyError` / `UnrecognizedPropertyException` ngay khi nâng cấp tự động theo dải `^4.2.0` hoặc `~4.2.0`!
+          - **Hệ quả:** Mất niềm tin vào quy ước SemVer, khiến các đội phụ thuộc không dám nâng cấp bản vá bảo mật sau này.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Pipeline CI chặn tự động Breaking Change không khớp SemVer (GitHub Actions + `oasdiff`):**
+
+          ```yaml
+          # .github/workflows/release-semver-gate.yml
+          name: API Contract & SemVer Compatibility Gate
+          on:
+            pull_request:
+              branches: [main, release/*]
+          jobs:
+            openapi-breaking-check:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                  with:
+                    fetch-depth: 0
+                - name: Check Breaking Changes against latest tag
+                  uses: oasdiff/oasdiff-action/breaking@main
+                  with:
+                    base: "origin/main:api/openapi.yaml"
+                    revision: "api/openapi.yaml"
+                    fail-on-diff: true # Chặn merge nếu xóa field/đổi kiểu mà không mở ngoại lệ MAJOR!
+          ```
+
+          **B. Hai phương án phát hành hợp lệ kèm Changelog & Migration Guide chuẩn cho Consumer:**
+
+          ```yaml
+          # Phương án khuyến nghị cho nhánh 4.x (Deprecated trước, chưa xóa ở 4.2.1 / 4.3.0):
+          # openapi.yaml
+          components:
+            schemas:
+              OrderSummaryResponse:
+                type: object
+                properties:
+                  orderNumber:
+                    type: string
+                    description: "Thay thế cho legacyOrderCode."
+                  legacyOrderCode:
+                    type: string
+                    deprecated: true # Đánh dấu deprecated trong 4.3.0; chỉ xóa ở bản MAJOR 5.0.0!
+                    description: "DEPRECATED since 4.3.0, will be removed in 5.0.0 (2027-03-01)."
+          ```
+
+          ```markdown
+          ## [5.0.0] - 2026-11-30 (Nếu buộc phải xóa ngay -> Bắt buộc tăng MAJOR!)
+          ### BREAKING CHANGES
+          - **OrderSummaryResponse:** Xóa trường `legacyOrderCode` (đã deprecated từ `4.3.0`).
+          ### Migration Guide cho các hệ thống phụ thuộc
+          - Thay thế đọc `response.legacyOrderCode` bằng `response.orderNumber` (cùng định dạng chuỗi, không đổi độ dài).
+          - Các hệ thống chưa kịp chuyển đổi phải giữ nguyên dependency ở dải `4.x` (`< 5.0.0`) cho tới khi hoàn tất cập nhật.
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm tra diff hợp đồng API cục bộ trước khi cắt tag phát hành:**
+            ```bash
+            # Kiểm tra sự khác biệt breaking giữa bản 4.2.0 và nhánh chuẩn bị release
+            oasdiff breaking openapi-v4.2.0.yaml openapi-candidate.yaml --fail-on ERR
+            ```
+          - **Case biên thực hành 1:** Ngay cả việc **thêm một `enum` value mới** trong response hoặc **đổi một field từ optional sang required** ở request body cũng là Breaking Change đối với một số consumer dùng strict schema validation — cần kiểm tra bằng Consumer-Driven Contract Testing (Pact) với 2 hệ thống khách hàng thực tế.
+          - **Case biên thực hành 2:** Với REST API HTTP, khi đánh dấu deprecated ở `4.3.0`, bổ sung thêm HTTP headers chuẩn RFC 8594 (`Deprecation: true`, `Sunset: Mon, 01 Mar 2027 00:00:00 GMT`) để gateway/client tự động ghi nhận cảnh báo trước khi nâng lên `5.0.0`.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Dự án Java đã tạo release candidate RC1 từ commit được kiểm thử và gửi cho QA đánh giá, nhưng sau đó nhóm phát hiện lỗi cấu hình khiến RC1 không khởi động trên môi trường dự phòng. Một kỹ sư sửa tệp cấu hình trực tiếp trong gói đã xuất mà vẫn giữ nguyên tên RC1; báo cáo kiểm thử và chữ ký phê duyệt cũ vẫn được dùng. Nhóm cần xem xét khả năng truy vết từng candidate, tiêu chí thử lại và điều kiện chuyển sang bản chính thức."
         resolve: "Vô hiệu hóa ngay gói RC1 đã bị chỉnh sửa thủ công và nghiêm cấm sửa trực tiếp bên trong artifact đã đóng gói. Đưa bản sửa cấu hình vào kho mã nguồn/cấu hình có kiểm soát phiên bản, chạy lại pipeline để tạo một Release Candidate mới (RC2) có định danh và mã băm SHA-256 tách biệt hoàn toàn với RC1. Không dùng lại báo cáo kiểm thử và chữ ký phê duyệt cũ của RC1; bắt buộc chạy lại ít nhất bộ kiểm thử khởi động, cấu hình dự phòng và kiểm thử hồi quy trọng yếu trên chính RC2 rồi ký phê duyệt lại theo đúng checksum của RC2 trước khi chuyển sang bản phát hành chính thức."
         knowledge: "Release Candidate (RC) phải bảo đảm tính bất biến (Immutability) và chuỗi truy vết khép kín từ commit -> build artifact -> kết quả QA -> chữ ký phê duyệt. Mọi chỉnh sửa thủ công sau khi đóng gói đều phá vỡ danh tính gói (checksum) và làm báo cáo QA trước đó mất giá trị chứng minh; mọi sửa đổi bắt buộc phải tạo candidate tăng tiến (RC1 -> RC2) và tách cấu hình theo môi trường khỏi gói nhị phân."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Việc mở JAR/ZIP của `RC1` sửa tay tệp cấu hình mà giữ nguyên nhãn `RC1` và dùng lại biên bản QA cũ gây ra 3 vi phạm nghiêm trọng trong Release Engineering:
+          1. **Phá vỡ Artifact Immutability & Checksum:** `SHA-256` của gói đang triển khai không còn khớp với `SHA-256` được build từ Git tag `v1.4.0-rc.1` -> mất hoàn toàn khả năng tái lập build (reproducibility) và kiểm toán.
+          2. **Mất hiệu lực bằng chứng QA:** Chữ ký phê duyệt cũ thuộc về `RC1` trước khi sửa; chỉnh sửa cấu hình hoàn toàn có thể làm đổi bean Spring, port, datasource hoặc luồng khởi động nên bản sau sửa chưa hề được QA xác minh.
+          3. **Anti-pattern nhúng cấu hình theo môi trường vào trong Artifact:** Gói JAR/Docker image phải bất biến qua mọi môi trường (Dev -> Staging -> DR -> Prod); cấu hình theo môi trường phải tiêm từ bên ngoài (Twelve-Factor App).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Pipeline GitHub Actions tạo Release Candidate bất biến (`RC1 -> RC2`) gắn Commit + SHA-256 + Ký chứng thực + Tách cấu hình ngoài:**
+
+          ```yaml
+          # .github/workflows/release-candidate.yml
+          name: Build Immutable Release Candidate
+          on:
+            push:
+              tags: ["v*-rc.*"] # Ví dụ v1.4.0-rc.1, khi sửa lỗi tạo tag mới v1.4.0-rc.2!
+          jobs:
+            build-and-attest:
+              runs-on: ubuntu-latest
+              permissions:
+                contents: write
+                id-token: write
+              steps:
+                - uses: actions/checkout@v4
+                - uses: actions/setup-java@v4
+                  with:
+                    distribution: temurin
+                    java-version: "21"
+                - name: Build immutable artifact (no env-specific config baked in)
+                  run: ./mvnw -B clean verify -Drevision=${{ github.ref_name }}
+                - name: Generate SHA-256 & Release Manifest
+                  run: |
+                    JAR=$(ls target/*.jar | head -n1)
+                    SHA=$(sha256sum "$JAR" | awk '{print $1}')
+                    cat > release-manifest.json <<EOF
+                    {
+                      "candidate": "${{ github.ref_name }}",
+                      "git_commit": "${{ github.sha }}",
+                      "artifact": "$(basename "$JAR")",
+                      "sha256": "$SHA",
+                      "qa_signoff_required_for_sha256": "$SHA"
+                    }
+                    EOF
+                - name: Publish RC Artifact & Checksum to Immutable Registry
+                  uses: actions/upload-artifact@v4
+                  with:
+                    name: rc-${{ github.ref_name }}
+                    path: |
+                      target/*.jar
+                      release-manifest.json
+          ```
+
+          **B. Tiêu chí thăng hạng `RC2 -> Final Release` (Promotion Gate kiểm tra khớp Checksum trước khi gắn tag chính thức):**
+
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          # Xác minh gói chuẩn bị promote chính thức PHẢI khớp SHA-256 đã được QA ký duyệt cho RC2!
+          EXPECTED_SHA=$(jq -r '.qa_signoff_required_for_sha256' release-manifest.json)
+          ACTUAL_SHA=$(sha256sum target/app-v1.4.0-rc.2.jar | awk '{print $1}')
+
+          if [ "$EXPECTED_SHA" != "$ACTUAL_SHA" ]; then
+            echo "BLOCKED: Artifact checksum mismatch! RC da bi sua doi sau build." >&2
+            exit 1
+          fi
+          echo "PASS: Checksum verified ($ACTUAL_SHA). Promoting v1.4.0-rc.2 -> v1.4.0"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh cấu hình workflow YAML & đối chiếu checksum:**
+            ```bash
+            python3 -c "import yaml; yaml.safe_load(open('.github/workflows/release-candidate.yml'))"
+            sha256sum -c release-manifest.sha256
+            ```
+          - **Case biên thực hành 1:** Tuyệt đối **không build lại (rebuild)** từ mã nguồn khi thăng hạng từ `RC2` lên `Final` (vì rebuild có thể kéo dependency snapshot mới hoặc đổi timestamp bytecode!) — hãy **promote đúng binary/image digest của `RC2`** đã qua QA bằng cách gắn thêm tag mới (`docker buildx imagetools create` / `crane tag` / Maven/Nexus artifact promotion).
+          - **Case biên thực hành 2:** Lưu cấu hình riêng cho môi trường dự phòng (DR) trong kho GitOps có review PR; khi `RC2` khởi động lại trên DR, gắn kết quả smoke test của cả Staging và DR vào đúng bản ghi `RC2` trước khi ký Go-Live.
         readmeRelated:
           anchorList: []
   - groupID: 2
@@ -30,14 +236,143 @@ caseStudy:
         situation: "Bản phát hành dịch vụ báo cáo đã qua unit test và kiểm thử tích hợp nhưng bài đo hiệu năng cho thấy độ trễ P95 tăng từ 300 ms lên 950 ms ở tải dự kiến; công cụ quét còn phát hiện một lỗ hổng mức cao trong thư viện phụ thuộc. Bộ phận kinh doanh vẫn muốn ra mắt đúng ngày để kịp chiến dịch. Hội đồng phát hành cần đánh giá bằng chứng chất lượng, mức rủi ro có thể chấp nhận và quy trình quyết định trước khi mở triển khai."
         resolve: "Tạm giữ trạng thái No-Go tại cổng chất lượng (Quality Gate) để đánh giá định lượng cả hai vi phạm thay vì bỏ qua để kịp ngày chiến dịch: kiểm tra khả năng khai thác thực tế của lỗ hổng mức cao (reachability, có bản vá nhanh hay biện pháp che chắn WAF không) và xác định độ trễ P95 950 ms có vượt SLA hoặc gây nghẽn chuỗi dịch vụ gọi khi tải chiến dịch tăng hay không. Nếu rủi ro không thể giảm thiểu ngay và đe dọa tính ổn định/bảo mật, hội đồng phải quyết định hoãn phát hành hoặc chỉ mở tính năng không bị ảnh hưởng. Trường hợp bộ phận kinh doanh và lãnh đạo vẫn chấp nhận đánh đổi để kịp chiến dịch sau khi đã có biện pháp giảm tải, bắt buộc lập hồ sơ chấp nhận rủi ro (Risk Waiver) có chữ ký thẩm quyền, giới hạn rollout từng phần và đặt hạn chót khắc phục ngay sau chiến dịch."
         knowledge: "Cổng kiểm soát chất lượng (Quality Gates) kết hợp tiêu chí chức năng và phi chức năng (hiệu năng P95/P99, an toàn bảo mật SCA/SAST). Quy trình quyết định Go/No-Go chuyên nghiệp không bỏ qua cảnh báo một cách không chính thức mà bắt buộc đánh giá tác động thực tế, áp dụng biện pháp giảm thiểu (mitigation) và ghi nhận bằng chứng chấp nhận rủi ro (Risk Acceptance / Waiver) có trách nhiệm giải trình rõ ràng."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Phản ví dụ (Ép Go-Live theo áp lực lịch chiến dịch dù fail Quality Gate):** Cho qua một bản build có **P95 tăng 3,1x (`300ms -> 950ms`)** và **High CVE chưa đánh giá reachability**. Khi lưu lượng chiến dịch tăng gấp 3–5x, độ trễ 950ms ở tải thường sẽ bùng phát thành `> 5s` timeout, làm cạn thread/connection pool các dịch vụ gọi trước nó; đồng thời nếu High CVE thuộc nhánh HTTP endpoint công khai, chiến dịch truyền thông lớn lại chính là mục tiêu bị quét khai thác đầu tiên.
+          - **Nguyên tắc Go/No-Go:** Mọi ngoại lệ vượt qua Quality Gate đều **không được "bấm nút bỏ qua" miệng** mà phải qua đánh giá định lượng, giảm thiểu và ký **Risk Acceptance Waiver** có thời hạn hết hiệu lực.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Cổng Quality Gate tự động trong CI (kết hợp `k6` P95 SLA + `Trivy` CVE check có hỗ trợ Waiver có hạn):**
+
+          ```yaml
+          # .github/workflows/release-quality-gate.yml
+          name: Non-Functional Release Quality Gate
+          on: [workflow_dispatch]
+          jobs:
+            perf-and-sec-gate:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - name: Performance Gate (P95 <= 500ms)
+                  run: k6 run --summary-export=k6-summary.json tests/perf/report-service.js
+                - name: Security Gate (Fail on unwaived HIGH/CRITICAL CVE)
+                  run: |
+                    trivy fs --exit-code 1 --severity HIGH,CRITICAL --ignorefile .trivyignore.yaml .
+          ```
+
+          ```javascript
+          // tests/perf/report-service.js (Ngưỡng chặn tự động trong k6)
+          import http from "k6/http";
+          import { check } from "k6";
+          export const options = {
+            vus: 50,
+            duration: "2m",
+            thresholds: {
+              http_req_duration: ["p(95)<500"], // P95 950ms sẽ FAIL gate ngay!
+              http_req_failed: ["rate<0.005"],
+            },
+          };
+          export default function () {
+            const res = http.get("https://staging.example/api/reports/summary");
+            check(res, { "status 200": (r) => r.status === 200 });
+          }
+          ```
+
+          **B. Hồ sơ Chấp nhận Rủi ro có thời hạn (`risk-waiver-rel-2026-11-30.yml`) nếu Hội đồng duyệt ngoại lệ có điều kiện:**
+
+          ```yaml
+          # risk-waiver-rel-2026-11-30.yml
+          waiver_id: "RW-2026-1130-REPORT"
+          release_candidate: "v3.8.0-rc.2"
+          decision: "CONDITIONAL_GO" # Chỉ Go khi đủ các mitigation bên dưới; nếu không đủ -> NO-GO!
+          violations:
+            - gate: "Performance P95"
+              measured: "950ms"
+              sla_threshold: "500ms"
+              mitigation: "Bat cache Redis 60s cho endpoint summary + tang maxReplicas tu 4 -> 8 + Canary 10% truoc"
+            - gate: "SCA High CVE-2026-XXXX"
+              package: "com.example:pdf-export:1.9.0"
+              reachability_analysis: "Chi anh huong parser file XML ngoai; tinh nang import XML da tat bang feature flag"
+              mitigation: "WAF rule chan XML payload + tat tinh nang import XML"
+          remediation_deadline: "2026-12-07T23:59:59Z" # Hết hạn sau 7 ngày -> tự động chặn các release kế tiếp nếu chưa vá!
+          approvals:
+            security_lead: "signed: <SECURITY_APPROVER>"
+            sre_lead: "signed: <SRE_APPROVER>"
+            business_owner: "signed: <PRODUCT_VP_APPROVER>"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh cấu hình Workflow & Waiver YAML, và kiểm chứng hạn waiver trong CI:**
+            ```bash
+            python3 -c "import yaml; d=yaml.safe_load(open('risk-waiver-rel-2026-11-30.yml')); assert d['remediation_deadline'] > '2026-11-30'"
+            ```
+          - **Case biên thực hành 1:** Nếu `k6` chỉ ra P95 = 950ms nhưng `P99 = 4.200ms` (đuôi dài do query báo cáo khóa bảng hoặc thiếu index), tuyệt đối không ký waiver cho chiến dịch — vì tải chiến dịch sẽ đẩy toàn bộ thread pool vào trạng thái treo và sập cả các API không liên quan (phải cô lập sang async job hoặc read-replica trước).
+          - **Case biên thực hành 2:** Trong `.trivyignore.yaml`, bắt buộc gắn trường `expired_at: 2026-12-07` cho mọi CVE được miễn trừ tạm thời — qua ngày hết hạn, CI tự động đỏ trở lại để không bao giờ quên nợ bảo mật.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Một release production của hệ thống quản lý đơn hàng được phê duyệt dựa trên danh sách commit, kết quả kiểm thử và gói triển khai đã ký; ngay trước giờ chạy, quản trị viên cập nhật thủ công biến cấu hình để đổi cổng kết nối thanh toán mà không ghi vào hồ sơ thay đổi. Khi xảy ra lỗi giao dịch, lịch sử phát hành không giải thích được cấu hình đang hoạt động. Nhóm cần làm rõ ranh giới phê duyệt, kiểm soát thay đổi cuối giờ và bằng chứng cần lưu."
         resolve: "Thiết lập quy tắc đóng băng thay đổi trước giờ triển khai (Change Freeze) và cấm sửa biến cấu hình trực tiếp trên production ngoài luồng tự động. Nếu có thay đổi giờ chót bắt buộc (như đổi cổng kết nối thanh toán), phải đưa vào kho quản lý cấu hình có phiên bản, tạo yêu cầu thay đổi bổ sung (Change Addendum) gắn vào mã release hiện tại, chạy kiểm tra xác nhận kết nối/hợp đồng và lấy phê duyệt lại trước khi áp dụng. Trong hồ sơ phát hành (Release Record) phải lưu bản chụp bất biến gồm cả mã commit, chữ ký gói triển khai lẫn mã băm/phiên bản tập biến cấu hình thực tế và nhật ký kiểm toán triển khai để bảo đảm truy vết đầy đủ khi có sự cố."
         knowledge: "Ranh giới của một đơn vị phát hành được phê duyệt bao gồm trọn bộ mã nguồn/artifact lẫn cấu hình môi trường thực thi (Code + Config); bất kỳ sửa đổi cấu hình nào sau thời điểm ký duyệt đều tạo ra cấu hình trôi (Configuration Drift) làm vô hiệu hóa kết quả kiểm thử. Quản trị cấu hình theo mã (Configuration as Code) và lưu giữ snapshot cấu hình vào hồ sơ phát hành là điều kiện tiên quyết để truy vết sự cố."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Phản ví dụ (Xem nhẹ thay đổi biến môi trường ngoài ranh giới Release):** Nhóm phê duyệt ký duyệt `app:v5.2.0` kèm kết quả test đối với cổng thanh toán Sandbox/A. Sát giờ G, admin SSH hoặc vào Kubernetes Dashboard sửa tay `PAYMENT_GATEWAY_URL` sang cổng B (chưa test tích hợp, thiếu cert/secret tương ứng hoặc sai path). Khi giao dịch lỗi, kiểm tra Git commit và JAR hash đều thấy "đúng bản đã duyệt" nhưng thực tế tiến trình đang chạy cấu hình hoàn toàn khác!
+          - **Nguyên tắc cốt lõi:** Một **Deployable Release Unit = Immutable Code Artifact (SHA-256) + Versioned Environment Config (SHA-256)**. Đổi một biến cấu hình quan trọng giờ chót **cũng là một thay đổi release**, bắt buộc qua Change Addendum + Smoke Test + Re-approval.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Hồ sơ Phát hành Đóng gói cả Code lẫn Config Snapshot (`release-record.yml`) & Quy trình Change Addendum:**
+
+          ```yaml
+          # release-record-ord-2026-11-30.yml (Lưu bất biến vào GitOps repo / Audit S3)
+          release_id: "REL-ORD-20261130-01"
+          code_artifact:
+            image: "registry.internal/order-service@sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+            git_tag: "v5.2.0"
+          config_snapshot:
+            git_commit: "c81e728d9d4c2f636f067f89cc14862c"
+            configmap_name: "order-service-prod-cfg-v14"
+            config_sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            non_secret_vars:
+              PAYMENT_GATEWAY_ENDPOINT: "https://gw-v2.payments.example/api"
+              PAYMENT_TIMEOUT_MS: "3000"
+          change_addendum:
+            - addendum_id: "CA-001"
+              reason: "Chuyen cong thanh toan sang endpoint du phong gw-v2 theo thong bao doi tac"
+              verification: "Smoke test handshake TLS & dry-run auth gw-v2 PASS"
+              reapproved_by: "release-manager@company.example"
+              approved_at: "2026-11-30T12:45:00Z"
+          ```
+
+          **B. Kiểm soát kỹ thuật chặn sửa tay Config trên Kubernetes Production (`ValidatingAdmissionPolicy` hoặc RBAC + ArgoCD Self-Heal):**
+
+          ```yaml
+          # k8s-block-manual-config-edit.yaml (Chặn mọi tài khoản người dùng sửa trực tiếp ConfigMap/Secret prod)
+          apiVersion: rbac.authorization.k8s.io/v1
+          kind: Role
+          metadata:
+            name: prod-readonly-operators
+            namespace: orders-prod
+          rules:
+            - apiGroups: [""]
+              resources: ["pods", "configmaps", "services"]
+              verbs: ["get", "list", "watch"] # Tuyệt đối KHÔNG cấp patch/update/edit cho human ops!
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh & đối chiếu cấu hình thực tế đang chạy trên pod với `release-record.yml` (Config Drift Check):**
+            ```bash
+            python3 -c "import yaml; yaml.safe_load(open('release-record-ord-2026-11-30.yml'))"
+            # Đối chiếu SHA-256 của ConfigMap thực tế trên cluster với config_sha256 trong hồ sơ phát hành:
+            kubectl get configmap order-service-prod-cfg-v14 -n orders-prod -o json | jq -S '.data' | sha256sum
+            ```
+          - **Case biên thực hành 1:** Với các biến bí mật (**Secrets** như `PAYMENT_API_KEY`), tuyệt đối không lưu giá trị plaintext vào `release-record.yml`; thay vào đó lưu **`secret_version_id` / `kms_version`** (ví dụ Vault secret version `v7` hoặc AWS Secrets Manager `VersionId`) để vẫn truy vết được chính xác ứng dụng đang dùng bản khóa nào mà không làm lộ mật khẩu.
+          - **Case biên thực hành 2:** Thiết lập **Change Freeze window** (ví dụ `T-2h` trước deploy): mọi PR chạm vào repo cấu hình production đều yêu cầu thêm label `emergency-addendum` và bắt buộc chữ ký của `Release Manager` + chạy lại `smoke-connectivity-test` trong CI.
         readmeRelated:
           anchorList: []
   - groupID: 3
@@ -47,14 +382,168 @@ caseStudy:
         situation: "Một đợt phát hành gồm dịch vụ giỏ hàng, dịch vụ đơn hàng, frontend và thay đổi schema cơ sở dữ liệu. Dịch vụ đơn hàng mới đọc một cột chưa tồn tại ở schema cũ, nhưng frontend mới có thể gọi cả hai phiên bản API; các nhóm triển khai bằng pipeline riêng vào những thời điểm khác nhau. Kế hoạch release hiện chỉ có một thời điểm bấm nút chung. Người điều phối cần phân tích thứ tự phụ thuộc, khả năng tương thích giữa phiên bản và điều kiện xác nhận toàn bộ đợt phát hành."
         resolve: "Thay thế mốc bấm nút chung bằng kế hoạch điều phối theo đồ thị phụ thuộc (Phased Release Orchestration) kết hợp kỹ thuật Expand-and-Contract cho cơ sở dữ liệu: pha 1 thực thi migration mở rộng schema DB (chỉ thêm cột mới có giá trị mặc định/NULL và giữ nguyên cấu trúc cũ) kèm kiểm chứng thành công; pha 2 triển khai dịch vụ đơn hàng mới và dịch vụ giỏ hàng; pha 3 triển khai frontend mới (tương thích cả hai bản API nên triển khai sau bảo đảm không lỗi giao tiếp). Thiết lập điều kiện xác nhận hoàn tất đợt phát hành dựa trên kiểm thử tích hợp đầu cuối sau khi toàn bộ thành phần đã lên đủ thay vì xác nhận rời rạc từng pipeline."
         knowledge: "Trong phát hành đa thành phần có pipeline độc lập, triển khai đồng loạt không theo thứ tự phụ thuộc dễ gây lỗi runtime khi dịch vụ mới đọc cột DB chưa tồn tại. Mô hình Expand-and-Contract cho schema DB kết hợp sắp xếp thứ tự triển khai tương thích (DB Expand -> Backend -> Frontend) giúp hệ thống luôn tương thích ở mọi trạng thái trung gian."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Phản ví dụ 1 ("Bấm nút chung" kích hoạt đồng thời cả 4 pipeline):** Pipeline Frontend và Order Service build/deploy xong sau 2 phút, trong khi pipeline DB Migration mất 6 phút mới chạy xong -> trong 4 phút chênh lệch đó, `Order Service` mới truy vấn cột chưa tồn tại trên DB gây `SQLSyntaxErrorException: Unknown column` hàng loạt!
+          - **Phản ví dụ 2 (Xác nhận hoàn tất rời rạc theo từng repo):** Pipeline Cart báo xanh, Order báo xanh, nhưng khi ghép lại luồng checkout đầu-cuối (E2E) mới phát hiện lệch cấu hình route hoặc thiếu biến môi trường.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Pipeline Điều phối Đa thành phần theo Đồ thị Phụ thuộc (GitHub Actions Orchestrator: `db-expand` -> `backend` -> `frontend` -> `e2e-signoff`):**
+
+          ```yaml
+          # .github/workflows/multi-service-release-orchestrator.yml
+          name: Multi-Component Release Orchestrator
+          on:
+            workflow_dispatch:
+              inputs:
+                release_version:
+                  required: true
+                  type: string
+          jobs:
+            phase1-db-expand:
+              runs-on: ubuntu-latest
+              steps:
+                - name: Run Expand-only Flyway DB Migration (backward-compatible)
+                  run: echo "Executing Flyway migrate V20261130_01 (ADD COLUMN NULL/DEFAULT only)"
+                - name: Verify schema readiness
+                  run: echo "SELECT column_name FROM information_schema.columns WHERE table_name='orders' AND column_name='tax_region';"
+
+            phase2-backend-rollout:
+              needs: [phase1-db-expand] # Chặn cứng: Order/Cart chỉ chạy SAU KHI DB Expand xanh!
+              runs-on: ubuntu-latest
+              strategy:
+                matrix:
+                  service: [order-service, cart-service]
+              steps:
+                - name: Deploy ${{ matrix.service }}
+                  run: echo "Deploying ${{ matrix.service }} for ${{ inputs.release_version }}"
+
+            phase3-frontend-rollout:
+              needs: [phase2-backend-rollout] # Frontend tương thích 2 bản API lên sau Backend
+              runs-on: ubuntu-latest
+              steps:
+                - name: Deploy web-frontend
+                  run: echo "Deploying web-frontend ${{ inputs.release_version }}"
+
+            phase4-e2e-release-signoff:
+              needs: [phase3-frontend-rollout]
+              runs-on: ubuntu-latest
+              steps:
+                - name: Run End-to-End Checkout Smoke & Integration Suite
+                  run: echo "Verifying Cart -> Order -> DB -> Frontend full integration"
+          ```
+
+          **B. Script SQL theo mẫu Expand-and-Contract (bảo đảm cả `order-service` cũ lẫn mới đều chạy ổn trong pha chuyển tiếp):**
+
+          ```sql
+          -- Pha 1 (Expand - Release hiện tại): Chỉ thêm cột mới NULL/DEFAULT, KHÔNG xóa hoặc đổi tên cột cũ!
+          ALTER TABLE orders
+            ADD COLUMN tax_region VARCHAR(16) DEFAULT 'VN-DEFAULT' NULL;
+
+          -- Pha Contract (CHỈ chạy ở Release kế tiếp sau khi 100% instance cũ đã tắt):
+          -- ALTER TABLE orders DROP COLUMN legacy_tax_zone;
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh cấu hình Orchestrator YAML & kiểm thử tương thích ngược DB:**
+            ```bash
+            python3 -c "import yaml; yaml.safe_load(open('.github/workflows/multi-service-release-orchestrator.yml'))"
+            ```
+          - **Case biên thực hành 1:** Nếu một dịch vụ bắt buộc phải *đổi kiểu dữ liệu* hoặc *tách bảng*, dùng kỹ thuật **Dual-Write + Backfill**: Pha 1 thêm cột mới, Pha 2 backend mới ghi song song cả cột cũ và cột mới (nhưng đọc ưu tiên cột mới fallback cột cũ), chạy backfill dữ liệu lịch sử, rồi mới xóa cột cũ ở release tiếp theo.
+          - **Case biên thực hành 2:** Thiết lập **Release Lock / Concurrency Group** (`concurrency: group: prod-release`) trên orchestrator để hai đợt release khác nhau không bao giờ chạy đè thứ tự migration lên nhau.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Nhóm vận hành mở canary rollout cho 5% lưu lượng trên phiên bản dịch vụ đăng nhập mới, còn 95% vẫn dùng phiên bản cũ. Sau 20 phút, tỉ lệ HTTP 5xx tổng thể chỉ nhích nhẹ nhưng số lần đăng nhập thất bại ở nhóm khách hàng doanh nghiệp tăng rõ; dashboard hiện tại không tách được lỗi theo phiên bản và nhóm người dùng. Người chỉ huy phát hành cần xác định tín hiệu theo dõi và điều kiện tăng, giữ hoặc dừng rollout trong bối cảnh dữ liệu chưa đầy đủ."
         resolve: "Ra quyết định dừng tăng tải và quay lui (rollback) hoặc giữ nguyên 5% để điều tra ngay vì đã có tín hiệu suy giảm rõ ở phân khúc khách hàng doanh nghiệp trong khi công cụ quan sát chưa tách được dữ liệu theo phiên bản (nguyên tắc an toàn: không tăng tỷ lệ canary khi thiếu dữ liệu minh chứng). Khắc phục ngay dashboard/telemetry bằng cách gắn nhãn phiên bản (canary vs baseline) và phân khúc người dùng (doanh nghiệp/SSO vs cá nhân) vào toàn bộ log, metric và trace. Chỉ thiết lập ngưỡng tự động tăng dần tỷ lệ (ví dụ 5% -> 25% -> 50% -> 100%) khi chỉ số tỷ lệ đăng nhập thành công và độ trễ của nhóm canary tương đương hoặc tốt hơn baseline trên từng phân khúc trọng yếu."
         knowledge: "Chỉ số tổng hợp toàn hệ thống (aggregate 5xx) thường che khuất lỗi nghiêm trọng xảy ra trong lát cắt 5% của Canary Rollout hoặc ở một phân khúc khách hàng cụ thể có giá trị cao. Kiểm soát Canary hiệu quả đòi hỏi so sánh đối xứng Canary và Baseline được phân tách theo phiên bản lẫn phân khúc nghiệp vụ, cùng quy tắc Go/Hold/Rollback rõ ràng khi tín hiệu quan sát bị thiếu."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Phản ví dụ (Bẫy trung bình cộng toàn cục - Simpson's Paradox trong Canary 5%):** Giả sử khách hàng Doanh nghiệp (SSO/SAML) chiếm `10%` lưu lượng, và bản Canary `5%` làm **100% khách hàng Doanh nghiệp bị lỗi đăng nhập** -> trên biểu đồ tổng toàn hệ thống, tỷ lệ lỗi chỉ tăng `5% × 10% = 0.5%`! Nếu người chỉ huy nhìn `global 5xx = 0.6% < 1%` rồi tăng rollout từ `5% -> 50% -> 100%`, toàn bộ khách hàng doanh nghiệp sẽ bị khóa ngoài!
+          - **Nguyên tắc vàng Canary:** Khi telemetry chưa tách được `canary` vs `baseline` theo phân khúc quan trọng (**blind canary**), **tuyệt đối KHÔNG tăng tải** — phải **HALT / ROLLBACK ngay** khi có dấu hiệu suy giảm ở phân khúc trọng yếu.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Argo Rollouts `Rollout` + `AnalysisTemplate` so sánh đối xứng `version="canary"` vs `version="baseline"` tách riêng theo phân khúc `tenant_tier="b2b"`:**
+
+          ```yaml
+          # auth-canary-rollout.yaml
+          apiVersion: argoproj.io/v1alpha1
+          kind: Rollout
+          metadata:
+            name: auth-service
+            namespace: auth-prod
+          spec:
+            replicas: 20
+            strategy:
+              canary:
+                steps:
+                  - setWeight: 5
+                  - pause: { duration: 10m }
+                  - analysis:
+                      templates:
+                        - templateName: auth-segmented-canary-gate
+                  - setWeight: 25
+                  - pause: { duration: 15m }
+                  - setWeight: 50
+                  - pause: { duration: 15m }
+          ---
+          apiVersion: argoproj.io/v1alpha1
+          kind: AnalysisTemplate
+          metadata:
+            name: auth-segmented-canary-gate
+            namespace: auth-prod
+          spec:
+            metrics:
+              # Cổng 1: Không chấp nhận lỗi tăng ở phân khúc B2B (Enterprise SSO)
+              - name: b2b-login-success-rate
+                interval: 1m
+                count: 5
+                failureLimit: 0 # Bất kỳ 1 phút nào B2B tụt dưới 99.5% -> AUTO-ABORT & ROLLBACK về 0%!
+                successCondition: result[0] >= 0.995
+                provider:
+                  prometheus:
+                    address: http://prometheus.monitoring.svc:9090
+                    query: |
+                      sum(rate(auth_login_attempts_total{app="auth-service",version="canary",tenant_tier="b2b",outcome="success"}[2m]))
+                      /
+                      clamp_min(sum(rate(auth_login_attempts_total{app="auth-service",version="canary",tenant_tier="b2b"}[2m])), 1)
+              # Cổng 2: Độ trễ Canary không được tệ hơn Baseline quá 15%
+              - name: canary-vs-baseline-p95-ratio
+                interval: 1m
+                count: 5
+                successCondition: result[0] <= 1.15
+                provider:
+                  prometheus:
+                    address: http://prometheus.monitoring.svc:9090
+                    query: |
+                      histogram_quantile(0.95, sum by (le) (rate(http_server_requests_seconds_bucket{app="auth-service",version="canary"}[2m])))
+                      /
+                      clamp_min(histogram_quantile(0.95, sum by (le) (rate(http_server_requests_seconds_bucket{app="auth-service",version="baseline"}[2m]))), 0.001)
+          ```
+
+          **B. Ma trận quyết định Rollout cho Release Commander:**
+
+          | Trạng thái tín hiệu Canary (5%) | Quyết định bắt buộc |
+          |---|---|
+          | `canary` metric tách được và ngang/tốt hơn `baseline` trên **mọi phân khúc** (`b2b` & `b2c`) | **PROCEED** (`5% -> 25%`) |
+          | Không tách được `version` hoặc thiếu dữ liệu phân khúc `b2b` | **HOLD / ROLLBACK** (không mù quáng tăng tải) |
+          | Lỗi tăng ở riêng `tenant_tier="b2b"` dù `global 5xx` thấp | **ABORT & ROLLBACK** về `0%` ngay lập tức |
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh Kubernetes/Argo Rollouts YAML & kiểm chứng PromQL tách nhãn:**
+            ```bash
+            python3 -c "import yaml; list(yaml.safe_load_all(open('auth-canary-rollout.yaml')))"
+            # Kiểm tra thực tế pod có gắn đúng nhãn `version` và Prometheus có scrape được tag `tenant_tier` không:
+            kubectl get pods -n auth-prod --show-labels | grep -E "version=canary|version=baseline"
+            ```
+          - **Case biên thực hành 1:** Lưu ý trường hợp mẫu số `clamp_min(..., 1)` khi lưu lượng B2B vào canary 5% ban đêm quá thấp (ví dụ chỉ có 2 request/phút -> 1 lỗi ngẫu nhiên làm success rate tụt xuống `50%`!). Cần quy định **minimum sample size** (hoặc kéo dài `pause` / dùng **sticky routing theo `tenant_tier="b2b"` sang pool canary thử nghiệm nội bộ trước**).
+          - **Case biên thực hành 2:** Đảm bảo không gắn `user_id` hay `tenant_id` cụ thể vào Prometheus tag (tránh high cardinality) — chỉ gắn phân khúc thô như `tenant_tier="b2b" | "b2c"` và `auth_method="sso" | "password"`.
         readmeRelated:
           anchorList: []
   - groupID: 4
@@ -64,20 +553,213 @@ caseStudy:
         situation: "Sau khi triển khai phiên bản mới của hệ thống hóa đơn, nhóm phát hiện lỗi tính thuế và muốn quay lại gói ứng dụng hôm trước. Tuy nhiên, bản phát hành vừa chạy migration đổi cấu trúc bảng thuế và đã ghi dữ liệu theo định dạng mới, khiến phiên bản cũ không đọc được một phần giao dịch. Nhóm cần đánh giá khả năng rollback thực tế, mức độ mất dữ liệu có thể xảy ra và các phương án phục hồi dịch vụ trong thời gian giới hạn."
         resolve: "Ngăn chặn việc rollback mù quáng gói ứng dụng cũ vì phiên bản cũ không tương thích với dữ liệu định dạng mới vừa phát sinh, dễ gây gián đoạn toàn diện hoặc mất/hỏng giao dịch. Đánh giá nhanh hai phương án trong cửa sổ phục hồi: ưu tiên **Roll Forward** (vá khẩn logic tính thuế trên phiên bản mới và chạy script đối soát/tính lại cho các hóa đơn phát sinh sai kể từ lúc triển khai) nếu thời gian vá ngắn hơn chuyển đổi ngược dữ liệu; hoặc nếu bắt buộc quay lui ứng dụng, phải kèm script chuyển đổi ngược dữ liệu mới sang định dạng cũ (chấp nhận bảo trì ngắn) để bảo toàn giao dịch khách hàng. Từ đợt sau, tách migration theo mô hình Expand-and-Contract (chỉ dọn cấu trúc cũ ở bản release kế tiếp) để mã nguồn cũ vẫn đọc được trong thời gian dự phòng rollback."
         knowledge: "Rollback ứng dụng là thao tác bất đối xứng khi đi kèm thay đổi schema và định dạng dữ liệu có trạng thái (Stateful Migration); hạ cấp mã nguồn đơn thuần khi dữ liệu mới đã ghi xuống DB thường dẫn đến lỗi tương thích hoặc mất dữ liệu. Thực hành tốt trong Release Management luôn đánh giá cân bằng giữa Roll Forward và Reversible Schema Migration trước khi nhấn nút phát hành."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Phản ví dụ 1 (Rollback mù quáng gói ứng dụng hoặc restore snapshot DB hôm qua):**
+            - Nếu chỉ rollback container/JAR cũ trong khi bảng thuế đã bị `ALTER TABLE` đổi tên/kiểu cột -> app cũ **crash 100%** khi truy vấn DB!
+            - Nếu restore backup DB từ hôm qua -> **mất sạch toàn bộ hóa đơn khách hàng đã xuất hợp pháp** từ lúc triển khai tới hiện tại (mất dữ liệu không chấp nhận được ở hệ thống tài chính/hóa đơn).
+          - **Nguyên tắc quyết định:** Khi đã xảy ra thay đổi schema mang tính phá vỡ một chiều kèm dữ liệu mới đã ghi xuống DB, phải chọn **Roll Forward** (vá nhanh + đối soát lại phần sai) thay vì rollback ứng dụng thô.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Decision Matrix & Script SQL Roll Forward đối soát/tính lại thuế an toàn cho các hóa đơn phát sinh trong cửa sổ lỗi:**
+
+          ```markdown
+          ### Ma trận quyết định nhanh trong sự cố Stateful Schema Migration
+          - **Chọn ROLL FORWARD (Ưu tiên) khi:** Lỗi logic cô lập (tính sai công thức thuế), có thể vá code + deploy lại trong `< 30 phút`, và dữ liệu mới đã ghi vẫn đọc được để đối soát/tính lại.
+          - **Chọn REVERSIBLE DOWN-MIGRATION (hiếm) khi:** Bản mới hoàn toàn không khởi động được và có sẵn script chuyển đổi ngược định dạng dữ liệu mới -> cũ đã test trước (vẫn phải bảo toàn mọi bản ghi mới, không restore snapshot ghi đè mất giao dịch!).
+          ```
+
+          ```sql
+          -- reconcile_tax_invoices.sql (Chạy trong transaction kiểm soát sau khi đã deploy bản vá Roll Forward)
+          BEGIN;
+
+          -- 1. Sao lưu nguyên trạng các hóa đơn bị ảnh hưởng vào bảng audit trước khi sửa
+          CREATE TABLE IF NOT EXISTS invoice_tax_audit_20261130 AS
+          SELECT id, invoice_no, subtotal, tax_amount, total_amount, created_at
+          FROM invoices
+          WHERE created_at >= '2026-11-30 12:00:00+00' AND status <> 'CANCELLED';
+
+          -- 2. Tính lại chính xác thuế (ví dụ công thức đúng là ROUND(subtotal * tax_rate, 2) thay vì cộng nhầm phí)
+          UPDATE invoices i
+          SET tax_amount   = ROUND(i.subtotal * t.correct_rate, 2),
+              total_amount = i.subtotal + ROUND(i.subtotal * t.correct_rate, 2),
+              updated_at   = NOW()
+          FROM tax_rates_v2 t
+          WHERE i.tax_rate_id = t.id
+            AND i.created_at >= '2026-11-30 12:00:00+00'
+            AND i.tax_amount <> ROUND(i.subtotal * t.correct_rate, 2);
+
+          -- Kiểm tra số dòng cập nhật khớp với danh sách audit trước khi COMMIT
+          COMMIT;
+          ```
+
+          **B. Quy chuẩn Expand-and-Contract bắt buộc cho mọi đợt Release sau (để luôn Rollback được không downtime):**
+
+          1. **Release N:** Migration chỉ **thêm** cột/bảng mới (`Expand`); ứng dụng mới ghi **song song** định dạng mới & cũ (Dual-Write), đọc ưu tiên mới. Nếu lỗi -> **Rollback ứng dụng về bản N-1 tức thì** vì bảng cũ vẫn còn nguyên dữ liệu!
+          2. **Release N+1 (sau >= 7 ngày ổn định):** Ngừng ghi cột cũ và xóa cấu trúc cũ (`Contract`).
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra thử nghiệm script đối soát trên bản sao staging (chạy `SELECT` đếm dòng lệch trước khi `UPDATE`):**
+            ```bash
+            psql "$STAGING_DB_URL" -v ON_ERROR_STOP=1 -f reconcile_tax_invoices.sql
+            ```
+          - **Case biên thực hành 1:** Nếu hóa đơn đã phát hành ra cơ quan thuế điện tử (e-invoice đã ký số không được phép `UPDATE` đè trực tiếp!), quy trình Roll Forward không được sửa trực tiếp dòng `invoices` mà phải sinh **Hóa đơn điều chỉnh / Biên bản điều chỉnh** liên kết `parent_invoice_id` để bảo đảm tuân thủ kế toán/pháp lý.
+          - **Case biên thực hành 2:** Gắn công cụ linter migration trong CI (như `squawk` / `flyway` policy check) để tự động **cảnh báo/chặn PR** chứa `DROP COLUMN`, `ALTER COLUMN TYPE`, hoặc `RENAME COLUMN` trực tiếp trong cùng 1 release với code mới.
         readmeRelated:
           anchorList: []
       - index: 1
         situation: "Pipeline thông báo đã triển khai thành công bản release của trang thương mại điện tử vì tất cả pod đều ở trạng thái sẵn sàng và health check trả mã thành công. Một giờ sau, bộ phận chăm sóc khách hàng ghi nhận số đơn thanh toán thành công giảm mạnh ở một khu vực, còn log ứng dụng không có lỗi nghiêm trọng. Nhóm cần xác định cách xác minh sau triển khai, đối chiếu chỉ số kỹ thuật với tác động kinh doanh và quyết định thời điểm đóng đợt phát hành."
         resolve: "Bổ sung quy trình xác minh sau triển khai (Post-Deployment Verification) đa tầng thay vì chỉ kiểm tra pod Ready và HTTP health check: chạy kịch bản kiểm thử giao dịch tổng hợp đầu cuối (Synthetic Transaction) từ chính từng khu vực địa lý người dùng để phát hiện lỗi thầm lặng (như lỗi giao diện thanh toán, cấu hình CDN/tường lửa khu vực hoặc đối tác cổng thanh toán từ chối theo vùng), đồng thời đối chiếu tỷ lệ lỗi 4xx/timeout biên với chỉ số kinh doanh theo thời gian thực (số đơn thanh toán thành công, tỷ lệ chuyển đổi theo khu vực). Thiết lập thời gian theo dõi ổn định hậu phát hành (Bake Time / Hypercare) và chỉ chính thức đóng đợt phát hành khi cả chỉ số kỹ thuật lẫn KPI nghiệp vụ ở mọi khu vực đều ổn định."
         knowledge: "Các chỉ báo sống hạ tầng (Pod Readiness, `/health` 200 OK) chỉ xác nhận tiến trình ứng dụng khởi động thành công, không phát hiện được suy giảm nghiệp vụ thầm lặng (Silent Failure) ở lớp trình duyệt, mạng biên theo khu vực hoặc luồng tích hợp thanh toán. Xác minh sau triển khai (PDV) chuẩn xác phải kết hợp giám sát tổng hợp đầu cuối với đối chiếu KPI kinh doanh trước khi tuyên bố hoàn tất release."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Phản ví dụ (Định nghĩa "Deploy thành công" = Pod `Ready` + `/health 200 OK`):** `/health` chỉ kiểm tra tiến trình JVM và kết nối DB cục bộ, hoàn toàn **mù** trước các lỗi **Silent Business Failure**:
+            - JS bundle mới bị lỗi CSP/CORS tại CDN node khu vực miền Trung/nước ngoài -> nút "Thanh toán" trên trình duyệt không bấm được (log backend sạch bóng!).
+            - Cổng thanh toán đối tác ở khu vực A từ chối IP egress mới hoặc trả về HTTP `400`/`422` (backend coi là client error bình thường nên không ghi `ERROR` log!).
+          - **Hệ quả:** Đóng release sớm và giải tán đội trực trong khi doanh thu một khu vực sụt giảm suốt 1 giờ.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Pipeline Post-Deployment Verification (PDV) tự động chạy Synthetic Checkout E2E từ nhiều vùng địa lý sau khi rollout xong:**
+
+          ```yaml
+          # .github/workflows/post-deployment-verification.yml
+          name: Post-Deployment Verification (PDV)
+          on:
+            workflow_dispatch:
+              inputs:
+                release_tag: { required: true, type: string }
+          jobs:
+            synthetic-multi-region:
+              runs-on: ubuntu-latest
+              strategy:
+                matrix:
+                  region: [vn-north, vn-south, sg-edge]
+              steps:
+                - uses: actions/checkout@v4
+                - name: Run Synthetic Checkout Journey from ${{ matrix.region }}
+                  run: |
+                    npx playwright test tests/synthetic/checkout-smoke.spec.ts \
+                      --project=${{ matrix.region }}
+                - name: Check Regional Checkout Business KPI (15m Bake Time Gate)
+                  run: echo "Querying Prometheus checkout_orders_completed_total by region..."
+          ```
+
+          **B. Prometheus Business-KPI Alert phát hiện tụt giảm đơn hàng khu vực dù kỹ thuật không có 5xx:**
+
+          ```yaml
+          # alerts-business-pdv.yml
+          groups:
+            - name: release-business-verification
+              rules:
+                - alert: RegionalCheckoutDropAfterRelease
+                  expr: |
+                    (
+                      sum by (region) (rate(checkout_orders_completed_total[10m]))
+                      /
+                      clamp_min(sum by (region) (rate(checkout_orders_completed_total[10m] offset 1d)), 0.01)
+                    ) < 0.65
+                    and
+                    sum by (region) (rate(checkout_orders_completed_total[10m] offset 1d)) > 0.2
+                  for: 5m
+                  labels:
+                    severity: critical
+                  annotations:
+                    summary: "Don thanh toan khu vuc {{ $labels.region }} giam > 35% so voi hom qua"
+                    description: "Kiem tra ngay browser console/CDN/payment gateway 4xx tai khu vuc {{ $labels.region }}!"
+          ```
+
+          **C. Tiêu chí Đóng Release (Bake Time / Hypercare Sign-off Checklist):**
+          1. Synthetic E2E Transaction (mở trang -> thêm giỏ -> bấm thanh toán -> nhận webhook test) PASS ở **100% khu vực**.
+          2. Tỷ lệ HTTP `4xx` biên (Edge/CDN/API Gateway) và tỷ lệ bỏ bước thanh toán không tăng bất thường.
+          3. KPI `checkout_orders_completed_total` theo từng `region` ổn định trong **tối thiểu 30–60 phút Bake Time** mới phát thông báo *Release Closed*.
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh cấu hình PDV Workflow & Alert Rule YAML:**
+            ```bash
+            python3 -c "import yaml; yaml.safe_load(open('.github/workflows/post-deployment-verification.yml')); yaml.safe_load(open('alerts-business-pdv.yml'))"
+            ```
+          - **Case biên thực hành 1:** Với các thay đổi nhạy cảm về CDN/Frontend, kết hợp **Real User Monitoring (RUM)** thu thập lỗi JS (`window.onerror` / `unhandledrejection`) và thời gian tải trang theo `country`/`region` — nhiều lỗi chỉ xảy ra trên trình duyệt Safari iOS hoặc nhà mạng cụ thể mà synthetic headless Chrome đơn giản có thể bỏ sót.
+          - **Case biên thực hành 2:** Đảm bảo các đơn hàng **Synthetic Test** trên production dùng tài khoản/thẻ sandbox riêng (`is_synthetic = true`) và được lọc loại trừ khỏi báo cáo doanh thu thật lẫn Prometheus metric kinh doanh.
         readmeRelated:
           anchorList: []
       - index: 2
         situation: "Trong ngày phát hành định kỳ, sự cố thanh toán buộc nhóm tạo hotfix ngoài lịch cho production trong lúc một release tính năng lớn đã được QA duyệt nhưng chưa triển khai. Hotfix sửa cùng một tệp cấu hình mà release lớn cũng thay đổi; bản ghi thay đổi gửi cho bộ phận hỗ trợ chưa cập nhật, và chưa rõ nên phát hành tiếp bản nào sau khi ổn định. Người quản lý release cần làm rõ cách xử lý ngoại lệ khẩn cấp, ghép thay đổi, truyền thông và truy vết các phiên bản liên quan."
         resolve: "Tạm hoãn bản release tính năng lớn để cô lập rủi ro và xử lý sự cố thanh toán theo quy trình Emergency Hotfix: tạo nhánh hotfix tách từ đúng tag đang chạy trên production, chỉ đưa phần sửa lỗi thanh toán, chạy kiểm thử trọng tâm và phê duyệt khẩn cấp để triển khai ổn định production trước. Ngay sau khi sự cố ổn định, bắt buộc **back-merge (ghép ngược)** toàn bộ thay đổi của hotfix vào nhánh của release tính năng lớn (xử lý xung đột trên tệp cấu hình dùng chung), dựng bản release candidate mới và kiểm thử lại phần cấu hình/tích hợp bị ảnh hưởng trước khi phát hành tiếp release lớn (tuyệt đối không đẩy thẳng bản release lớn cũ vì sẽ ghi đè mất bản vá thanh toán). Song song, cập nhật ngay Changelog, Release Notes và gửi thông báo rõ mã phiên bản hotfix lẫn lịch mới của release lớn cho bộ phận hỗ trợ."
         knowledge: "Quy trình xử lý ngoại lệ khẩn cấp (Emergency Change / Hotfix) đòi hỏi tách biệt khỏi nhánh tính năng đang chờ để giảm bán kính nổ và khôi phục dịch vụ nhanh nhất. Tuy nhiên, nếu thiếu bước Back-Merge bắt buộc từ hotfix về nhánh release kế tiếp, bản phát hành tính năng lớn sẽ gây tái phát sự cố cũ (regression) trên các tệp cấu hình dùng chung; đồng bộ truyền thông và ghi vết quan hệ phiên bản giúp bộ phận hỗ trợ nắm đúng trạng thái production."
-        answer: ""
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Phản ví dụ 1 (Gộp chung Hotfix vào bản Release lớn rồi đẩy cả cục):** Bản Release lớn chứa hàng trăm commit tính năng mới sẽ làm phình bán kính nổ giữa lúc production đang chảy máu, và nếu phải rollback tính năng lớn thì rollback luôn cả bản vá thanh toán!
+          - **Phản ví dụ 2 (Deploy xong Hotfix rồi đẩy tiếp gói Release lớn đã build từ trước):** Vì gói Release lớn cũ **chưa chứa bản vá thanh toán** (lại sửa đụng đúng tệp cấu hình chung), việc deploy nó ngay sau Hotfix sẽ **ghi đè xóa sạch bản vá**, làm sự cố thanh toán tái phát lập tức!
+          - **Phản ví dụ 3 (Không cập nhật thông báo Support):** Nhóm hỗ trợ tưởng bản tính năng lớn đã lên hoặc không biết mã phiên bản hotfix đang chạy, trả lời sai cho khách hàng.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Quy trình Git & Lệnh thực thi chuẩn (Hotfix từ Production Tag -> Deploy -> Bắt buộc Back-Merge -> Rebuild RC mới):**
+
+          ```bash
+          # 1. Tạm hoãn Release lớn (v3.5.0-rc.1); tạo nhánh hotfix từ ĐÚNG tag đang chạy trên production (v3.4.0)
+          git fetch --tags
+          git checkout -b hotfix/v3.4.1 v3.4.0
+          # ... Chỉ commit bản vá lỗi thanh toán, test trọng tâm, duyệt khẩn cấp, gắn tag v3.4.1 & deploy prod!
+          git tag -a v3.4.1 -m "Emergency hotfix: fix payment gateway retry config"
+
+          # 2. BẮT BUỘC Back-Merge v3.4.1 vào nhánh Release lớn (release/v3.5.0) & main ngay sau khi prod ổn định
+          git checkout release/v3.5.0
+          git merge --no-ff v3.4.1
+          # Giải quyết conflict trên tệp cấu hình dùng chung (giữ cả bản vá thanh toán + cấu hình tính năng mới!)
+          # Sau khi test lại phần cấu hình & tích hợp -> tạo RC mới v3.5.0-rc.2 (KHÔNG dùng lại artifact rc.1 cũ!)
+          git tag -a v3.5.0-rc.2 -m "RC2 including back-merged hotfix v3.4.1"
+          ```
+
+          **B. CI Guard tự động chặn triển khai `release/*` lên Production nếu chưa chứa tag Production mới nhất (chống ghi đè mất Hotfix!):**
+
+          ```yaml
+          # .github/workflows/prevent-hotfix-overwrite.yml
+          name: Guard Against Overwriting Production Hotfix
+          on:
+            workflow_dispatch:
+              inputs:
+                target_tag: { required: true, type: string }
+                current_prod_tag: { required: true, type: string } # Ví dụ v3.4.1
+          jobs:
+            verify-ancestry:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                  with: { fetch-depth: 0 }
+                - name: Ensure target release contains latest production hotfix commit
+                  run: |
+                    if ! git merge-base --is-ancestor "${{ inputs.current_prod_tag }}" "${{ inputs.target_tag }}"; then
+                      echo "BLOCKED: ${{ inputs.target_tag }} does NOT contain ${{ inputs.current_prod_tag }}! Back-merge & rebuild RC first." >&2
+                      exit 1
+                    fi
+                    echo "PASS: ${{ inputs.target_tag }} safely includes ${{ inputs.current_prod_tag }}."
+          ```
+
+          **C. Mẫu Bản tin Truyền thông Thay đổi & Truy vết Phiên bản gửi Support / Stakeholders:**
+
+          ```markdown
+          ### Release & Incident Change Bulletin
+          - **Production hiện tại:** `v3.4.1` (Emergency Hotfix — đã triển khai lúc `14:20 UTC`, khắc phục lỗi thanh toán trên `payment-config.yml`).
+          - **Trạng thái Release lớn `v3.5.0`:** Đã tạm hoãn từ lịch cũ; đang thực hiện back-merge `v3.4.1` và dựng lại `v3.5.0-rc.2` để QA kiểm tra lại tệp cấu hình chung. Lịch dự kiến mới: `2026-12-01 02:00 UTC`.
+          - **Chuỗi truy vết (Lineage):** `v3.4.0` -> `v3.4.1 (Hotfix)` -> back-merged vào `v3.5.0-rc.2`.
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra tĩnh Workflow Guard YAML & kiểm chứng quan hệ tổ tiên Git (`merge-base --is-ancestor`) trước khi bấm nút deploy `v3.5.0`:**
+            ```bash
+            python3 -c "import yaml; yaml.safe_load(open('.github/workflows/prevent-hotfix-overwrite.yml'))"
+            git merge-base --is-ancestor v3.4.1 v3.5.0-rc.2 && echo "SAFE_TO_DEPLOY"
+            ```
+          - **Case biên thực hành 1:** Nếu bạn dùng `git cherry-pick` thay vì `git merge` khi đưa hotfix về nhánh `release/v3.5.0`, lưu ý `git merge-base --is-ancestor` sẽ trả về `false` (vì hash commit khác nhau!) — nên ưu tiên **`git merge --no-ff`** vào `release/*` và `main` để giữ đồ thị lịch sử truy vết nguyên vẹn, hoặc kiểm tra bằng commit metadata/PR checker.
+          - **Case biên thực hành 2:** Đối với quy trình **Emergency Change (ITIL / CAB)**, cho phép triển khai trước với phê duyệt nhanh của 1 người trực cấp cao (Incident Commander + Service Owner), nhưng bắt buộc hoàn tất **Post-Implementation Review (PIR)** và cập nhật đầy đủ hồ sơ kiểm toán trong vòng 24–48 giờ sau khi xử lý xong sự cố.
         readmeRelated:
           anchorList: []
