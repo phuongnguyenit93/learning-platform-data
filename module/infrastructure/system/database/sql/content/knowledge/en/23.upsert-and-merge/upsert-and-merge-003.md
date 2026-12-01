@@ -1,0 +1,1503 @@
+# PostgreSQL INSERT ON CONFLICT: Inserting New Rows or Handling Duplicate Keys
+
+When an application submits an `INSERT` statement, the corresponding record may already exist: a duplicate product code, an already-registered email, an event redelivered from a queue, or a data import job executed twice. If a table has a `PRIMARY KEY` or `UNIQUE` constraint, a standard insert will be rejected when the key collides.
+
+PostgreSQL provides the **`ON CONFLICT`** clause in `INSERT` to define upfront how to handle conflicts detected by a **matching unique constraint or unique index**:
+
+- **`ON CONFLICT ... DO NOTHING`:** skips the row proposed for insertion if it encounters a conflict within the covered scope.
+- **`ON CONFLICT ... DO UPDATE SET ...`:** updates the existing row instead of creating a duplicate row; this is the **upsert** (*update or insert*) pattern.
+
+Short example:
+
+```sql
+INSERT INTO products (sku, product_name, price)
+VALUES ('MOUSE-01', 'Wireless Mouse', 350.00)
+ON CONFLICT (sku) DO UPDATE
+SET product_name = EXCLUDED.product_name,
+    price = EXCLUDED.price;
+```
+
+If `sku = 'MOUSE-01'` does not exist yet, PostgreSQL **inserts** a new row. If it already exists and there is a unique constraint on `sku`, PostgreSQL **updates** the matching row with the values proposed for insertion.
+
+What matters is properly understanding **which conflicts are handled, how keys are selected, what `EXCLUDED` data represents, how `WHERE` and `RETURNING` work, when an operation still fails, and correctness under concurrent writes**. This lesson belongs to the **Upsert and MERGE** chapter of the Database SQL module, focusing on **PostgreSQL's `INSERT ... ON CONFLICT` syntax**; comparisons with other DBMSs are solely to prevent dialect confusion.
+
+> Hands-on examples use **PostgreSQL**. Statements mutating data on the same table can affect subsequent snippets; to run snippets independently, use `BEGIN ... ROLLBACK` or recreate the sample data. Never run illustrative upsert statements against production tables without understanding their impact.
+
+## 1. Why Use Upsert Instead of SELECT Followed by INSERT?
+
+An intuitive application flow is:
+
+1. Check via `SELECT` whether key `sku` already exists.
+2. If absent, `INSERT`.
+3. If present, `UPDATE`.
+
+Pseudocode example:
+
+```text
+IF NOT EXISTS (SELECT 1 FROM products WHERE sku = 'MOUSE-01')
+    INSERT ...
+ELSE
+    UPDATE ...
+```
+
+The issue is a **write race condition**. Two transactions can check simultaneously:
+
+```text
+Time            Transaction A               Transaction B
+-----------     -----------------------     -----------------------
+t1              SELECT: MOUSE-01 not found
+t2                                          SELECT: MOUSE-01 not found
+t3              INSERT MOUSE-01
+t4                                          INSERT MOUSE-01
+t5              COMMIT
+t6                                          UNIQUE conflict
+```
+
+The "read then decide" step cannot by itself guarantee only one transaction inserts. **A database `UNIQUE` constraint** is the real duplicate preventer. `ON CONFLICT` combines insertion and conflict resolution into a single SQL statement, avoiding a manual `SELECT`-then-`INSERT`/`UPDATE` workflow lacking synchronization.
+
+In PostgreSQL, `INSERT ... ON CONFLICT DO UPDATE` strongly guarantees that **each proposed row will be inserted or updated per policy**, unless an independent error occurs. This guarantee holds even when multiple concurrent sessions touch the same key. However, it **does not eliminate the need for proper unique key design, constraints, transaction error handling, and business idempotency**.
+
+## 2. Creating the Sample Table and Uniqueness Rules
+
+The hands-on dataset consists of products with a unique `sku`, price, stock quantity, and version:
+
+```sql
+CREATE TEMP TABLE demo_products (
+    product_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    sku TEXT NOT NULL,
+    product_name TEXT NOT NULL,
+    price NUMERIC(12, 2) NOT NULL CHECK (price >= 0),
+    stock_qty INTEGER NOT NULL DEFAULT 0 CHECK (stock_qty >= 0),
+    version_no INTEGER NOT NULL DEFAULT 1 CHECK (version_no >= 1),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT uq_demo_products_sku UNIQUE (sku)
+);
+
+INSERT INTO demo_products
+    (sku, product_name, price, stock_qty, version_no)
+VALUES
+    ('P-101', 'Mouse',      350.00, 10, 1),
+    ('P-102', 'Keyboard',   900.00,  5, 2),
+    ('P-103', 'USB Cable',  120.00,  0, 1),
+    ('P-104', 'Monitor',   4200.00,  2, 1);
+
+SELECT sku, product_name, price, stock_qty, version_no
+FROM demo_products
+ORDER BY sku;
+```
+
+Logical output:
+
+| sku | product_name | price | stock_qty | version_no |
+|---|---|---:|---:|---:|
+| P-101 | Mouse | 350.00 | 10 | 1 |
+| P-102 | Keyboard | 900.00 | 5 | 2 |
+| P-103 | USB Cable | 120.00 | 0 | 1 |
+| P-104 | Monitor | 4200.00 | 2 | 1 |
+
+Two key identifiers:
+
+- `product_id` is the **primary key** generated by PostgreSQL; each row gets an internal ID.
+- `sku` is protected by **`UNIQUE(sku)`**: two distinct products cannot share the same `sku`.
+
+All subsequent `ON CONFLICT (sku)` examples rely on `uq_demo_products_sku`. Without a unique constraint on `sku`, PostgreSQL **does not treat two rows with the same SKU as a conflict**; with `DO UPDATE` naming `(sku)`, it raises an error because no matching unique/exclusion arbiter exists.
+
+### 2.1. Conflict Is a Constraint/Index Concept, Not "Values Looking Similar"
+
+Two products sharing `product_name = 'Mouse'` can still be inserted if the name has no `UNIQUE` constraint. Conversely, two products with identical `sku` violate `uq_demo_products_sku` even if their names, prices, and other columns differ.
+
+Therefore:
+
+```sql
+-- Conflict on SKU, if P-101 already exists:
+INSERT INTO demo_products (sku, product_name, price)
+VALUES ('P-101', 'Mouse 2', 400);
+```
+
+fails with a unique violation (typically SQLSTATE `23505`) unless conflict handling is declared.
+
+`ON CONFLICT` does not magically infer "the same entity" in a human sense. **You must pick the right unique key per business rules**.
+
+## 3. INSERT ... ON CONFLICT Syntax Skeleton
+
+Abbreviated forms:
+
+```sql
+INSERT INTO target_table [(column_list)]
+VALUES (...)
+ON CONFLICT [conflict_target]
+DO NOTHING
+[RETURNING ...];
+```
+
+or:
+
+```sql
+INSERT INTO target_table AS t [(column_list)]
+VALUES (...)
+ON CONFLICT conflict_target
+DO UPDATE SET
+    column_1 = expression_1,
+    column_2 = expression_2
+[WHERE update_condition]
+[RETURNING ...];
+```
+
+In PostgreSQL, common `conflict_target` forms are:
+
+```sql
+ON CONFLICT (column_name)
+
+ON CONFLICT (column_1, column_2)
+
+ON CONFLICT ON CONSTRAINT constraint_name
+
+ON CONFLICT (column_1, column_2)
+    WHERE index_predicate
+```
+
+When a unique index is built on an expression, the conflict target can also use the matching expression, such as `ON CONFLICT (lower(email))`.
+
+**Rules to remember:**
+
+- `DO NOTHING`: may **omit the conflict target**, or state it explicitly.
+- `DO UPDATE`: **must include a conflict target** so PostgreSQL knows which conflicting row to update.
+- `DO UPDATE SET`: specifies the columns to update; it does not automatically update every column from `INSERT`.
+- `EXCLUDED.column`: the value **proposed for insertion** for that column.
+- `WHERE` placed after `DO UPDATE SET`: **condition determining whether to update the conflicting row**, not a condition for picking the unique index.
+- `RETURNING`: returns rows actually inserted or updated according to the statement's semantics.
+
+Do not confuse `ON CONFLICT` with foreign key `ON DELETE CASCADE` or `ON UPDATE CASCADE`; they are completely separate mechanisms.
+
+## 4. DO NOTHING: Skipping Duplicate-Key Rows
+
+Example inserting two rows: one existing SKU and one new SKU.
+
+```sql
+INSERT INTO demo_products (sku, product_name, price, stock_qty)
+VALUES
+    ('P-101', 'Mouse imported again', 360.00, 7),
+    ('P-105', 'Laptop Stand',         550.00, 4)
+ON CONFLICT (sku) DO NOTHING
+RETURNING product_id, sku, product_name;
+```
+
+On the initial sample table:
+
+- `P-101` already exists → **skips** the proposed row.
+- `P-105` does not exist yet → **inserts** the new row.
+- `RETURNING` returns only `P-105`, not `P-101`.
+- Record `P-101` retains name `Mouse`, price `350.00`, stock `10`.
+
+`DO NOTHING` is ideal when ingesting data by unique key with a **"keep existing if already present"** policy. For example, a batch might be resent when the operator wants to preserve the first stored record.
+
+### 4.1. Omitting the Target with DO NOTHING
+
+PostgreSQL also permits:
+
+```sql
+INSERT INTO demo_products (sku, product_name, price)
+VALUES ('P-101', 'Duplicate ignored', 399.00)
+ON CONFLICT DO NOTHING;
+```
+
+When omitting the conflict target, `DO NOTHING` applies to conflicts on any valid unique constraints/indexes usable as arbiters; in those cases, PostgreSQL skips the row instead of failing on a duplicate key.
+
+**Important distinction:** Writing `ON CONFLICT (sku)` explicitly says **only handle conflicts on the `sku` key**. Omitting the target accepts skipping conflicts on any other eligible unique keys. That can mask unexpected invalid data if the table has multiple uniqueness rules.
+
+For critical data, explicitly naming the business key makes the deduplication policy clear to readers.
+
+### 4.2. DO NOTHING Does Not Ignore All Error Types
+
+`ON CONFLICT DO NOTHING` **does not turn `INSERT` into "ignore every error"**:
+
+- `price < 0` still violates `CHECK(price >= 0)`.
+- Missing `sku` or `product_name` violates `NOT NULL`.
+- Non-existent foreign key references still violate `FOREIGN KEY`.
+- Unparseable numeric values still fail type conversion.
+- Trigger errors or permission errors still cause the statement to fail.
+
+Example:
+
+```sql
+-- Still fails CHECK despite ON CONFLICT DO NOTHING.
+INSERT INTO demo_products (sku, product_name, price)
+VALUES ('P-ERR', 'Invalid product', -100)
+ON CONFLICT DO NOTHING;
+```
+
+`ON CONFLICT` is designed for a **specific class of uniqueness conflicts**, not as a replacement for data validation and cleansing.
+
+### 4.3. DO NOTHING with Two Duplicate Rows Inside VALUES
+
+```sql
+INSERT INTO demo_products (sku, product_name, price)
+VALUES
+    ('P-109', 'Item A', 100),
+    ('P-109', 'Item B', 150)
+ON CONFLICT (sku) DO NOTHING;
+```
+
+If `P-109` does not exist yet, only one of those rows can be inserted; the remaining row hits the unique conflict and is skipped by `DO NOTHING`. **Do not rely on arbitrary/unguaranteed pipeline ordering to turn this into a "last record wins" rule**.
+
+If business logic requires keeping the row with the higher version or newer timestamp, **deduplicate the input using deterministic criteria** before inserting rather than letting accidental processing order dictate the stored value.
+
+## 5. DO UPDATE: Updating Existing Rows
+
+Next scenario: insert new rows; if the SKU already exists, update name, price, and stock from the incoming data.
+
+```sql
+INSERT INTO demo_products AS p
+    (sku, product_name, price, stock_qty, version_no)
+VALUES
+    ('P-102', 'Mechanical Keyboard', 950.00, 7, 3),
+    ('P-106', 'USB Adapter',         180.00, 6, 1)
+ON CONFLICT (sku) DO UPDATE
+SET product_name = EXCLUDED.product_name,
+    price        = EXCLUDED.price,
+    stock_qty    = EXCLUDED.stock_qty,
+    version_no   = EXCLUDED.version_no,
+    updated_at   = CURRENT_TIMESTAMP
+RETURNING product_id, sku, product_name, price, stock_qty, version_no;
+```
+
+On the sample data:
+
+- `P-102` already exists → updated to name `Mechanical Keyboard`, price `950.00`, stock `7`, version `3`.
+- `P-106` does not exist yet → new row inserted with price `180.00`, stock `6`, version `1`.
+- Both **inserted** and **updated** rows appear in `RETURNING`.
+
+### 5.1. What Does EXCLUDED Represent?
+
+Inside `ON CONFLICT DO UPDATE`, PostgreSQL provides the special alias **`EXCLUDED`** representing **the input row that was proposed for insertion and encountered a conflict**.
+
+In the example:
+
+```sql
+EXCLUDED.product_name
+EXCLUDED.price
+EXCLUDED.stock_qty
+EXCLUDED.version_no
+```
+
+are the values from the `VALUES` row corresponding to the current SKU.
+
+Meanwhile:
+
+```sql
+p.product_name
+p.price
+p.stock_qty
+p.version_no
+```
+
+represent the **values of the existing row in the target table** prior to updating at the moment the conflict is processed.
+
+Do not treat `EXCLUDED` as a real table you can run `SELECT * FROM EXCLUDED` against in arbitrary SQL. It is a special reference valid **within the context of `ON CONFLICT DO UPDATE`**.
+
+### 5.2. SET Modifies Only Assigned Columns
+
+```sql
+INSERT INTO demo_products (sku, product_name, price)
+VALUES ('P-101', 'Mouse Premium', 499.00)
+ON CONFLICT (sku) DO UPDATE
+SET price = EXCLUDED.price;
+```
+
+Since `P-101` already exists, only `price` changes to `499.00`. The `product_name` column **keeps its existing name**, because even though `INSERT` proposed `Mouse Premium`, `SET` did not request updating it.
+
+Remaining columns also stay intact, aside from any changes caused by triggers or other configured DBMS mechanisms. Never assume `DO UPDATE` automatically copies the entire proposed row over the existing row.
+
+### 5.3. Writing Expressions Combining Existing and Incoming Rows
+
+A common case is adding incoming stock from a receiving slip. Here, `stock_qty` in the input represents the **incoming delta**, not the absolute inventory balance.
+
+```sql
+INSERT INTO demo_products AS p
+    (sku, product_name, price, stock_qty)
+VALUES
+    ('P-103', 'USB Cable', 120.00, 4),
+    ('P-107', 'HDMI Cable', 290.00, 6)
+ON CONFLICT (sku) DO UPDATE
+SET stock_qty = p.stock_qty + EXCLUDED.stock_qty,
+    updated_at = CURRENT_TIMESTAMP
+RETURNING sku, stock_qty;
+```
+
+If `P-103` currently has stock 0, the post-conflict balance is **4**. If `P-107` does not exist yet, it is inserted with stock **6**.
+
+Comparison:
+
+| SET Expression | Meaning |
+|---|---|
+| `stock_qty = EXCLUDED.stock_qty` | **Replaces** existing stock with the new value |
+| `stock_qty = p.stock_qty + EXCLUDED.stock_qty` | **Accumulates** incoming quantity onto existing stock |
+| `price = EXCLUDED.price` | Uses the price sent in the new record |
+| `updated_at = CURRENT_TIMESTAMP` | Records the timestamp on the **UPDATE** branch |
+
+**Idempotency warning:** the accumulation pattern is **unsafe if the same receiving slip is resent** without a dedicated event key. Upserting by SKU with `SET stock_qty = stock_qty + delta` adds the quantity a second time on retry. For financial or inventory balances, you need an event identifier key, a ledger table, or replay protection rather than assuming `ON CONFLICT` makes every update idempotent.
+
+### 5.4. Target Table Aliases Prevent Ambiguity
+
+You can write:
+
+```sql
+INSERT INTO demo_products AS p (sku, product_name, price)
+VALUES ('P-102', 'Keyboard', 990)
+ON CONFLICT (sku) DO UPDATE
+SET price = EXCLUDED.price,
+    updated_at = CURRENT_TIMESTAMP
+WHERE p.price IS DISTINCT FROM EXCLUDED.price;
+```
+
+Alias `p` distinguishes the existing row (`p.price`) from the proposed row (`EXCLUDED.price`). In PostgreSQL, once you alias the target table, use that alias in all necessary references.
+
+The name `EXCLUDED` has special meaning inside upsert. If a real table happens to be named `excluded`, give it a different alias to avoid name collisions.
+
+## 6. DO UPDATE ... WHERE: Conditional Updates
+
+Sometimes you do not want every import to overwrite an existing row. For instance, only accept data from a **newer version**.
+
+The sample table has a `version_no` column. Query:
+
+```sql
+INSERT INTO demo_products AS p
+    (sku, product_name, price, stock_qty, version_no)
+VALUES
+    ('P-102', 'Older Keyboard',  850.00, 5, 2),
+    ('P-104', 'Monitor 4K',     4900.00, 3, 4),
+    ('P-108', 'Docking Station', 1700.00, 2, 2)
+ON CONFLICT (sku) DO UPDATE
+SET product_name = EXCLUDED.product_name,
+    price        = EXCLUDED.price,
+    stock_qty    = EXCLUDED.stock_qty,
+    version_no   = EXCLUDED.version_no,
+    updated_at   = CURRENT_TIMESTAMP
+WHERE p.version_no < EXCLUDED.version_no
+RETURNING sku, version_no, price;
+```
+
+Assuming section 5 was run so `P-102` has `version_no = 3`:
+
+| SKU | Stored Version | Incoming Version | Effect |
+|---|---:|---:|---|
+| P-102 | 3 | 2 | **Not updated** because 3 is not less than 2 |
+| P-104 | 1 | 4 | **Updated** to version 4 |
+| P-108 | Not present | 2 | **Inserted** new row |
+
+`WHERE` in the `DO UPDATE` branch is evaluated **after a conflicting row is found**. If the condition is false, PostgreSQL **does not update that conflicting row**, and it does not appear in `RETURNING`. Notably, the conflicting row may **still be locked** while checking the condition, even if `WHERE` ultimately prevents the update.
+
+### 6.1. Two Completely Different WHERE Clauses
+
+Compare:
+
+```sql
+-- Conflict target WHERE: selects the matching partial unique index.
+ON CONFLICT (tenant_id, user_id)
+    WHERE deleted_at IS NULL
+DO UPDATE SET ...
+
+-- UPDATE action WHERE: decides whether to update the matched row.
+ON CONFLICT (sku)
+DO UPDATE SET version_no = EXCLUDED.version_no
+WHERE p.version_no < EXCLUDED.version_no
+```
+
+They differ in **position, purpose, and evaluation timing**:
+
+- `WHERE` right after `ON CONFLICT (columns)` is an **index predicate** used to infer a matching **partial unique index**.
+- `WHERE` after `DO UPDATE SET ...` is an **update filter condition** applied to the existing row.
+
+Never put `WHERE p.version_no < EXCLUDED.version_no` inside the conflict target: `EXCLUDED` is not valid or meaningful in a unique index predicate declaration.
+
+### 6.2. Skip UPDATE When Values Are Unchanged
+
+If you only want to avoid rewriting when data is identical:
+
+```sql
+INSERT INTO demo_products AS p (sku, product_name, price)
+VALUES ('P-101', 'Mouse', 350.00)
+ON CONFLICT (sku) DO UPDATE
+SET product_name = EXCLUDED.product_name,
+    price = EXCLUDED.price,
+    updated_at = CURRENT_TIMESTAMP
+WHERE
+    (p.product_name, p.price)
+    IS DISTINCT FROM
+    (EXCLUDED.product_name, EXCLUDED.price);
+```
+
+`IS DISTINCT FROM` evaluates to a definitive boolean even when either side holds `NULL`, unlike `<>` which can return `UNKNOWN`. Although the sample table declares name and price `NOT NULL`, this pattern is especially valuable with nullable columns.
+
+When values do not differ, no update occurs and `updated_at` is not refreshed. This is useful for cutting redundant updates, unnecessary trigger/audit noise, and replication traffic.
+
+**However**, if business requirements mandate recording a fresh receipt timestamp even when payload content is unchanged, do not skip the UPDATE; follow the data contract.
+
+## 7. Conflict Target: How Does PostgreSQL Know Which Key Conflicts?
+
+### 7.1. Inferring a Unique Index by Columns
+
+Common form:
+
+```sql
+ON CONFLICT (sku) DO UPDATE SET ...
+```
+
+PostgreSQL looks up a **matching unique index** for the listed columns/expressions to act as the **arbiter**. On the sample table, `uq_demo_products_sku` provides the needed unique index on `sku`.
+
+Advantages of specifying columns:
+
+- Clearly expresses the business key.
+- Avoids hard-coding a specific constraint name.
+- In many cases, continues working if one unique index is replaced by an **equivalent** index, such as during an index rebuild.
+
+`ON CONFLICT (sku)` does not mean "find any index starting with `sku`". If the only unique index is on the **pair `(tenant_id, sku)`**, specifying just `(sku)` is insufficient for PostgreSQL to find a valid arbiter.
+
+### 7.2. Using the Constraint Name via ON CONSTRAINT
+
+The sample table named its constraint:
+
+```sql
+CONSTRAINT uq_demo_products_sku UNIQUE (sku)
+```
+
+So you can write:
+
+```sql
+INSERT INTO demo_products (sku, product_name, price)
+VALUES ('P-101', 'Mouse', 350.00)
+ON CONFLICT ON CONSTRAINT uq_demo_products_sku
+DO UPDATE SET price = EXCLUDED.price;
+```
+
+This form explicitly names the **constraint**, which is helpful when code wants to bind strictly to a named business constraint. Renaming or replacing the constraint may require updating the code.
+
+**Distinction:** `ON CONFLICT ON CONSTRAINT ...` requires a valid **constraint name**. A standalone **unique index**, especially a **partial unique index**, does not necessarily have a constraint of that name to reference this way.
+
+### 7.3. Multi-Column Composite Keys
+
+In a multi-tenant system, SKU may be unique only **within each tenant**.
+
+```sql
+CREATE TEMP TABLE demo_tenant_products (
+    tenant_id INTEGER NOT NULL,
+    sku TEXT NOT NULL,
+    product_name TEXT NOT NULL,
+    price NUMERIC(12,2) NOT NULL CHECK (price >= 0),
+    PRIMARY KEY (tenant_id, sku)
+);
+```
+
+Upserting with the full composite key:
+
+```sql
+INSERT INTO demo_tenant_products AS p
+    (tenant_id, sku, product_name, price)
+VALUES
+    (10, 'P-001', 'Mouse Tenant 10', 350),
+    (20, 'P-001', 'Mouse Tenant 20', 390)
+ON CONFLICT (tenant_id, sku) DO UPDATE
+SET product_name = EXCLUDED.product_name,
+    price = EXCLUDED.price;
+```
+
+Two rows with the same SKU across different tenants **do not conflict** because the primary key is the pair `(tenant_id, sku)`. Subsequent imports for tenant 10 should update only tenant 10's product.
+
+Never write `ON CONFLICT (sku)` on a schema with `PRIMARY KEY (tenant_id, sku)` expecting PostgreSQL to guess the current tenant. All **components of the key** are needed to prevent cross-tenant data mixing.
+
+### 7.4. Expression Unique Index: Case-Insensitive Email Example
+
+Suppose business logic treats `'User@Example.Test'` and `'user@example.test'` as the same email under application normalization rules.
+
+```sql
+CREATE TEMP TABLE demo_contacts (
+    contact_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    email TEXT NOT NULL,
+    display_name TEXT NOT NULL
+);
+
+CREATE UNIQUE INDEX ux_demo_contacts_email_ci
+ON demo_contacts ((lower(email)));
+
+INSERT INTO demo_contacts (email, display_name)
+VALUES ('User@Example.Test', 'Initial user');
+
+INSERT INTO demo_contacts AS c (email, display_name)
+VALUES ('user@example.test', 'Updated user')
+ON CONFLICT (lower(email)) DO UPDATE
+SET display_name = EXCLUDED.display_name
+RETURNING contact_id, email, display_name;
+```
+
+Here the arbiter is the **expression `lower(email)`**, not `email` directly. A row with different casing still conflicts via the expression unique index; the operation updates `display_name` while **not necessarily altering the stored email casing**.
+
+Consider collations, Unicode normalization, domain rules, and localization before declaring `lower(email)` a complete email identity policy. This example focuses on illustrating an **expression unique index** and its matching conflict target.
+
+## 8. Partial Unique Index: Upserting Within a Conditional Subset
+
+A common rule: each user in a tenant may have **at most one non-soft-deleted subscription**, while multiple deleted historical subscriptions are allowed.
+
+Table definition:
+
+```sql
+CREATE TEMP TABLE demo_subscriptions (
+    subscription_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    tenant_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    plan_name TEXT NOT NULL,
+    deleted_at TIMESTAMPTZ
+);
+
+CREATE UNIQUE INDEX ux_demo_live_subscription
+ON demo_subscriptions (tenant_id, user_id)
+WHERE deleted_at IS NULL;
+```
+
+Only rows with `deleted_at IS NULL` belong to this unique index. Soft-deleted rows do not block another active row with the same `(tenant_id, user_id)` from being created.
+
+### 8.1. ON CONFLICT with a Partial Index Predicate
+
+```sql
+INSERT INTO demo_subscriptions AS s
+    (tenant_id, user_id, plan_name, deleted_at)
+VALUES (10, 100, 'PRO', NULL)
+ON CONFLICT (tenant_id, user_id)
+    WHERE deleted_at IS NULL
+DO UPDATE
+SET plan_name = EXCLUDED.plan_name
+RETURNING subscription_id, tenant_id, user_id, plan_name;
+```
+
+If an **undeleted** subscription already exists for pair (10,100), PostgreSQL updates `plan_name`. If only historical rows with `deleted_at IS NOT NULL` exist, a new active row is inserted.
+
+**Important:** `WHERE deleted_at IS NULL` after the conflict target is the **predicate used to infer the partial unique index**. It is not a separate condition deciding whether to update the conflicting row.
+
+### 8.2. Why Not Use ON CONSTRAINT with This Index Name?
+
+`ux_demo_live_subscription` is a **standalone unique index with a `WHERE` clause**, not a regular `UNIQUE` constraint callable via `ON CONSTRAINT`. The standard approach here is **specifying the columns and predicate** in the conflict target, as shown above.
+
+### 8.3. Caution When the Table Has Another Unique Index
+
+If the same table also carries a **non-partial** unique index on `(tenant_id, user_id)`, that index/constraint will forbid historical duplicates as well, defeating soft delete. During arbiter inference, PostgreSQL follows rules for eligible unique indexes where a non-partial unique index can also be inferred even when a conflict target specifies a predicate.
+
+Hence the schema must **accurately model the uniqueness rule** before writing upserts; adding a predicate to `ON CONFLICT` cannot fix an overly broad unique constraint.
+
+## 9. NULL and UNIQUE: Not Every Missing Value Conflicts
+
+In PostgreSQL, a standard `UNIQUE` constraint defaults to permitting **multiple `NULL` values** in a nullable column, because `NULL` is treated differently from concrete values for uniqueness checks.
+
+```sql
+CREATE TEMP TABLE demo_external_refs (
+    ref_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    external_code TEXT UNIQUE,
+    description TEXT NOT NULL
+);
+
+INSERT INTO demo_external_refs (external_code, description)
+VALUES
+    (NULL, 'Imported without code A'),
+    (NULL, 'Imported without code B')
+ON CONFLICT (external_code) DO UPDATE
+SET description = EXCLUDED.description;
+```
+
+Both rows are inserted because `external_code = NULL` is not considered a duplicate key by default unique constraints.
+
+### 9.1. PostgreSQL 15+: UNIQUE NULLS NOT DISTINCT
+
+If business logic wants **at most one row with a `NULL` key**, PostgreSQL 15+ supports:
+
+```sql
+-- PostgreSQL 15+
+CREATE TEMP TABLE demo_nullable_codes (
+    item_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    external_code TEXT,
+    note TEXT,
+    CONSTRAINT uq_demo_nullable_code
+        UNIQUE NULLS NOT DISTINCT (external_code)
+);
+```
+
+With this constraint, two rows with `external_code NULL` trigger a **unique conflict** under the `NULLS NOT DISTINCT` policy:
+
+```sql
+INSERT INTO demo_nullable_codes (external_code, note)
+VALUES (NULL, 'First note')
+ON CONFLICT (external_code) DO UPDATE
+SET note = EXCLUDED.note;
+
+INSERT INTO demo_nullable_codes (external_code, note)
+VALUES (NULL, 'Updated note')
+ON CONFLICT (external_code) DO UPDATE
+SET note = EXCLUDED.note;
+```
+
+After both statements, only **one** row holds `external_code NULL` with the updated note.
+
+**Version note:** do not use `UNIQUE NULLS NOT DISTINCT` on PostgreSQL older than 15. Before choosing a nullable key model, consider whether a missing business code should be allowed at all; often `NOT NULL` plus an explicit identifier rule is cleaner than a nullable key.
+
+### 9.2. Composite Keys Containing NULL
+
+With `UNIQUE (tenant_id, external_code)`, if `external_code` can be `NULL`, default PostgreSQL behavior allows multiple rows for the same `tenant_id` with `NULL external_code`. Do not assume composite keys treat `NULL`s as equal. If business rules demand strict uniqueness on missing values, use `NOT NULL` or `NULLS NOT DISTINCT` where version and semantics fit.
+
+## 10. Which Conflicts Can ON CONFLICT Handle?
+
+PostgreSQL's `ON CONFLICT` relies on **matching unique indexes/constraints** as arbiters:
+
+- Standard `PRIMARY KEY` is backed by a unique index.
+- Standard `UNIQUE` is backed by a unique index.
+- Expression unique indexes or partial unique indexes can be inferred if the conflict target matches.
+- `DO NOTHING` can handle certain **exclusion** constraint conflicts within PostgreSQL's supported scope.
+- `DO UPDATE` **does not use exclusion constraints as arbiters**.
+- **Deferrable** constraints are not supported as standard PostgreSQL `ON CONFLICT` arbiters.
+
+Additionally, `ON CONFLICT` is **not** an automatic handler for `FOREIGN KEY`, `CHECK`, `NOT NULL`, type errors, trigger errors, or RLS violations. Those independent errors can still fail the statement.
+
+### 10.1. Having Only a Regular Index, Not a Unique Index
+
+```sql
+CREATE TEMP TABLE demo_labels (
+    label_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    label_name TEXT NOT NULL
+);
+
+CREATE INDEX idx_demo_labels_name ON demo_labels(label_name);
+```
+
+`idx_demo_labels_name` is a **non-unique** index. The following statement has no valid arbiter for `label_name`:
+
+```sql
+-- No UNIQUE(label_name), so DO UPDATE by name is invalid.
+INSERT INTO demo_labels (label_name)
+VALUES ('important')
+ON CONFLICT (label_name) DO UPDATE
+SET label_name = EXCLUDED.label_name;
+```
+
+PostgreSQL does not infer "business key uniqueness" from an ordinary lookup index. If label names must be unique, define an appropriate **unique constraint/index** first.
+
+### 10.2. Conflicting on a Different Key Than the Target
+
+A table with two separate unique constraints, e.g., `username` and `email`:
+
+```sql
+CREATE TEMP TABLE demo_users (
+    user_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    username TEXT NOT NULL UNIQUE,
+    email TEXT NOT NULL UNIQUE
+);
+
+INSERT INTO demo_users (username, email)
+VALUES ('an', 'an@example.test');
+```
+
+Suppose you run:
+
+```sql
+INSERT INTO demo_users (username, email)
+VALUES ('other', 'an@example.test')
+ON CONFLICT (username) DO UPDATE
+SET email = EXCLUDED.email;
+```
+
+`username = 'other'` does not collide, yet `email = 'an@example.test'` does. Because the statement only handles conflicts on **`username`**, the `email` collision still raises a **`UNIQUE` error**.
+
+Likewise, even when a row conflicts on the chosen arbiter and enters update, the `SET` clause can violate another unique constraint, CHECK, or FK and fail the statement. Upsert is not a blanket bypass for all constraints.
+
+### 10.3. Targetless DO NOTHING on a Multi-UNIQUE Table
+
+```sql
+INSERT INTO demo_users (username, email)
+VALUES ('other', 'an@example.test')
+ON CONFLICT DO NOTHING
+RETURNING user_id;
+```
+
+Omitting the target allows PostgreSQL to skip the row due to the unique conflict on `email`. The query returns **no `RETURNING` rows** in this case.
+
+Yet "skip on conflict against **any** unique key" may violate business intent: a duplicate email with a different username might warrant investigation rather than silent dropping. Define an explicit policy per key.
+
+## 11. RETURNING: Knowing Which Rows Were Actually Affected
+
+PostgreSQL supports `RETURNING` after `INSERT ... ON CONFLICT`:
+
+```sql
+INSERT INTO demo_products (sku, product_name, price)
+VALUES
+    ('P-101', 'Mouse', 350),
+    ('P-110', 'USB Hub', 480)
+ON CONFLICT (sku) DO NOTHING
+RETURNING product_id, sku, product_name;
+```
+
+If `P-101` already exists, only the newly inserted `P-110` is returned. This lets the application know **which rows were inserted** in the same statement.
+
+With `DO UPDATE`:
+
+```sql
+INSERT INTO demo_products AS p (sku, product_name, price)
+VALUES
+    ('P-101', 'Mouse v2', 380),
+    ('P-111', 'Desk Lamp',  620)
+ON CONFLICT (sku) DO UPDATE
+SET product_name = EXCLUDED.product_name,
+    price = EXCLUDED.price
+RETURNING product_id, sku, product_name, price;
+```
+
+Output includes rows **inserted or updated**. However, in this `RETURNING product_id, sku,...` list, **no column automatically indicates whether the branch was INSERT or UPDATE**.
+
+### 11.1. Do Not Depend on RETURNING Order
+
+Never assume `RETURNING` rows appear in the exact order of `VALUES` tuples, or that auto-generated IDs increment contiguously to correlate back to source rows. In ingestion pipelines, use **`sku`/business key or a correlation key** for reconciliation.
+
+### 11.2. DO UPDATE WHERE False: Nothing in RETURNING
+
+```sql
+INSERT INTO demo_products AS p
+    (sku, product_name, price, version_no)
+VALUES ('P-102', 'Older name', 100, 1)
+ON CONFLICT (sku) DO UPDATE
+SET product_name = EXCLUDED.product_name,
+    price = EXCLUDED.price,
+    version_no = EXCLUDED.version_no
+WHERE p.version_no < EXCLUDED.version_no
+RETURNING sku, version_no;
+```
+
+If `P-102` is already at version 2 or 3, the predicate fails, so that row is **not updated and not returned**. An empty `RETURNING` set can mean all rows were skipped by `DO NOTHING` or all `DO UPDATE WHERE` predicates evaluated false; the application must interpret it using knowledge of the statement it sent.
+
+### 11.3. Avoid System Columns to Distinguish Insert vs. Update
+
+You may encounter the trick `RETURNING (xmax = 0) AS inserted` to guess the branch from a PostgreSQL system column. That couples business logic to **internal MVCC details**, rather than a portable or stable operation contract. When reliable auditing is needed, use explicit business flags, event tables, audit triggers, or version-appropriate pre/post row tracking features.
+
+## 12. Multi-Row INSERT and the Intra-Batch Duplicate Trap
+
+This is a critical scenario in bulk ingestion.
+
+```sql
+INSERT INTO demo_products AS p
+    (sku, product_name, price)
+VALUES
+    ('P-120', 'Item A', 100),
+    ('P-120', 'Item B', 200)
+ON CONFLICT (sku) DO UPDATE
+SET product_name = EXCLUDED.product_name,
+    price = EXCLUDED.price;
+```
+
+Both input rows share `sku = 'P-120'`. With `DO UPDATE`, PostgreSQL forbids a single upsert statement from **affecting the same target row multiple times**. It raises an error like:
+
+```text
+ON CONFLICT DO UPDATE command cannot affect row a second time
+```
+
+This is a **cardinality violation** (typically SQLSTATE `21000`). It occurs even if `P-120` did not exist beforehand, because the first row inserts it and the second row attempts to update that exact row within the same statement.
+
+**Never assume "the later VALUES tuple wins"** in `DO UPDATE`. PostgreSQL requires deduplicating the input set or splitting statements appropriately.
+
+### 12.1. DO NOTHING vs. DO UPDATE on Duplicate Sources
+
+With `DO NOTHING`, a duplicate row can be skipped without attempting a second update on the same row. Yet if you need to choose **which record** among duplicates is valid, put that selection logic into the **source query**.
+
+### 12.2. Using ROW_NUMBER to Deduplicate Before Upsert
+
+Suppose a staging table holds multiple lines for the same SKU, each with a source line number:
+
+```sql
+CREATE TEMP TABLE demo_product_stage (
+    source_line_no INTEGER PRIMARY KEY,
+    sku TEXT NOT NULL,
+    product_name TEXT NOT NULL,
+    price NUMERIC(12,2) NOT NULL,
+    stock_qty INTEGER NOT NULL,
+    version_no INTEGER NOT NULL
+);
+
+INSERT INTO demo_product_stage
+    (source_line_no, sku, product_name, price, stock_qty, version_no)
+VALUES
+    (1, 'P-130', 'Lamp old',  500, 4, 1),
+    (2, 'P-130', 'Lamp new',  650, 5, 2),
+    (3, 'P-131', 'Speaker',  990, 3, 1),
+    (4, 'P-102', 'Keyboard patch', 975, 8, 4);
+```
+
+Select the **highest version**, breaking ties by higher `source_line_no`:
+
+```sql
+WITH ranked AS (
+    SELECT
+        s.*,
+        ROW_NUMBER() OVER (
+            PARTITION BY s.sku
+            ORDER BY s.version_no DESC, s.source_line_no DESC
+        ) AS rn
+    FROM demo_product_stage AS s
+),
+selected AS (
+    SELECT sku, product_name, price, stock_qty, version_no
+    FROM ranked
+    WHERE rn = 1
+)
+INSERT INTO demo_products AS p
+    (sku, product_name, price, stock_qty, version_no)
+SELECT sku, product_name, price, stock_qty, version_no
+FROM selected
+WHERE TRUE
+ON CONFLICT (sku) DO UPDATE
+SET product_name = EXCLUDED.product_name,
+    price = EXCLUDED.price,
+    stock_qty = EXCLUDED.stock_qty,
+    version_no = EXCLUDED.version_no,
+    updated_at = CURRENT_TIMESTAMP
+WHERE p.version_no < EXCLUDED.version_no
+RETURNING sku, product_name, version_no;
+```
+
+Explanation:
+
+1. `ROW_NUMBER() PARTITION BY sku` partitions rows by product SKU.
+2. `ORDER BY version_no DESC, source_line_no DESC` picks a representative row **deterministically**.
+3. `WHERE rn = 1` guarantees at most one source row per SKU.
+4. `INSERT ... SELECT` feeds the deduplicated dataset.
+5. `ON CONFLICT (sku) DO UPDATE` updates only when the incoming version is **newer** than the stored version.
+6. `RETURNING` lists rows actually inserted or updated.
+
+`WHERE TRUE` after `FROM selected` here explicitly prevents `ON CONFLICT` from being misparsed as `JOIN ... ON` syntax in complex `INSERT ... SELECT` forms. When `WHERE rn = 1` is directly in the `SELECT`, this extra filter is unnecessary; it simply clarifies structure in the `selected` CTE example.
+
+### 12.3. Do Not Use DISTINCT When Records Have Differing Columns
+
+`SELECT DISTINCT sku, product_name, price, ...` will not collapse two `P-130` rows if their names or prices differ. To get **one row per SKU**, determine the winning row per business rules and use `ROW_NUMBER()`, PostgreSQL's `DISTINCT ON`, or an explicit grouping strategy.
+
+PostgreSQL `DISTINCT ON` example:
+
+```sql
+SELECT DISTINCT ON (sku)
+    sku, product_name, price, stock_qty, version_no
+FROM demo_product_stage
+ORDER BY sku, version_no DESC, source_line_no DESC;
+```
+
+This yields exactly one row per `sku`, picking the newer version. It is an alternative **source deduplication** technique, not an `ON CONFLICT` tie-breaking feature.
+
+## 13. INSERT ... SELECT and ON CONFLICT
+
+Upserts are not limited to `VALUES` sources. PostgreSQL supports:
+
+```sql
+INSERT INTO demo_products AS p
+    (sku, product_name, price, stock_qty, version_no)
+SELECT
+    s.sku,
+    s.product_name,
+    s.price,
+    s.stock_qty,
+    s.version_no
+FROM demo_product_stage AS s
+WHERE s.source_line_no >= 3
+ON CONFLICT (sku) DO UPDATE
+SET product_name = EXCLUDED.product_name,
+    price = EXCLUDED.price,
+    stock_qty = EXCLUDED.stock_qty,
+    version_no = EXCLUDED.version_no
+WHERE p.version_no < EXCLUDED.version_no;
+```
+
+Key takeaways:
+
+- `INSERT ... SELECT` can supply **0, 1, or many** rows.
+- `ON CONFLICT` applies to every row produced by `SELECT`.
+- If multiple `SELECT` rows produce the same target key, the **row affected twice by DO UPDATE** error still occurs.
+- `SELECT WHERE` **filters source rows**.
+- `DO UPDATE WHERE` **filters the update action on conflicting rows**.
+
+### 13.1. Mind the ON Syntax Ambiguity After INSERT ... SELECT
+
+PostgreSQL can hit a grammar ambiguity between `ON CONFLICT` and `JOIN ... ON` in certain `INSERT ... SELECT` queries. PostgreSQL documentation recommends adding a `WHERE` clause to `SELECT`—even `WHERE TRUE` when no filter is needed—so the parser recognizes the boundary:
+
+```sql
+INSERT INTO demo_products (sku, product_name, price)
+SELECT sku, product_name, price
+FROM demo_product_stage
+WHERE TRUE
+ON CONFLICT (sku) DO NOTHING;
+```
+
+This is a practical detail when generating SQL programmatically; `WHERE TRUE` does not alter the rowset, only disambiguates the grammar.
+
+### 13.2. When Input Data Has CHECK/FK Violations
+
+Even though `ON CONFLICT DO UPDATE` updates existing SKUs, source rows must still satisfy data types, constraints, and valid branch values. A row with `price = -1` is not "auto-corrected" just because its SKU exists. Validate data in staging and route bad rows per ingestion rules.
+
+## 14. Idempotent Upserts and Event Replay
+
+In systems with retries, **idempotent** means resending the same valid request causes no unintended changes to business outcomes.
+
+### 14.1. Assigning Absolute Values Can Be Idempotent
+
+```sql
+INSERT INTO demo_products AS p
+    (sku, product_name, price, stock_qty, version_no)
+VALUES ('P-140', 'Office Chair', 2000.00, 5, 10)
+ON CONFLICT (sku) DO UPDATE
+SET product_name = EXCLUDED.product_name,
+    price = EXCLUDED.price,
+    stock_qty = EXCLUDED.stock_qty,
+    version_no = EXCLUDED.version_no
+WHERE p.version_no < EXCLUDED.version_no;
+```
+
+On the first run, the row is inserted. Re-running the same values at the same version makes `WHERE p.version_no < EXCLUDED.version_no` false, skipping a second update. This works cleanly with a **strictly increasing version** policy, provided source versions are managed accurately.
+
+### 14.2. Accumulation Is Not Naturally Idempotent
+
+```sql
+INSERT INTO demo_products AS p
+    (sku, product_name, price, stock_qty)
+VALUES ('P-103', 'USB Cable', 120.00, 3)
+ON CONFLICT (sku) DO UPDATE
+SET stock_qty = p.stock_qty + EXCLUDED.stock_qty;
+```
+
+Re-running this statement adds another **3 units** to stock; completely wrong if it is merely a retried stock-in event.
+
+A more reliable design uses a **stock-in event table with a unique `event_id`** and a workflow ensuring each event applies to the balance once. If you use `ON CONFLICT DO NOTHING` on `event_id`, both event recording and balance updating must be synchronized properly inside a single transaction—never split into two independent statements assuming a "skipped event" automatically prevents the accumulation update.
+
+### 14.3. Syncing by Version Instead of Receipt Clock
+
+When messages arrive out of order, e.g., version 4 arrives before version 3, use:
+
+```sql
+WHERE p.version_no < EXCLUDED.version_no
+```
+
+to accept only newer records. If using `updated_at` as the condition, establish which source generates the timestamp, its clock reliability, timezones, and tie handling. **DB receipt timestamp** is not equivalent to a source business version.
+
+## 15. Write Contention and Atomicity of ON CONFLICT
+
+PostgreSQL processes upserts using unique index checks and row-level synchronization. Consider two sessions concurrently running:
+
+```sql
+INSERT INTO demo_products (sku, product_name, price)
+VALUES ('P-200', 'Item', 100)
+ON CONFLICT (sku) DO UPDATE
+SET price = EXCLUDED.price;
+```
+
+If `P-200` did not exist beforehand, one session inserts first, while the other detects the conflict and updates per policy. No preliminary `SELECT` existence check is required.
+
+### 15.1. DO UPDATE Guarantees Do Not Mean Zero Errors
+
+Although `ON CONFLICT DO UPDATE` delivers PostgreSQL's atomic insert-or-update resolution in normal cases, the SQL statement **can still fail** due to:
+
+- `NOT NULL`, `CHECK`, `FOREIGN KEY`, or another unique constraint.
+- Duplicate source keys triggering cardinality error `21000`.
+- Deadlocks or serialization failures.
+- Trigger errors or exceptions inside evaluated expressions.
+- Insufficient `INSERT/UPDATE/SELECT` privileges, or Row-Level Security policies.
+- Partition/schema structures unsupported for the requested behavior.
+
+Never write code assuming "upsert always succeeds and never needs error handling".
+
+### 15.2. READ COMMITTED and Rows Invisible to the Snapshot
+
+A notable PostgreSQL behavior under **READ COMMITTED** isolation: `ON CONFLICT DO UPDATE` can update a conflicting row created by a concurrent transaction **even when that row was not yet visible in a normal `SELECT` snapshot** at statement start, after waiting for and coordinating with the concurrent transaction.
+
+With `ON CONFLICT DO NOTHING`, a row can be skipped due to a conflict from a concurrent transaction even if that row was invisible to a plain snapshot read at that moment. Therefore, never infer "no row in RETURNING = the row definitely existed before my statement began".
+
+### 15.3. DO UPDATE WHERE Can Lock Rows Even Without Updating
+
+PostgreSQL locates the conflicting row first, and then evaluates the update branch's `WHERE` condition. A row identified as a conflict candidate can **still be locked** even when `WHERE` is false and no update takes place.
+
+Under high throughput, repeated upserts hitting the same key can create lock contention even if most are skipped by a version filter. Measure under realistic workloads instead of seeing 0 updated rows and assuming zero concurrency impact.
+
+### 15.4. Deadlocks and Retries
+
+Two sessions can process multiple keys in opposite orders:
+
+```text
+Session A: updates SKU A → waits for SKU B
+Session B: updates SKU B → waits for SKU A
+```
+
+When the DBMS detects a deadlock, one transaction is aborted (PostgreSQL uses SQLSTATE `40P01`). Under Serializable isolation, `40001` (*serialization_failure*) can also occur.
+
+Useful practices:
+
+- Ingest/upsert keys in a **deterministic sort order** when touching multiple keys in one transaction.
+- Keep transactions short and focused on essential data.
+- Implement a **full-transaction retry** strategy for retryable errors, bounded by max attempts/time.
+- Ensure retried operations are business-**idempotent**.
+- Never retry only the last statement of a transaction PostgreSQL has already marked aborted.
+
+### 15.5. Isolation Levels Do Not Turn Upsert Into a Distributed Transaction
+
+An `INSERT ... ON CONFLICT` protects constraints inside PostgreSQL within transaction scope. It does not atomically coordinate sending emails, publishing to Kafka, or writing to external services. When an upsert and an external event must commit together, consider the **transactional outbox** pattern or an equivalent mechanism.
+
+## 16. Triggers, DEFAULTs, Generated Columns, and EXCLUDED
+
+### 16.1. DEFAULT Is Evaluated on the Proposed Insert Row
+
+Suppose `updated_at` has default `CURRENT_TIMESTAMP`. When `INSERT` omits `updated_at`, the default is populated for the **new insert branch**.
+
+However, if `sku` already exists and takes **DO UPDATE**, there is no rule automatically reapplying `updated_at`'s default to the existing row. To refresh the timestamp on update:
+
+```sql
+ON CONFLICT (sku) DO UPDATE
+SET price = EXCLUDED.price,
+    updated_at = CURRENT_TIMESTAMP
+```
+
+Keeping `DO NOTHING` rows from changing timestamps is the natural result of skipping the update.
+
+### 16.2. BEFORE INSERT Triggers Affect EXCLUDED
+
+In PostgreSQL, modifications made by **row-level `BEFORE INSERT` triggers** are reflected in `EXCLUDED` when evaluating the `DO UPDATE` branch.
+
+For example, if a trigger uppercases SKU before insertion, the proposed values used for conflict detection and `EXCLUDED.sku` will hold the trigger-normalized value. Do not treat `EXCLUDED` as strictly "the raw client JSON string" regardless of triggers.
+
+### 16.3. Both INSERT and UPDATE Triggers Can Fire
+
+Because an upsert can follow either the insert or conflict-update path, both **INSERT** and **UPDATE** triggers may fire per PostgreSQL rules. Statement-level triggers also follow specific firing rules, even when the final affected update count is zero in certain cases.
+
+If your system uses triggers to bump versions, write audit trails, or enqueue messages, test **upsert** behavior directly rather than testing single `INSERT`s and assuming identical trigger counts.
+
+### 16.4. Identity/Sequence Does Not Mean "No Gaps"
+
+`demo_products` uses `GENERATED ALWAYS AS IDENTITY`. During `INSERT ... ON CONFLICT`, PostgreSQL may consume a sequence value for the proposed insert row **before resolving the conflict branch**. Thus both `DO NOTHING` and `DO UPDATE` can produce **ID gaps**—this is normal, not a bug.
+
+Never infer inserted row count from `MAX(product_id)` deltas. Use `RETURNING`, affected row counts, and business keys for reconciliation.
+
+## 17. Distinguishing ON CONFLICT from MERGE
+
+PostgreSQL has supported `MERGE` since version **15**. Both `MERGE` and `INSERT ... ON CONFLICT` handle scenarios where source records may already exist, yet **they are not interchangeable drop-in equivalents in every scenario**.
+
+| Criterion | `INSERT ... ON CONFLICT` | `MERGE` |
+|---|---|---|
+| Core idea | Attempt insert, resolve unique conflict on proposed row | Join source and target on condition, then execute matched/not matched branches |
+| Match detection | Unique index/constraint arbiter | `MERGE` `ON` condition |
+| Common actions | `DO NOTHING`, `DO UPDATE` | Can have `INSERT`/`UPDATE`/`DELETE` branches depending on version |
+| Write-contention guarantee | `DO UPDATE` has PostgreSQL's specific atomic insert-or-update guarantee | Should not be assumed to share identical concurrency guarantees as `ON CONFLICT` |
+| Syntax scope | Focused on INSERT and unique conflicts | More general for source–target synchronization |
+| Best fit | Upserting by a well-defined unique key | Multi-branch conditional sync workflows with matched/not matched rules |
+
+For example, `ON CONFLICT` is widely used for customer, product, and sync tables with unique business keys. `MERGE` is convenient for staging pipelines with multi-branch logic, though cardinality, concurrent behavior, and version limits must be verified.
+
+**Never replace an upsert relying on atomic unique-conflict handling with MERGE merely because "both are upserts"** without reviewing concurrency requirements and expected outcomes.
+
+## 18. Differences from MySQL, SQLite, and SQL Server
+
+Same upsert concept, different DBMS syntax and rules:
+
+| DBMS | Common Syntax | Key Notes |
+|---|---|---|
+| **PostgreSQL** | `INSERT ... ON CONFLICT (key) DO UPDATE SET ...` | Arbiter based on unique index/constraint; provides `EXCLUDED` |
+| **SQLite** | `INSERT ... ON CONFLICT (...) DO UPDATE ...` on supported versions | Conceptually close to PostgreSQL, though not identical in all details, especially multi-clause/constraint handling |
+| **MySQL/MariaDB** | `INSERT ... ON DUPLICATE KEY UPDATE ...` | Reacts to unique/primary key conflicts; does not select a single arbiter target like PostgreSQL `ON CONFLICT (key)` |
+| **SQL Server** | Transactional DML, `MERGE`, or locked update/insert patterns | No PostgreSQL `INSERT ... ON CONFLICT` syntax |
+| **Oracle** | `MERGE` or SQL/PLSQL flows using constraints | Does not use PostgreSQL's `EXCLUDED` |
+
+### 18.1. Do Not Copy EXCLUDED to MySQL
+
+PostgreSQL example:
+
+```sql
+INSERT INTO demo_products (sku, product_name, price)
+VALUES ('P-101', 'Mouse New', 400)
+ON CONFLICT (sku) DO UPDATE
+SET price = EXCLUDED.price;
+```
+
+MySQL uses `ON DUPLICATE KEY UPDATE` with its own version-specific syntax for referencing incoming row values, not literal `EXCLUDED.price`. Recent MySQL versions updated recommendations around `VALUES(column)` vs. row aliases. When porting applications, write SQL tailored to the target dialect and version.
+
+### 18.2. SQLite Has Similar Syntax, Not Identical Constraints
+
+Modern SQLite supports `ON CONFLICT` upserts, yet unique index structures, triggers, transaction/locking models, and error handling differ from PostgreSQL. Never cite "SQLite also has ON CONFLICT" to assume expression/partial index inference, `RETURNING`, MVCC, and concurrency behave identically to PostgreSQL.
+
+### 18.3. Avoid Naive Catch-23505-Then-UPDATE Handling
+
+An application might attempt:
+
+```text
+try INSERT
+catch duplicate key -> UPDATE
+```
+
+This requires careful handling of transactions, unique constraints, write races, retries, and unrelated errors. When the core problem is upserting on a PostgreSQL unique key, **`INSERT ... ON CONFLICT` is clearer and safer** than manual "catch error then update" loops without a locking strategy.
+
+## 19. Upserts in Java/JDBC
+
+Java applications can use `PreparedStatement` to execute a parameterized upsert:
+
+```java
+String sql = """
+    INSERT INTO products AS p
+        (sku, product_name, price, stock_qty, version_no)
+    VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT (sku) DO UPDATE
+    SET product_name = EXCLUDED.product_name,
+        price = EXCLUDED.price,
+        stock_qty = EXCLUDED.stock_qty,
+        version_no = EXCLUDED.version_no,
+        updated_at = CURRENT_TIMESTAMP
+    WHERE p.version_no < EXCLUDED.version_no
+    """;
+
+try (PreparedStatement ps = connection.prepareStatement(sql)) {
+    ps.setString(1, product.sku());
+    ps.setString(2, product.name());
+    ps.setBigDecimal(3, product.price());
+    ps.setInt(4, product.stockQty());
+    ps.setInt(5, product.versionNo());
+
+    int affected = ps.executeUpdate();
+    // Typically 1 on actual INSERT/UPDATE;
+    // 0 on conflict when DO UPDATE WHERE is not satisfied.
+}
+```
+
+Illustrative snippet: `connection` and `product` are application-managed variables, and `products` needs matching columns and constraints. `PreparedStatement` prevents raw string concatenation and binds numeric/version types properly.
+
+### 19.1. Affected Rows Alone Do Not Reveal Which Branch Ran
+
+For a single-row upsert:
+
+- If inserted, affected rows is typically **1**.
+- If existing row updated, affected rows is typically also **1**.
+- On conflict where `DO UPDATE WHERE` is false, affected rows is **0**.
+- With multi-row input, total affected rows can be less than the proposed row count.
+
+Never treat affected rows = 1 as proof of a **new insert**, since it could be an **update**.
+
+### 19.2. SQL Injection and Business Keys
+
+Never build upserts by concatenating SKU/price into SQL literals:
+
+```java
+// Unsafe; illustrates what to avoid.
+String sql = "INSERT INTO products(sku) VALUES ('" + userInput + "')";
+```
+
+Use `PreparedStatement` parameters and validate required fields. Even without SQL injection, unnormalized business keys create unwanted variants (whitespace, case, Unicode); normalization rules must match the protecting unique index.
+
+### 19.3. Batch Upsert Limits
+
+When sending thousands of products via JDBC batch or `INSERT ... VALUES (...), (...)`:
+
+- Account for the bind parameter limit per statement.
+- Tune batch size for driver, PostgreSQL, and payload size.
+- Deduplicate **SKUs within a single DO UPDATE statement** before sending.
+- Set proper transaction boundaries, error handling, and retries.
+- Check `RETURNING`/affected rows for reconciliation.
+- Never assume generated IDs follow input row order.
+
+A JDBC batch executing a single-row statement repeatedly does not necessarily trigger `21000` just because SKUs repeat across calls; that error specifically hits when **one `INSERT ... ON CONFLICT DO UPDATE` statement** carries duplicate keys. Still, updating the same key multiple times across statements can carry different business implications and requires ordering control.
+
+## 20. Permissions, RLS, and Security
+
+An upsert statement can require multiple privileges:
+
+- `INSERT` on inserted columns.
+- `UPDATE` on columns assigned in `DO UPDATE`.
+- `SELECT` on columns read inside `SET`, `WHERE`, and `RETURNING` expressions per PostgreSQL rules.
+
+For example:
+
+```sql
+SET stock_qty = p.stock_qty + EXCLUDED.stock_qty
+```
+
+both writes `stock_qty` and **reads the existing value** `p.stock_qty`. The database role must hold privileges covering every evaluated expression.
+
+If **Row-Level Security (RLS)** is enabled on the table, upserts must satisfy policies governing insert, update, and read access under PostgreSQL rules. `ON CONFLICT` never bypasses tenant permissions or security policies.
+
+### 20.1. Tenant Key Must Be Included in Scoped Arbiters
+
+Suppose in a multi-tenant system, each tenant can use SKU `P-001`. An appropriate unique key is:
+
+```sql
+UNIQUE (tenant_id, sku)
+```
+
+and the upsert:
+
+```sql
+ON CONFLICT (tenant_id, sku) DO UPDATE ...
+```
+
+Never place a unique key on `sku` alone if tenants can reuse SKUs. Also ensure `tenant_id` comes from trusted server authorization context rather than trusting client-supplied values. Upserting on a composite key does not replace access control checks.
+
+### 20.2. Unique Indexes Can Leak Record Existence
+
+In multi-permission/multi-tenant environments, unique errors or `ON CONFLICT` behavior can reveal that a key already exists even if the caller cannot view that row. Design unique keys, error messages, RLS, and API responses carefully so upserts cannot be abused for unauthorized email/account enumeration.
+
+## 21. Performance and Checking Execution Plans
+
+`ON CONFLICT` is not free: it probes the unique index, may wait on row locks, performs an `UPDATE`, writes WAL, updates indexes, and fires triggers.
+
+### 21.1. Factors Affecting Performance
+
+- **Insert-to-update ratio:** heavy update conflicts generate dead tuples and VACUUM pressure.
+- **Hot keys updated frequently:** row-lock contention.
+- **Number of unique indexes:** each additional index adds check/maintenance overhead.
+- **Number of updated columns:** unnecessary updates increase WAL, triggers, and replication traffic.
+- **Rows per statement:** oversized batches lengthen transactions and complicate error diagnostics.
+- **Payload returned in `RETURNING`:** returning wide columns increases network overhead.
+- **Expression/partial indexes:** great when aligned with business rules, though check maintenance cost and index inference conditions.
+- **Idempotency:** retrying an accumulative batch wastes resources and corrupts numbers.
+
+### 21.2. Skipping Updates When Data Is Identical
+
+Example:
+
+```sql
+INSERT INTO demo_products AS p
+    (sku, product_name, price, stock_qty)
+VALUES ('P-101', 'Mouse', 350.00, 10)
+ON CONFLICT (sku) DO UPDATE
+SET product_name = EXCLUDED.product_name,
+    price = EXCLUDED.price,
+    stock_qty = EXCLUDED.stock_qty,
+    updated_at = CURRENT_TIMESTAMP
+WHERE
+    (p.product_name, p.price, p.stock_qty)
+    IS DISTINCT FROM
+    (EXCLUDED.product_name, EXCLUDED.price, EXCLUDED.stock_qty);
+```
+
+This avoids redundant `UPDATE`s; however, it still resolves conflicts/locks and incurs index lookup cost. Also make sure you do not accidentally omit required updates like a `last_seen_at` heartbeat.
+
+### 21.3. Be Careful with EXPLAIN on INSERT
+
+```sql
+EXPLAIN
+INSERT INTO demo_products (sku, product_name, price)
+VALUES ('P-TEST', 'Test', 100)
+ON CONFLICT (sku) DO NOTHING;
+```
+
+Plain `EXPLAIN` shows the planned execution without running changes.
+
+```sql
+EXPLAIN (ANALYZE, BUFFERS)
+INSERT INTO demo_products (sku, product_name, price)
+VALUES ('P-TEST', 'Test', 100)
+ON CONFLICT (sku) DO NOTHING;
+```
+
+`EXPLAIN ANALYZE` **actually executes the INSERT**. To measure safely in a test environment, wrap in a transaction with `ROLLBACK`, keeping in mind sequences/identities may advance and external side effects do not automatically roll back.
+
+In supported PostgreSQL versions, the plan may display details like `Conflict Resolution`, `Conflict Arbiter Indexes`, and tuple counts inserted/conflicting, though exact labels depend on version. Never benchmark production performance from a single query on a tiny temporary table.
+
+## 22. Common Mistakes
+
+| Mistake | Why Is It Wrong or Dangerous? | Remedy |
+|---|---|---|
+| Writing `ON CONFLICT (sku)` without `UNIQUE(sku)` | Cannot find a matching arbiter | Create the proper unique constraint/index |
+| Using `DO UPDATE` without a conflict target | PostgreSQL requires an explicit target for DO UPDATE | Use `ON CONFLICT (sku)` or `ON CONSTRAINT ...` |
+| Assuming `ON CONFLICT DO NOTHING` ignores CHECK/FK/NOT NULL | Other constraints still raise errors | Validate input and handle errors explicitly |
+| Thinking `EXCLUDED` is the existing row | Mixes up old vs. new update values | `EXCLUDED` = proposed row, target alias = existing row |
+| Writing `ON CONFLICT DO UPDATE` expecting all columns to change | Only `SET` columns are updated | Explicitly assign every column to update |
+| Accumulating stock via `p.stock_qty + EXCLUDED.stock_qty` with retries | Same event gets added multiple times | Use event IDs / idempotency / ledger |
+| One DO UPDATE statement with two rows sharing a SKU | Raises cardinality error `21000` | Deduplicate source deterministically before insert |
+| Using `SELECT DISTINCT sku, price` to dedup by SKU | Differing prices still leave multiple rows | Use `ROW_NUMBER`/`DISTINCT ON` by key and precedence |
+| Assuming false `DO UPDATE WHERE` skips locking altogether | Conflicting row can still be locked | Measure lock contention and design batching |
+| Using targetless `ON CONFLICT DO NOTHING` on multi-unique tables | May silently drop rows on unintended keys | Specify the business conflict target |
+| Multi-tenant table unique only on SKU | Cross-tenant data mixing/collisions | `UNIQUE(tenant_id, sku)` and full authorization checks |
+| Thinking default `UNIQUE` treats two `NULL`s as duplicate | PostgreSQL normally allows multiple NULLs | Use NOT NULL or NULLS NOT DISTINCT per version |
+| Using `ON CONSTRAINT` with a partial unique index name | A partial index is not a named constraint | Use column + predicate inference |
+| Thinking DO UPDATE refreshes `updated_at DEFAULT` | INSERT defaults do not auto-apply to UPDATE branch | `SET updated_at = CURRENT_TIMESTAMP` |
+| Relying on contiguous IDENTITY or RETURNING order | Sequences have gaps and output order is not a mapping key | Use SKU/correlation keys |
+| Thinking empty `RETURNING` is always an error | DO NOTHING or false WHERE returns zero rows | Check policy and affected counts |
+| Catching `23505` then retrying UPDATE in an aborted transaction | PostgreSQL marks the transaction failed | Use ON CONFLICT or proper rollback/savepoints |
+| Treating `MERGE` and ON CONFLICT as having identical concurrency guarantees | Semantics and concurrency differ | Choose per requirements and version docs |
+| JDBC string concatenation with user-supplied SKU | SQL injection / quoting bugs | Bind parameters with PreparedStatement |
+| "Optimizing" by dropping unique indexes | Loses duplicate protection | Benchmark realistically; keep business constraints |
+
+## 23. Practice Exercises with Answers
+
+### Exercise 1. Ignoring an Existing SKU
+
+**Task:** insert `P-101` if absent; if already present, leave price unchanged. Write PostgreSQL SQL.
+
+**Answer:**
+
+```sql
+INSERT INTO demo_products (sku, product_name, price)
+VALUES ('P-101', 'Mouse', 350)
+ON CONFLICT (sku) DO NOTHING;
+```
+
+Since `P-101` already exists in the sample data, the statement does not update it.
+
+### Exercise 2. Upserting a New Price
+
+**Task:** insert `P-102` with name `Mechanical Keyboard`, price 975; if SKU collides, update both name and price while preserving stock.
+
+**Answer:**
+
+```sql
+INSERT INTO demo_products (sku, product_name, price)
+VALUES ('P-102', 'Mechanical Keyboard', 975)
+ON CONFLICT (sku) DO UPDATE
+SET product_name = EXCLUDED.product_name,
+    price = EXCLUDED.price;
+```
+
+`stock_qty` is omitted from `SET`, so this upsert leaves it untouched.
+
+### Exercise 3. Accumulating Stock
+
+**Task:** receive 5 additional USB Cables (SKU `P-103`), adding to stored stock.
+
+**Answer:**
+
+```sql
+INSERT INTO demo_products AS p (sku, product_name, price, stock_qty)
+VALUES ('P-103', 'USB Cable', 120, 5)
+ON CONFLICT (sku) DO UPDATE
+SET stock_qty = p.stock_qty + EXCLUDED.stock_qty;
+```
+
+**Follow-up:** is resending this command twice safe? **No**, if the same receiving event is applied twice; an event ID/idempotency check is needed.
+
+### Exercise 4. Accepting Only Newer Versions
+
+**Task:** update `P-104` only if the incoming version exceeds the stored version.
+
+**Answer:**
+
+```sql
+INSERT INTO demo_products AS p
+    (sku, product_name, price, version_no)
+VALUES ('P-104', 'Monitor Updated', 4600, 5)
+ON CONFLICT (sku) DO UPDATE
+SET product_name = EXCLUDED.product_name,
+    price = EXCLUDED.price,
+    version_no = EXCLUDED.version_no
+WHERE p.version_no < EXCLUDED.version_no;
+```
+
+If current version is 5 or 6, the update is skipped. If the record does not exist yet, it is inserted at version 5.
+
+### Exercise 5. Predicting a Cardinality Error
+
+```sql
+INSERT INTO demo_products (sku, product_name, price)
+VALUES ('P-501', 'A', 100),
+       ('P-501', 'B', 200)
+ON CONFLICT (sku) DO UPDATE
+SET price = EXCLUDED.price;
+```
+
+**Answer:** one statement contains two source rows with the same SKU attempting to modify the same target row multiple times. PostgreSQL raises `ON CONFLICT DO UPDATE command cannot affect row a second time` (cardinality violation). Deduplicate first and choose A or B by an explicit rule.
+
+### Exercise 6. Missing UNIQUE
+
+**Task:** a table has `sku TEXT` with no UNIQUE/PK on sku. Is `ON CONFLICT (sku) DO UPDATE` valid?
+
+**Answer:** no; PostgreSQL cannot find a matching unique arbiter. If SKU must be the business key, add `UNIQUE(sku)` after resolving any existing duplicates.
+
+### Exercise 7. Multi-Tenant Composite Key
+
+**Task:** a table has `UNIQUE(tenant_id, sku)`; write the proper conflict target.
+
+**Answer:**
+
+```sql
+ON CONFLICT (tenant_id, sku) DO UPDATE
+SET price = EXCLUDED.price
+```
+
+Do not use `ON CONFLICT (sku)` because SKU is only unique **within each tenant**.
+
+### Exercise 8. Partial Unique Index
+
+**Task:** at most one non-soft-deleted subscription per `(tenant_id, user_id)`. What index and conflict target are appropriate?
+
+**Answer:**
+
+```sql
+CREATE UNIQUE INDEX ux_demo_live_subscription
+ON demo_subscriptions (tenant_id, user_id)
+WHERE deleted_at IS NULL;
+```
+
+```sql
+INSERT INTO demo_subscriptions AS s
+    (tenant_id, user_id, plan_name, deleted_at)
+VALUES (10, 100, 'TEAM', NULL)
+ON CONFLICT (tenant_id, user_id)
+    WHERE deleted_at IS NULL
+DO UPDATE
+SET plan_name = EXCLUDED.plan_name;
+```
+
+The predicate in the conflict target selects the partial unique index; it is not the `WHERE` filter of the `DO UPDATE` branch.
+
+### Exercise 9. RETURNING with DO NOTHING
+
+**Scenario:** `P-101` exists, `P-999` does not. An `INSERT` sends both SKUs with `ON CONFLICT (sku) DO NOTHING RETURNING sku`.
+
+**Answer:** `RETURNING` yields only **P-999** assuming no independent error, because `P-101` is skipped and performs neither insert nor update.
+
+### Exercise 10. NULL and UNIQUE
+
+**Question:** a nullable column `external_code TEXT UNIQUE` permits `NULL`. Will two inserts with `external_code = NULL` necessarily trigger a conflict in PostgreSQL?
+
+**Answer:** no. Under default `UNIQUE`, multiple `NULL`s are permitted. PostgreSQL 15+ provides `UNIQUE NULLS NOT DISTINCT` when business rules treat `NULL` as a conflicting value.
+
+### Exercise 11. ON CONFLICT Does Not Catch All Constraints
+
+**Scenario:** a new product has `price = -10`, with an unused SKU. Will `ON CONFLICT DO NOTHING` skip it silently?
+
+**Answer:** no. The sample table has `CHECK(price >= 0)`; this is not a unique conflict handled by `ON CONFLICT DO NOTHING`. The statement raises a CHECK violation.
+
+### Exercise 12. Staging Batch with Duplicate SKUs
+
+**Task:** using `demo_product_stage`, pick one row with the highest `version_no` per SKU; if versions tie, pick the higher `source_line_no`.
+
+**Answer:**
+
+```sql
+WITH ranked AS (
+    SELECT s.*,
+           ROW_NUMBER() OVER (
+               PARTITION BY sku
+               ORDER BY version_no DESC, source_line_no DESC
+           ) AS rn
+    FROM demo_product_stage s
+)
+SELECT sku, product_name, price, stock_qty, version_no
+FROM ranked
+WHERE rn = 1
+ORDER BY sku;
+```
+
+Use this query's output as the source for `INSERT ... SELECT ... ON CONFLICT ...`, preventing a single DO UPDATE statement from hitting two rows with the same key.
+
+### Exercise 13. Telling INSERT Apart from UPDATE by Affected Count
+
+**Question:** JDBC `executeUpdate()` returns 1 after a single-row `INSERT ... ON CONFLICT DO UPDATE`. Can you conclude it was a new record?
+
+**Answer:** no. Affected rows = 1 can correspond to either **an INSERT** or **an UPDATE**. If the application needs to distinguish them, design explicit operation tracking with a clear contract instead of inferring from row counts.
+
+### Exercise 14. Why Don't Concurrent INSERTs Need a Preliminary SELECT?
+
+**Answer:** PostgreSQL's unique index acts as the database-level conflict arbiter, and `ON CONFLICT` is integrated into the `INSERT` statement itself. Doing `SELECT` then `INSERT` opens a window where two sessions both observe "absent" and race; upsert eliminates that application-level decision gap, while still requiring proper handling of other errors and transaction retries where appropriate.
+
+## 24. Summary of Safe Usage Principles
+
+Before choosing `INSERT ... ON CONFLICT`, answer each question in turn:
+
+1. **What is the business key?** A single `sku`, a normalized `email`, or `(tenant_id, sku)`?
+2. **Does the schema have the right unique arbiter?** Appropriate `PRIMARY KEY`, `UNIQUE`, expression unique index, or partial unique index?
+3. **What should happen on collision?** Keep existing (`DO NOTHING`), overwrite values (`DO UPDATE SET col = EXCLUDED.col`), or compute from existing data (`SET col = p.col + EXCLUDED.col`)?
+4. **Is a version or actual-change condition needed?** Use `DO UPDATE ... WHERE` when rules are clear, keeping row locking in mind.
+5. **Does the batch contain intra-batch key duplicates?** If so, deduplicate beforehand so a single `DO UPDATE` never touches the same row twice.
+6. **What outputs does the application need?** `RETURNING`/affected rows, correlation keys for reconciliation, constraint error handling, and skip semantics.
+7. **Are there concurrent writes and retries?** Keep transactions bounded, design idempotency, and handle deadlocks/serialization failures.
+8. **Are tenant isolation, privileges, RLS, and auditing required?** Upserts do not bypass security or consistency requirements.
+
+**Conclusion:** `INSERT ... ON CONFLICT` is PostgreSQL's core upsert mechanism because it binds insert-or-update behavior directly to **uniqueness constraints**. `DO NOTHING` fits preserving existing rows upon duplicate keys; `DO UPDATE` fits intentional updates using `EXCLUDED` and target values. Using it reliably in production requires distinguishing **conflict targets**, **`DO UPDATE WHERE` filters**, **unique/partial indexes**, **`NULL` semantics**, **batch duplicates**, **`RETURNING`**, and **concurrency behavior**. Never treat upsert as a magic fix for every INSERT failure or retry: correctness starts with a **clearly defined business key and update policy**.
